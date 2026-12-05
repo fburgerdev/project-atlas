@@ -35,6 +35,8 @@ export function runDaily(db, opts) {
 export const isRunning = () => Boolean(running);
 
 async function doRun(db, { deezer, sp, claudeClient, log = () => {}, today = localDate(), force = false, useClaude = true }) {
+  // Paused: the 06:00 run and the first-connection run do nothing; "make a new one now" still works.
+  if (!force && getKv(db, 'paused')) return { skipped: 'paused' };
   if (!force && getKv(db, 'last_playlist_on') === today) return { skipped: `already made today (${today})` };
   if (!db.prepare('SELECT 1 FROM artists LIMIT 1').get()) throw new Error('No artists yet: add some first');
   const t0 = Date.now();

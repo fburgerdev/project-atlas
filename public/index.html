@@ -87,7 +87,8 @@
       <p class="muted small">A new one every morning at 6.</p>
       <p id="running" class="muted small hidden">Making a playlist… (a minute or two)</p>
       <ol id="songs" class="small"></ol>
-      <div class="row" style="margin-top:10px"><button id="redo">Make a new one now</button></div>
+      <p id="paused-note" class="small hidden" style="color:#ffc94a">Paused: no new playlist at 6 until you resume. The current one stays as it is.</p>
+      <div class="row" style="margin-top:10px"><button id="pause">Pause</button><button id="redo">Make a new one now</button></div>
     </div>
   </div></section>
 
@@ -350,6 +351,9 @@ async function loadStatus() {
     : 'Right swipes need one more Spotify permission (saving to Liked Songs): <a href="/api/spotify/login">Reconnect Spotify</a>.';
   $('running').classList.toggle('hidden', !s.running);
   $('redo').disabled = s.running;
+  $('pause').textContent = s.paused ? '▶ Resume' : '⏸ Pause';
+  $('pause').dataset.paused = s.paused ? '1' : '';
+  $('paused-note').classList.toggle('hidden', !s.paused);
   if (sp.playlistUrl) $('open').href = sp.playlistUrl;
   $('today-title').textContent = s.lastPlaylistOn ? `Discovery · ${s.lastPlaylistOn}` : 'Discovery';
   $('songs').innerHTML = s.lastPlaylist.map(t => `<li>${esc(t.artist)} – ${esc(t.title)} ${t.familiar ? '' : `<span class="tag">${esc(t.reason || 'new')}</span>`}</li>`).join('') || '<li class="muted">None yet.</li>';
@@ -363,6 +367,7 @@ async function loadStatus() {
 $('save-client').onclick = async () => { await api('/api/spotify/client', { clientId: $('client').value }); loadStatus(); };
 $('save-mood').onclick = async () => { await api('/api/mood', { mood: $('mood').value }); toast('Saved'); };
 $('add').onclick = async () => { const r = await api('/api/seeds', { artists: $('more').value.split(/[,\n]/) }); $('more').value = ''; toast(`Added ${r.added.length}`); loadStatus(); };
+$('pause').onclick = async () => { await api('/api/pause', { paused: !$('pause').dataset.paused }); loadStatus(); };
 $('redo').onclick = async () => { if (!confirm('Replace today\'s Discovery playlist with a new one?')) return; await fetch('/api/daily?force=1', { method: 'POST' }); setTimeout(loadStatus, 500); };
 
 loadStatus().catch(e => toast(e.message));

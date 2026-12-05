@@ -56,6 +56,7 @@ function status() {
   const runs = db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 12').all().map(r => ({ ...r, summary: JSON.parse(r.summary) }));
   return {
     running: isRunning(),
+    paused: Boolean(getKv(db, 'paused')),
     artists: one('SELECT COUNT(*) AS n FROM artists'),
     seeds: db.prepare("SELECT name FROM artists WHERE source = 'seed' ORDER BY added_at").all().map(r => r.name),
     delivered: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'delivered'"),
@@ -171,6 +172,12 @@ async function handle(req, res) {
     fs.writeFileSync(file, key, { mode: 0o600 });
     setKv(db, 'claude_last_run', 0);
     return send(res, 200, { ok: true });
+  }
+
+  if (p === '/api/pause' && m === 'POST') {
+    const { paused } = await readJson(req);
+    setKv(db, 'paused', paused ? true : null);
+    return send(res, 200, { paused: Boolean(paused) });
   }
 
   if (p === '/api/plays' && m === 'POST') {

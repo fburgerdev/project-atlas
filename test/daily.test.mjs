@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb, songKey } from '../server/db.js';
+import { openDb, setKv, songKey } from '../server/db.js';
 import { addSeeds } from '../server/picker.js';
 import { runDaily } from '../server/daily.js';
 import { artistStats } from '../server/learn.js';
@@ -91,6 +91,19 @@ test('Claude suggestions join the candidates', async () => {
   assert.deepEqual(r.claude, ['Artist 33']);
   const a = db.prepare("SELECT * FROM artists WHERE name = 'Artist 33'").get();
   assert.equal(a.source, 'claude');
+});
+
+test('paused: no new playlist, until resumed; forced still works', async () => {
+  const { db, deezer, sp } = await setup();
+  setKv(db, 'paused', true);
+  const r = await runDaily(db, { deezer, sp, today: '2026-12-05', useClaude: false });
+  assert.equal(r.skipped, 'paused');
+  assert.equal(sp.state.replaced, 0);
+  await runDaily(db, { deezer, sp, today: '2026-12-05', useClaude: false, force: true });
+  assert.equal(sp.state.replaced, 1);
+  setKv(db, 'paused', null);
+  const again = await runDaily(db, { deezer, sp, today: '2026-12-09', useClaude: false });
+  assert.equal(again.songs, 30);
 });
 
 test('song keys match across releases and features', () => {
