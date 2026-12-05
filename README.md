@@ -18,8 +18,15 @@ do with them.
   saved (Liked Songs or one of your playlists) +2 · played, not saved −0.5 · deleted from
   Discovery −1.5 · not played 0 (the song may come back once, a week later).
   "Recently played" is polled hourly, since Spotify keeps only the last 50 plays.
-- A small page (`public/index.html`) holds the Spotify login, today's list, a mood line
-  for Claude, more artists, and a button to make a new playlist right away.
+- **Swiping** (`server/swipe.js`, the Swipe tab): one song at a time from the same
+  candidates and scores. Right saves it to Liked Songs (`PUT /me/library`) and gives its
+  artist +2, left gives −1; two lefts and no like and the artist is out. Each swipe moves
+  the scores at once, and 40 swipes bring Claude's next run forward. Undo takes the last
+  swipe back (and a right swipe's save out of Liked Songs). The 30-second Deezer preview is
+  fetched through the Pi (`/api/preview/:id`), and the page starts it at its loudest
+  10 seconds (RMS over the decoded audio), so you land on the chorus rather than the intro.
+- The page (`public/index.html`) has three tabs: Swipe, Discovery (today's list, make a
+  new one now), Settings (Spotify login, mood line for Claude, more artists, last runs).
 
 ## On the Pi
 

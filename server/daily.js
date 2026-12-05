@@ -22,6 +22,8 @@ export function spotifyFor(db) {
     findTrack: q => spotify.findTrack(db, q),
     discoveryPlaylist: () => spotify.discoveryPlaylist(db, PLAYLIST_NAME),
     replacePlaylist: (id, uris, desc) => spotify.replacePlaylist(db, id, uris, desc),
+    save: uris => spotify.saveToLibrary(db, uris),
+    unsave: uris => spotify.removeFromLibrary(db, uris),
   };
 }
 

@@ -1,6 +1,6 @@
 // app-music-ai: one small HTTP server. It holds the Spotify login, runs the morning job
-// (the systemd timer calls POST /api/daily at 06:00 and POST /api/plays every hour) and
-// serves a small status page from public/.
+// (the systemd timer calls POST /api/daily at 06:00 and POST /api/plays every hour),
+// serves the swipe deck and its audio, and the page in public/.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { deezer } from './deezer.js';
 import { addSeeds } from './picker.js';
 import { artistStats, pollPlays } from './learn.js';
 import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
+import { refillDeck, deck, swipe, undo } from './swipe.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
 
@@ -32,6 +33,24 @@ function startDaily(force) {
   });
 }
 
+let claudeRunning = false;
+function maybeClaude() {
+  if (claudeRunning || !claude.due(db) || !claude.apiKey()) return;
+  claudeRunning = true;
+  claude.suggest(db, deezer, { log })
+    .catch(e => { log(`claude: ${e.message}`); logRun(db, 'error', { today: localDate(), error: `Claude: ${e.message}` }); })
+    .finally(() => { claudeRunning = false; });
+}
+
+let refilling = null;
+function topUpDeck() {
+  refilling ||= refillDeck(db, deezer, { log }).catch(e => log(`deck: ${e.message}`)).finally(() => { refilling = null; });
+  return refilling;
+}
+
+// Deezer preview links (they expire after ~15 min), by track id, for the audio proxy.
+const previews = new Map();
+
 function status() {
   const one = q => db.prepare(q).get().n;
   const runs = db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 12').all().map(r => ({ ...r, summary: JSON.parse(r.summary) }));
@@ -51,6 +70,11 @@ function status() {
       user: getKv(db, 'spotify_user'),
       redirectUri: spotify.redirectUri(PUBLIC_URL),
       playlistUrl: getKv(db, 'spotify_playlist_url'),
+      missingScopes: spotify.missingScopes(db),
+    },
+    swipes: {
+      right: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'like'"),
+      left: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'skip'"),
     },
     claude: { enabled: Boolean(claude.apiKey()), everyDays: claude.EVERY_DAYS },
   };
@@ -94,6 +118,44 @@ async function handle(req, res) {
     if (url.searchParams.get('wait') === '1') return send(res, 200, await job);
     job.catch(() => {});
     return send(res, 202, { started: true });
+  }
+
+  if (p === '/api/deck' && m === 'GET') {
+    const n = Math.min(5, Number(url.searchParams.get('n') || 3));
+    const cards = await deck(db, deezer, n, log);
+    for (const c of cards) previews.set(c.id, { url: c.preview, at: Date.now() });
+    topUpDeck();
+    return send(res, 200, { cards: cards.map(({ preview, ...c }) => c) });
+  }
+
+  if (p === '/api/swipe' && m === 'POST') {
+    const { id, direction } = await readJson(req);
+    if (!spotify.connected(db) && direction === 'right') return send(res, 409, { error: 'Connect Spotify first' });
+    const r = await swipe(db, { deezer, sp, id: Number(id), direction: direction === 'right' ? 'right' : 'left', log });
+    topUpDeck();
+    maybeClaude();
+    return send(res, r.error ? 404 : 200, r);
+  }
+
+  if (p === '/api/undo' && m === 'POST') return send(res, 200, await undo(db, { sp, log }));
+
+  // The 30-second preview, through the Pi so the page can analyse it (same origin).
+  const pm = p.match(/^\/api\/preview\/(\d+)$/);
+  if (pm && m === 'GET') {
+    const id = Number(pm[1]);
+    let cached = previews.get(id);
+    if (!cached || Date.now() - cached.at > 10 * 60e3) {
+      const t = await deezer.getTrack(id);
+      cached = { url: t.preview, at: Date.now() };
+      previews.set(id, cached);
+    }
+    if (!cached.url) return send(res, 404, { error: 'no preview' });
+    const upstream = await fetch(cached.url);
+    if (!upstream.ok) { previews.delete(id); return send(res, 502, { error: `preview ${upstream.status}` }); }
+    res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'private, max-age=600' });
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+    if (previews.size > 200) for (const k of [...previews.keys()].slice(0, 100)) previews.delete(k);
+    return;
   }
 
   if (p === '/api/plays' && m === 'POST') {

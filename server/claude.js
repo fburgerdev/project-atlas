@@ -17,9 +17,12 @@ export function apiKey(env = process.env) {
   return null;
 }
 
+export const EVERY_SWIPES = 40;
+
+// Every 3 days, or sooner after 40 swipes, so swiping a lot steers it faster.
 export function due(db, now = Date.now()) {
   const last = getKv(db, 'claude_last_run', 0);
-  return now - last >= EVERY_DAYS * 864e5 - 3600e3;
+  return now - last >= EVERY_DAYS * 864e5 - 3600e3 || getKv(db, 'swipes_since_claude', 0) >= EVERY_SWIPES;
 }
 
 const SCHEMA = {
@@ -40,7 +43,7 @@ const SCHEMA = {
 };
 
 export function buildPrompt(db) {
-  const songs = o => db.prepare(`SELECT artist_name, title FROM tracks WHERE state = 'delivered' AND outcome = ?
+  const songs = o => db.prepare(`SELECT artist_name, title FROM tracks WHERE state IN ('delivered', 'swiped') AND outcome = ?
     ORDER BY delivered_on DESC LIMIT 60`).all(o).map(r => `${r.artist_name} – ${r.title}`);
   const library = db.prepare('SELECT name, songs FROM library_artists ORDER BY songs DESC LIMIT 40').all().map(r => `${r.name} (${r.songs})`);
   const seeds = db.prepare("SELECT name FROM artists WHERE source = 'seed'").all().map(r => r.name);
@@ -51,7 +54,7 @@ export function buildPrompt(db) {
 Artists I named as my taste: ${seeds.join(', ') || '(none)'}
 Artists most present in my Spotify library (number of songs): ${library.join(', ') || '(not read yet)'}
 ${mood ? `\nWhat I'm in the mood for lately: ${mood}\n` : ''}
-From earlier playlists, songs I saved:
+From earlier playlists and swipes, songs I saved:
 ${songs('like').join('\n') || '(none yet)'}
 
 Songs I played but did not save:
@@ -59,6 +62,9 @@ ${songs('played').join('\n') || '(none yet)'}
 
 Songs I deleted from the playlist:
 ${songs('removed').join('\n') || '(none yet)'}
+
+Songs I swiped away after hearing the preview:
+${songs('skip').join('\n') || '(none yet)'}
 
 Already among the candidates, do not suggest: ${known.join(', ')}
 
@@ -70,6 +76,7 @@ export async function suggest(db, deezer, { client, log = () => {} } = {}) {
   if (!client && !key) return { skipped: 'no API key' };
   client ||= new Anthropic({ apiKey: key });
   setKv(db, 'claude_last_run', Date.now());
+  setKv(db, 'swipes_since_claude', 0);
 
   const res = await client.beta.messages.create({
     model: MODEL,
