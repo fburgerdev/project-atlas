@@ -3,9 +3,8 @@
 // as its own player via the Web Playback SDK); this module holds the catalogue and where
 // you left off in each episode.
 //
-// A series is an artist on Spotify plus a pattern for the album names. Spotify gives at most
-// 10 albums per request (since February 2026) and the "Sherlock Holmes" artist has ~1,800
-// releases, so a sync reads them all once (about 180 requests) and keeps what matches.
+// A series is a name and an artist on Spotify plus a pattern for the album names. The sync
+// (weekly, and on first use) finds them by search; see sync() below.
 import { getKv, setKv } from './db.js';
 
 export const SERIES = [
@@ -44,6 +43,8 @@ export function parseAlbum(name) {
   return null;
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function pages(api, first, max = 400) {
   const out = [];
   let next = first, n = 0;
@@ -51,29 +52,49 @@ async function pages(api, first, max = 400) {
     const p = await api('GET', next);
     out.push(...(p.items || []).filter(Boolean));
     next = p.next;
+    if (next) await sleep(300);
   }
   return out;
 }
 
+// Search per series (album:"Die Originale" artist:"Sherlock Holmes"), 10 per page, then one
+// search per case number still missing. About 25 requests, paced so Spotify does not
+// rate-limit (reading the artist's 1,800 releases one by one did).
 let syncing = null;
 export function sync(db, api, log = () => {}) {
   syncing ||= (async () => {
     const t0 = Date.now();
-    const artists = [...new Set(SERIES.map(s => s.artist))];
+    const ins = db.prepare(`INSERT INTO hs_albums (id, series, fall, title, name, image, tracks, released) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET series = excluded.series, fall = excluded.fall, title = excluded.title, name = excluded.name,
+        image = excluded.image, tracks = excluded.tracks, released = excluded.released`);
+    const keep = (a, series) => {
+      const p = a && parseAlbum(a.name);
+      if (!p || p.series !== series) return false;
+      ins.run(a.id, p.series, p.fall, p.title, a.name, a.images?.[0]?.url || null, a.total_tracks || null, a.release_date || null);
+      return true;
+    };
+    const search = q => api('GET', `/search?type=album&limit=10&market=DE&q=${encodeURIComponent(q)}`);
     let kept = 0;
-    for (const name of artists) {
-      const r = await api('GET', `/search?type=artist&limit=5&market=DE&q=${encodeURIComponent(name)}`);
-      const artist = (r.artists?.items || []).find(a => a.name.toLowerCase() === name.toLowerCase());
-      if (!artist) { log(`hoerspiele: artist ${name} not found`); continue; }
-      const albums = await pages(api, `/artists/${artist.id}/albums?include_groups=album,single,compilation&market=DE&limit=10`);
-      const ins = db.prepare(`INSERT INTO hs_albums (id, series, fall, title, name, image, tracks, released) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET series = excluded.series, fall = excluded.fall, title = excluded.title, name = excluded.name,
-          image = excluded.image, tracks = excluded.tracks, released = excluded.released`);
-      for (const a of albums) {
-        const p = parseAlbum(a.name);
-        if (!p) continue;
-        ins.run(a.id, p.series, p.fall, p.title, a.name, a.images?.[0]?.url || null, a.total_tracks || null, a.release_date || null);
-        kept++;
+    for (const s of SERIES) {
+      const q = `album:"${s.name}" artist:"${s.artist}"`;
+      for (let offset = 0; offset < 1000; offset += 10) {
+        const r = await api('GET', `/search?type=album&limit=10&offset=${offset}&market=DE&q=${encodeURIComponent(q)}`);
+        const items = (r.albums?.items || []).filter(Boolean);
+        const hits = items.filter(a => keep(a, s.key)).length;
+        kept += hits;
+        if (!items.length || !r.albums?.next || hits === 0) break;
+        await sleep(300);
+      }
+      const have = new Set(db.prepare('SELECT fall FROM hs_albums WHERE series = ?').all(s.key).map(r => r.fall));
+      const max = Math.max(0, ...have);
+      for (let n = 1; n <= max; n++) {
+        if (have.has(n)) continue;
+        await sleep(300);
+        const r = await search(`"${s.name}" "Fall ${n}" artist:"${s.artist}"`);
+        for (const a of (r.albums?.items || []).filter(Boolean)) {
+          const p = parseAlbum(a.name);
+          if (p?.series === s.key && p.fall === n && keep(a, s.key)) { kept++; break; }
+        }
       }
     }
     setKv(db, 'hs_synced_at', Date.now());

@@ -32,6 +32,23 @@ function syncHoerspiele() {
 }
 const log = msg => console.log(new Date().toISOString(), msg);
 
+// Where you are in a Hörspiel is also saved from here, every 30 s while something plays
+// (every 2 min otherwise), so it holds even when you listen through the Spotify app.
+async function pollPlayer() {
+  let next = 120e3;
+  try {
+    if (spotify.connected(db) && !spotify.missingScopes(db).includes('user-read-playback-state')) {
+      const s = await spotify.api(db, 'GET', '/me/player');
+      const albumId = s?.item?.album?.id;
+      if (s?.is_playing && albumId && db.prepare('SELECT 1 FROM hs_albums WHERE id = ?').get(albumId)) {
+        await hs.tracks(db, spApi, albumId);
+        hs.saveProgress(db, { albumId, trackUri: s.item.uri, positionMs: s.progress_ms });
+        next = 30e3;
+      }
+    }
+  } catch (e) { log(`player poll: ${e.message}`); }
+  setTimeout(pollPlayer, next);
+}
 function startDaily(force) {
   return runDaily(db, { deezer, sp, log, force }).catch(e => {
     log(`daily: ${e.message}`);
@@ -251,4 +268,5 @@ http.createServer((req, res) => {
   });
 }).listen(PORT, HOST, () => {
   log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
+  pollPlayer();
 });

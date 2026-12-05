@@ -77,8 +77,8 @@ function progressText(a) {
 
 function renderList() {
   const q = $('hs-q').value.trim().toLowerCase();
-  const nums = q.match(/d+/)?.[0];
-  const text = q.replace(/d+/g, '').replace(/fall/g, '').trim();
+  const nums = q.match(/[0-9]+/)?.[0];
+  const text = q.split(/[ ]+/).filter(w => w !== 'fall' && !/^[0-9]+$/.test(w)).join(' ').trim();
   const shown = lib.albums.filter(a => (filter === 'all' || a.series === filter)
     && (!text || a.title.toLowerCase().includes(text) || seriesName(a.series).toLowerCase().includes(text))
     && (!nums || String(a.fall) === nums));
@@ -167,6 +167,7 @@ function saveNow() {
 function renderBar() {
   const it = state?.item;
   $('hs-bar').classList.toggle('hidden', !it);
+  document.body.classList.toggle('hs-on', Boolean(it));
   if (!it) return;
   const a = lib.albums.find(x => x.id === it.album?.id);
   $('hs-cover').src = it.album?.images?.[0]?.url || '';
