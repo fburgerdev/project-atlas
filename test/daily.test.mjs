@@ -102,7 +102,7 @@ test('paused: no new playlist, until resumed; forced still works', async () => {
   await runDaily(db, { deezer, sp, today: '2026-12-05', useClaude: false, force: true });
   assert.equal(sp.state.replaced, 1);
   setKv(db, 'paused', null);
-  const again = await runDaily(db, { deezer, sp, today: '2026-12-06', useClaude: false });
+  const again = await runDaily(db, { deezer, sp, today: '2026-12-09', useClaude: false });
   assert.equal(again.songs, 30);
 });
 
