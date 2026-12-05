@@ -158,6 +158,21 @@ async function handle(req, res) {
     return;
   }
 
+  // Sets the Claude API key. Only through the tailnet (tailscale serve adds the logged-in
+  // user's name as a header; a plain local call has none), and only a key that Anthropic
+  // accepts is stored.
+  if (p === '/api/claude/key' && m === 'POST') {
+    if (!req.headers['tailscale-user-login']) return send(res, 403, { error: 'only from the tailnet' });
+    const key = String((await readJson(req)).key || '').trim();
+    const file = process.env.MUSIC_ANTHROPIC_KEY_FILE;
+    if (!file || !key) return send(res, 400, { error: 'no key or no key file configured' });
+    const check = await fetch('https://api.anthropic.com/v1/models', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } });
+    if (!check.ok) return send(res, 400, { error: `Anthropic rejected the key (${check.status})` });
+    fs.writeFileSync(file, key, { mode: 0o600 });
+    setKv(db, 'claude_last_run', 0);
+    return send(res, 200, { ok: true });
+  }
+
   if (p === '/api/plays' && m === 'POST') {
     if (!spotify.connected(db)) return send(res, 200, { skipped: 'not connected' });
     return send(res, 200, { newPlays: await pollPlays(db, sp) });
