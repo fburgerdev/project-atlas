@@ -1,0 +1,144 @@
+// app-music-ai: one small HTTP server. It holds the Spotify login, runs the morning job
+// (the systemd timer calls POST /api/daily at 06:00 and POST /api/plays every hour) and
+// serves a small status page from public/.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { openDb, getKv, setKv, logRun } from './db.js';
+import { deezer } from './deezer.js';
+import { addSeeds } from './picker.js';
+import { artistStats, pollPlays } from './learn.js';
+import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
+import * as claude from './claude.js';
+import * as spotify from './spotify.js';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const PORT = Number(process.env.PORT || 4800);
+const HOST = process.env.HOST || '127.0.0.1';
+const DATA = process.env.MUSIC_DATA || path.join(os.homedir(), '.local/share/app-music-ai');
+const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
+
+const db = openDb(path.join(DATA, 'music.db'));
+const sp = spotifyFor(db);
+const log = msg => console.log(new Date().toISOString(), msg);
+
+function startDaily(force) {
+  return runDaily(db, { deezer, sp, log, force }).catch(e => {
+    log(`daily: ${e.message}`);
+    logRun(db, 'error', { today: localDate(), error: e.message });
+    throw e;
+  });
+}
+
+function status() {
+  const one = q => db.prepare(q).get().n;
+  const runs = db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 12').all().map(r => ({ ...r, summary: JSON.parse(r.summary) }));
+  return {
+    running: isRunning(),
+    artists: one('SELECT COUNT(*) AS n FROM artists'),
+    seeds: db.prepare("SELECT name FROM artists WHERE source = 'seed' ORDER BY added_at").all().map(r => r.name),
+    delivered: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'delivered'"),
+    saved: one("SELECT COUNT(*) AS n FROM tracks WHERE outcome = 'like'"),
+    lastPlaylistOn: getKv(db, 'last_playlist_on'),
+    lastPlaylist: getKv(db, 'last_playlist', []),
+    mood: getKv(db, 'mood'),
+    runs,
+    spotify: {
+      clientId: getKv(db, 'spotify_client_id'),
+      connected: spotify.connected(db),
+      user: getKv(db, 'spotify_user'),
+      redirectUri: spotify.redirectUri(PUBLIC_URL),
+      playlistUrl: getKv(db, 'spotify_playlist_url'),
+    },
+    claude: { enabled: Boolean(claude.apiKey()), everyDays: claude.EVERY_DAYS },
+  };
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
+
+function send(res, code, body, type = 'application/json') {
+  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
+  res.end(type === 'application/json' ? JSON.stringify(body) : body);
+}
+
+async function readJson(req) {
+  let s = '';
+  for await (const c of req) { s += c; if (s.length > 1e5) throw new Error('body too large'); }
+  return s ? JSON.parse(s) : {};
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname, m = req.method;
+
+  if (p === '/api/health') return send(res, 200, { ok: true });
+  if (p === '/api/status' && m === 'GET') return send(res, 200, status());
+
+  if (p === '/api/seeds' && m === 'POST') {
+    const { artists = [] } = await readJson(req);
+    const names = artists.map(s => String(s).trim()).filter(Boolean).slice(0, 50);
+    return send(res, 200, { added: await addSeeds(db, deezer, names) });
+  }
+
+  if (p === '/api/mood' && m === 'POST') {
+    const { mood } = await readJson(req);
+    setKv(db, 'mood', String(mood || '').trim().slice(0, 300) || null);
+    return send(res, 200, { ok: true });
+  }
+
+  // ?force=1 makes a new playlist even if today's exists; ?wait=1 answers when it is done.
+  if (p === '/api/daily' && m === 'POST') {
+    const job = startDaily(url.searchParams.get('force') === '1');
+    if (url.searchParams.get('wait') === '1') return send(res, 200, await job);
+    job.catch(() => {});
+    return send(res, 202, { started: true });
+  }
+
+  if (p === '/api/plays' && m === 'POST') {
+    if (!spotify.connected(db)) return send(res, 200, { skipped: 'not connected' });
+    return send(res, 200, { newPlays: await pollPlays(db, sp) });
+  }
+
+  if (p === '/api/artists' && m === 'GET') {
+    const list = artistStats(db).sort((a, b) => b.score - a.score)
+      .map(({ name, source, score, likes, played, removed, blocked, reason }) => ({ name, source, score: Math.round(score * 10) / 10, likes, played, removed, blocked, reason }));
+    return send(res, 200, { artists: list });
+  }
+
+  if (p === '/api/spotify/client' && m === 'POST') {
+    const { clientId } = await readJson(req);
+    setKv(db, 'spotify_client_id', String(clientId || '').trim() || null);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/spotify/login' && m === 'GET') {
+    res.writeHead(302, { location: spotify.loginUrl(db, PUBLIC_URL) });
+    return res.end();
+  }
+  if (p === '/api/spotify/callback' && m === 'GET') {
+    if (url.searchParams.get('error')) throw new Error(`Spotify said: ${url.searchParams.get('error')}`);
+    await spotify.finishLogin(db, PUBLIC_URL, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+    // First connection: make the first playlist straight away.
+    if (!getKv(db, 'last_playlist_on')) startDaily(false).catch(() => {});
+    res.writeHead(302, { location: '/' });
+    return res.end();
+  }
+
+  if (m === 'GET' && !p.startsWith('/api/')) {
+    const pub = path.join(ROOT, 'public');
+    const file = path.join(pub, p === '/' ? 'index.html' : path.normalize(p).replace(/^([/\\])+/, ''));
+    if (!file.startsWith(pub) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(res, 404, 'not found', 'text/plain');
+    return send(res, 200, fs.readFileSync(file), MIME[path.extname(file)] || 'application/octet-stream');
+  }
+  send(res, 404, { error: 'not found' });
+}
+
+http.createServer((req, res) => {
+  handle(req, res).catch(e => {
+    log(`${req.method} ${req.url}: ${e.message}`);
+    if (!res.headersSent) send(res, 500, { error: e.message });
+  });
+}).listen(PORT, HOST, () => {
+  log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
+});
