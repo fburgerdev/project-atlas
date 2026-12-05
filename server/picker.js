@@ -9,7 +9,9 @@ import { artistStats, isKnown } from './learn.js';
 export const PLAYLIST_SIZE = 30;
 const KNOWN_ARTIST_SHARE = 0.2;
 const LIBRARY_ROOTS = 15;      // most-saved library artists used as roots for related artists
-const EXPANSIONS_PER_RUN = 10; // related-artist lookups per run
+const EXPANSIONS_PER_RUN = 10; // related-artist lookups per run, normally
+const MAX_EXPANSIONS = 60;     // ... and at most, when candidates run short
+const MIN_NEW_ARTISTS = 90;    // new-to-you artists to keep in reach (3 playlists' worth)
 
 export function addArtist(db, artist, source, prior, reason = null) {
   if (!artist?.id) return false;
@@ -50,11 +52,17 @@ export async function grow(db, deezer, log = () => {}) {
   await addSeeds(db, deezer, roots.filter(n => !have.has(lower(n))), 'library', 2);
 
   const familiar = familiarNames(db);
-  const expandable = artistStats(db)
-    .filter(a => !a.blocked && !a.related_done && (a.source === 'seed' || a.source === 'library' || a.likes > 0))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, EXPANSIONS_PER_RUN);
-  for (const a of expandable) {
+  // Seeds, library artists and liked artists are expanded first; others (second hop) only
+  // while there are too few candidates for a playlist.
+  const rootFirst = a => (a.likes > 0 || a.source === 'seed' || a.source === 'library' ? 1000 : 0) + a.score;
+  const fresh = () => artistStats(db).filter(a => !a.blocked);
+  let expanded = 0;
+  for (;;) {
+    const stats = fresh();
+    const enough = stats.filter(a => familiar.has(lower(a.name)) === false).length >= MIN_NEW_ARTISTS;
+    const a = stats.filter(x => !x.related_done && (rootFirst(x) >= 1000 || !enough)).sort((x, y) => rootFirst(y) - rootFirst(x))[0];
+    if (!a || expanded >= MAX_EXPANSIONS || (expanded >= EXPANSIONS_PER_RUN && enough)) break;
+    expanded++;
     try {
       const related = await deezer.related(a.id);
       const prior = Math.min(3, 1 + 0.4 * a.likes + (a.source === 'seed' ? 0.5 : 0));
@@ -89,7 +97,7 @@ export async function pick(db, { deezer, sp, today, size = PLAYLIST_SIZE, rand =
   const candidate = db.prepare(`SELECT * FROM tracks WHERE artist_id = ? AND (
       state = 'pool'
       OR (state = 'delivered' AND outcome = 'unplayed' AND times_delivered < 2 AND delivered_on <= ?)
-    ) ORDER BY state = 'pool' DESC, rank DESC LIMIT 6`);
+    ) ORDER BY state = 'pool' DESC, rank DESC LIMIT 10`);
   const mark = db.prepare('UPDATE tracks SET state = ?, isrc = COALESCE(?, isrc), spotify_id = COALESCE(?, spotify_id) WHERE id = ?');
   const weekAgo = new Date(Date.parse(today) - 7 * 864e5).toISOString().slice(0, 10);
 
@@ -105,7 +113,9 @@ export async function pick(db, { deezer, sp, today, size = PLAYLIST_SIZE, rand =
       try { addTracks(db, await deezer.topTracks(artist.id)); } catch (e) { log(`top of ${artist.name}: ${e.message}`); }
       db.prepare('UPDATE artists SET top_done = 1 WHERE id = ?').run(artist.id);
     }
-    for (const t of candidate.all(artist.id, weekAgo)) {
+    // For an artist you already listen to, skip their three biggest hits: you know those.
+    const cands = candidate.all(artist.id, weekAgo);
+    for (const t of isFamiliar(artist) ? cands.slice(3) : cands) {
       if (picked.some(p => p.spotifyId && p.title.toLowerCase() === t.title.toLowerCase())) continue;
       if (isKnown(db, { artist: t.artist_name, title: t.title })) { mark.run('known', null, null, t.id); continue; }
       let sTrack = null, isrc = t.isrc;
