@@ -108,22 +108,66 @@ async function ensureDevice() {
   return id;
 }
 
-async function playAlbum(a) {
+// Plays a Spotify context (an album, a playlist, Liked Songs) on the chosen speaker.
+// shuffle: true/false sets Spotify's shuffle first (Hörspiele always play in order).
+async function playContext(body, { shuffle = false } = {}) {
   if (sdk && chosenDevice() === localDevice) sdk.activateElement?.();
+  const device = await ensureDevice();
+  const play = () => sp('PUT', `/me/player/play?device_id=${device}`, body);
+  try { await sp('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${device}`); } catch { /* no active device yet */ }
+  try { await play(); }
+  catch (e) {
+    if (e.status !== 404) throw e;
+    await sp('PUT', '/me/player', { device_ids: [device], play: false });
+    await new Promise(r => setTimeout(r, 600));
+    await sp('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${device}`).catch(() => {});
+    await play();
+  }
+  localStorage.setItem(deviceKey, device);
+  setTimeout(poll, 500);
+}
+
+async function playAlbum(a) {
+  const p = a.progress && !a.progress.done ? a.progress : null;
   try {
-    const device = await ensureDevice();
-    const p = a.progress && !a.progress.done ? a.progress : null;
-    const body = { context_uri: a.uri, offset: p ? { uri: p.trackUri } : { position: 0 }, position_ms: p ? Math.max(0, p.positionMs - 3000) : 0 };
-    try { await sp('PUT', `/me/player/play?device_id=${device}`, body); }
-    catch (e) {
-      if (e.status !== 404) throw e;
-      await sp('PUT', '/me/player', { device_ids: [device], play: false });
-      await new Promise(r => setTimeout(r, 600));
-      await sp('PUT', `/me/player/play?device_id=${device}`, body);
-    }
-    localStorage.setItem(deviceKey, device);
-    setTimeout(poll, 500);
+    await playContext({ context_uri: a.uri, offset: p ? { uri: p.trackUri } : { position: 0 }, position_ms: p ? Math.max(0, p.positionMs - 3000) : 0 });
   } catch (e) { toast(e.message); }
+}
+
+/* ---------- music: Liked Songs and the Discovery playlist ---------- */
+let music = { user: null, playlistId: null, likedTotal: null };
+
+async function playMusic(which, shuffle) {
+  try {
+    if (which === 'discovery') {
+      if (!music.playlistId) throw new Error('No Discovery playlist yet');
+      const start = shuffle ? Math.floor(Math.random() * 30) : 0;
+      await playContext({ context_uri: `spotify:playlist:${music.playlistId}`, offset: { position: start } }, { shuffle });
+      return;
+    }
+    // Liked Songs is the context spotify:user:<id>:collection; if Spotify refuses it, the
+    // newest 50 liked songs are played as a list instead.
+    const total = music.likedTotal || 1;
+    const start = shuffle ? Math.floor(Math.random() * Math.min(total, 500)) : 0;
+    try {
+      await playContext({ context_uri: `spotify:user:${music.user}:collection`, offset: { position: start } }, { shuffle });
+    } catch (e) {
+      if (e.status !== 400 && e.status !== 404) throw e;
+      const page = await sp('GET', '/me/tracks?limit=50');
+      let uris = page.items.map(i => (i.track || i.item).uri);
+      if (shuffle) uris = uris.sort(() => Math.random() - 0.5);
+      await playContext({ uris }, { shuffle: false });
+    }
+  } catch (e) { toast(e.message); }
+}
+
+async function loadMusic(status) {
+  music.user = status?.spotify?.user?.id || music.user;
+  const url = status?.spotify?.playlistUrl || '';
+  music.playlistId = url.split('/playlist/')[1]?.split('?')[0] || music.playlistId;
+  try { music.likedTotal = (await sp('GET', '/me/tracks?limit=1')).total; } catch { /* shown without a count */ }
+  $('mu-liked-count').textContent = music.likedTotal != null ? `${music.likedTotal} songs` : '';
+  $('mu-disc-count').textContent = status?.lastPlaylistOn ? `today's 30 · ${status.lastPlaylistOn}` : '';
 }
 
 async function control(action) {
@@ -171,9 +215,10 @@ function renderBar() {
   if (!it) return;
   const a = lib.albums.find(x => x.id === it.album?.id);
   $('hs-cover').src = it.album?.images?.[0]?.url || '';
-  $('hs-title').textContent = a ? `Fall ${a.fall}: ${a.title}` : it.album?.name || it.name;
-  $('hs-part').textContent = a ? `Part ${it.track_number} of ${a.tracks || '?'}` : it.name;
+  $('hs-title').textContent = a ? `Fall ${a.fall}: ${a.title}` : it.name;
+  $('hs-part').textContent = a ? `Part ${it.track_number} of ${a.tracks || '?'}` : (it.artists || []).map(x => x.name).join(', ');
   $('hs-toggle').textContent = state.is_playing ? '⏸' : '▶';
+  $('hs-shuffle').classList.toggle('on', Boolean(state.shuffle_state));
   const pos = livePosition(), dur = it.duration_ms || 1;
   if (!seeking) $('hs-seek').value = Math.min(1000, Math.round((pos / dur) * 1000));
   $('hs-time').textContent = `${mmss(pos)} / ${mmss(dur)}`;
@@ -232,6 +277,11 @@ export function initHoerspiele() {
   $('hs-back').onclick = () => control('back');
   $('hs-fwd').onclick = () => control('fwd');
   $('hs-device').onclick = openDevices;
+  $('hs-shuffle').onclick = async () => {
+    try { await sp('PUT', `/me/player/shuffle?state=${!state?.shuffle_state}`); if (state) state.shuffle_state = !state.shuffle_state; renderBar(); }
+    catch (e) { toast(e.message); }
+  };
+  for (const b of document.querySelectorAll('[data-music]')) b.onclick = () => playMusic(b.dataset.music, b.dataset.shuffle === '1');
   $('hs-devices-close').onclick = () => $('hs-devices').classList.add('hidden');
   $('hs-seek').oninput = () => { seeking = true; };
   $('hs-seek').onchange = async () => {
@@ -257,6 +307,7 @@ export async function showHoerspiele(visible, status) {
   if (!opened) { opened = true; loadLibrary(); }
   if (needs) return;
   if (!missing.includes('streaming')) loadSdk();
+  loadMusic(status);
   poll();
   polling = setInterval(() => { if (!document.hidden) poll(); }, 3000);
   ticking = setInterval(() => { if (state?.is_playing) renderBar(); }, 500);

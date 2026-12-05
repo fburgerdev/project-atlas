@@ -74,7 +74,7 @@
     #hs-bar .txt { flex:1; min-width:0; } #hs-bar .txt div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #hs-part { color:var(--muted); font-size:.85rem; }
     #hs-device { font-size:.8rem; padding:.3em .6em; max-width:40vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    #hs-bar .ctl { display:flex; justify-content:center; align-items:center; gap:14px; margin-top:6px; }
+    #hs-bar .ctl { display:flex; justify-content:center; align-items:center; gap:10px; margin-top:6px; }
     #hs-bar .ctl button { border-radius:50%; width:44px; height:44px; padding:0; display:grid; place-items:center; font-size:1.05rem; }
     #hs-bar .ctl #hs-toggle { width:54px; height:54px; font-size:1.4rem; background:var(--fg); color:#111; }
     #hs-bar input[type=range] { width:100%; margin:6px 0 0; padding:0; accent-color:var(--fg); }
@@ -84,6 +84,11 @@
     #hs-devices .sheet { background:var(--card); width:100%; border-radius:16px 16px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
     .hs-dev { display:block; width:100%; text-align:left; margin:6px 0; }
     .hs-dev.active { border-color:var(--green); color:var(--green); }
+    .mu-cards { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
+    .mu-card { border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:4px; }
+    .mu-card.liked { background:linear-gradient(135deg,#3b2a7a,#1c1c20); } .mu-card.disc { background:linear-gradient(135deg,#1f4d3a,#1c1c20); }
+    .mu-card small { color:var(--muted); min-height:1.2em; } .mu-card .row { margin-top:6px; } .mu-card button { padding:.4em .7em; font-size:.9rem; }
+    #hs-shuffle { opacity:.45; } #hs-shuffle.on { opacity:1; color:var(--green); border-color:var(--green); }
   </style>
 </head>
 <body>
@@ -123,8 +128,15 @@
 
   <!-- Hörspiele -->
   <section id="view-hoerspiele" class="view hidden"><div class="wrap">
-    <h1>Hörspiele</h1>
+    <h1>Listen</h1>
     <div id="hs-banner" class="panel hidden small">To play here, Spotify needs one more permission: <a href="/api/spotify/login">Reconnect Spotify</a>.</div>
+    <div class="mu-cards">
+      <div class="mu-card liked"><b>♥ Liked Songs</b><small id="mu-liked-count"></small>
+        <div class="row"><button data-music="liked">▶ Play</button><button data-music="liked" data-shuffle="1">🔀 Shuffle</button></div></div>
+      <div class="mu-card disc"><b>✦ Discovery</b><small id="mu-disc-count"></small>
+        <div class="row"><button data-music="discovery">▶ Play</button><button data-music="discovery" data-shuffle="1">🔀 Shuffle</button></div></div>
+    </div>
+    <h2 style="margin-top:18px">Hörspiele · Sherlock Holmes</h2>
     <input id="hs-q" placeholder="Search: title or case number" autocomplete="off">
     <div class="hs-chips">
       <button class="hs-chip active" data-series="all">All</button>
@@ -176,7 +188,7 @@
 <nav class="tabs">
   <button data-view="swipe" class="active">Swipe</button>
   <button data-view="discovery">Discovery</button>
-  <button data-view="hoerspiele">Hörspiele</button>
+  <button data-view="hoerspiele">Listen</button>
   <button data-view="settings">Settings</button>
 </nav>
 <div id="hs-bar" class="hidden">
@@ -192,7 +204,8 @@
     <button id="hs-back" aria-label="Back 15 seconds">−15</button>
     <button id="hs-toggle" aria-label="Play or pause">▶</button>
     <button id="hs-fwd" aria-label="Forward 15 seconds">+15</button>
-    <button id="hs-next" aria-label="Next part">⏭</button>
+    <button id="hs-next" aria-label="Next">⏭</button>
+    <button id="hs-shuffle" aria-label="Shuffle">🔀</button>
   </div>
 </div>
 <div id="hs-devices" class="hidden"><div class="sheet">

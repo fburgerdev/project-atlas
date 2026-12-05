@@ -31,8 +31,11 @@ do with them.
   seek, volume and the choice of speaker straight to Spotify's player API (token from the
   Pi), and can be a speaker itself ("Music AI", Web Playback SDK; not on iPhones). Where
   you are in each case is saved: by the page, and by the Pi every 30 s while it plays.
+- **Listen** tab: Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
+  the Discovery playlist, each to play or shuffle, above the Hörspiele, all through the same
+  player bar (with a shuffle toggle).
 - The page (`public/index.html`) has four tabs: Swipe, Discovery (today's list, pause,
-  make a new one now), Hörspiele, Settings (Spotify login, mood line for Claude, more
+  make a new one now), Listen, Settings (Spotify login, mood line for Claude, more
   artists, last runs).
 
 ## On the Pi
