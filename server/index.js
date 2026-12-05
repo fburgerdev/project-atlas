@@ -12,6 +12,7 @@ import { addSeeds } from './picker.js';
 import { artistStats, pollPlays } from './learn.js';
 import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
 import { refillDeck, deck, swipe, undo } from './swipe.js';
+import * as hs from './hoerspiele.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
 
@@ -23,6 +24,12 @@ const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 
 const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
+hs.migrate(db);
+const spApi = (method, p, body) => spotify.api(db, method, p, body);
+function syncHoerspiele() {
+  if (!spotify.connected(db) || hs.isSyncing()) return;
+  hs.sync(db, spApi, log).catch(e => log(`hoerspiele sync: ${e.message}`));
+}
 const log = msg => console.log(new Date().toISOString(), msg);
 
 function startDaily(force) {
@@ -174,6 +181,24 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  // Hörspiele. The page talks to Spotify's player directly with a short-lived token.
+  if (p === '/api/spotify/token' && m === 'GET') {
+    if (!spotify.connected(db)) return send(res, 409, { error: 'Spotify is not connected' });
+    const t = await spotify.accessToken(db);
+    return send(res, 200, { token: t, expires: getKv(db, 'spotify_tokens').expires });
+  }
+  if (p === '/api/hs/library' && m === 'GET') {
+    if (hs.needsSync(db)) syncHoerspiele();
+    return send(res, 200, { series: hs.SERIES.map(s => ({ key: s.key, name: s.name })), albums: hs.library(db), syncing: hs.isSyncing() });
+  }
+  if (p === '/api/hs/sync' && m === 'POST') { syncHoerspiele(); return send(res, 202, { syncing: true }); }
+  const hm = p.match(/^\/api\/hs\/album\/([A-Za-z0-9]+)\/tracks$/);
+  if (hm && m === 'GET') return send(res, 200, { tracks: await hs.tracks(db, spApi, hm[1]) });
+  if (p === '/api/hs/progress' && m === 'POST') {
+    const b = await readJson(req);
+    return send(res, 200, { ok: hs.saveProgress(db, { albumId: String(b.albumId), trackUri: String(b.trackUri), positionMs: Number(b.positionMs) || 0 }) });
+  }
+
   if (p === '/api/pause' && m === 'POST') {
     const { paused } = await readJson(req);
     setKv(db, 'paused', paused ? true : null);
@@ -203,6 +228,7 @@ async function handle(req, res) {
   if (p === '/api/spotify/callback' && m === 'GET') {
     if (url.searchParams.get('error')) throw new Error(`Spotify said: ${url.searchParams.get('error')}`);
     await spotify.finishLogin(db, PUBLIC_URL, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
+    syncHoerspiele();
     // First connection: make the first playlist straight away.
     if (!getKv(db, 'last_playlist_on')) startDaily(false).catch(() => {});
     res.writeHead(302, { location: '/' });
