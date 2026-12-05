@@ -4,9 +4,11 @@
 //   deleted from the Discovery playlist before the next morning   removed  -1.5
 //   never played                                                  unplayed  0 (may come back once)
 // A song saved up to 14 days later still counts as a like.
+// Swipes in the app (swipe.js) count too: right = like (+2, and saved to Liked Songs),
+// left = skip (-1).
 import { norm, songKey } from './db.js';
 
-export const WEIGHTS = { like: 2, played: -0.5, removed: -1.5, unplayed: 0 };
+export const WEIGHTS = { like: 2, played: -0.5, removed: -1.5, unplayed: 0, skip: -1 };
 const LOOKBACK_DAYS = 14;
 
 export const keysOf = t => [
@@ -83,14 +85,15 @@ export function artistStats(db) {
     SELECT a.*,
       SUM(t.outcome = 'like') AS likes, SUM(t.outcome = 'played') AS played,
       SUM(t.outcome = 'removed') AS removed, SUM(t.outcome = 'unplayed') AS unplayed,
+      SUM(t.outcome = 'skip') AS skips,
       MAX(t.delivered_on) AS last_delivered
-    FROM artists a LEFT JOIN tracks t ON t.artist_id = a.id AND t.state = 'delivered'
+    FROM artists a LEFT JOIN tracks t ON t.artist_id = a.id AND t.state IN ('delivered', 'swiped')
     GROUP BY a.id`).all();
   return rows.map(r => {
-    const likes = Number(r.likes || 0), played = Number(r.played || 0), removed = Number(r.removed || 0);
-    const score = r.prior + WEIGHTS.like * likes + WEIGHTS.played * played + WEIGHTS.removed * removed;
-    const blocked = score <= 0.2 || (removed >= 2 && likes === 0);
-    return { ...r, likes, played, removed, unplayed: Number(r.unplayed || 0), score, blocked };
+    const likes = Number(r.likes || 0), played = Number(r.played || 0), removed = Number(r.removed || 0), skips = Number(r.skips || 0);
+    const score = r.prior + WEIGHTS.like * likes + WEIGHTS.played * played + WEIGHTS.removed * removed + WEIGHTS.skip * skips;
+    const blocked = score <= 0.2 || (removed + skips >= 2 && likes === 0);
+    return { ...r, likes, played, removed, skips, unplayed: Number(r.unplayed || 0), score, blocked };
   });
 }
 

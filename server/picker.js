@@ -7,7 +7,7 @@
 import { artistStats, isKnown } from './learn.js';
 
 export const PLAYLIST_SIZE = 30;
-const KNOWN_ARTIST_SHARE = 0.2;
+export const KNOWN_ARTIST_SHARE = 0.2;
 const LIBRARY_ROOTS = 15;      // most-saved library artists used as roots for related artists
 const EXPANSIONS_PER_RUN = 10; // related-artist lookups per run, normally
 const MAX_EXPANSIONS = 60;     // ... and at most, when candidates run short
@@ -36,10 +36,10 @@ export async function addSeeds(db, deezer, names, source = 'seed', prior = 3) {
   return added;
 }
 
-const lower = s => String(s).toLowerCase();
+export const lower = s => String(s).toLowerCase();
 
 // Artists you already listen to: seeds plus everyone in your library.
-function familiarNames(db) {
+export function familiarNames(db) {
   const names = new Set(db.prepare('SELECT name FROM library_artists').all().map(r => lower(r.name)));
   for (const r of db.prepare("SELECT name FROM artists WHERE source IN ('seed', 'library')").all()) names.add(lower(r.name));
   return names;
@@ -75,7 +75,7 @@ export async function grow(db, deezer, log = () => {}) {
   }
 }
 
-function weightedPick(items, weightOf, rand) {
+export function weightedPick(items, weightOf, rand) {
   const total = items.reduce((s, i) => s + Math.max(0, weightOf(i)), 0);
   if (total <= 0) return null;
   let x = rand() * total;

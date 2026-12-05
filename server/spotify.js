@@ -7,7 +7,15 @@ import { getKv, setKv } from './db.js';
 
 const ACCOUNTS = 'https://accounts.spotify.com';
 const API = 'https://api.spotify.com/v1';
-export const SCOPES = ['playlist-modify-private', 'playlist-read-private', 'user-library-read', 'user-read-recently-played'];
+export const SCOPES = ['playlist-modify-private', 'playlist-read-private', 'user-library-read', 'user-library-modify', 'user-read-recently-played'];
+
+// True when the login predates a scope the app now needs (then "Connect Spotify" again).
+export function missingScopes(db) {
+  const t = getKv(db, 'spotify_tokens');
+  if (!t?.refresh) return [];
+  const have = new Set(String(t.scope || '').split(/\s+/));
+  return SCOPES.filter(s => !have.has(s));
+}
 const MARKET = 'DE';
 
 const b64url = buf => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -161,6 +169,14 @@ export async function discoveryPlaylist(db, name) {
   setKv(db, 'spotify_playlist_id', p.id);
   setKv(db, 'spotify_playlist_url', p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`);
   return p.id;
+}
+
+// Liked Songs. Since February 2026: PUT/DELETE /me/library?uris=... (at most 40 URIs).
+export async function saveToLibrary(db, uris) {
+  await api(db, 'PUT', `/me/library?uris=${encodeURIComponent(uris.slice(0, 40).join(','))}`);
+}
+export async function removeFromLibrary(db, uris) {
+  await api(db, 'DELETE', `/me/library?uris=${encodeURIComponent(uris.slice(0, 40).join(','))}`);
 }
 
 export async function replacePlaylist(db, playlistId, uris, description) {
