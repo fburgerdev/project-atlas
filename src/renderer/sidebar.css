@@ -56,9 +56,17 @@ body.peek #main, body.peek #edge, body.peek #resize { display: none !important; 
 body.peek #sidebar {
   display: flex !important; width: 100%; background: var(--frame);
   box-shadow: 1px 0 0 rgba(255, 255, 255, 0.06), 12px 0 40px rgba(4, 5, 12, 0.45);
-  animation: slide-in 160ms cubic-bezier(.2, .8, .2, 1);
+  animation: slide-in 300ms cubic-bezier(.22, .9, .25, 1);
 }
-@keyframes slide-in { from { transform: translateX(-24px); opacity: 0; } }
+@keyframes slide-in { from { transform: translateX(-100%); opacity: 0.4; } }
+body.peek.peek-closing #sidebar { animation: slide-out 260ms cubic-bezier(.4, 0, .7, .2) forwards; }
+@keyframes slide-out { to { transform: translateX(-100%); opacity: 0.4; } }
+
+/* switching space: the tabs slide in from the side of the new space */
+#lists.slide-from-right { animation: from-right 260ms cubic-bezier(.22, .9, .25, 1); }
+#lists.slide-from-left { animation: from-left 260ms cubic-bezier(.22, .9, .25, 1); }
+@keyframes from-right { from { transform: translateX(48px); opacity: 0; } }
+@keyframes from-left { from { transform: translateX(-48px); opacity: 0; } }
 
 .side-head { height: var(--top); flex: none; display: flex; align-items: center; gap: 9px; padding: 0 6px; }
 .space-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--space); box-shadow: 0 0 0 3px color-mix(in srgb, var(--space) 30%, transparent); flex: none; }

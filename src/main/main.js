@@ -902,6 +902,9 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'command') return runCommand(arg);
           if (what === 'closeOverlay') return closeOverlay();
           if (what === 'peek') return setPeek(arg);
+          if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
+          if (what === 'switchFirst') return switchSpace(state.spaces[0].id);
+          if (what === 'activeSpace') return S.activeSpace(state).name;
           if (what === 'peekState') return { peeking, hidden: sidebarHidden, onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
           if (what === 'state') return S.serialize(state);
           if (what === 'logins') return store.status();
