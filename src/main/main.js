@@ -539,10 +539,16 @@ function pageMenu(tabId, wc, p) {
     items.push({ label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() });
     items.push({ label: 'Reload', click: () => wc.reload() });
     items.push({ label: 'Copy page link', click: () => clipboard.writeText(wc.getURL()) });
+    items.push({ label: 'Open in Edge', click: () => openInEdge(wc.getURL()) });
     sep();
   }
   items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
   return Menu.buildFromTemplate(items);
+}
+
+// For the odd site that refuses this browser: the same page in Microsoft Edge.
+function openInEdge(url) {
+  if (/^https?:/i.test(url)) shell.openExternal('microsoft-edge:' + url).catch(() => {});
 }
 
 function tabMenu(tabId) {
@@ -564,6 +570,7 @@ function tabMenu(tabId) {
   }
   items.push({ label: 'Duplicate', click: () => openTab(tab.url, { afterTabId: tabId, spaceId: space.id }) });
   items.push({ label: 'Copy link', click: () => clipboard.writeText(tab.url) });
+  items.push({ label: 'Open in Edge', click: () => openInEdge(tab.url) });
   const others = state.spaces.filter((s) => s.id !== space.id);
   if (others.length) {
     items.push({
@@ -669,7 +676,9 @@ function setUpSession() {
   const ses = session.defaultSession;
   // Present as plain Chrome; some sites (Google sign-in above all) refuse "Electron".
   const ua = ses.getUserAgent().replace(/\s(app-browser|Electron)\/\S+/g, '');
-  ses.setUserAgent(ua);
+  // German first, as a browser set up in Germany would send it.
+  ses.setUserAgent(ua, 'de-DE,de,en-US,en');
+  ses.setSpellCheckerLanguages(['de-DE', 'en-US']);
   app.userAgentFallback = ua;
 
   ses.on('will-download', (_e, item) => {
@@ -770,6 +779,8 @@ function urlsFromArgs(argv) {
 // ---------- start ----------
 
 app.setName('app-browser');
+// The interface language Chromium reports to pages (navigator.language).
+app.commandLine.appendSwitch('lang', 'de-DE');
 // A separate profile for trying things out: APP_BROWSER_DATA=<folder>
 if (process.env.APP_BROWSER_DATA) app.setPath('userData', path.resolve(process.env.APP_BROWSER_DATA));
 if (process.platform === 'win32') app.setAppUserModelId('fburgerdev.app-browser');
@@ -817,6 +828,12 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     createWindow();
     for (const url of urlsFromArgs(process.argv)) openTab(url);
+    if (process.env.APP_BROWSER_SITECHECK) {
+      require('../../scripts/sitecheck.js')({
+        app,
+        run: (what, arg) => (what === 'open' ? openTab(arg) : views.get(arg).webContents),
+      });
+    }
     if (process.env.APP_BROWSER_SMOKE) {
       require('../../scripts/smoke.js')({
         app,
