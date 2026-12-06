@@ -2,10 +2,6 @@
   <img src="docs/readme/hero.svg" alt="Software is over. Introducing Project Atlas: the Atlas icon in the centre, the other apps around it like a constellation" width="100%">
 </p>
 
-<p align="center">
-  <b>Software is over. Introducing Project Atlas: all your software in one place, with one login, one look and one home for your data.</b>
-</p>
-
 ---
 
 ## The idea
@@ -52,18 +48,10 @@ The apps below are in alphabetical order. Every app is named after a figure from
   </tr>
 </table>
 
-Behind the apps:
+**Behind the apps**
 
-<table>
-  <tr>
-    <td align="center"><img src="packages/lib-ui/icons/brain.svg" width="88" alt="The brain icon"></td>
-    <td><b>The brain</b> · <i>the memory behind it all</i><br>A second brain: a vault of Markdown notes on GitHub. It gives the agents context and holds what you decide. It changes only when you press <i>Update brain</i>.<br><sub>its own repo · shown on Hestia's Update brain button</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><code>lib-ui</code></td>
-    <td><b>lib-ui</b> · <i>the shared look</i><br>The palette, type, components and the icon generator that draws every icon above.<br><sub><code>packages/lib-ui</code> · taken up by Atlas, and the others follow</sub></td>
-  </tr>
-</table>
+- **The brain:** a vault of Markdown notes on GitHub that gives the agents context and holds what you decide. It changes only when you press *Update brain*. It lives in its own repo.
+- **lib-ui:** the palette, type, components and the icon generator that draws every icon above (`packages/lib-ui`).
 
 ## How it fits together
 

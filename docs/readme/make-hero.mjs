@@ -54,8 +54,8 @@ const serif = `font-family="Literata, Georgia, 'Times New Roman', serif"`;
 const sans = `font-family="'Instrument Sans', 'Segoe UI', Helvetica, Arial, sans-serif"`;
 const mono = `font-family="'JetBrains Mono', Consolas, Menlo, monospace"`;
 const text = `
-  <text x="78" y="168" ${serif} font-size="68" fill="#eef0f8">Software is over.</text>
-  <text x="80" y="236" ${sans} font-size="30" fill="${C.moon}">Introducing <tspan ${serif} font-size="48" fill="${C.amber}">Project Atlas</tspan></text>
+  <text x="78" y="170" ${serif} font-size="56" fill="#eef0f8">Software is over.</text>
+  <text x="78" y="238" ${serif} font-size="56" fill="#eef0f8">Introducing <tspan fill="${C.amber}">Project Atlas</tspan></text>
   <text x="80" y="292" ${sans} font-size="21" fill="${C.moon}" opacity="0.75">One home for all your software: one login, one look,</text>
   <text x="80" y="320" ${sans} font-size="21" fill="${C.moon}" opacity="0.75">one place for your data.</text>
   <line x1="80" y1="358" x2="560" y2="358" stroke="${C.moon}" stroke-opacity="0.2"/>
