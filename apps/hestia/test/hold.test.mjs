@@ -47,21 +47,21 @@ test('the words: what a queued turn shows while Atlas holds the app', () => {
 
 test('who may hold: only a thread on the Atlas app, only while it holds the Atlas repo', async () => {
   const threads = {
-    atlas: { id: 'atlas', title: 'Atlas', repo: 'fburgerdev/app-atlas' },
+    atlas: { id: 'atlas', title: 'Atlas', repo: 'fburgerdev/project-atlas' },
     area: { id: 'area', title: 'Area', project: 'Project Atlas' },
     other: { id: 'other', title: 'Other', repo: 'fburgerdev/website-x' },
-    sub: { id: 'sub', title: 'Sub', repo: 'fburgerdev/app-atlas', stackOf: 'atlas' },
+    sub: { id: 'sub', title: 'Sub', repo: 'fburgerdev/project-atlas', stackOf: 'atlas' },
     brain: { id: 'brain', title: 'Brain', filesItself: true, project: 'Project Atlas' },
   };
   let busy = [{ title: 'Other thread' }];
   const holds = new Set(['atlas']);
-  hold.initHold({}, { getThread: (id) => threads[id], holdsRepo: (full, id) => full === 'fburgerdev/app-atlas' && holds.has(id), waitsFor: () => busy });
+  hold.initHold({}, { getThread: (id) => threads[id], holdsRepo: (full, id) => full === 'fburgerdev/project-atlas' && holds.has(id), waitsFor: () => busy });
   assert.equal(hold.offered(threads.atlas), true);
   assert.equal(hold.offered(threads.area), true, 'a thread of the Atlas area');
   assert.equal(hold.offered(threads.other), false);
   assert.equal(hold.offered(threads.sub), false, 'never a subthread');
   assert.equal(hold.offered(threads.brain), false, 'never the brain update');
-  assert.match(hold.refusal(threads.area), /Open fburgerdev\/app-atlas/);
+  assert.match(hold.refusal(threads.area), /Open fburgerdev\/project-atlas/);
   assert.match(hold.refusal(threads.other), /Only a thread working on the Atlas app/);
   await assert.rejects(hold.take('other'), /Only a thread/);
 
@@ -111,7 +111,7 @@ function bare(name, files) {
   return remote;
 }
 const vault = bare('brain', { 'CLAUDE.md': '# vault\n', 'Claude/Instructions.md': '# Instructions\n', 'Core/Projects/Projects Index.md': '# Projects Index\n\n## No area\n' });
-bare('app-atlas', { 'README.md': '# atlas\n' });
+bare('project-atlas', { 'README.md': '# atlas\n' });
 bare('other', { 'README.md': '# other\n' });
 
 fs.mkdirSync(data, { recursive: true });
@@ -142,7 +142,7 @@ test('the app is up', async () => {
 });
 
 test('end to end: the Atlas thread waits for what runs, holds the rest back, and lets go when its turn ends', async () => {
-  const atlas = (await call('POST', '/api/threads', { text: 'Atlas: open it REPO-TEST=app-atlas' })).data.thread;
+  const atlas = (await call('POST', '/api/threads', { text: 'Atlas: open it REPO-TEST=project-atlas' })).data.thread;
   const other = (await call('POST', '/api/threads', { text: 'Elsewhere' })).data.thread;
   await ready(atlas.id); await ready(other.id);
 
@@ -154,7 +154,7 @@ test('end to end: the Atlas thread waits for what runs, holds the rest back, and
   block('busy'); block('atlas');
   await send(other.id, 'REPO-TEST=other REPO-HOLD=busy go');
   await until(async () => (await thread(other.id)).thread.state === 'working', 'the other turn runs');
-  await send(atlas.id, 'REPO-TEST=app-atlas HOLD-TEST HOLD-WAIT=atlas');
+  await send(atlas.id, 'REPO-TEST=project-atlas HOLD-TEST HOLD-WAIT=atlas');
   await until(async () => (await lock()).reason === 'hold', 'the hold is taken', 20000);
   assert.equal((await lock()).owner, atlas.id);
 

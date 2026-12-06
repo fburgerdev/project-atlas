@@ -3,7 +3,7 @@
 //
 // Florian, 06-12-2026: Atlas is the bootstrapper and the preparer, so only it may hold
 // everything. A thread may take the hold only while its turn holds the Atlas repo
-// (`config.atlasRepo`, default fburgerdev/app-atlas); other threads do not get the tool at
+// (`config.atlasRepo`, default fburgerdev/project-atlas, where Atlas lives in apps/atlas); other threads do not get the tool at
 // all. While held (gate.js, reason 'hold'): what runs finishes, everything new waits as
 // it does for "Lock for update", and only the holder and its stack's subthreads start.
 // The hold ends with the holder's turn (not while it only waits for its stack), with a
@@ -24,7 +24,7 @@ export function initHold(cfg, given = {}) {
   deps = { ...deps, ...given };
 }
 
-export const atlasRepo = () => String(config.atlasRepo || 'fburgerdev/app-atlas');
+export const atlasRepo = () => String(config.atlasRepo || 'fburgerdev/project-atlas');
 const sameRepo = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
 // Whether a thread gets the tool at all: one that works on the Atlas app (its repo, or a

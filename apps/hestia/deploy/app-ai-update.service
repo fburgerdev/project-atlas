@@ -3,4 +3,4 @@ Description=Update the inbox app from GitHub
 
 [Service]
 Type=oneshot
-ExecStart=%h/app-ai/deploy/update.sh
+ExecStart=%h/project-atlas/apps/hestia/deploy/update.sh
