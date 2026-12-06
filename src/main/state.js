@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS = {
   searchEngine: 'https://www.google.com/search?q=%s',
   archiveAfterHours: 12,
   sidebarWidth: 260,
+  neverSavePasswords: [], // sites where the "Save password?" bar does not come
 };
 
 let counter = 0;
