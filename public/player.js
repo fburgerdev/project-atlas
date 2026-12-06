@@ -2,7 +2,7 @@
 // to Spotify (with a short-lived token from the Pi) and can be a speaker itself ("This
 // device", Spotify's Web Playback SDK). A tap shows what is starting at once; the command
 // goes out as soon as the token and a speaker are ready.
-import { $, esc, mmss, icon, toast, store, getStatus } from './util.js';
+import { $, esc, mmss, icon, toast, store, getStatus, api, prefs } from './util.js';
 
 const PLAYBACK_SCOPES = ['user-modify-playback-state', 'user-read-playback-state', 'streaming'];
 let token = store.get('echo.token');
@@ -125,6 +125,33 @@ async function pickDevice(name, offline) {
   } catch (e) { toast(e.message); }
 }
 
+/* ---------- Echo's queue (kept on the Pi) ---------- */
+let queueItems = [];
+export async function loadQueue() {
+  try { queueItems = (await api('/api/queue')).items; } catch { /* keep the last list */ }
+  drawQueue();
+  return queueItems;
+}
+export async function enqueue(item, first = false) {
+  try {
+    queueItems = (await api('/api/queue', { ...item, first })).items;
+    toast(first ? `Plays next: ${item.name}` : `Added to queue: ${item.name}`);
+    drawQueue();
+  } catch (e) { toast(e.message); }
+}
+function drawQueue() {
+  const n = queueItems.length;
+  const b = $('sheet-queue');
+  if (b) b.querySelector('b').textContent = n ? String(n) : '';
+  if ($('queue').classList.contains('hidden')) return;
+  const it = now?.item;
+  $('queue-list').innerHTML = `${it ? `<div class="qhead">Now playing</div><div class="row"><div class="art sm" style="background-image:url('${esc(it.album?.images?.at(-1)?.url || it.images?.at(-1)?.url || '')}')"></div><div class="txt"><div class="t1">${esc(it.name)}</div><div class="t2">${esc((it.artists || []).map(a => a.name).join(', '))}</div></div></div>` : ''}
+    <div class="qhead">Up next${n ? ` · ${n}` : ''}${n ? '<button class="btn small" data-qclear>Clear</button>' : ''}</div>
+    ${n ? queueItems.map((q, i) => `<div class="row"><div class="art sm" style="background-image:url('${esc(q.image || '')}')"></div><div class="txt"><div class="t1">${esc(q.name || q.uri)}</div><div class="t2">${esc(q.artists || '')}</div></div>
+      ${i ? `<button class="btn round sm" data-qtop="${q.id}" aria-label="Play next">${icon('top')}</button>` : ''}<button class="btn round sm" data-qdel="${q.id}" aria-label="Remove">${icon('x')}</button></div>`).join('')
+      : '<p class="small muted">Empty. In a list, swipe a song right to add it here, or left to play it next.</p>'}`;
+}
+async function openQueue() { $('queue').classList.remove('hidden'); drawQueue(); await loadQueue(); }
 /* ---------- playing ---------- */
 // body: what to play (context_uri + offset + position_ms, or uris); meta: what to show
 // until Spotify confirms (title, sub, image, ms, context); fallback: a second body to try
@@ -168,7 +195,7 @@ async function control(action) {
       if (now?.is_playing) { now.is_playing = false; render(); await sp('PUT', '/me/player/pause'); }
       else { if (now) { now.is_playing = true; nowAt = Date.now(); render(); } await sp('PUT', '/me/player/play'); }
     }
-    if (action === 'next') await sp('POST', '/me/player/next');
+    if (action === 'next') { if (queueItems.length) { await api('/api/queue/next', {}); loadQueue(); } else await sp('POST', '/me/player/next'); }
     if (action === 'prev') await sp(pos > 5000 ? 'PUT' : 'POST', pos > 5000 ? '/me/player/seek?position_ms=0' : '/me/player/previous');
     if (action === 'back') { await sp('PUT', `/me/player/seek?position_ms=${Math.max(0, Math.round(pos - 15000))}`); now.progress_ms = Math.max(0, pos - 15000); nowAt = Date.now(); }
     if (action === 'fwd') { await sp('PUT', `/me/player/seek?position_ms=${Math.round(pos + 15000)}`); now.progress_ms = pos + 15000; nowAt = Date.now(); }
@@ -200,6 +227,9 @@ export async function poll() {
 /* ---------- drawing ---------- */
 let seeking = false;
 let contextOpener = null;
+let spokenTest = () => false;
+export const setSpokenTest = fn => { spokenTest = fn; };
+const isSpoken = () => now?.item?.type === 'episode' || spokenTest(now?.item) || Boolean(pending?.spoken);
 export const setContextOpener = fn => { contextOpener = fn; };
 
 function shown() {
@@ -225,15 +255,68 @@ export function render() {
   $('sheet-t1').textContent = v.title || '';
   $('sheet-t2').textContent = v.starting ? 'Starting…' : (v.sub || '');
   $('sheet-play').innerHTML = icon(v.playing ? 'pause' : 'play', true);
-  if (!seeking) $('sheet-seek').value = v.ms ? Math.round((v.pos / v.ms) * 1000) : 0;
+  wave.set(v.ms ? v.pos / v.ms : 0, v.playing && !isSpoken());
   $('sheet-pos').textContent = mmss(v.pos);
   $('sheet-dur').textContent = mmss(v.ms);
+  const spoken = isSpoken();
+  $('sheet-back').classList.toggle('hidden', !spoken);
+  $('sheet-fwd').classList.toggle('hidden', !spoken);
+  $('sheet-shuffle').classList.toggle('hidden', !prefs().shuffleButton);
   $('sheet-shuffle').classList.toggle('on', Boolean(now?.shuffle_state));
   $('sheet-shuffle').style.color = now?.shuffle_state ? 'var(--teal)' : '';
   if (now?.device && document.activeElement !== $('sheet-vol')) $('sheet-vol').value = now.device.volume_percent ?? 60;
   renderDevice();
 }
 
+/* ---------- the progress line: a moving wave while music plays (flat for spoken word) ---------- */
+const wave = (() => {
+  let frac = 0, live = false, phase = 0, raf = 0, amp = 0, dragging = false;
+  const cv = () => $('sheet-wave');
+  function draw() {
+    const c = cv();
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const mid = h / 2, x = Math.max(0, Math.min(w, frac * w));
+    amp += ((live ? 3.2 : 0) - amp) * 0.12;          // ease the wave in and out
+    g.lineWidth = 3; g.lineCap = 'round';
+    g.strokeStyle = '#f2f3f7';
+    g.beginPath();
+    for (let px = 0; px <= x; px += 1.5) { const y = mid + amp * Math.sin(px / 5.5 - phase); px ? g.lineTo(px, y) : g.moveTo(px, y); }
+    g.stroke();
+    g.strokeStyle = '#3a3e52';
+    g.beginPath(); g.moveTo(x + 3, mid); g.lineTo(w, mid); g.stroke();
+    g.fillStyle = '#f2f3f7';
+    g.beginPath(); g.arc(x, mid + amp * Math.sin(x / 5.5 - phase), dragging ? 8 : 6, 0, Math.PI * 2); g.fill();
+    if (live) phase += 0.09;
+    raf = (live || amp > 0.05) && $('sheet').classList.contains('open') ? requestAnimationFrame(draw) : 0;
+  }
+  function seekTo(e) {
+    const c = cv(), r = c.getBoundingClientRect();
+    frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    $('sheet-pos').textContent = mmss(frac * (now?.item?.duration_ms || 0));
+    if (!raf) draw();
+  }
+  return {
+    set(f, isLive) { if (dragging) return; frac = f; live = isLive; if (!raf) draw(); },
+    kick() { if (!raf) draw(); },
+    bind() {
+      const c = cv();
+      c.addEventListener('pointerdown', e => { dragging = true; seeking = true; c.setPointerCapture(e.pointerId); seekTo(e); });
+      c.addEventListener('pointermove', e => { if (dragging) seekTo(e); });
+      const up = async () => {
+        if (!dragging) return;
+        dragging = false; seeking = false;
+        const to = Math.round(frac * (now?.item?.duration_ms || 0));
+        try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); } catch (e) { toast(e.message); }
+      };
+      c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+    },
+  };
+})();
 function deviceLabel() {
   const d = now?.device;
   if (!d) return null;
@@ -248,7 +331,7 @@ export function renderDevice() {
   }
 }
 
-function openSheet() { $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
+function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
 export function closeSheet(fromHistory) {
   if (!$('sheet').classList.contains('open')) return false;
   $('sheet').classList.remove('open'); $('sheet').setAttribute('aria-hidden', 'true');
@@ -275,13 +358,19 @@ export async function init() {
     if (b) pickDevice(b.dataset.dev, b.dataset.off === '1');
   });
   document.addEventListener('click', e => { if (e.target.closest('[data-device-chip]')) openDevices(); });
-  $('sheet-seek').oninput = () => { seeking = true; const v = shown(); if (v) $('sheet-pos').textContent = mmss(($('sheet-seek').value / 1000) * v.ms); };
-  $('sheet-seek').onchange = async () => {
-    const to = Math.round(($('sheet-seek').value / 1000) * (now?.item?.duration_ms || 0));
-    seeking = false;
-    try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); } catch (e) { toast(e.message); }
-  };
-  let volTimer;
+  wave.bind();
+  $('sheet-queue').onclick = openQueue;
+  $('queue-close').onclick = () => $('queue').classList.add('hidden');
+  $('queue').addEventListener('click', async e => {
+    if (e.target === $('queue')) return $('queue').classList.add('hidden');
+    const t = e.target.closest('[data-qtop]'), d = e.target.closest('[data-qdel]'), cl = e.target.closest('[data-qclear]');
+    try {
+      if (t) queueItems = (await api(`/api/queue/${t.dataset.qtop}/top`, {})).items;
+      if (d) queueItems = (await api(`/api/queue/${d.dataset.qdel}`, undefined, 'DELETE')).items;
+      if (cl) queueItems = (await api('/api/queue/clear', {})).items;
+    } catch (err) { toast(err.message); }
+    drawQueue();
+  });  let volTimer;
   $('sheet-vol').oninput = () => { clearTimeout(volTimer); volTimer = setTimeout(() => sp('PUT', `/me/player/volume?volume_percent=${$('sheet-vol').value}`).catch(e => toast(e.message)), 200); };
 
   const s = await getStatus().catch(() => null);
@@ -289,6 +378,8 @@ export async function init() {
   if (!s?.spotify?.connected || missing.some(x => PLAYBACK_SCOPES.includes(x))) return { needsLogin: true };
   ready = true;
   getToken().catch(() => {});
+  loadQueue();
+  setInterval(() => { if (!document.hidden) loadQueue(); }, 20000);
   loadSdk();
   poll();
   clearInterval(pollTimer); clearInterval(tickTimer);

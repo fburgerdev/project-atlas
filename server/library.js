@@ -53,6 +53,17 @@ function saveTracks(db, listId, items) {
   return tracks.length;
 }
 
+function saveEpisodes(db, listId, eps, show) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM lib_tracks WHERE list_id = ?').run(listId);
+    const ins = db.prepare('INSERT INTO lib_tracks (list_id, pos, uri, name, artists, album, image, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    eps.filter(e => e && e.uri).forEach((e, i) => ins.run(listId, i, e.uri, e.name, e.release_date || '', show.name,
+      e.images?.at(-1)?.url || show.images?.at(-1)?.url || null, e.duration_ms || null));
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 function upsertList(db, l) {
   db.prepare(`INSERT INTO lib_lists (id, kind, name, image, total, snapshot, sort, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, image = excluded.image, total = excluded.total,
@@ -100,11 +111,34 @@ export function refresh(db, api, { log = () => {}, only = null } = {}) {
         }
         upsertList(db, { id: p.id, kind, name: p.name, image: p.images?.[0]?.url, total, snapshot: p.snapshot_id, sort: kind === 'discovery' ? 1 : sort++ });
       }
-      for (const r of db.prepare('SELECT id FROM lib_lists').all()) {
+      for (const r of db.prepare("SELECT id FROM lib_lists WHERE kind != 'show'").all()) {
         if (!seen.has(r.id)) { db.prepare('DELETE FROM lib_lists WHERE id = ?').run(r.id); db.prepare('DELETE FROM lib_tracks WHERE list_id = ?').run(r.id); }
       }
     }
-    setKv(db, 'lib_refreshed_at', Date.now());
+
+    // Podcasts: your saved shows with their newest 50 episodes.
+    if (!only || only === 'shows') {
+      try {
+        const shows = (await allItems(api, '/me/shows?limit=50', 200)).map(s => s.show).filter(Boolean);
+        const keep = new Set();
+        for (const sh of shows) {
+          const id = `show:${sh.id}`;
+          keep.add(id);
+          const snap = String(sh.total_episodes ?? '');
+          const k = known(id);
+          if (!k || k.snapshot !== snap) {
+            await sleep(200);
+            const eps = (await api('GET', `/shows/${sh.id}/episodes?limit=50&market=DE`)).items || [];
+            saveEpisodes(db, id, eps, sh);
+            changed.push(sh.name);
+          }
+          upsertList(db, { id, kind: 'show', name: sh.name, image: sh.images?.[0]?.url, total: sh.total_episodes || 0, snapshot: snap, sort: 100 });
+        }
+        for (const r of db.prepare("SELECT id FROM lib_lists WHERE kind = 'show'").all()) {
+          if (!keep.has(r.id)) { db.prepare('DELETE FROM lib_lists WHERE id = ?').run(r.id); db.prepare('DELETE FROM lib_tracks WHERE list_id = ?').run(r.id); }
+        }
+      } catch (e) { log(`library: podcasts: ${e.message}`); }
+    }    setKv(db, 'lib_refreshed_at', Date.now());
     if (changed.length) log(`library: updated ${changed.join(', ')}`);
     return { changed };
   })().finally(() => { running = null; });
