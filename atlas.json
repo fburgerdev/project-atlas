@@ -1,0 +1,8 @@
+{
+  "name": "Atlas",
+  "port": 4710,
+  "health": "/api/health",
+  "serve": true,
+  "env": { "ATLAS_PORT": "{port}" },
+  "linux": { "install": [], "start": "node server.mjs" }
+}

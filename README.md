@@ -11,9 +11,35 @@ Atlas is the workspace: one place for every **device**, every **connection** (an
 | GitHub, Tailscale connections | checked live (`gh auth status`, Tailscale running) |
 | Whether an app answers | each install's URL is probed (up / down) every 20 s while Atlas is open |
 | The look | `tokens.css` fetched from `fburgerdev/lib-ui` at every start, so a change in lib-ui reaches Atlas on its next start; `public/tokens.css` is the fallback |
-| Apps, installs, other connections, places, notes | recorded by you in Atlas, in `%LOCALAPPDATA%\atlas\registry.json` (first filled from `seed/registry.json`; the previous version is kept as `registry.prev.json`) |
+| Apps, installs, other connections, places, notes, SSH targets | recorded by you in Atlas, kept in the repo **`fburgerdev/data-atlas`** (`registry.json`): Atlas clones it into its data folder, pulls at start and every 5 min, and commits and pushes every change, so any Atlas on any device starts from the same state. App data stays in each app's own data repo. |
 
-"Install on device" records where an app runs and its address; it does not deploy anything yet.
+If data-atlas can't be reached at the first start, Atlas works on a local `registry.json` and shows "local only" under the clock. `ATLAS_DATA_REPO` points it at another repo (`owner/name`, a URL or a path); `ATLAS_DATA_REPO=""` keeps it local.
+
+## Installing apps on a device
+
+"Install on device" installs the app itself when three things hold: the app's repo has an `atlas.json`, the device has an SSH target (Devices → Edit, e.g. `pi`, a host alias from `~/.ssh/config`), and the device runs Linux. Atlas then runs a script there over SSH:
+
+1. clones the repo into `~/<repo name>` (or pulls it), runs the install steps;
+2. writes a systemd user service `<repo name>.service`, marked as Atlas's, and starts it;
+3. waits until it answers on `127.0.0.1:<port><health>`;
+4. publishes it on the tailnet with `tailscale serve` on a free HTTPS port (12443, 13443, …), and records that address.
+
+It never touches a service it did not write (Dot, Piano and the other apps set up by hand stay as they are) and refuses a port that is in use. Removing an app Atlas installed stops and removes its service and takes it off the tailnet; its files stay. Otherwise the dialog records where the app runs, as before. Windows devices come later.
+
+`atlas.json` (see this repo's own):
+
+```json
+{
+  "name": "Atlas",
+  "port": 4710,
+  "health": "/api/health",
+  "serve": true,
+  "env": { "ATLAS_PORT": "{port}" },
+  "linux": { "install": [], "start": "node server.mjs" }
+}
+```
+
+Atlas always sets `PORT` and `HOST=127.0.0.1`; `{port}` in `env` is replaced. The device needs `git`, `gh` logged in (for private repos), lingering user services and passwordless `sudo` for `tailscale serve`.
 
 ## Install on Windows
 
@@ -30,13 +56,16 @@ This starts Atlas at login without a window (it pulls the newest version first),
 npm start
 ```
 
-Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`. No dependencies; Node 20 or newer, `gh` and `tailscale` on the PATH.
+Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state repo with `ATLAS_DATA_REPO`. No dependencies; Node 20 or newer, `git`, `gh`, `ssh` and `tailscale` on the PATH.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/tokens.css` |
+| `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/api/plan`, `/api/install`, `/api/uninstall`, `/api/jobs/:id`, `/tokens.css` |
+| `datarepo.mjs` | the registry in the data-atlas repo: clone, pull, commit, push; local file as fallback |
+| `deploy-script.mjs` | pure builders for the install and removal scripts and the systemd unit |
+| `atlas.json` | how Atlas installs Atlas |
 | `public/model.js` | pure logic shared by the UI and the tests: capabilities, connection state, install state |
 | `public/app.js` | the four views and the dialogs |
 | `public/app.css` | Atlas's layout and its meaning layer on top of the palette |

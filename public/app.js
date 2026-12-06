@@ -14,12 +14,17 @@ async function load(refresh = false) {
   const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   if (!res.ok) throw new Error('state ' + res.status);
   ({ registry: reg, live } = await res.json());
-  $('#checked').textContent = 'checked ' + new Date(live.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const s = live.sync || {};
+  const sync = s.mode === 'git'
+    ? (s.error ? `<span class="danger-text" title="${esc(s.error)}">data-atlas: not synced</span>` : `data-atlas${s.synced ? ' · synced ' + hm(s.synced) : ''}`)
+    : `<span class="danger-text" title="${esc(s.error || '')}">local only</span>`;
+  $('#checked').innerHTML = `checked ${hm(live.at)}<br>${sync}`;
   render();
 }
 
 async function save(message) {
-  const res = await fetch('/api/registry', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reg) });
+  const res = await fetch('/api/registry', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Atlas-Message': message || '' }, body: JSON.stringify(reg) });
   if (!res.ok) { toast('Could not save: ' + (await res.text()), true); return load(); }
   render();
   if (message) toast(message);
@@ -122,11 +127,11 @@ const views = {
               <div class="card-about">${esc(dev.os || '')}${dev.lastSeen && !dev.online ? ' · seen ' + esc(ago(dev.lastSeen)) : ''}</div></div>
             <span class="status ${dev.online ? 'online' : 'offline'}">${status}</span>
           </div>
-          <div class="label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}</div>
+          <div class="label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}${reg.deviceSsh?.[dev.id] ? ' · ssh ' + esc(reg.deviceSsh[dev.id]) : ''}</div>
           <div><div class="label">Installed</div><div class="installs">${list}</div></div>
           <div class="row foot">
             <button class="small" data-install-device="${esc(dev.id)}">Install an app here</button>
-            <button class="ghost small" data-rename-device="${esc(dev.id)}">Rename</button>
+            <button class="ghost small" data-rename-device="${esc(dev.id)}">Edit</button>
           </div>
         </article>`;
     }).join('');
@@ -290,16 +295,28 @@ function editApp(app) {
   });
 }
 
+// The install dialog asks the server whether Atlas can install the app there itself (repo with atlas.json,
+// device with an SSH target, Linux). If so, "Install" runs it over SSH; otherwise it records where the app runs.
+const plans = new Map();
+async function planFor(app, device) {
+  const key = `${app}@${device}`;
+  if (!plans.has(key)) plans.set(key, fetch(`/api/plan?app=${encodeURIComponent(app)}&device=${encodeURIComponent(device)}`).then((r) => r.json()).catch(() => ({ installable: false, reason: 'Atlas did not answer' })));
+  return plans.get(key);
+}
+
 function install(appId, deviceId) {
   const devices = knownDevices();
   const firstApp = appId || reg.apps.find((a) => !(a.installs || []).some((i) => i.device === deviceId))?.id || reg.apps[0]?.id;
   if (!firstApp) return toast('Add an app first');
+  plans.clear();
+  let plan = null;
   openDialog({
     title: 'Install on device',
     okText: 'Install',
     fields: [
       { name: 'app', label: 'App', type: 'select', options: sortedApps(reg.apps).map((a, n) => [a.id, `${n + 1} · ${a.name}`]), value: firstApp },
       { name: 'device', label: 'Device', type: 'select', options: devices.map((d) => [d.id, deviceName(d.id)]), value: deviceId || devices.find((d) => d.self)?.id || devices[0]?.id },
+      { name: 'port', label: 'Port on the device', placeholder: 'from the app\'s atlas.json' },
       { name: 'url', label: 'Where it answers (optional)', placeholder: 'http://127.0.0.1:4500/' },
       { name: 'install-check', type: 'html' },
     ],
@@ -307,6 +324,22 @@ function install(appId, deviceId) {
       const app = appById(v.app);
       const existing = (app.installs || []).find((i) => i.device === v.device);
       if (target?.name !== 'url') form.elements.url.value = existing?.url || '';
+      if (target?.name !== 'port') form.elements.port.value = existing?.port || '';
+      plan = null;
+      const showPlan = (p) => {
+        if (dlgForm.elements.app?.value !== v.app || dlgForm.elements.device?.value !== v.device) return;
+        plan = p;
+        const how = p.installable
+          ? `<div class="card-about">Atlas installs it over SSH (<span class="mono">${esc(p.target)}</span>): clone, set up, start as a service, publish on the tailnet, check it answers.</div>`
+          : `<div class="card-about">Atlas can't install it there itself (${esc(p.reason)}), so it records where the app runs.</div>`;
+        $('#plan-line').innerHTML = how;
+        form.elements.url.closest('label').hidden = !!p.installable;
+        form.elements.port.closest('label').hidden = !p.installable;
+        if (p.installable && !form.elements.port.value) form.elements.port.value = p.manifest.port;
+        $('#dlg-ok').textContent = p.installable ? 'Install' : 'Record';
+      };
+      form.elements.port.closest('label').hidden = true;
+      planFor(v.app, v.device).then(showPlan);
       const lines = [];
       let ok = true;
       for (const cap of app.requires || []) {
@@ -319,19 +352,47 @@ function install(appId, deviceId) {
         lines.push(`<div class="line"><span>${esc(CAPABILITIES[cap] || cap)} <span class="card-about">optional</span></span><span class="chip ${met ? 'optional' : 'off'}">${met ? 'available' : 'without'}</span></div>`);
       }
       if (!lines.length) lines.push('<div class="card-about">Needs no connections.</div>');
-      if (existing) lines.push(`<div class="card-about">Already on ${esc(deviceName(v.device))}; saving updates its address.</div>`);
-      lines.push('<div class="card-about">Atlas records where the app runs and checks that it answers. Setting it up on the device stays by hand for now.</div>');
+      if (existing) lines.push(`<div class="card-about">Already on ${esc(deviceName(v.device))}; this updates it.</div>`);
+      lines.push('<div id="plan-line"><div class="card-about">Checking whether Atlas can install it there…</div></div>');
       $('#install-check').innerHTML = `<div class="check">${lines.join('')}</div>`;
       $('#dlg-ok').disabled = !ok;
     },
     onSave(v) {
       const app = appById(v.app);
+      if (plan?.installable) {
+        fetch('/api/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: v.app, device: v.device, port: Number(v.port) || undefined }) })
+          .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); showJob(j.job, `Installing ${app.name} on ${deviceName(v.device)}`); })
+          .catch((e) => toast('Could not install: ' + e.message, true));
+        return;
+      }
       app.installs ||= [];
       const existing = app.installs.find((i) => i.device === v.device);
       if (existing) existing.url = v.url; else app.installs.push({ device: v.device, url: v.url });
-      save(`${app.name} on ${deviceName(v.device)}`);
+      save(`${app.name} recorded on ${v.device}`);
     },
   });
+}
+
+// Follows an install or removal running on a device, line by line.
+function showJob(id, title) {
+  openDialog({ title, okText: 'Close', fields: [{ name: 'job-log', type: 'html' }], onSave() {} });
+  $('#dlg-ok').disabled = true;
+  $('#job-log').innerHTML = '<pre class="log">starting…</pre>';
+  const tick = async () => {
+    let job;
+    try { job = await (await fetch('/api/jobs/' + id)).json(); } catch { return setTimeout(tick, 2000); }
+    const pre = $('#job-log pre');
+    if (!pre) return; // dialog closed
+    pre.textContent = job.lines.join('\n') || 'starting…';
+    pre.scrollTop = pre.scrollHeight;
+    if (job.state === 'running') return setTimeout(tick, 1200);
+    $('#dlg-ok').disabled = false;
+    $('#job-log').insertAdjacentHTML('beforeend', job.state === 'done'
+      ? '<div class="check"><span class="chip ok">done</span></div>'
+      : `<div class="check"><span class="chip danger">failed</span> <span class="card-about">${esc(job.error || '')}</span></div>`);
+    load().catch(() => {});
+  };
+  tick();
 }
 
 function editConnection(conn) {
@@ -390,12 +451,34 @@ document.addEventListener('click', (e) => {
   else if (d.editApp) editApp(appById(d.editApp));
   else if (d.uninstall) {
     const app = appById(d.uninstall);
-    app.installs = app.installs.filter((i) => i.device !== d.device);
-    save(`${app.name} taken off ${deviceName(d.device)}`);
+    const inst = app.installs.find((i) => i.device === d.device);
+    const managed = !!inst?.managed;
+    if (!confirm(managed
+      ? `Remove ${app.name} from ${deviceName(d.device)}? Atlas stops its service and takes it off the tailnet; its files stay on the device.`
+      : `Take ${app.name} off ${deviceName(d.device)} in Atlas? Nothing on the device changes.`)) return;
+    fetch('/api/uninstall', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: app.id, device: d.device }) })
+      .then(async (r) => {
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error);
+        if (j.job) showJob(j.job, `Removing ${app.name} from ${deviceName(d.device)}`);
+        else { toast(`${app.name} taken off ${deviceName(d.device)}`); load(); }
+      })
+      .catch((e) => toast('Could not remove: ' + e.message, true));
   } else if (d.renameDevice) {
+    const id = d.renameDevice;
     openDialog({
-      title: 'Rename device', fields: [{ name: 'name', label: 'Name in Atlas', value: deviceName(d.renameDevice), required: true }],
-      onSave(v) { if (v.name) { (reg.deviceNames ||= {})[d.renameDevice] = v.name; save('Renamed'); } },
+      title: 'Edit device',
+      fields: [
+        { name: 'name', label: 'Name in Atlas', value: deviceName(id), required: true },
+        { name: 'ssh', label: 'SSH target (host alias or user@host)', value: reg.deviceSsh?.[id] || '', placeholder: 'pi' },
+      ],
+      onSave(v) {
+        if (!v.name) return;
+        (reg.deviceNames ||= {})[id] = v.name;
+        reg.deviceSsh ||= {};
+        if (v.ssh) reg.deviceSsh[id] = v.ssh; else delete reg.deviceSsh[id];
+        save(`device ${id} edited`);
+      },
     });
   } else if (d.toggleConn) {
     const c = reg.connections.find((x) => x.id === d.toggleConn);

@@ -5,7 +5,7 @@
   "description": "Atlas: devices, connections and apps in one place",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/model.test.mjs"
+    "test": "node --test"
   },
   "engines": { "node": ">=20" }
 }

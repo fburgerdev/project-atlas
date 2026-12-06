@@ -1,28 +1,32 @@
 // Atlas server: serves the UI on 127.0.0.1 and gathers live state from the machine.
 // No dependencies. Live sources: `tailscale status --json` (devices), `gh` (repos, login),
 // HTTP probes of each install's URL, and lib-ui's tokens.css fetched from GitHub at start.
-// The registry (what Florian records: apps, installs, connections, places) is a JSON file in the data folder.
+// The registry (what Florian records: apps, installs, connections, places) lives in the data-atlas repo (datarepo.mjs).
+// Installing an app on a Linux device runs a script there over SSH (deploy-script.mjs).
 
 import http from 'node:http';
-import { execFile } from 'node:child_process';
-import { promises as fs, existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { promises as fs, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
+import { createStore } from './datarepo.mjs';
+import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
-const REGISTRY = path.join(DATA, 'registry.json');
 const TOKENS_CACHE = path.join(DATA, 'tokens.css');
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/lib-ui';
+const DATA_REPO = process.env.ATLAS_DATA_REPO ?? 'fburgerdev/data-atlas';
+const MANIFEST_REF = process.env.ATLAS_MANIFEST_REF || '';
 
 mkdirSync(DATA, { recursive: true });
-if (!existsSync(REGISTRY)) copyFileSync(path.join(ROOT, 'seed', 'registry.json'), REGISTRY);
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+const store = createStore({ dataDir: DATA, repo: DATA_REPO, seedFile: path.join(ROOT, 'seed', 'registry.json'), log });
 
 function run(cmd, args, timeout = 15000) {
   return new Promise((resolve) => {
@@ -34,15 +38,86 @@ function run(cmd, args, timeout = 15000) {
 
 /* ---------- Registry ---------- */
 
-async function readRegistry() {
-  return JSON.parse(await fs.readFile(REGISTRY, 'utf8'));
+const readRegistry = () => store.read();
+const writeRegistry = (reg, message) => store.write(reg, message);
+
+/* ---------- Installing over SSH ---------- */
+
+// An app's atlas.json, read from its repo on GitHub (main, or ATLAS_MANIFEST_REF).
+const manifestCache = new Map();
+async function manifestFor(repo) {
+  const hit = manifestCache.get(repo);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.value;
+  const ref = MANIFEST_REF ? `?ref=${encodeURIComponent(MANIFEST_REF)}` : '';
+  const r = await run('gh', ['api', `repos/${repo}/contents/atlas.json${ref}`, '-H', 'Accept: application/vnd.github.raw'], 20000);
+  let value;
+  if (!r.ok) value = { manifest: null, error: 'no atlas.json in the repo' };
+  else {
+    try { const m = JSON.parse(r.out); const bad = validManifest(m); value = bad ? { manifest: null, error: bad } : { manifest: m, error: null }; }
+    catch { value = { manifest: null, error: 'atlas.json is not valid JSON' }; }
+  }
+  manifestCache.set(repo, { at: Date.now(), value });
+  return value;
 }
 
-async function writeRegistry(reg) {
-  const tmp = REGISTRY + '.tmp';
-  await fs.writeFile(tmp, JSON.stringify(reg, null, 2));
-  try { await fs.copyFile(REGISTRY, path.join(DATA, 'registry.prev.json')); } catch {}
-  await fs.rename(tmp, REGISTRY);
+const jobs = new Map(); // id -> { id, title, state: running|done|failed, lines: [], result }
+
+function sshRun(target, script, onLine) {
+  return new Promise((resolve) => {
+    const child = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new', target, 'bash -s'], { windowsHide: true });
+    let buf = '';
+    const feed = (chunk) => {
+      buf += chunk.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
+    };
+    child.stdout.on('data', feed);
+    child.stderr.on('data', feed);
+    const timer = setTimeout(() => child.kill(), 15 * 60_000);
+    child.on('close', (code) => { clearTimeout(timer); if (buf) onLine(buf); resolve(code); });
+    child.on('error', (e) => { onLine('ssh: ' + e.message); });
+    child.stdin.end(script.replace(/\r\n/g, '\n'));
+  });
+}
+
+function startJob(title, target, script, onDone) {
+  const job = { id: randomUUID().slice(0, 8), title, state: 'running', lines: [], result: null, at: new Date().toISOString() };
+  jobs.set(job.id, job);
+  (async () => {
+    const code = await sshRun(target, script, (line) => {
+      const p = parseLine(line);
+      if (p.kind === 'done') job.result = p;
+      else if (p.kind === 'fail') { job.error = p.text; job.lines.push('✗ ' + p.text); }
+      else if (p.kind === 'step') job.lines.push('· ' + p.text);
+      else if (line.trim()) job.lines.push('  ' + line);
+    });
+    if (job.result && code === 0) {
+      try { await onDone(job.result); job.state = 'done'; }
+      catch (e) { job.state = 'failed'; job.error = String(e.message || e); job.lines.push('✗ ' + job.error); }
+    } else {
+      job.state = 'failed';
+      if (!job.error) { job.error = code === 255 ? `could not reach ${target} over SSH` : `stopped with code ${code}`; job.lines.push('✗ ' + job.error); }
+    }
+    log('job', job.id, title, job.state, job.error || '');
+  })();
+  return job;
+}
+
+// Checks what an install needs: the app's repo and atlas.json, the device's SSH target, Linux.
+async function installPlan(appId, deviceId) {
+  const reg = await readRegistry();
+  const app = reg.apps.find((a) => a.id === appId);
+  if (!app) return { error: 'no such app' };
+  const target = reg.deviceSsh?.[deviceId];
+  const dev = (await tailscale()).devices.find((d) => d.id === deviceId);
+  const out = { app, target, dev, reg, installable: false, reason: '' };
+  if (!app.repo) out.reason = 'the app has no repo';
+  else if (!target) out.reason = 'the device has no SSH target yet (Devices → Edit)';
+  else if (dev && dev.os && dev.os !== 'linux') out.reason = `installing on ${dev.os} comes later; Linux only for now`;
+  if (app.repo) Object.assign(out, await manifestFor(app.repo));
+  if (!out.reason && out.error) out.reason = out.error;
+  out.installable = !out.reason;
+  return out;
 }
 
 /* ---------- Live sources, cached ---------- */
@@ -111,6 +186,7 @@ async function liveState(force = false) {
     repos: gh.repos,
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
+    sync: store.status,
     at: new Date().toISOString(),
   };
 }
@@ -188,11 +264,64 @@ async function handle(req, res) {
     let reg;
     try { reg = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
     if (!validRegistry(reg)) return send(res, 400, { error: 'registry has the wrong shape' });
-    await writeRegistry(reg);
+    const msg = String(req.headers['x-atlas-message'] || '').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').slice(0, 120);
+    await writeRegistry(reg, 'atlas: ' + (msg || 'registry changed'));
     probes.clear();
     return send(res, 200, { ok: true });
   }
+  if (p === '/api/install' && req.method === 'POST') {
+    let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
+    const plan = await installPlan(body.app, body.device);
+    if (plan.error && !plan.app) return send(res, 404, { error: plan.error });
+    if (!plan.installable) return send(res, 400, { error: plan.reason });
+    const port = Number(body.port) || plan.manifest.port;
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return send(res, 400, { error: 'bad port' });
+    const script = installScript({ repo: plan.app.repo, manifest: plan.manifest, port, about: plan.app.about });
+    const job = startJob(`Install ${plan.app.name} on ${body.device}`, plan.target, script, async ({ servePort }) => {
+      const reg = await readRegistry();
+      const app = reg.apps.find((a) => a.id === body.app);
+      const host = plan.dev?.dns || body.device;
+      const url = servePort ? `https://${host}:${servePort}/` : '';
+      app.installs ||= [];
+      const entry = { device: body.device, url, managed: true, port };
+      const i = app.installs.findIndex((x) => x.device === body.device);
+      if (i >= 0) app.installs[i] = entry; else app.installs.push(entry);
+      await writeRegistry(reg, `atlas: installed ${app.name} on ${body.device}`);
+      probes.clear();
+    });
+    return send(res, 202, { job: job.id });
+  }
+  if (p === '/api/uninstall' && req.method === 'POST') {
+    let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
+    const reg = await readRegistry();
+    const app = reg.apps.find((a) => a.id === body.app);
+    const inst = app?.installs?.find((i) => i.device === body.device);
+    if (!inst) return send(res, 404, { error: 'not installed there' });
+    const drop = async (message) => {
+      const r = await readRegistry();
+      const a = r.apps.find((x) => x.id === body.app);
+      a.installs = (a.installs || []).filter((i) => i.device !== body.device);
+      await writeRegistry(r, message);
+      probes.clear();
+    };
+    if (!inst.managed) { await drop(`atlas: ${app.name} taken off ${body.device}`); return send(res, 200, { ok: true }); }
+    const target = reg.deviceSsh?.[body.device];
+    if (!target) return send(res, 400, { error: 'the device has no SSH target' });
+    const job = startJob(`Remove ${app.name} from ${body.device}`, target, uninstallScript({ repo: app.repo, port: inst.port }),
+      () => drop(`atlas: removed ${app.name} from ${body.device}`));
+    return send(res, 202, { job: job.id });
+  }
   if (req.method !== 'GET') return send(res, 405, { error: 'method' });
+
+  if (p === '/api/health') return send(res, 200, { ok: true });
+  if (p.startsWith('/api/jobs/')) {
+    const job = jobs.get(p.slice('/api/jobs/'.length));
+    return job ? send(res, 200, job) : send(res, 404, { error: 'no such job' });
+  }
+  if (p === '/api/plan') {
+    const plan = await installPlan(url.searchParams.get('app'), url.searchParams.get('device'));
+    return send(res, 200, { installable: !!plan.installable, reason: plan.reason || plan.error || '', manifest: plan.manifest || null, target: plan.target || null });
+  }
 
   if (p.startsWith('/api/icon/') && req.method === 'GET') {
     const icon = await appIcon(decodeURIComponent(p.slice('/api/icon/'.length)));
@@ -223,8 +352,11 @@ server.on('error', (e) => {
   throw e;
 });
 
+await store.init().catch((e) => log('data-atlas:', e.message));
+setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
+
 server.listen(PORT, '127.0.0.1', () => {
-  log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA}`);
+  log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}`);
   refreshTokens();
   liveState().catch(() => {});
 });

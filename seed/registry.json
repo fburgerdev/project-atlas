@@ -5,6 +5,7 @@
     "a15-von-florian": "Phone",
     "ipad-pro-10-5": "iPad"
   },
+  "deviceSsh": { "pi": "pi" },
   "connections": [
     { "id": "claude", "name": "Claude", "provides": "llm", "status": "connected", "note": "API key in the brain's secrets" },
     { "id": "chatgpt", "name": "ChatGPT", "provides": "llm", "status": "connected", "note": "Through Codex" },
