@@ -182,6 +182,9 @@ function markNow() {
 
 /* ---------- events ---------- */
 export async function init() {
+  // Deep links: #/list/<id>, #/series/<key>, #/case/<id>
+  const [, kind, id] = location.hash.split('/');
+  if (kind && id) views.push({ type: kind, ...(kind === 'series' ? { key: id } : { id }) });
   render(); // at once, from what is stored on the phone
   const r = await player.init();
   needsLogin = r?.needsLogin;
