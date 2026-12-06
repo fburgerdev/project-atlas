@@ -1,152 +1,96 @@
-/* Atlas. Palette and neutrals come from /tokens.css (lib-ui, fetched from GitHub at start; public/tokens.css is the fallback).
+/* Atlas. Palette, neutrals and the shared parts (buttons, fields, chips, cards, tables, dialogs, toast)
+   come from lib-ui: /lib-ui/tokens.css and /lib-ui/components.css, served from the copy in lib-ui/
+   and taken newer from GitHub after start. Only what is Atlas's own is here.
    Atlas's meaning layer: amber = the one thing that matters most on a screen,
    sea = met / online / connected, lilac = optional, soft red = danger (a required capability unmet),
    moon = headings. */
 
 :root {
   --ok: var(--sea);
-  --optional: var(--lilac);
-  --danger: var(--soft-red);
   --key: var(--amber);
+  --danger: var(--soft-red);
   --heading: var(--moon);
 }
 
-* { box-sizing: border-box; border-radius: var(--radius); }
 html, body { margin: 0; height: 100%; }
-body {
-  display: grid; grid-template-columns: 200px 1fr;
-  background: var(--ground); color: var(--text);
-  font: 14px/1.5 var(--sans);
-}
+body { display: grid; grid-template-columns: 200px 1fr; }
 
 /* Rail */
 .rail { background: var(--rail); border-right: var(--hairline); padding: 20px 0; display: flex; flex-direction: column; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 20px 24px; font: 500 18px var(--serif); color: var(--heading); }
-.brand img { width: 28px; height: 28px; }
-.rail nav a { display: block; padding: 8px 20px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
-.rail nav a:hover { color: var(--text); background: var(--panel); }
-.rail nav a.on { color: var(--text); border-left-color: var(--heading); background: var(--panel); }
+.brand img { width: 28px; height: 28px; border-radius: 22.5%; }
+.rail nav { padding: 0 10px; }
+.rail nav a { display: block; padding: 8px 12px; margin-bottom: 2px; color: var(--muted); text-decoration: none; border-radius: var(--radius); }
+.rail nav a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+.rail nav a.on { color: var(--text); background: var(--raised); }
+.rail-foot { margin-top: auto; padding: 0 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 
 /* View */
 main { padding: 32px 40px; overflow: auto; }
 header.view { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 h1 { font: 500 28px/1.2 var(--serif); color: var(--heading); margin: 0; }
 h2 { font: 500 18px var(--serif); color: var(--heading); margin: 0 0 12px; }
+main > h2 { margin-top: 0; }
 .sub { color: var(--muted); margin: 4px 0 0; }
-.label { font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 32px 0 12px; }
+.section-head h2 { margin: 0; }
 
-/* Buttons */
-button { font: 500 13px var(--sans); padding: 8px 14px; border: var(--hairline); background: var(--panel); color: var(--text); cursor: pointer; }
-button:hover { background: var(--raised); }
-button.primary { background: var(--key); color: var(--amber-ink); border-color: var(--key); }
-button.primary:hover { filter: brightness(1.06); }
-button.primary:disabled { background: var(--raised); color: var(--faint); border-color: var(--line); cursor: not-allowed; filter: none; }
-button.ghost { background: transparent; }
-button.small { padding: 4px 10px; font-size: 12px; }
-
-/* Tiles and cards */
+/* Cards (ui-card from lib-ui; these are Atlas's parts inside it) */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.card { background: var(--panel); border: var(--hairline); padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.card { padding: 20px; }
 .card.alert { border-color: var(--danger); }
 .card.self { border-color: var(--key); }
 .card-head { display: flex; align-items: center; gap: 12px; }
-.app-mark { width: 40px; height: 40px; flex: none; background: var(--sunken); border: var(--hairline); display: grid; place-items: center; font: 500 18px var(--serif); color: var(--heading); }
 .card-title { font: 500 16px var(--sans); }
 .card-about { color: var(--muted); font-size: 13px; }
+.app-mark { width: 44px; height: 44px; flex: none; overflow: hidden; display: grid; place-items: center; border-radius: 22.5%; }
+.app-mark img { width: 100%; height: 100%; display: block; border-radius: 22.5%; }
+.num { font: 12px var(--mono); color: var(--faint); margin-right: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-
-/* Chips */
-.chip { font: 12px var(--mono); padding: 2px 8px; border: var(--hairline); color: var(--muted); white-space: nowrap; }
-.chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
-.chip.optional { color: var(--optional); border-color: color-mix(in srgb, var(--optional) 45%, transparent); }
-.chip.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
-.chip.off { color: var(--faint); border-style: dashed; }
-
-/* Status dot */
-.status { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
-.status::before { content: ''; width: 7px; height: 7px; background: var(--faint); }
-.status.online::before, .status.connected::before { background: var(--ok); }
-.status.expired::before { background: var(--danger); }
-.status.expired { color: var(--danger); }
-.status.offline::before { background: transparent; border: 1px solid var(--faint); }
-
-/* Tables */
-table { width: 100%; border-collapse: collapse; background: var(--panel); border: var(--hairline); }
-th { text-align: left; font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--faint); padding: 10px 14px; border-bottom: var(--hairline); background: var(--sunken); }
-td { padding: 10px 14px; border-bottom: var(--hairline); vertical-align: top; }
-tr:last-child td { border-bottom: 0; }
-td.mono { font: 13px var(--mono); }
-td.muted { white-space: nowrap; }
-tr.focus td { background: var(--raised); }
-
-/* Filters */
-.filters { display: flex; gap: 6px; margin-bottom: 16px; }
-.filters button.on { border-color: var(--heading); color: var(--heading); }
-
-/* Dialog */
-dialog { background: var(--panel); color: var(--text); border: var(--hairline); padding: 24px; width: 420px; }
-dialog::backdrop { background: rgb(10 11 18 / .7); }
-dialog label { display: block; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
-dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px; font: 14px var(--sans); background: var(--sunken); color: var(--text); border: var(--hairline); }
-.check { border-top: var(--hairline); padding-top: 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.check .line { display: flex; justify-content: space-between; gap: 10px; }
-.actions { display: flex; justify-content: flex-end; gap: 8px; }
-
-/* Toast */
-#toast { position: fixed; bottom: 24px; right: 24px; background: var(--raised); border: var(--hairline); border-left: 2px solid var(--ok); padding: 10px 16px; font-size: 13px; }
-#toast.bad { border-left-color: var(--danger); }
-
-/* Real app: installs, links, forms */
-.rail-foot { margin-top: auto; padding: 0 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.row.end { justify-content: flex-end; }
 .grow { flex: 1; min-width: 0; }
 .installs { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .install { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .foot { margin-top: auto; justify-content: space-between; }
-a { color: var(--sea); text-decoration: none; }
-a:hover { text-decoration: underline; }
+
+/* Status dot: Atlas's own states */
+.status { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
+.status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.status.online::before, .status.connected::before { background: var(--ok); }
+.status.expired::before, .status.broken::before { background: var(--danger); }
+.status.expired, .status.broken { color: var(--danger); }
+.status.offline::before { background: transparent; border: 1px solid var(--faint); }
+
+/* Tables (look from lib-ui) */
+td.mono { font: 13px var(--mono); }
+td.muted { white-space: nowrap; }
+tr.focus td { background: var(--raised); }
+
+/* Links and small buttons */
 a.open { font: 12px var(--mono); }
 a.repo { font: 12px var(--mono); color: var(--faint); }
-button.icon { padding: 0 6px; line-height: 20px; color: var(--faint); }
-button.icon:hover { color: var(--danger); }
-button:disabled { opacity: .5; cursor: default; }
+.ui button.icon { padding: 0 6px; line-height: 20px; color: var(--faint); }
+.ui button.icon:hover { color: var(--danger); }
 .danger-text { color: var(--danger); }
 .muted { color: var(--muted); }
+.mono { font-family: var(--mono); }
 .right { text-align: right; }
-.row.end { justify-content: flex-end; }
-.status.broken::before { background: var(--danger); }
-.status.broken { color: var(--danger); }
-.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 32px 0 12px; }
-.section-head h2 { margin: 0; }
-main > h2 { margin-top: 0; }
-input { font: 14px var(--sans); padding: 8px; background: var(--sunken); color: var(--text); border: var(--hairline); }
-input:focus, select:focus { outline: 1px solid var(--moon); outline-offset: -1px; }
-#repo-filter { width: 240px; }
-dialog input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; }
-dialog fieldset { border: var(--hairline); padding: 10px 12px; margin: 0 0 14px; }
+.filters { display: flex; gap: 6px; margin-bottom: 16px; }
+.filters button.on { border-color: var(--heading); color: var(--heading); }
+
+/* Dialog (look from lib-ui) */
+dialog { width: 420px; }
+dialog label { display: block; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; }
+dialog fieldset { border: var(--hairline); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 14px; }
 dialog legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
 label.tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px 0 0; font: 12px var(--mono); color: var(--text); }
+.check { border-top: var(--hairline); padding-top: 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.check .line { display: flex; justify-content: space-between; gap: 10px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
 .actions .spacer { flex: 1; }
-
-/* Rounded look for Atlas (lib-ui's default is square; Atlas rounds it on purpose) */
-:root { --radius: 12px; --r-sm: 8px; --r-pill: 999px; }
-* { border-radius: var(--r-sm); }
-.card, table, dialog, #toast, .rail nav a { border-radius: var(--radius); }
-.card, table { overflow: hidden; }
-table { border-collapse: separate; border-spacing: 0; }
-th:first-child { border-top-left-radius: var(--radius); } th:last-child { border-top-right-radius: var(--radius); }
-.rail nav { padding: 0 10px; }
-.rail nav a { padding: 8px 12px; margin-bottom: 2px; border-left: 0; }
-.rail nav a.on { border-left: 0; background: var(--raised); }
-button, input, select, .app-mark, .chip { border-radius: var(--r-sm); }
-.chip { border-radius: var(--r-pill); padding: 2px 10px; }
-.status::before { border-radius: 50%; }
-.brand img, .app-mark img { border-radius: 22%; }
-.app-mark { width: 44px; height: 44px; padding: 0; overflow: hidden; background: none; border: 0; }
-.app-mark img { width: 100%; height: 100%; display: block; }
-.num { font: 12px var(--mono); color: var(--faint); margin-right: 8px; }
-.card { padding: 20px; }
+#repo-filter { width: 240px; }
+#checked .danger-text { color: var(--soft-red); }
 
 /* Install and removal logs */
-pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunken); border: var(--hairline); padding: 12px 14px; max-height: 320px; min-width: 460px; overflow: auto; white-space: pre-wrap; margin-bottom: 12px; }
-.mono { font-family: var(--mono); }
-#checked .danger-text { color: var(--soft-red); }
+pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunken); border: var(--hairline); border-radius: var(--radius); padding: 12px 14px; max-height: 320px; min-width: 460px; overflow: auto; white-space: pre-wrap; margin-bottom: 12px; }

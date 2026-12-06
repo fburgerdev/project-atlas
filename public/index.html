@@ -9,10 +9,11 @@
   <meta name="theme-color" content="#1b1d2a">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500&display=swap">
-  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/lib-ui/components.css">
   <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body class="ui">
   <aside class="rail">
     <div class="brand"><img src="icon.svg" alt=""><span>Atlas</span></div>
     <nav>
@@ -22,8 +23,8 @@
       <a href="#registry" data-view="registry">Registry</a>
     </nav>
     <div class="rail-foot">
-      <button class="ghost small" id="refresh" title="Check devices, repos and apps again">Refresh</button>
-      <p class="label" id="checked"></p>
+      <button class="ui-quiet ui-small" id="refresh" title="Check devices, repos and apps again">Refresh</button>
+      <p class="ui-label" id="checked"></p>
     </div>
   </aside>
 
@@ -34,15 +35,15 @@
       <h2 id="dlg-title"></h2>
       <div id="dlg-body"></div>
       <div class="actions">
-        <button value="delete" class="ghost danger-text" id="dlg-delete" hidden>Delete</button>
+        <button value="delete" class="ui-quiet ui-danger" id="dlg-delete" hidden>Delete</button>
         <span class="spacer"></span>
-        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
-        <button value="ok" class="primary" id="dlg-ok">Save</button>
+        <button value="cancel" class="ui-quiet" formnovalidate>Cancel</button>
+        <button value="ok" class="ui-primary" id="dlg-ok">Save</button>
       </div>
     </form>
   </dialog>
 
-  <div id="toast" hidden></div>
+  <div id="toast" class="ui-toast" hidden></div>
 
   <script type="module" src="app.js"></script>
 </body>

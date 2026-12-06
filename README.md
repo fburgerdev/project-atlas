@@ -10,7 +10,7 @@ Atlas is the workspace: one place for every **device**, every **connection** (an
 | Repos | live from `gh repo list` for `fburgerdev` and `TheOater` (refreshed every 10 min) |
 | GitHub, Tailscale connections | checked live (`gh auth status`, Tailscale running) |
 | Whether an app answers | each install's URL is probed (up / down) every 20 s while Atlas is open |
-| The look | `tokens.css` fetched from `fburgerdev/lib-ui` at every start, so a change in lib-ui reaches Atlas on its next start; `public/tokens.css` is the fallback |
+| The look | lib-ui (`fburgerdev/lib-ui`): its copy in `lib-ui/` is served at `/lib-ui/…`; once Atlas has started, `lib-ui/sync.mjs` checks GitHub once and a newer lib-ui is used from the next load |
 | Apps, installs, other connections, places, notes, SSH targets | recorded by you in Atlas, kept in the repo **`fburgerdev/data-atlas`** (`registry.json`): Atlas clones it into its data folder, pulls at start and every 5 min, and commits and pushes every change, so any Atlas on any device starts from the same state. App data stays in each app's own data repo. |
 
 If data-atlas can't be reached at the first start, Atlas works on a local `registry.json` and shows "local only" under the clock. `ATLAS_DATA_REPO` points it at another repo (`owner/name`, a URL or a path); `ATLAS_DATA_REPO=""` keeps it local.
@@ -71,7 +71,7 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state re
 
 | File | What it is |
 | --- | --- |
-| `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/api/plan`, `/api/install`, `/api/uninstall`, `/api/jobs/:id`, `/tokens.css` |
+| `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/api/plan`, `/api/install`, `/api/uninstall`, `/api/jobs/:id`, `/lib-ui/…` |
 | `datarepo.mjs` | the registry in the data-atlas repo: clone, pull, commit, push; local file as fallback |
 | `deploy-script.mjs` | pure builders for the install and removal scripts and the systemd unit |
 | `atlas.json` | how Atlas installs Atlas |
