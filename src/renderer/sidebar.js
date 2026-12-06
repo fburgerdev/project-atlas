@@ -1,0 +1,304 @@
+'use strict';
+// The sidebar: draws the view model the main process sends, and sends back
+// what was clicked. It holds no state of its own beyond what is on screen.
+
+const $ = (id) => document.getElementById(id);
+const send = (type, payload) => window.browser.send(type, payload);
+
+let model = null;
+let panel = null; // null | 'archive' | 'settings'
+let dragging = null; // tab id being dragged
+let pendingRender = false;
+let lastKey = '';
+
+const ENGINES = [
+  ['Google', 'https://www.google.com/search?q=%s'],
+  ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
+  ['Bing', 'https://www.bing.com/search?q=%s'],
+  ['Ecosia', 'https://www.ecosia.org/search?q=%s'],
+  ['Brave', 'https://search.brave.com/search?q=%s'],
+  ['Perplexity', 'https://www.perplexity.ai/search?q=%s'],
+];
+
+function displayUrl(url) {
+  try {
+    const u = new URL(url);
+    if (!/^https?:$/.test(u.protocol)) return url;
+    return u.host.replace(/^www\./, '') + (u.pathname === '/' ? '' : u.pathname);
+  } catch {
+    return url || '';
+  }
+}
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c) node.append(c);
+  return node;
+}
+
+function favicon(tab) {
+  const box = el('span', { class: 'fav' });
+  const letter = () => {
+    box.classList.remove('img');
+    box.textContent = (displayUrl(tab.url)[0] || '·').toUpperCase();
+  };
+  if (tab.favicon) {
+    box.classList.add('img');
+    const img = el('img', { src: tab.favicon, alt: '' });
+    img.onerror = () => { img.remove(); letter(); };
+    box.append(img);
+  } else letter();
+  return box;
+}
+
+function tabRow(tab, space) {
+  const inSplit = space.split && (space.split.left === tab.id || space.split.right === tab.id);
+  const classes = ['row', 'tab'];
+  if (tab.id === space.activeTabId) classes.push('active');
+  if (!tab.loaded) classes.push('unloaded');
+  if (tab.loading) classes.push('loading');
+  if (inSplit) classes.push('split');
+  const row = el('div', {
+    class: classes.join(' '),
+    draggable: 'true',
+    title: `${tab.title}\n${tab.url}`,
+    dataset: { id: tab.id },
+    onmousedown: (e) => {
+      if (e.button === 0 && !e.target.closest('.x')) send('activateTab', { tabId: tab.id });
+      if (e.button === 1) { e.preventDefault(); send('closeTab', { tabId: tab.id }); }
+    },
+    oncontextmenu: (e) => { e.preventDefault(); send('tabMenu', { tabId: tab.id }); },
+    ondragstart: (e) => { dragging = tab.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', tab.url); },
+    ondragend: () => { dragging = null; clearDropMarks(); if (pendingRender) render(); },
+  },
+  favicon(tab),
+  el('span', { class: 'title', text: tab.title || displayUrl(tab.url) }),
+  tab.audible ? el('span', { class: 'badge', text: '♪' }) : null,
+  el('button', { class: 'x', title: tab.pinned ? 'Back to pinned page' : 'Close (Ctrl+W)', text: '✕', onclick: () => send('closeTab', { tabId: tab.id }) }));
+  return row;
+}
+
+// ---- drag and drop between and within the lists, and onto space dots ----
+
+function clearDropMarks() {
+  document.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into'));
+}
+
+function dropTarget(list, e) {
+  const rows = [...list.querySelectorAll('.row')];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i].getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) return { index: i, row: rows[i], before: true };
+  }
+  return { index: rows.length, row: rows[rows.length - 1], before: false };
+}
+
+for (const list of [$('pinned'), $('tabs')]) {
+  list.addEventListener('dragover', (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    clearDropMarks();
+    const t = dropTarget(list, e);
+    if (t.row) t.row.classList.add(t.before ? 'drop-before' : 'drop-after');
+    else list.classList.add('drop-into');
+  });
+  list.addEventListener('dragleave', (e) => { if (!list.contains(e.relatedTarget)) clearDropMarks(); });
+  list.addEventListener('drop', (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    const { index } = dropTarget(list, e);
+    send('moveTab', { tabId: dragging, spaceId: model.space.id, list: list.dataset.list, index });
+    dragging = null;
+    clearDropMarks();
+  });
+}
+
+// ---- drawing ----
+
+function renderSpaces() {
+  const box = $('spaces');
+  box.replaceChildren(...model.spaces.map((s, i) => {
+    const b = el('button', {
+      class: s.id === model.space.id ? 'active' : '',
+      title: `${s.name} (Ctrl+${i + 1})`,
+      style: `--c:${s.color}`,
+      onclick: () => send('switchSpace', { spaceId: s.id }),
+      oncontextmenu: (e) => { e.preventDefault(); send('spaceMenu', { spaceId: s.id }); },
+      ondragover: (e) => { if (dragging) { e.preventDefault(); b.classList.add('drop-into'); } },
+      ondragleave: () => b.classList.remove('drop-into'),
+      ondrop: (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        send('moveTab', { tabId: dragging, spaceId: s.id, list: 'tabs', index: 0 });
+        dragging = null;
+        clearDropMarks();
+      },
+    }, el('span'));
+    return b;
+  }));
+}
+
+function ago(ts) {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 60) return `${Math.max(1, m)} min`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h`;
+  return `${Math.round(h / 24)} d`;
+}
+
+function renderPanel() {
+  const box = $('panel');
+  $('lists').hidden = !!panel;
+  box.hidden = !panel;
+  $('archive-btn').classList.toggle('on', panel === 'archive');
+  $('settings-btn').classList.toggle('on', panel === 'settings');
+  if (!panel) return box.replaceChildren();
+
+  if (panel === 'archive') {
+    const entries = model.archive;
+    box.replaceChildren(
+      el('h3', {}, el('span', { text: 'Archive' }), entries.length ? el('button', { text: 'Clear', onclick: () => send('clearArchive') }) : null),
+      entries.length ? null : el('div', { class: 'note', text: 'Closed tabs, and tabs not opened for a while, land here.' }),
+      ...entries.map((a, index) => el('div', {
+        class: 'row',
+        title: a.url,
+        onclick: () => { send('restoreArchived', { index }); panel = null; render(); },
+      }, favicon(a), el('span', { class: 'title', text: a.title || displayUrl(a.url) }), el('span', { class: 'when', text: ago(a.closedAt) }))),
+    );
+    return;
+  }
+
+  const s = model.settings;
+  const known = ENGINES.some(([, url]) => url === s.searchEngine);
+  const engine = el('select', { onchange: (e) => {
+    if (e.target.value === 'custom') return render();
+    send('setSetting', { key: 'searchEngine', value: e.target.value });
+  } }, ...ENGINES.map(([name, url]) => {
+    const o = el('option', { value: url, text: name });
+    o.selected = url === s.searchEngine;
+    return o;
+  }), (() => { const o = el('option', { value: 'custom', text: 'Other…' }); o.selected = !known; return o; })());
+  const custom = el('input', { value: s.searchEngine, placeholder: 'https://example.org/search?q=%s', onchange: (e) => send('setSetting', { key: 'searchEngine', value: e.target.value }) });
+  const hours = el('input', { type: 'number', min: '0', step: '1', value: String(s.archiveAfterHours), onchange: (e) => send('setSetting', { key: 'archiveAfterHours', value: e.target.value }) });
+  box.replaceChildren(
+    el('h3', {}, el('span', { text: 'Settings' })),
+    el('label', {}, 'Search engine', engine),
+    known ? null : el('label', {}, 'Address, %s is the search', custom),
+    el('label', {}, 'Archive unpinned tabs after (hours, 0 = never)', hours),
+    el('div', { class: 'note', text: 'Pinned tabs never go to the archive. Closing a pinned tab only brings it back to its pinned page.' }),
+  );
+}
+
+function renderDownloads() {
+  const active = model.downloads.filter((d) => d.state === 'progressing');
+  $('downloads').replaceChildren(...active.map((d) => {
+    const pct = d.total ? Math.round((100 * d.received) / d.total) : 0;
+    return el('div', { class: 'row', title: d.path }, el('span', { class: 'title', text: `↓ ${d.name}` }), el('span', { class: 'when', text: d.total ? `${pct}%` : '' }), el('span', { class: 'bar', style: `width:${pct}%` }));
+  }));
+}
+
+function render() {
+  if (!model) return;
+  if (dragging) { pendingRender = true; return; }
+  if (document.activeElement && document.activeElement.matches('#panel input, #space-head input')) { pendingRender = true; return; }
+  pendingRender = false;
+  const key = JSON.stringify(model) + panel;
+  if (key === lastKey) return;
+  lastKey = key;
+
+  const { space, nav } = model;
+  document.documentElement.style.setProperty('--space', space.color);
+  document.documentElement.style.setProperty('--w', model.settings.sidebarWidth + 'px');
+  document.body.classList.toggle('hidden-sidebar', model.sidebarHidden);
+  $('win-max').innerHTML = model.maximized ? '&#x2750;' : '&#x25a1;';
+  $('back').disabled = !nav.canGoBack;
+  $('forward').disabled = !nav.canGoForward;
+  $('urlbox').textContent = nav.url ? displayUrl(nav.url) : 'Search or enter address';
+  $('space-name').textContent = space.name;
+  $('pinned').replaceChildren(...space.pinned.map((t) => tabRow(t, space)));
+  $('tabs').replaceChildren(...space.tabs.map((t) => tabRow(t, space)));
+  renderSpaces();
+  renderPanel();
+  renderDownloads();
+}
+
+// ---- controls ----
+
+$('back').onclick = () => send('command', { name: 'back' });
+$('forward').onclick = () => send('command', { name: 'forward' });
+$('reload').onclick = () => send('command', { name: 'reload' });
+$('urlbox').onclick = () => send('command', { name: 'editUrl' });
+$('newtab').onclick = () => send('command', { name: 'newTab' });
+$('add-space').onclick = () => send('command', { name: 'newSpace' });
+$('win-min').onclick = () => send('window', { op: 'minimize' });
+$('win-max').onclick = () => send('window', { op: 'maximize' });
+$('win-close').onclick = () => send('window', { op: 'close' });
+$('archive-btn').onclick = () => { panel = panel === 'archive' ? null : 'archive'; render(); };
+$('settings-btn').onclick = () => { panel = panel === 'settings' ? null : 'settings'; render(); };
+document.querySelector('.topbar').ondblclick = (e) => { if (!e.target.closest('button')) send('window', { op: 'maximize' }); };
+$('space-head').oncontextmenu = (e) => { e.preventDefault(); send('spaceMenu', { spaceId: model.space.id }); };
+$('space-head').ondblclick = () => startRename(model.space.id);
+
+function startRename(spaceId) {
+  if (!model || spaceId !== model.space.id) return;
+  const head = $('space-head');
+  const input = el('input', { value: model.space.name });
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save) send('renameSpace', { spaceId, name: input.value });
+    head.replaceChildren(el('span', { id: 'space-name', text: save && input.value.trim() ? input.value.trim() : model.space.name }));
+    lastKey = '';
+    render();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  };
+  input.onblur = () => finish(true);
+  head.replaceChildren(input);
+  input.focus();
+  input.select();
+}
+
+// Dragging the sidebar's right edge changes its width.
+$('resize').addEventListener('pointerdown', (e) => {
+  const handle = e.currentTarget;
+  handle.setPointerCapture(e.pointerId);
+  let width = model.settings.sidebarWidth;
+  const move = (ev) => {
+    width = Math.max(180, Math.min(480, ev.clientX));
+    document.documentElement.style.setProperty('--w', width + 'px');
+  };
+  const up = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    send('setSetting', { key: 'sidebarWidth', value: width });
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
+
+let toastTimer = null;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) render(); }, 0));
+
+window.browser.on('state', (m) => { model = m; render(); });
+window.browser.on('toast', toast);
+window.browser.on('rename-space', (spaceId) => setTimeout(() => startRename(spaceId), 30));
+window.browser.initial().then((m) => { if (!model) { model = m; render(); } });
