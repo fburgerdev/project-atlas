@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="shade"></div>
+  <div id="command" hidden>
+    <input id="q" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+    <div id="results"></div>
+  </div>
+  <div id="find" hidden>
+    <input id="fq" spellcheck="false" autocomplete="off" placeholder="Find in page">
+    <span id="count"></span>
+    <button id="fprev" title="Previous (Shift+Enter)">&#x2191;</button>
+    <button id="fnext" title="Next (Enter)">&#x2193;</button>
+    <button id="fclose" title="Close (Esc)">&#x2715;</button>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

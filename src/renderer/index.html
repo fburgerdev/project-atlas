@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'">
+  <title>Browser</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="topbar drag">
+      <div class="nav no-drag">
+        <button id="back" title="Back (Alt+Left)">&#x2190;</button>
+        <button id="forward" title="Forward (Alt+Right)">&#x2192;</button>
+        <button id="reload" title="Reload (Ctrl+R)">&#x21bb;</button>
+      </div>
+      <div class="winctl no-drag">
+        <button id="win-min" title="Minimise">&#x2013;</button>
+        <button id="win-max" title="Maximise">&#x25a1;</button>
+        <button id="win-close" class="close" title="Close">&#x2715;</button>
+      </div>
+    </div>
+    <button id="urlbox" title="Edit address (Ctrl+L)"></button>
+
+    <div id="space-head"><span id="space-name"></span></div>
+
+    <div id="lists">
+      <div id="pinned" class="list" data-list="pinned"></div>
+      <div class="divider"></div>
+      <button id="newtab" class="row newtab">+ New tab<span class="key">Ctrl+T</span></button>
+      <div id="tabs" class="list" data-list="tabs"></div>
+    </div>
+
+    <div id="panel" hidden></div>
+    <div id="downloads"></div>
+
+    <div class="bottombar">
+      <button id="archive-btn" title="Archive: closed tabs">&#x2630;</button>
+      <div id="spaces"></div>
+      <button id="add-space" title="New space (Ctrl+Shift+N)">+</button>
+      <button id="settings-btn" title="Settings">&#x2699;</button>
+    </div>
+    <div id="resize"></div>
+  </aside>
+  <main id="main">
+    <div class="empty">
+      <p><b>Ctrl+T</b> new tab · <b>Ctrl+L</b> address · <b>Ctrl+W</b> close</p>
+      <p><b>Ctrl+D</b> pin · <b>Ctrl+Shift+S</b> split · <b>Ctrl+S</b> sidebar · <b>Ctrl+1…9</b> spaces</p>
+    </div>
+  </main>
+  <div id="toast" hidden></div>
+  <script src="sidebar.js"></script>
+</body>
+</html>
