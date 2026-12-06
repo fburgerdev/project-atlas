@@ -3,7 +3,10 @@
   "private": true,
   "description": "All apps of Project Atlas and lib-ui in one repo",
   "scripts": {
-    "test": "node scripts/test-all.mjs"
+    "test": "node scripts/test-all.mjs",
+    "dev": "node scripts/dev.mjs"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  }
 }
