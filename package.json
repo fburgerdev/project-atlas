@@ -1,0 +1,9 @@
+{
+  "name": "project-atlas",
+  "private": true,
+  "description": "All apps of Project Atlas and lib-ui in one repo",
+  "scripts": {
+    "test": "node scripts/test-all.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
