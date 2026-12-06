@@ -197,3 +197,10 @@ input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:8px
 #sheet-queue b { position:absolute; top:6px; right:4px; font-size:.68rem; background:var(--teal); color:var(--navy); border-radius:9px; min-width:18px; padding:0 4px; line-height:18px; }
 #sheet-queue b:empty { display:none; }
 .ctl .hidden + .play, .ctl .play { flex:none; }
+/* gestures */
+#screen-music, #screen-audio { touch-action:pan-y; }
+#mini, nav.tabs { touch-action:none; }
+.sheet { touch-action:none; }
+.sheet .cover div { will-change:transform; }
+#devices .panel, #queue .panel { touch-action:pan-y; overscroll-behavior:contain; }
+#devices .panel::before, #queue .panel::before { content:""; display:block; width:36px; height:4px; border-radius:2px; background:var(--line); margin:-8px auto 10px; }
