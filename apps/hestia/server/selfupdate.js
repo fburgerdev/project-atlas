@@ -74,6 +74,19 @@ function npmInstall() {
   });
 }
 
+// The app's folder is apps/hestia inside project-atlas (since 06-12-2026): the .git folder
+// is further up.
+function insideGit(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+
+// project-atlas holds all apps: a new commit that changes nothing in this app's folder is
+// taken without a restart.
+const touchesApp = async (from, to) => !(await gitOk(ROOT, ['diff', '--quiet', from, to, '--', '.']));
+
 const readFirstLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } };
 
 function restartSoon() {
@@ -110,11 +123,17 @@ async function check({ force = false } = {}) {
     const next = (await git(ROOT, ['rev-parse', `origin/${branch}`])).trim();
     if (head === next || !(await gitOk(ROOT, ['merge-base', '--is-ancestor', 'HEAD', `origin/${branch}`]))) { setAvailable(''); return 'current'; }
     if (readFirstLine(BAD) === next && !force) { setAvailable(''); return 'skipped'; }
+    if (!(await touchesApp(head, next))) {
+      await git(ROOT, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
+      startedAt = next;
+      setAvailable('');
+      return 'current';
+    }
     setAvailable(next, await subjectOf(next));
     if (isBusy() && !force) return 'waiting';
-    const lockBefore = await git(ROOT, ['rev-parse', 'HEAD:package-lock.json']).catch(() => '');
+    const lockBefore = await git(ROOT, ['rev-parse', 'HEAD:./package-lock.json']).catch(() => '');
     await git(ROOT, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
-    const lockAfter = await git(ROOT, ['rev-parse', 'HEAD:package-lock.json']).catch(() => '');
+    const lockAfter = await git(ROOT, ['rev-parse', 'HEAD:./package-lock.json']).catch(() => '');
     if (lockBefore !== lockAfter) await npmInstall();
     fs.writeFileSync(PREV, head);
     log(`update: ${head.slice(0, 7)} → ${next.slice(0, 7)}${force ? ' (by hand)' : ''}; restarting`);
@@ -146,6 +165,8 @@ async function checkService({ branch, head, force }) {
   status.error = '';
   if (!next || next === head) { setAvailable(''); return 'current'; }
   if (readFirstLine(path.join(PI_STATE, 'bad')) === next && !force) { setAvailable(''); return 'skipped'; }
+  // A commit for another app in project-atlas: update.sh takes it without a restart.
+  if ((await gitOk(ROOT, ['fetch', '--quiet', 'origin', branch])) && !(await touchesApp(head, next))) { setAvailable(''); return 'current'; }
   // The subject is only known once fetched; update.sh fetches anyway.
   setAvailable(next, status.available === next.slice(0, 7) ? status.subject : '');
   if (isBusy() && !force) return 'waiting';
@@ -192,6 +213,7 @@ const NOTES = {
 // "Lock for update": nothing new starts; as soon as nothing runs, the app updates.
 export function lockForUpdate() {
   if (mode === 'off') return { outcome: 'off', status: updateStatus() };
+  if (gate.holder()) return { outcome: 'held', status: updateStatus() }; // Atlas holds everything (hold.js)
   gate.lockFor('update');
   status.note = '';
   log('update: locked; nothing new starts until the app has updated');
@@ -228,19 +250,22 @@ function drain() {
 // A thread merged into the app's own repo: a new version is on GitHub now.
 export function noteMerged(repo) {
   if (mode === 'off') return;
-  const own = String(config?.repair?.repo || 'fburgerdev/app-ai').toLowerCase();
+  const own = String(config?.repair?.repo || 'fburgerdev/project-atlas').toLowerCase();
   if (String(repo || '').toLowerCase() !== own) return;
   clearTimeout(soonTimer);
   soonTimer = setTimeout(() => check().catch(() => {}), 2000);
   soonTimer.unref?.();
 }
 
-export function startSelfUpdate(cfg, { busy }) {
+// While the Atlas app holds everything quiet (hold.js) the app counts as busy, so it does
+// not restart in the middle of that work.
+export function startSelfUpdate(cfg, { busy: given }) {
+  const busy = () => Boolean(gate.holder()) || given();
   config = cfg;
   isBusy = busy;
   // It started: whatever the version before was, this one works.
   setTimeout(() => { try { fs.rmSync(PREV, { force: true }); } catch { /* fine */ } }, 60_000).unref?.();
-  const hasGit = fs.existsSync(path.join(ROOT, '.git'));
+  const hasGit = insideGit(ROOT);
   if (config.fake) mode = 'fake';
   else if (!hasGit || config.selfUpdate === false) mode = 'off';
   else if (config.selfUpdate === true || process.platform === 'win32') mode = 'self';

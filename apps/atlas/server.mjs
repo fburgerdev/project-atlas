@@ -15,7 +15,7 @@ import { createStore } from './datarepo.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
-import { allContracts, evaluate, validContracts } from './public/contracts.js';
+import { allContracts, evaluate, validContracts, manifestKey } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
 
@@ -23,7 +23,8 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
-const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/lib-ui';
+const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/project-atlas';
+const LIB_UI_DIR = process.env.ATLAS_LIB_UI_DIR ?? (process.env.ATLAS_LIB_UI ? '' : 'packages/lib-ui');
 const DATA_REPO = process.env.ATLAS_DATA_REPO ?? 'fburgerdev/data-atlas';
 const MANIFEST_REF = process.env.ATLAS_MANIFEST_REF || '';
 
@@ -49,18 +50,19 @@ const writeRegistry = (reg, message) => store.write(reg, message);
 
 // An app's atlas.json, read from its repo on GitHub (main, or ATLAS_MANIFEST_REF).
 const manifestCache = new Map();
-async function manifestFor(repo) {
-  const hit = manifestCache.get(repo);
+async function manifestFor(repo, dir = '') {
+  const key = manifestKey(repo, dir);
+  const hit = manifestCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.value;
   const ref = MANIFEST_REF ? `?ref=${encodeURIComponent(MANIFEST_REF)}` : '';
-  const r = await run('gh', ['api', `repos/${repo}/contents/atlas.json${ref}`, '-H', 'Accept: application/vnd.github.raw'], 20000);
+  const r = await run('gh', ['api', `repos/${repo}/contents/${dir ? dir + '/' : ''}atlas.json${ref}`, '-H', 'Accept: application/vnd.github.raw'], 20000);
   let value;
   if (!r.ok) value = { manifest: null, error: 'no atlas.json in the repo' };
   else {
     try { const m = JSON.parse(r.out); const bad = validManifest(m); value = bad ? { manifest: null, error: bad } : { manifest: m, error: null }; }
     catch { value = { manifest: null, error: 'atlas.json is not valid JSON' }; }
   }
-  manifestCache.set(repo, { at: Date.now(), value });
+  manifestCache.set(key, { at: Date.now(), value });
   return value;
 }
 
@@ -118,7 +120,7 @@ async function installPlan(appId, deviceId) {
   if (!app.repo) out.reason = 'the app has no repo';
   else if (!target) out.reason = 'the device has no SSH target yet (Devices → Edit)';
   else if (dev && dev.os && dev.os !== 'linux') out.reason = `installing on ${dev.os} comes later; Linux only for now`;
-  if (app.repo) Object.assign(out, await manifestFor(app.repo));
+  if (app.repo) Object.assign(out, await manifestFor(app.repo, app.path));
   if (!out.reason && out.error) out.reason = out.error;
   out.installable = !out.reason;
   return out;
@@ -318,9 +320,9 @@ async function perPush(key, repo, fn) {
   return value;
 }
 
-async function readManifestFact(repo) {
-  return perPush(`manifest:${repo}`, repo, async () => {
-    const r = await ghContents(repo, 'atlas.json', true);
+async function readManifestFact(repo, dir = '') {
+  return perPush(`manifest:${manifestKey(repo, dir)}`, repo, async () => {
+    const r = await ghContents(repo, dir ? `${dir}/atlas.json` : 'atlas.json', true);
     if (r.status === 'missing') return { manifest: null, error: 'no atlas.json in the repo' };
     if (r.status === 'error') return { manifest: null, error: 'GitHub did not answer: ' + r.out, unreachable: true };
     try { return { manifest: JSON.parse(r.out), error: null }; } catch { return { manifest: null, error: 'atlas.json is not valid JSON' }; }
@@ -344,7 +346,7 @@ async function checkContracts() {
     const contracts = allContracts(reg, doc.contracts);
     const facts = { manifests: {}, paths: {}, checks: live.checks, probes: live.probes };
     await Promise.all([
-      ...[...new Set(contracts.filter((c) => c.kind === 'manifest').map((c) => c.repo))].map(async (repo) => { facts.manifests[repo] = await readManifestFact(repo); }),
+      ...[...new Map(contracts.filter((c) => c.kind === 'manifest').map((c) => [manifestKey(c.repo, c.path), c])).entries()].map(async ([key, c]) => { facts.manifests[key] = await readManifestFact(c.repo, c.path); }),
       ...contracts.filter((c) => c.kind === 'path').map(async (c) => {
         const v = await readPathFact(c.repo, c.path);
         if (typeof v === 'boolean') facts.paths[`${c.repo}:${c.path}`] = v;
@@ -392,7 +394,7 @@ async function appIcon(appId) {
 
 /* ---------- lib-ui: the copy in lib-ui/, a newer one from GitHub taken after start ---------- */
 
-const libUi = createLibUi({ bundled: path.join(ROOT, 'lib-ui'), cache: path.join(DATA, 'lib-ui'), repo: LIB_UI, log });
+const libUi = createLibUi({ bundled: path.join(ROOT, 'lib-ui'), cache: path.join(DATA, 'lib-ui'), repo: LIB_UI, dir: LIB_UI_DIR, log });
 
 /* ---------- HTTP ---------- */
 
@@ -551,7 +553,7 @@ async function handle(req, res) {
     if (!plan.installable) return send(res, 400, { error: plan.reason });
     const port = Number(body.port) || plan.manifest.port;
     if (!Number.isInteger(port) || port < 1024 || port > 65535) return send(res, 400, { error: 'bad port' });
-    const script = installScript({ repo: plan.app.repo, manifest: plan.manifest, port, about: plan.app.about });
+    const script = installScript({ repo: plan.app.repo, path: plan.app.path, manifest: plan.manifest, port, about: plan.app.about });
     const job = startJob(`Install ${plan.app.name} on ${body.device}`, plan.target, script, async ({ servePort }, job) => {
       const reg = await readRegistry();
       const app = reg.apps.find((a) => a.id === body.app);
@@ -592,7 +594,7 @@ async function handle(req, res) {
     if (!inst.managed) { await drop(`atlas: ${app.name} taken off ${body.device}`); return send(res, 200, { ok: true }); }
     const target = reg.deviceSsh?.[body.device];
     if (!target) return send(res, 400, { error: 'the device has no SSH target' });
-    const job = startJob(`Remove ${app.name} from ${body.device}`, target, uninstallScript({ repo: app.repo, port: inst.port }),
+    const job = startJob(`Remove ${app.name} from ${body.device}`, target, uninstallScript({ repo: app.repo, path: app.path, port: inst.port }),
       () => drop(`atlas: removed ${app.name} from ${body.device}`));
     return send(res, 202, { job: job.id });
   }

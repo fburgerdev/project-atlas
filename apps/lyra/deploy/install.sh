@@ -3,7 +3,8 @@
 # the hourly "recently played" poll, a timer that keeps it up to date with GitHub, and an
 # https address on the tailnet (Spotify only accepts https redirect addresses).
 #
-#   git clone https://github.com/fburgerdev/app-music-ai ~/app-music-ai && ~/app-music-ai/deploy/install.sh
+#   git clone https://github.com/fburgerdev/project-atlas ~/project-atlas && ~/project-atlas/apps/lyra/deploy/install.sh
+# (the app lives in apps/lyra of project-atlas since 06-12-2026; the services keep the name app-music-ai)
 set -eu
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/app-music-ai"

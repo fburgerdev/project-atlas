@@ -35,6 +35,7 @@ import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
 import * as gate from './gate.js';
+import * as holdAll from './hold.js';
 import * as stack from './stack.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
@@ -364,8 +365,9 @@ const slotFree = (background) => running.size < (background ? Math.max(1, config
 
 function startTurn(threadId, prompt, background = false) {
   // Locked for an update or a handover (gate.js): nothing new starts. It waits as it was
-  // sent and starts once the app has restarted or the Pi has taken over.
-  if (gate.isLocked()) { waitForGate(threadId, prompt); return; }
+  // sent and starts once the app has restarted or the Pi has taken over. Held quiet by an
+  // Atlas thread (hold.js): only that thread and its subthreads start.
+  if (!gate.allows(store.getThread(threadId))) { waitForGate(threadId, prompt); return; }
   // The prompt is kept with the thread, so a turn cut off by the app closing can be started
   // again by itself (retryInterrupted).
   store.updateThread(threadId, { state: 'working', runningTier: null, error: '', archived: false, activity: 'Starting', workingOn: os.hostname(), held: null, interrupted: 0, turnPrompt: prompt, turnStartedAt: Date.now() });
@@ -463,14 +465,16 @@ export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
   // a restart they join the queue again, in the order they were parked.
   const parked = store.listThreads().filter((t) => t.held?.kind === 'repo' && t.state === 'working' && !isRunning(t.id)).sort((a, b) => a.held.at - b.held.at);
   for (const t of parked) {
-    if (!mayRun() || gate.isLocked()) return started;
+    if (!mayRun()) return started;
+    if (!gate.allows(t)) continue;
     if (repos.holds(t.held.repo, t.id)) { startHeld(t, now); started += 1; }
     else if (!repos.queued(t.held.repo, t.id)) repos.park(t.held.repo, t.id, t.held.mode, t.held.at);
   }
   // Oldest first, so what waited for the lock (gate.js) starts in the order it came.
   for (const t of store.listThreads().filter((x) => x.held).sort((a, b) => (a.held.at || 0) - (b.held.at || 0))) {
     if (!t.held || t.held.kind === 'repo' || t.state !== 'working' || isRunning(t.id) || now < t.held.until) continue;
-    if (!mayRun() || gate.isLocked()) return started;
+    if (!mayRun()) return started;
+    if (!gate.allows(t)) continue;
     startHeld(t, now);
     started += 1;
   }
@@ -517,6 +521,7 @@ export function retryMerges({ mayRun = () => true, now = Date.now() } = {}) {
   for (const t of store.listThreads()) {
     if (!t.remerge || now < t.remerge.at || t.state === 'working' || isRunning(t.id) || ship.isShipping(t.id)) continue;
     if (!mayRun()) return started;
+    if (gate.holder() && !gate.allows(t)) continue; // held quiet: merges wait too (hold.js)
     store.updateThread(t.id, { remerge: null }, { quiet: true });
     log(`thread "${t.title}": trying the merge again by itself`);
     ship.afterTurn(t.id).catch(() => {});
@@ -551,12 +556,24 @@ export function retryInterrupted({ mayRun = () => true, now = Date.now() } = {})
   return started;
 }
 
+// The hold (hold.js) ends with its thread's work: once the thread no longer works (its
+// turn ended, he stopped it, or it was deleted), what waited starts. A thread that only
+// waits for its stack, carries on by itself or has a follow-up keeps it.
+export function releaseStaleHold() {
+  const owner = gate.holder();
+  if (!owner || isRunning(owner)) return false;
+  const t = store.getThread(owner);
+  if (t && t.state === 'working') return false;
+  return holdAll.turnEnded(owner);
+}
+
 let holdTimer = null;
 let mayRunHere = () => true; // whether this computer does the work now (watchHolds)
 export function watchHolds(mayRun) {
   mayRunHere = () => { try { return mayRun ? Boolean(mayRun()) : true; } catch { return false; } };
   clearInterval(holdTimer);
   const tick = () => {
+    try { releaseStaleHold(); } catch (err) { log(`hold: ${err.stack || err.message}`); }
     try { retryInterrupted({ mayRun }); } catch (err) { log(`interrupted turns: ${err.stack || err.message}`); }
     try { resumeHeld({ mayRun }); } catch (err) { log(`held turns: ${err.stack || err.message}`); }
     try { retryMerges({ mayRun }); } catch (err) { log(`merges to try again: ${err.stack || err.message}`); }
@@ -889,6 +906,19 @@ async function runTurn(threadId, prompt) {
     },
   };
 
+  // hold_everything (hold.js): only for a thread working on the Atlas app.
+  const holdEverything = holdAll.offered(thread) ? {
+    take: async () => {
+      activity('Holding everything: waiting until nothing else runs');
+      const first = gate.holder() !== threadId;
+      const r = await holdAll.take(threadId, { signal: abort.signal });
+      if (first) store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude held the whole app quiet on ${dateTimeDMY(Date.now())}; nothing else starts until this thread's work ends.]` });
+      activity(r.quiet ? 'Holding everything: quiet' : 'Holding everything: still waiting');
+      return r;
+    },
+    release: async () => holdAll.releaseFor(threadId),
+  } : undefined;
+
   // Code. A thread on a project with a `repo:` line starts out with that repo; Claude
   // opens it (or any other repo of Florian's) when the work needs the code. Opening it
   // takes it for this turn: alone, or, in a repo that lets threads work side by side,
@@ -1030,6 +1060,7 @@ async function runTurn(threadId, prompt) {
       spinOff,
       stackTools,
       continueLater,
+      holdEverything,
       steer: run.steer,
       // A reply to a mail says whether it has to go out today, so it reaches him in Focus.
       ...(store.getThread(threadId)?.kind === 'mail-reply' ? { markPressing: ({ pressing, why }) => {
@@ -1289,6 +1320,9 @@ async function runTurn(threadId, prompt) {
     }
     if (run.park && !run.parked) repos.unpark(threadId);
     running.delete(threadId);
+    // Held everything quiet (hold.js): it ends with this turn, unless the thread still
+    // works (a follow-up, its stack, carrying on by itself). What waited starts.
+    if (gate.holder() === threadId && releaseStaleHold()) setImmediate(() => { try { resumeHeld({ mayRun: mayRunHere }); } catch { /* the next tick */ } });
     // Its background jobs ended with it.
     if (store.getThread(threadId)?.background?.length) store.updateThread(threadId, { background: [] }, { quiet: true });
     emitLive({ op: 'end' });

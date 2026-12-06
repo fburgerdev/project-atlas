@@ -40,4 +40,4 @@ Times are ISO with offset (`2026-12-08T10:00:00+01:00`); all-day entries use dat
 
 `npm start` (port `PORT`, default 4720), `npm test`. No dependencies, Node 20+. Installed on devices by Atlas (`atlas.json`).
 
-Look: `fburgerdev/lib-ui` (`public/tokens.css` is a copy). The icon (`public/icon.svg`) is three weeks of stars, Amber today in the middle, one Deep Sea entry. On the page Amber marks now, Deep Sea an entry with a project, an Amber dot an action.
+Look: lib-ui (`packages/lib-ui`) (`public/tokens.css` is a copy). The icon (`public/icon.svg`) is three weeks of stars, Amber today in the middle, one Deep Sea entry. On the page Amber marks now, Deep Sea an entry with a project, an Amber dot an action.

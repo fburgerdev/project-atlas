@@ -69,6 +69,14 @@ take turns). A repo can opt out, and name its shared folders, in a file on its m
   read-only folder, and says so in the thread. It waits until the turns already working there
   have ended, and no new one starts meanwhile. Waiting longer than a few minutes parks the turn,
   as above.
+- **Holding the whole app quiet** (06-12-2026) goes beyond one repo, for work such as renaming
+  many repos: `hold_everything`, a tool only threads on the Atlas app get (their repo is
+  `fburgerdev/app-atlas`, `atlasRepo` in the config, or their project is Project Atlas), usable
+  only while the turn holds the Atlas repo. What runs finishes (turns, merges, the brain update,
+  the card run), nothing else starts, and the tool answers once it is quiet. The holder and its
+  stack's subthreads keep working. It ends when the holder's work ends (its turn, or the last
+  turn of its stack), with `release_everything`, or with a restart; there is no time limit. What
+  waited starts by itself, in order. `server/hold.js`, on the lock in `server/gate.js`.
 - **Merges go one at a time**, in a worktree of their own (`_merge`), so a merge never moves files
   under a thread at work. Before its tests, a branch gets what main has now merged in, so what is
   tested is what main will be. An exclusive turn holds the merges back until it ends. A thread's

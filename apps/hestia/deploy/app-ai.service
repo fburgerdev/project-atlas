@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-WorkingDirectory=%h/app-ai
+WorkingDirectory=%h/project-atlas/apps/hestia
 ExecStart=/usr/bin/node server/index.js
 Restart=on-failure
 RestartSec=5

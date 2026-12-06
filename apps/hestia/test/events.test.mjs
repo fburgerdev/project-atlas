@@ -350,7 +350,7 @@ test('network trouble is retried quietly; a real failure opens a repair thread, 
   assert.ok(made.thread);
   const t = await ready(made.thread);
   assert.equal(t.thread.kind, 'repair');
-  assert.equal(t.thread.repo, 'fburgerdev/app-ai');
+  assert.equal(t.thread.repo, 'fburgerdev/project-atlas');
   assert.match(t.messages[0].text, /TypeError: x is not a function/);
   assert.match(t.messages[0].text, /The end of the app's log/);
   assert.equal((await call('POST', '/api/repair/test', { source: 'the brain update', message: 'TypeError: x is not a function at extract.js:99' })).data.thread, null, 'the same error does not open a second thread');

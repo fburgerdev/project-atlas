@@ -17,6 +17,12 @@ NEW="$(git rev-parse origin/main)"
 git merge-base --is-ancestor "$NEW" HEAD && exit 0
 [ "$(cat "$STATE/bad" 2>/dev/null)" = "$NEW" ] && exit 0
 
+# project-atlas holds all apps: a commit that changes nothing in apps/lyra is taken without a restart.
+if git diff --quiet "$OLD" "$NEW" -- .; then
+  git merge -q --ff-only origin/main && say "took ${NEW%"${NEW#???????}"} without a restart: nothing in apps/lyra changed"
+  exit 0
+fi
+
 # Do not cut off a playlist that is being made; try again at the next run.
 if curl -fsS --max-time 5 "http://127.0.0.1:$PORT/api/status" 2>/dev/null | grep -q '"running":true'; then
   say "new version waiting: a playlist is being made"

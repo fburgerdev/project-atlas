@@ -120,7 +120,10 @@ export function holdLine(held, now = Date.now()) {
 
 // A turn that waits for the lock (gate.js): it starts once the app has updated, or has
 // handed over, as it was sent.
-export const gateLine = (held) => (held.reason === 'handover' ? 'Queued for the handover: starts on the Pi once it has taken over' : 'Queued for the update: starts once the app has restarted');
+// Or the Atlas app holds everything quiet (hold.js): it starts once that work is done.
+export const gateLine = (held) => (held.reason === 'handover' ? 'Queued for the handover: starts on the Pi once it has taken over'
+  : held.reason === 'hold' ? 'Queued: Atlas holds the app quiet; starts once that work is done'
+    : 'Queued for the update: starts once the app has restarted');
 
 // When the hold is over: what Claude gets, and the note the thread shows.
 export function resumeText(held, now = Date.now()) {
@@ -155,7 +158,7 @@ ${held.prompt}`,
     // It never started: Claude gets the message as it was sent.
     return {
       prompt: held.prompt,
-      note: `[Queued for the ${held.reason === 'handover' ? 'handover' : 'update'} at ${dateTimeDMY(held.at)}; the app started it on ${dateTimeDMY(now)}.]`,
+      note: `[Queued for the ${held.reason === 'handover' ? 'handover' : held.reason === 'hold' ? 'hold (Atlas held the app quiet)' : 'update'} at ${dateTimeDMY(held.at)}; the app started it on ${dateTimeDMY(now)}.]`,
     };
   }
   if (held.kind === 'merge') {
