@@ -192,7 +192,7 @@ input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:8px
 .bigtile .t2 { color:var(--muted); font-size:.82rem; }
 .editlink { text-align:center; margin:26px 0 4px; }
 .editlink .muted { color:var(--dim); padding:8px 12px; }
-#sheet-wave { width:100%; height:28px; display:block; margin-top:14px; touch-action:none; cursor:pointer; }
+#sheet-wave { width:100%; height:36px; display:block; margin-top:10px; touch-action:none; cursor:pointer; }
 #sheet-queue { position:relative; }
 #sheet-queue b { position:absolute; top:6px; right:4px; font-size:.68rem; background:var(--teal); color:var(--navy); border-radius:9px; min-width:18px; padding:0 4px; line-height:18px; }
 #sheet-queue b:empty { display:none; }
