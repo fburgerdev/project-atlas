@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1b1d2a">
+  <title>Hestia</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/vendor/fonts/literata/wght.css">
+  <link rel="stylesheet" href="/vendor/fonts/literata/wght-italic.css">
+  <link rel="stylesheet" href="/vendor/fonts/instrument-sans/wght.css">
+  <link rel="stylesheet" href="/vendor/fonts/jetbrains-mono/wght.css">
+  <link rel="stylesheet" href="/vendor/katex/katex.min.css">
+  <script>
+    // Light or dark, per device: "light", "dark", or nothing to follow the system.
+    (function () {
+      var pick = ''; try { pick = localStorage.getItem('app-ai-look') || ''; } catch (e) {}
+      var light = pick ? pick === 'light' : window.matchMedia('(prefers-color-scheme: light)').matches;
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    })();
+  </script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="is-booting">
+  <div class="shell">
+    <header class="topbar">
+      <button id="open-inbox" class="top-btn top-inbox" type="button" title="The inbox (Alt L, or move the pointer to the left edge)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2.5-7h11L20 13v5a1 1 0 01-1 1H5a1 1 0 01-1-1v-5zM4 13h4.5a3.5 3.5 0 007 0H20"/></svg>
+        <span class="top-label">Inbox</span><span id="inbox-count" class="top-count"></span>
+      </button>
+      <span class="top-space"></span>
+      <div class="focus-wrap">
+        <button id="focus-toggle" class="top-btn top-focus" type="button" aria-haspopup="dialog" aria-expanded="false"></button>
+        <div id="focus-pop" class="status-pop focus-pop" hidden role="dialog" aria-label="Catch-up or Focus"></div>
+      </div>
+      <button id="pomodoro" class="top-btn top-pomodoro" type="button"></button>
+      <button id="open-reports" class="top-btn" type="button" aria-haspopup="dialog" title="Daily reports: what you did, the things with a result first">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14.5 3.5v4.5H19M9 12.5h7M9 16h5"/></svg>
+        <span class="top-label">Reports</span><span id="reports-new" class="reports-new" hidden role="img" aria-label="A new report"></span>
+      </button>
+      <div class="laptop-wrap">
+        <button id="laptop-status" class="top-btn top-laptop" type="button" hidden aria-haspopup="dialog" aria-expanded="false"></button>
+        <div id="status-pop" class="status-pop" hidden role="dialog" aria-label="This computer"></div>
+      </div>
+      <div id="usage" class="pick usage-pick"></div>
+      <a id="videokit-link" class="top-btn" href="http://localhost:4400" target="videokit" rel="noopener" title="Video Kit: scripts, versions and comments of your videos" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.5v5l4.5-2.5z"/></svg>
+        <span class="top-label">Video Kit</span>
+      </a>
+      <a id="codekit-link" class="top-btn" href="http://localhost:4600" target="codekit" rel="noopener" title="Code Kit: a repo's architecture, its app at any version, your comments while playing" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5L3.5 12 9 17.5M15 6.5l5.5 5.5-5.5 5.5"/></svg>
+        <span class="top-label">Code Kit</span>
+      </a>
+      <a id="talk-link" class="top-btn" href="/walk" title="Talk to the host">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg>
+        <span class="top-label">Talk</span>
+      </a>
+      <button id="open-search" class="top-btn top-icon" type="button" aria-label="Search" title="Search every thread, or run a command (Ctrl K)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></svg>
+      </button>
+      <button id="open-settings" class="top-btn top-icon" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+      </button>
+    </header>
+    <div id="updatebar" class="updatebar" hidden role="status"></div>
+    <div id="statusbar" class="statusbar" hidden></div>
+
+    <div id="app" class="app">
+      <nav class="rail" aria-label="Inbox">
+        <div class="rail-top">
+          <div class="rail-bar">
+            <button id="rail-pin" class="link" type="button" aria-pressed="false">Keep open</button>
+            <button id="rail-close" class="link rail-close" type="button">Close</button>
+          </div>
+          <button id="new-thread" class="btn btn-new" type="button">New thread <kbd>Alt N</kbd></button>
+          <div class="tabs" role="tablist">
+            <button id="tab-queue" class="tab is-on" type="button" role="tab">Inbox</button>
+            <button id="tab-projects" class="tab" type="button" role="tab">Brain</button>
+          </div>
+        </div>
+        <div id="rail-lists" class="rail-lists">
+          <div id="pane-queue" class="rail-pane" role="tabpanel" aria-label="Inbox"></div>
+          <div id="pane-folders" class="rail-pane" role="tabpanel" aria-label="Brain" hidden></div>
+        </div>
+        <div id="brain" class="brain"></div>
+      </nav>
+
+      <main class="stage">
+        <header id="thread-head" class="thread-head"></header>
+        <div id="scroller" class="scroller">
+          <div id="messages" class="messages quotable"></div>
+        </div>
+        <form id="composer" class="composer" autocomplete="off">
+          <div id="picks" class="picks" hidden></div>
+          <div id="attached" class="attached" hidden></div>
+          <textarea id="input" rows="1" placeholder="Reply…" aria-label="Your message"></textarea>
+          <div class="composer-foot">
+            <button id="attach" class="btn btn-quiet btn-icon" type="button" aria-label="Attach files" title="Attach files. You can also drop them on the thread or paste them.">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.8 17.1a1.7 1.7 0 01-2.4-2.4l7.4-7.4"/></svg>
+            </button>
+            <input id="file-input" type="file" multiple hidden>
+            <div id="tier" class="pick" data-label="Effort"></div>
+            <button id="chat-provider" type="button" class="pick-btn" hidden></button>
+            <span class="foot-space"></span>
+            <span id="replies" class="replies" hidden></span>
+            <button id="spin" class="btn btn-quiet btn-spin" type="button" title="Send this into a spin-off: a new thread that starts as a copy of this one. Nothing is sent here, and this thread goes to the back of the queue. (Alt Enter)">Send into spin-off</button>
+            <button id="defer" class="btn btn-quiet" type="button" title="Defer: not now, but it stays yours. The thread sleeps under Next actions; the next brain update writes it into Next Actions.md and deletes the thread. Text in the box is kept as where you left off. Asks once more: click twice.">Defer</button>
+            <button id="agree" class="btn btn-agree" type="button" hidden title="Sends “Agree, go ahead.” It never counts as a Yes to a line for your lists.">Agree</button>
+            <button id="send-done" class="btn btn-quiet" type="button" title="With text: keep the message for the brain update and close the thread, with no answer from Claude. With an empty box: close the thread. (Ctrl Enter, or Alt X)">Done</button>
+            <button id="send" class="btn btn-send" type="submit">Send</button>
+          </div>
+        </form>
+      </main>
+
+      <aside id="panel" class="panel" hidden aria-label="Side panel"></aside>
+      <aside id="tree" class="tree" aria-label="Brain"></aside>
+
+      <button id="rail-edge" class="rail-edge" type="button" tabindex="-1" aria-label="Show the inbox"></button>
+      <div id="rail-backdrop" class="rail-backdrop" hidden></div>
+    </div>
+  </div>
+
+  <dialog id="settings" class="window" aria-label="Settings">
+    <div class="window-side">
+      <h2 class="window-title">Settings</h2>
+      <button class="window-tab" type="button" data-tab="general">General</button>
+      <button class="window-tab" type="button" data-tab="layout">Layout</button>
+      <button class="window-tab" type="button" data-tab="queue">Queue</button>
+      <button class="window-tab" type="button" data-tab="keys">Shortcuts</button>
+      <button class="window-tab" type="button" data-tab="connections">Connections</button>
+      <button class="window-tab" type="button" data-tab="stats">Stats</button>
+      <button class="window-tab" type="button" data-tab="system">System</button>
+    </div>
+    <div class="window-main">
+      <button id="settings-close" class="window-close" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <div id="settings-body" class="window-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="reports" class="window reports" aria-label="Daily reports">
+    <div id="reports-days" class="window-side reports-days"></div>
+    <div class="window-main">
+      <button id="reports-close" class="window-close" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <div id="reports-body" class="window-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="palette" class="palette" aria-label="Search and commands">
+    <input id="palette-input" class="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search threads, or type a command…" aria-label="Search threads, or type a command" aria-controls="palette-list">
+    <div id="palette-list" class="palette-list" role="listbox"></div>
+    <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</p>
+  </dialog>
+
+  <button id="quote-btn" class="quote-btn" type="button" hidden>Quote in reply</button>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="conn" class="conn" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
