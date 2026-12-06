@@ -9,7 +9,7 @@ The shared look of all of Florian's apps: one palette, one set of neutrals, one 
 | Background | Night | `#1b1d2a` |
 | Primary | Amber | `#f5b75c` (text on it `#2a1f08`) |
 | Secondary | Deep Sea | `#2fbfb0` (variable `--sea`) |
-| Secondary | Lilac | `#c3a6ff` |
+| Palette | Lilac | `#c3a6ff` |
 | Secondary | Soft Red | `#ff8f8f` |
 | Secondary | Moon | `#c9cde0` |
 
@@ -29,7 +29,7 @@ Every app's icon is a star pattern, so all icons read as one family.
 
 - Stars (filled dots) joined by hairlines, on the Night tile with rounded corners (22.5 % of its size).
 - The brightest star is Amber, the other stars are Moon, and the lines are Moon too.
-- One or two stars are Deep Sea, the icons' secondary colour. Lilac stays in the palette for the apps, not for icons.
+- One or two stars are Deep Sea, the secondary colour. Lilac is a palette colour, not a secondary, and is not used in icons.
 - The shape says what the app does (an envelope, a thread, a lyre). A real constellation or star sign is allowed when it is simple enough to read at 16 px (Corona Borealis, Libra); most are not, and blur into noise at small sizes, so the shape is invented then.
 - Only the figure changes from app to app. It must still read at 16 px: few stars, clear lines.
 - No gradients, no glow, no other colours.
