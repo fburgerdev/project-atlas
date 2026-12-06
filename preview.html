@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>lib-ui — preview</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; border-radius:var(--radius); }
+  body { background:var(--sunken); color:var(--text); font-family:var(--sans); font-size:14.5px; line-height:1.5; }
+  .page { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-family:var(--serif); font-weight:400; font-size:28px; color:var(--moon); }
+  .sub { color:var(--muted); margin-bottom:28px; }
+  .label { font-family:var(--mono); font-size:11px; text-transform:uppercase; letter-spacing:.09em; color:var(--faint); margin:30px 0 10px; }
+  .row { display:grid; grid-template-columns:repeat(6,1fr); border:var(--hairline); }
+  .chip { height:84px; padding:8px 10px; display:flex; flex-direction:column; justify-content:flex-end; font-family:var(--mono); font-size:11px; border-right:var(--hairline); }
+  .chip:last-child { border-right:0; }
+  .chip i { font-style:normal; opacity:.7; }
+  .screen { background:var(--ground); border:var(--hairline); padding:24px; display:grid; grid-template-columns:1.2fr 1fr; gap:24px; }
+  .li { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:var(--hairline); }
+  .li b { width:6px; height:6px; flex:none; }
+  .li span { flex:1; }
+  .card { background:var(--panel); border:var(--hairline); border-left:3px solid var(--amber); padding:16px 18px; }
+  .card h3 { font-family:var(--serif); font-weight:400; font-size:17px; color:var(--moon); margin-bottom:6px; }
+  .card p { color:var(--read); margin-bottom:12px; }
+  .btn { font:inherit; font-size:13px; padding:7px 14px; border:var(--hairline); background:var(--raised); color:var(--text); margin-right:6px; }
+  .btn.p { background:var(--amber); border-color:var(--amber); color:var(--amber-ink); font-weight:600; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>lib-ui</h1>
+  <p class="sub">Night background, Amber primary, Sea · Lilac · Soft Red · Moon secondary.</p>
+
+  <div class="label">Palette</div>
+  <div class="row">
+    <div class="chip" style="background:var(--night);color:var(--muted)">Night<i>#1b1d2a</i></div>
+    <div class="chip" style="background:var(--amber);color:var(--amber-ink)">Amber<i>#f5b75c</i></div>
+    <div class="chip" style="background:var(--sea);color:#0c2523">Sea<i>#9fcfca</i></div>
+    <div class="chip" style="background:var(--lilac);color:#1d1033">Lilac<i>#c3a6ff</i></div>
+    <div class="chip" style="background:var(--soft-red);color:#33100f">Soft Red<i>#ff8f8f</i></div>
+    <div class="chip" style="background:var(--moon);color:#1b1d2a">Moon<i>#c9cde0</i></div>
+  </div>
+
+  <div class="label">Neutrals</div>
+  <div class="row">
+    <div class="chip" style="background:var(--sunken)">sunken</div>
+    <div class="chip" style="background:var(--panel)">panel</div>
+    <div class="chip" style="background:var(--raised)">raised</div>
+    <div class="chip" style="background:var(--line)">line</div>
+    <div class="chip" style="background:var(--muted);color:var(--night)">muted</div>
+    <div class="chip" style="background:var(--text);color:var(--night)">text</div>
+  </div>
+
+  <div class="label">Sample screen</div>
+  <div class="screen">
+    <div>
+      <div class="li"><b style="background:var(--amber)"></b><span>The one thing that matters</span></div>
+      <div class="li"><b style="background:var(--sea)"></b><span>Sea item</span></div>
+      <div class="li"><b style="background:var(--lilac)"></b><span>Lilac item</span></div>
+      <div class="li"><b style="background:var(--soft-red)"></b><span>Danger</span></div>
+      <div class="li"><b style="background:var(--faint)"></b><span>Quiet item</span></div>
+    </div>
+    <div class="card"><h3>A card</h3><p>Reading text on a panel, with the primary action in Amber.</p><button class="btn p">Primary</button><button class="btn">Secondary</button></div>
+  </div>
+</div>
+</body>
+</html>
