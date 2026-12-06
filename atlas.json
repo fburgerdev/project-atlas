@@ -1,0 +1,8 @@
+{
+  "name": "Hermes",
+  "port": 4950,
+  "health": "/api/health",
+  "serve": true,
+  "env": { "HERMES_PORT": "{port}" },
+  "linux": { "install": ["npm ci --omit=dev"], "start": "node server.mjs" }
+}

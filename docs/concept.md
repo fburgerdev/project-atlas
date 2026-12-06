@@ -51,7 +51,7 @@ WhatsApp┘   sorts, extracts    └─> brain update (reads Hermes, files into 
 
 - Acknowledging marks the mail read in Gmail.
 - Login codes are never stored; after Copy the mail goes to the bin, which Gmail empties after 30 days (deleting for good needs full Gmail access).
-- Hermes stores what it extracted (sender, subject, category, project, short summary, state) in its data repo, not the full mails; a mail's text is fetched live from Gmail when opened.
-- Timer every 5 minutes.
-- Google access: a private gmail.com OAuth app in testing mode loses its token every 7 days (from the agent's knowledge, to check at build); IMAP with an app password avoids that. To be settled before phase 1.
-- Google's rule that AI agents reach Gmail through MCP from 01-02-2027 (Google Cloud mail, 24-11-2026) is checked before phase 1, since it may decide the route.
+- Hermes stores what it extracted (sender, subject, category, project, short summary, state) on the device it runs on, not the full mails; a mail's text is fetched live from Gmail when opened. A data repo comes with phase 2, when Hestia and the brain update read from Hermes.
+- Timer every 5 minutes; Claude Haiku sorts, the rules decide login codes alone.
+- Google access: the sign-in Atlas already holds and handed to the Pi (Gmail read and modify), so no new sign-in.
+- Google's rule that AI agents reach Gmail through MCP from 01-02-2027 (Google Cloud mail, 24-11-2026) is still to be checked before that date; it is in the Calendar.

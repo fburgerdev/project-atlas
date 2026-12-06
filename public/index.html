@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Hermes</h1>
+  <nav>
+    <button data-tab="open" class="tab on">Inbox <span id="n-open"></span></button>
+    <button data-tab="log" class="tab">What I read <span id="n-log"></span></button>
+  </nav>
+  <div class="status"><span id="status"></span><button id="sync" class="quiet">Sync now</button></div>
+</header>
+<main>
+  <section id="warn" hidden></section>
+  <section id="codes"></section>
+  <section id="open"></section>
+  <section id="grey"></section>
+  <section id="log" hidden></section>
+</main>
+<div id="toast" hidden></div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>
