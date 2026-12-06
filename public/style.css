@@ -197,6 +197,30 @@ input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:8px
 #sheet-queue b { position:absolute; top:6px; right:4px; font-size:.68rem; background:var(--teal); color:var(--navy); border-radius:9px; min-width:18px; padding:0 4px; line-height:18px; }
 #sheet-queue b:empty { display:none; }
 .ctl .hidden + .play, .ctl .play { flex:none; }
+/* volume of a remote speaker: the bar in the full player and the rail on the left edge.
+   While Echo waits for Spotify to take a new value, the filled part pulses. */
+@keyframes volpulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+#sheet-vol::-webkit-slider-runnable-track { background:linear-gradient(to right, var(--fg) var(--v, 60%), var(--line) var(--v, 60%)); }
+#sheet-vol.pending::-webkit-slider-thumb { animation:volpulse 1s ease-in-out infinite; background:var(--teal); }
+#sheet-vol.pending::-moz-range-thumb { animation:volpulse 1s ease-in-out infinite; background:var(--teal); }
+#sheet-vol.pending::-webkit-slider-runnable-track { background:linear-gradient(to right, var(--teal) var(--v, 60%), var(--line) var(--v, 60%)); }
+#sheet-vol.failed::-webkit-slider-thumb { background:var(--coral); }
+.volpct { font-size:.78rem; color:var(--muted); min-width:3.2em; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.volpct.pending { color:var(--teal); animation:volpulse 1s ease-in-out infinite; }
+
+body.vol-rail .screen { padding-left:30px; }
+#vol-rail { position:fixed; left:2px; width:30px; bottom:calc(var(--nav) + var(--safe-b) + var(--mini) + 28px); height:min(220px, 36vh); z-index:19; display:flex; flex-direction:column; align-items:center; gap:8px; touch-action:none; user-select:none; -webkit-user-select:none; }
+#vol-rail .track { position:relative; flex:1; width:6px; border-radius:3px; background:rgba(255,255,255,.14); overflow:hidden; transition:width .15s; }
+#vol-rail .fill { position:absolute; left:0; right:0; bottom:0; background:rgba(235,232,255,.7); border-radius:3px; }
+#vol-rail svg.i { width:18px; height:18px; color:var(--muted); }
+#vol-rail .bub { position:absolute; left:34px; top:50%; transform:translateY(-50%); background:var(--fg); color:var(--bg); font-size:.8rem; font-weight:700; padding:5px 10px; border-radius:14px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .15s; font-variant-numeric:tabular-nums; }
+#vol-rail.active .track { width:12px; border-radius:6px; }
+#vol-rail.active .fill { background:var(--fg); }
+#vol-rail.active .bub, #vol-rail.pending .bub, #vol-rail.failed .bub { opacity:1; }
+#vol-rail.pending .fill { background:var(--teal); animation:volpulse 1s ease-in-out infinite; }
+#vol-rail.pending .bub { background:var(--teal); color:var(--navy); }
+#vol-rail.failed .fill, #vol-rail.failed .bub { background:var(--coral); }
+
 /* gestures */
 #screen-music, #screen-audio { touch-action:pan-y; }
 #mini, nav.tabs { touch-action:none; }
