@@ -1,0 +1,9 @@
+{
+  "name": "Chronos",
+  "short_name": "Chronos",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b1d2a",
+  "theme_color": "#1b1d2a",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
