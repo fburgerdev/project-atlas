@@ -809,7 +809,7 @@ function createWindow() {
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: RAIL, symbolColor: '#dfe1ee', height: TOP },
     backgroundColor: RAIL,
-    title: 'Browser',
+    title: 'Odysseus',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS },
   });
@@ -860,8 +860,8 @@ function tieShortcutsToApp() {
   if (process.platform !== 'win32' || !app.isPackaged) return;
   const roaming = app.getPath('appData');
   const paths = [
-    path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Browser.lnk'),
-    path.join(roaming, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'Browser.lnk'),
+    path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Odysseus.lnk'),
+    path.join(roaming, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'Odysseus.lnk'),
   ];
   for (const lnk of paths) {
     try {
