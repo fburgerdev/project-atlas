@@ -27,9 +27,20 @@ Neutrals (panel, raised, line, text greys) are derived from Night; see `tokens.c
 
 Every app's icon is a star pattern, so all icons read as one family.
 
-- Stars (filled dots) joined by hairlines, on the Night tile with rounded corners (22.5 % of its size).
-- The brightest star is Amber, the other stars are Moon, and the lines are Moon too.
-- Each app gets one secondary colour of its own (Sea or Lilac) for one or two stars.
+- Stars (filled dots) joined by lines, on the Night tile with rounded corners (22.5 % of its size).
+- Exactly one Amber star (the brightest) and one Deep Sea star; the other stars and all lines are Moon.
+- One grid for every icon, on a 100 × 100 tile (Florian's pick, 06-12-2026, version B):
+
+  | Part | Size |
+  | --- | --- |
+  | Figure (star centres) | 56 across, centred; a figure with thin spikes (Atlas's poles) may run to 70 |
+  | Line | 3.4, round caps and joins |
+  | Amber star | radius 8.5 |
+  | Deep Sea star | radius 5.8 |
+  | Moon star | radius 5 |
+  | Night ring round every star | 3, so a star stands clear of its lines |
+
+- `icons/make-icons.mjs` draws every app icon (and Hestia's brain mark) from its figure, stars and lines as data, on this grid, into `icons/`. No icon is drawn by hand: change a figure or the grid there, run `node icons/make-icons.mjs`, and copy the result into the app.
 - The shape says what the app does (an envelope, a thread, a lyre). A real constellation or star sign is allowed when it is simple enough to read at 16 px (Corona Borealis, Libra); most are not, and blur into noise at small sizes, so the shape is invented then.
 - Only the figure changes from app to app. It must still read at 16 px: few stars, clear lines.
 - No gradients, no glow, no other colours.
