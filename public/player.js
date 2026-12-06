@@ -60,7 +60,7 @@ function loadSdk() {
   document.head.appendChild(s);
 }
 const waitLocal = ms => localId ? Promise.resolve(localId) : new Promise(res => { const t = setTimeout(() => res(null), ms); sdkWaiters.push(() => { clearTimeout(t); res(localId); }); });
-const activate = () => { try { sdk?.activateElement?.(); } catch { /* not needed everywhere */ } };
+const activate = () => { try { sdk?.activateElement?.(); } catch { /* not needed everywhere */ } media.arm(); };
 
 /* ---------- speakers ---------- */
 // Spotify lists only speakers that are online right now; the page remembers the ones it has
@@ -234,6 +234,7 @@ async function control(action) {
   activate();
   try {
     const pos = livePos();
+    if (action === 'play' || action === 'pause') action = (action === 'play') === Boolean(now?.is_playing) ? 'none' : 'toggle';
     if (action === 'toggle') {
       if (now?.is_playing) { now.is_playing = false; render(); await sp('PUT', '/me/player/pause'); }
       else { if (now) { now.is_playing = true; nowAt = Date.now(); render(); } await sp('PUT', '/me/player/play'); }
@@ -317,6 +318,73 @@ export function render() {
     b.setAttribute('aria-label', liked ? 'Remove from Liked Songs' : 'Add to Liked Songs');
   }
   renderDevice();
+  media.update(v);
+}
+
+/* ---------- the phone's media controls: notification and lock screen ----------
+   Android shows them only for a page that plays sound itself. When the music plays on
+   another speaker (the Pi), Echo plays a silent loop on the phone, so the phone shows the
+   song, its cover and the speaker's name with play/pause, previous, next and a seek bar,
+   and sends those taps back to Spotify. It starts with your first tap in Echo (browsers
+   allow sound only after one) and stops on its own once nothing plays for a while. */
+const media = (() => {
+  const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
+  let el = null, armed = false, lastKey = '', idleSince = 0;
+  function silent() {
+    if (el) return el;
+    const rate = 8000, n = rate * 20, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) d.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); d.setUint32(16, 16, true);
+    d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true);
+    d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+    el = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+    el.loop = true;
+    el.setAttribute('playsinline', '');
+    return el;
+  }
+  const remote = () => Boolean(now?.device && now.device.id !== localId);
+  function handlers() {
+    if (!ms) return;
+    const on = (a, fn) => { try { ms.setActionHandler(a, fn); } catch { /* not supported here */ } };
+    on('play', () => { silent().play().catch(() => {}); control('play'); });
+    on('pause', () => control('pause'));
+    on('previoustrack', () => control('prev'));
+    on('nexttrack', () => control('next'));
+    on('seekto', d => seek(Math.round(d.seekTime * 1000)));
+  }
+  function update(v) {
+    if (!ms) return;
+    if (!v) {
+      ms.playbackState = 'none';
+      if (el && !el.paused) el.pause();
+      return;
+    }
+    const key = `${v.title}|${v.sub}|${v.image}|${deviceLabel()}`;
+    if (key !== lastKey) {
+      lastKey = key;
+      ms.metadata = new MediaMetadata({ title: v.title || '', artist: v.sub || '', album: deviceLabel() || 'Echo', artwork: v.image ? [{ src: v.image, sizes: '640x640', type: 'image/jpeg' }] : [{ src: '/icon.svg', sizes: '512x512', type: 'image/svg+xml' }] });
+    }
+    const spoken = isSpoken();
+    try { ms.setActionHandler('seekbackward', spoken ? () => control('back') : null); ms.setActionHandler('seekforward', spoken ? () => control('fwd') : null); } catch { /* not supported */ }
+    ms.playbackState = v.playing ? 'playing' : 'paused';
+    if (v.ms && ms.setPositionState) { try { ms.setPositionState({ duration: v.ms / 1000, position: Math.min(v.pos, v.ms) / 1000, playbackRate: 1 }); } catch { /* bad numbers mid-change */ } }
+    if (!armed) return;
+    // The silent loop runs while something plays on another speaker. Paused, it stays
+    // paused (the controls stay, with a play button) and is let go after 30 minutes.
+    if (v.playing && remote()) { idleSince = 0; if (silent().paused) silent().play().catch(() => {}); }
+    else if (el && !el.paused) el.pause();
+    if (!v.playing) { idleSince ||= Date.now(); if (Date.now() - idleSince > 30 * 60e3) ms.playbackState = 'none'; }
+  }
+  return {
+    arm() { if (armed || !ms) return; armed = true; handlers(); if (now?.is_playing && remote()) silent().play().catch(() => {}); },
+    update,
+    active: () => Boolean(el && !el.paused),
+  };
+})();
+
+async function seek(to) {
+  try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); }
+  catch (e) { toast(e.message); }
 }
 
 /* ---------- the progress line: a moving wave while music plays (flat for spoken word) ---------- */
@@ -331,18 +399,30 @@ const wave = (() => {
     const g = c.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    const mid = h / 2, x = Math.max(0, Math.min(w, frac * w));
-    amp += ((live ? 3.2 : 0) - amp) * 0.12;          // ease the wave in and out
-    g.lineWidth = 3; g.lineCap = 'round';
-    g.strokeStyle = '#f2f3f7';
-    g.beginPath();
-    for (let px = 0; px <= x; px += 1.5) { const y = mid + amp * Math.sin(px / 5.5 - phase); px ? g.lineTo(px, y) : g.moveTo(px, y); }
-    g.stroke();
-    g.strokeStyle = '#3a3e52';
-    g.beginPath(); g.moveTo(x + 3, mid); g.lineTo(w, mid); g.stroke();
-    g.fillStyle = '#f2f3f7';
-    g.beginPath(); g.arc(x, mid + amp * Math.sin(x / 5.5 - phase), dragging ? 8 : 6, 0, Math.PI * 2); g.fill();
-    if (live) phase += 0.09;
+    // Like Android's media player: a thick bar whose played part carries a soft hill that
+    // drifts along while music plays, and flattens when paused or for spoken word.
+    const base = h - 9, x = Math.max(0, Math.min(w, frac * w));
+    amp += ((live ? 8 : 0) - amp) * 0.08;
+    const LAMBDA = 240;
+    const hill = px => {
+      const taper = Math.min(1, px / 28, Math.max(0, x - px) / 28);
+      return base - amp * taper * Math.pow(0.5 - 0.5 * Math.cos((2 * Math.PI * px) / LAMBDA - phase), 1.6);
+    };
+    g.lineCap = 'round';
+    if (x > 1 && amp > 0.05) {
+      g.fillStyle = 'rgba(201,195,245,.38)';
+      g.beginPath(); g.moveTo(0, base);
+      for (let px = 0; px <= x; px += 2) g.lineTo(px, hill(px));
+      g.lineTo(x, base); g.closePath(); g.fill();
+    }
+    g.lineWidth = 6;
+    g.strokeStyle = 'rgba(255,255,255,.16)';
+    g.beginPath(); g.moveTo(Math.max(3, x), base); g.lineTo(w - 3, base); g.stroke();
+    g.strokeStyle = '#c9c3f5';
+    if (x > 3) { g.beginPath(); g.moveTo(3, base); g.lineTo(x, base); g.stroke(); }
+    g.fillStyle = '#ebe8ff';
+    g.beginPath(); g.arc(Math.max(9, Math.min(w - 9, x)), base, dragging ? 11 : 9, 0, Math.PI * 2); g.fill();
+    if (live) phase += 0.025;
     raf = (live || amp > 0.05) && $('sheet').classList.contains('open') ? requestAnimationFrame(draw) : 0;
   }
   function seekTo(e) {
@@ -438,7 +518,10 @@ export async function init() {
   loadSdk();
   poll();
   clearInterval(pollTimer); clearInterval(tickTimer);
-  pollTimer = setInterval(() => { if (!document.hidden) poll(); }, 2500);
+  // While the phone is locked, keep polling only when its media controls are showing
+  // (every 5 s), so the lock screen shows the right song.
+  let hiddenTick = 0;
+  pollTimer = setInterval(() => { if (!document.hidden) poll(); else if (media.active() && ++hiddenTick % 2 === 0) poll(); }, 2500);
   tickTimer = setInterval(() => { if (now?.is_playing && !document.hidden) render(); }, 500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (sdk && !localId) sdk.connect(); } });
   return { needsLogin: false };
