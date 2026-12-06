@@ -5,7 +5,7 @@ import { $, esc, mmss, icon, api, toast, store, getStatus, prefs, savePrefs, loa
 import * as player from './player.js';
 
 let lib = store.get('echo.lib');      // { version, lists, tracks, hs: { series, albums, parts } }
-const stacks = { music: [{ type: 'home' }], audio: [{ type: 'home' }] };
+const stacks = { music: [{ type: 'home', id: 'liked' }], audio: [{ type: 'home' }] };
 let needsLogin = false, editing = false, active = 'music';
 const PAGE = 150;
 const screen = tab => $(tab === 'music' ? 'screen-music' : 'screen-audio');
@@ -69,11 +69,11 @@ export function back(tab = active) { if (stacks[tab].length > 1) { stacks[tab].p
 export function render(tab) {
   const v = stacks[tab].at(-1);
   const el = screen(tab);
-  if (v.type === 'home') el.innerHTML = tab === 'music' ? musicHome() : audioHome();
+  if (v.type === 'home') el.innerHTML = tab === 'music' ? musicHome(v) : audioHome();
   if (v.type === 'list') el.innerHTML = listView(v);
   if (v.type === 'series') el.innerHTML = seriesView(v);
   if (v.type === 'case') el.innerHTML = caseView(v);
-  if (v.type === 'list') fillRows(tab, v);
+  if (v.type === 'list' || likedHome(tab, v)) fillRows(tab, v);
   markNow();
 }
 
@@ -95,16 +95,35 @@ function orderedMusicLists() {
   return all.sort((a, b) => rank(a.id) - rank(b.id));
 }
 
-function musicHome() {
+// The Music tab has two slides: Liked Songs itself (what opens first) and your lists.
+// Picked by the pills at the top, not by swiping sideways, since a sideways swipe on a song
+// already queues it.
+let slide = store.get('echo.musicSlide', 'liked');
+const likedHome = (tab, v) => tab === 'music' && v.type === 'home' && slide === 'liked' && !editing;
+
+function musicHome(v) {
+  const pills = `<div class="seg slides"><button data-slide="liked" class="${slide === 'liked' && !editing ? 'active' : ''}">${icon('heart', true, 16)} Liked Songs</button><button data-slide="lists" class="${slide === 'lists' || editing ? 'active' : ''}">${icon('list', false, 16)} Playlists</button></div>`;
+  if (slide === 'liked' && !editing) {
+    const l = listMeta('liked'), t = tracksOf('liked');
+    return `${top('Music')}${banner()}<div class="page">${pills}
+      <div class="actions"><button class="btn primary" data-act="play-list">${icon('play', true, 18)} Play</button>${prefs().shuffleButton ? `<button class="btn round${v.shuffle ? ' on' : ''}" data-act="shuffle-list" aria-label="Shuffle">${icon('shuffle')}</button>` : ''}<span class="muted small">${l.total || (t ? t.length : 0)} songs</span></div>
+      ${t && t.length > 25 ? `<input class="search" data-search placeholder="Search in Liked Songs" value="${esc(v.q || '')}">` : ''}
+      <div class="rows">${t ? '' : '<p class="muted small">Your Liked Songs are being loaded from Spotify. This happens once.</p>'}</div><div class="more"></div>
+    </div>`;
+  }
   const hidden = new Set(prefs().hidden || []);
   const lists = orderedMusicLists();
   const shown = editing ? lists : lists.filter(l => !hidden.has(l.id));
-  const edit = `<button class="btn${editing ? ' primary' : ''}" data-act="edit" style="padding:8px 14px">${editing ? 'Done' : icon('edit', false, 18)}</button>`;
-  return `${top('Music', false, edit)}${banner()}<div class="page">
+  const meta = l => `${l.kind === 'discovery' ? 'New every morning · ' : ''}${l.total} songs`;
+  // Few lists: big covers, two per line. Many: rows.
+  const body = !shown.length ? (lists.length ? '<p class="muted small">All lists are hidden.</p>' : '<p class="muted small">Your playlists are being loaded from Spotify. This happens once; after that they show at once.</p>')
+    : !editing && shown.length <= 6 ? `<div class="bigtiles">${shown.map(l => `<div class="bigtile" data-list="${esc(l.id)}" role="button">${listTile(l, true)}<div class="t1">${esc(listName(l))}</div><div class="t2">${meta(l)}</div></div>`).join('')}</div>`
+    : shown.map((l, i) => `<div class="row${editing && hidden.has(l.id) ? ' faded' : ''}" ${editing ? '' : `data-list="${esc(l.id)}" role="button"`}>${listTile(l)}<div class="txt"><div class="t1">${esc(listName(l))}</div><div class="t2">${meta(l)}</div></div>
+      ${editing ? `<button class="btn round sm" data-up="${esc(l.id)}" ${i ? '' : 'disabled'} aria-label="Up">${icon('up')}</button><button class="btn round sm" data-down="${esc(l.id)}" ${i < shown.length - 1 ? '' : 'disabled'} aria-label="Down">${icon('down')}</button><button class="btn round sm" data-eye="${esc(l.id)}" aria-label="Show or hide">${icon(hidden.has(l.id) ? 'eyeoff' : 'eye')}</button>` : ''}</div>`).join('');
+  return `${top('Music')}${banner()}<div class="page">${pills}
     ${editing ? '<p class="small muted">Show or hide lists, and move them up or down.</p>' : ''}
-    ${shown.length ? shown.map((l, i) => `<div class="row${editing && hidden.has(l.id) ? ' faded' : ''}" ${editing ? '' : `data-list="${esc(l.id)}" role="button"`}>${listTile(l)}<div class="txt"><div class="t1">${esc(listName(l))}</div><div class="t2">${l.kind === 'discovery' ? 'New every morning · ' : ''}${l.total} songs</div></div>
-      ${editing ? `<button class="btn round sm" data-up="${esc(l.id)}" ${i ? '' : 'disabled'} aria-label="Up">${icon('up')}</button><button class="btn round sm" data-down="${esc(l.id)}" ${i < shown.length - 1 ? '' : 'disabled'} aria-label="Down">${icon('down')}</button><button class="btn round sm" data-eye="${esc(l.id)}" aria-label="Show or hide">${icon(hidden.has(l.id) ? 'eyeoff' : 'eye')}</button>` : ''}</div>`).join('')
-      : lists.length ? '<p class="muted small">All lists are hidden. Tap the pencil to show some.</p>' : '<p class="muted small">Your playlists are being loaded from Spotify. This happens once; after that they show at once.</p>'}
+    ${body}
+    <div class="editlink"><button data-act="edit" class="${editing ? 'btn primary' : 'muted small'}">${editing ? 'Done' : 'Edit lists'}</button></div>
   </div>`;
 }
 
@@ -223,7 +242,7 @@ function playCase(a, fromStart, partN) {
 
 function queueItem(tab, row) {
   const v = stacks[tab].at(-1);
-  if (v.type === 'list') {
+  if (v.type === 'list' || likedHome(tab, v)) {
     const t = tracksOf(v.id)?.[Number(row.dataset.track)];
     if (t) return { uri: t[0], name: t[1], artists: listMeta(v.id).kind === 'show' ? listMeta(v.id).name : t[2], image: t[4], ms: t[5] };
   }
@@ -309,6 +328,7 @@ function bind(tab) {
     const v = stacks[tab].at(-1);
     if (b.dataset.act === 'back') { history.back(); return; }
     if (b.dataset.act === 'edit') { editing = !editing; render(tab); return; }
+    if (b.dataset.slide) { editing = false; slide = b.dataset.slide; store.set('echo.musicSlide', slide); render(tab); screen(tab).scrollTop = 0; return; }
     if (b.dataset.eye) { const h = new Set(prefs().hidden || []); h.has(b.dataset.eye) ? h.delete(b.dataset.eye) : h.add(b.dataset.eye); await savePrefs({ hidden: [...h] }); render(tab); return; }
     if (b.dataset.up || b.dataset.down) {
       const ids = orderedMusicLists().map(l => l.id);
@@ -334,7 +354,7 @@ function bind(tab) {
     if (!e.target.matches('[data-search]')) return;
     const v = stacks[tab].at(-1);
     v.q = e.target.value;
-    if (v.type === 'list') fillRows(tab, v);
+    if (v.type === 'list' || likedHome(tab, v)) fillRows(tab, v);
     else { const pos = e.target.selectionStart; render(tab); const s = el.querySelector('[data-search]'); s.focus(); s.setSelectionRange(pos, pos); }
   });
 }
