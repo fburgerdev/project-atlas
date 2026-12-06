@@ -230,7 +230,7 @@ export function livePos() {
   return Math.min(now.item?.duration_ms || Infinity, now.progress_ms + (now.is_playing ? Date.now() - nowAt : 0));
 }
 
-async function control(action) {
+export async function control(action) {
   activate();
   try {
     const pos = livePos();
@@ -463,7 +463,7 @@ export function renderDevice() {
   for (const el of document.querySelectorAll('[data-pi]')) el.classList.toggle('on', now?.device?.name === piName);
 }
 
-function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
+export function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
 export function closeSheet(fromHistory) {
   if (!$('sheet').classList.contains('open')) return false;
   $('sheet').classList.remove('open'); $('sheet').setAttribute('aria-hidden', 'true');

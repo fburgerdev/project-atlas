@@ -5,11 +5,14 @@ import * as listen from './listen.js';
 import * as swipe from './swipe.js';
 import * as settings from './settings.js';
 import * as player from './player.js';
+import * as gestures from './gestures.js';
 
 const screens = { music: 'screen-music', audio: 'screen-audio', swipe: 'swipe-screen', settings: 'screen-settings' };
 let tab = 'music', beforeSettings = 'music';
-function show(name) {
+function show(name, dir = 0) {
   if (name === 'settings' && tab !== 'settings') beforeSettings = tab;
+  // Swiping back into Music lands on the Playlists slide, the one next to Hörspiele.
+  if (dir < 0 && name === 'music') listen.setSlide('lists');
   tab = name;
   for (const b of document.querySelectorAll('nav.tabs button')) b.classList.toggle('active', b.dataset.tab === name);
   for (const [k, id] of Object.entries(screens)) $(id).classList.toggle('hidden', k !== name);
@@ -17,6 +20,13 @@ function show(name) {
   swipe.show(name === 'swipe');
   if (name === 'music' || name === 'audio') listen.setActive(name);
   if (name === 'settings') settings.render();
+  if (dir) {
+    const el = $(screens[name]);
+    el.style.transition = 'none'; el.style.transform = `translateX(${dir * 40}px)`; el.style.opacity = '.3';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s'; el.style.transform = ''; el.style.opacity = '';
+    }));
+  }
 }
 window.echoShowTab = show;
 
@@ -41,6 +51,7 @@ window.addEventListener('popstate', () => {
 });
 
 swipe.init();
+gestures.init({ current: () => tab, show, step: (t, dir) => (t === 'music' || t === 'audio') && listen.step(t, dir) });
 const [, start] = location.hash.split('/');
 show(screens[start] ? start : 'music');
 listen.init();
