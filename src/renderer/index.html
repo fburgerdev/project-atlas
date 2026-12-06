@@ -2,32 +2,24 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; font-src 'self'">
   <title>Browser</title>
   <link rel="stylesheet" href="sidebar.css">
 </head>
 <body>
   <aside id="sidebar">
-    <div class="topbar drag">
-      <div class="nav no-drag">
-        <button id="back" title="Back (Alt+Left)">&#x2190;</button>
-        <button id="forward" title="Forward (Alt+Right)">&#x2192;</button>
-        <button id="reload" title="Reload (Ctrl+R)">&#x21bb;</button>
-      </div>
-      <div class="winctl no-drag">
-        <button id="win-min" title="Minimise">&#x2013;</button>
-        <button id="win-max" title="Maximise">&#x25a1;</button>
-        <button id="win-close" class="close" title="Close">&#x2715;</button>
-      </div>
+    <div class="side-head drag">
+      <span class="space-dot"></span>
+      <span id="space-head" class="no-drag"><span id="space-name"></span></span>
     </div>
-    <button id="urlbox" title="Edit address (Ctrl+L)"></button>
-
-    <div id="space-head"><span id="space-name"></span></div>
 
     <div id="lists">
       <div id="pinned" class="list" data-list="pinned"></div>
       <div class="divider"></div>
-      <button id="newtab" class="row newtab">+ New tab<span class="key">Ctrl+T</span></button>
+      <button id="newtab" class="row newtab">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="title">New tab</span><kbd>Ctrl T</kbd>
+      </button>
       <div id="tabs" class="list" data-list="tabs"></div>
     </div>
 
@@ -35,19 +27,47 @@
     <div id="downloads"></div>
 
     <div class="bottombar">
-      <button id="archive-btn" title="Archive: closed tabs">&#x2630;</button>
+      <button id="archive-btn" class="icon" title="Archive: closed tabs">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/></svg>
+      </button>
       <div id="spaces"></div>
-      <button id="add-space" title="New space (Ctrl+Shift+N)">+</button>
-      <button id="settings-btn" title="Settings">&#x2699;</button>
+      <button id="add-space" class="icon" title="New space (Ctrl+Shift+N)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="settings-btn" class="icon" title="Settings">
+        <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+      </button>
     </div>
     <div id="resize"></div>
   </aside>
-  <main id="main">
+
+  <section id="main">
+    <header class="topbar drag">
+      <div class="nav no-drag">
+        <button id="toggle-sidebar" class="icon" title="Sidebar (Ctrl+S)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+        </button>
+        <button id="back" class="icon" title="Back (Alt+Left)"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button id="forward" class="icon" title="Forward (Alt+Right)"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button id="reload" class="icon" title="Reload (Ctrl+R)"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M20 4.5v4.5h-4.5"/></svg></button>
+      </div>
+      <button id="urlbox" class="no-drag" title="Edit address (Ctrl+L)">
+        <span class="lock"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></span>
+        <span id="url-host"></span><span id="url-title"></span>
+      </button>
+      <div class="grow"></div>
+    </header>
     <div class="empty">
-      <p><b>Ctrl+T</b> new tab · <b>Ctrl+L</b> address · <b>Ctrl+W</b> close</p>
-      <p><b>Ctrl+D</b> pin · <b>Ctrl+Shift+S</b> split · <b>Ctrl+S</b> sidebar · <b>Ctrl+1…9</b> spaces</p>
+      <div class="keys">
+        <span><kbd>Ctrl T</kbd> new tab</span>
+        <span><kbd>Ctrl L</kbd> address</span>
+        <span><kbd>Ctrl D</kbd> pin</span>
+        <span><kbd>Ctrl Shift S</kbd> split</span>
+        <span><kbd>Ctrl S</kbd> sidebar</span>
+        <span><kbd>Ctrl 1…9</kbd> spaces</span>
+      </div>
     </div>
-  </main>
+  </section>
   <div id="toast" hidden></div>
   <script src="sidebar.js"></script>
 </body>

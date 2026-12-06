@@ -12,7 +12,13 @@ let sel = 0;
 let seq = 0;
 let itemsFor = null; // the text the shown list belongs to
 
-const ICONS = { go: '→', search: '⌕', tab: '▭', history: '↺', archive: '☰' };
+const ICONS = {
+  go: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>',
+  tab: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.5"/></svg>',
+  history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+  archive: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/></svg>',
+};
 const KINDS = { tab: 'Switch to tab', history: '', archive: 'Archive', go: '', search: '' };
 
 function displayUrl(url) {
@@ -33,7 +39,12 @@ function renderResults() {
   $('results').replaceChildren(...items.map((it, i) => {
     const row = document.createElement('div');
     row.className = 'item' + (i === sel ? ' sel' : '');
-    const icon = Object.assign(document.createElement('span'), { className: 'icon', textContent: ICONS[it.kind] || '·' });
+    const icon = Object.assign(document.createElement('span'), { className: 'icon' });
+    icon.innerHTML = ICONS[it.kind] || ICONS.go;
+    if (it.favicon && it.kind !== 'go' && it.kind !== 'search') {
+      const img = Object.assign(document.createElement('img'), { src: it.favicon, alt: '' });
+      img.onload = () => icon.replaceChildren(img);
+    }
     const title = Object.assign(document.createElement('span'), {
       className: 'title',
       textContent: it.kind === 'search' ? `Search "${it.title}"` : it.kind === 'go' ? displayUrl(it.url) : it.title,

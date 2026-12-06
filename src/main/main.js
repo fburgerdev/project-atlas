@@ -13,6 +13,9 @@ const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
 
 const GAP = 8;
+const TOP = 40; // the top bar, as tall as Windows' own window buttons
+const RADIUS = 10;
+const RAIL = '#171924';
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
@@ -116,6 +119,8 @@ function viewModel() {
     },
     nav: {
       url: activeTab ? activeTab.url : '',
+      title: activeTab ? activeTab.title : '',
+      loading: !!(activeTab && loading.has(activeTab.id)),
       canGoBack: !!(wc && wc.navigationHistory.canGoBack()),
       canGoForward: !!(wc && wc.navigationHistory.canGoForward()),
     },
@@ -144,6 +149,7 @@ function ensureView(tabId) {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
   });
   view.setBackgroundColor('#ffffff');
+  view.setBorderRadius(RADIUS);
   views.set(tabId, view);
   wireContents(tabId, view.webContents);
   view.webContents.loadURL(tab.url).catch(() => {});
@@ -177,13 +183,14 @@ function layout() {
 
   const full = !!fullscreenTabId && visible[0] === fullscreenTabId;
   const left = full ? 0 : sidebarHidden ? GAP : state.settings.sidebarWidth;
-  const top = full ? 0 : GAP;
+  const top = full ? 0 : TOP;
   const width = Math.max(100, w - left - (full ? 0 : GAP));
   const height = Math.max(100, h - top - (full ? 0 : GAP));
   const colWidth = visible.length === 2 ? Math.floor((width - GAP) / 2) : width;
 
   visible.forEach((id, i) => {
     const view = ensureView(id);
+    view.setBorderRadius(full ? 0 : RADIUS);
     view.setBounds({ x: left + i * (colWidth + GAP), y: top, width: i === 1 ? width - colWidth - GAP : colWidth, height });
     if (!attached.has(id)) {
       win.contentView.addChildView(view);
@@ -194,7 +201,7 @@ function layout() {
   if (overlay && overlayMode) {
     if (overlayMode === 'find') {
       const fw = 360;
-      overlay.setBounds({ x: left + width - fw - 12, y: top + 8, width: fw, height: 52 });
+      overlay.setBounds({ x: left + width - fw - 12, y: top + 10, width: fw, height: 48 });
     } else {
       overlay.setBounds({ x: 0, y: 0, width: w, height: h });
     }
@@ -549,7 +556,7 @@ function spaceMenu(spaceId) {
   if (!space) return;
   const items = [
     { label: 'Rename', click: () => win.webContents.send('rename-space', spaceId) },
-    { label: 'Colour', submenu: S.COLORS.map((c, i) => ({ label: ['Blue', 'Coral', 'Teal', 'Violet', 'Gold', 'Slate'][i] || c, type: 'radio', checked: space.color === c, click: () => { S.setSpaceColor(state, spaceId, c); changed(); } })) },
+    { label: 'Colour', submenu: S.COLORS.map((c, i) => ({ label: S.COLOR_NAMES[i], type: 'radio', checked: space.color === c, click: () => { S.setSpaceColor(state, spaceId, c); changed(); } })) },
     { label: 'New space', click: () => runCommand('newSpace') },
   ];
   if (state.spaces.length > 1) {
@@ -681,8 +688,10 @@ function createWindow() {
     ...windowBounds(),
     minWidth: 600,
     minHeight: 400,
-    frame: false,
-    backgroundColor: '#1f2129',
+    // No title bar of its own; Windows draws minimise, maximise and close at the top right.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: RAIL, symbolColor: '#949ab7', height: TOP },
+    backgroundColor: RAIL,
     title: 'Browser',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
     webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true },
@@ -744,6 +753,7 @@ if (!app.requestSingleInstanceLock()) {
     if (process.env.APP_BROWSER_SMOKE) {
       require('../../scripts/smoke.js')({
         app,
+        paths: { preload: PRELOAD, renderer: RENDERER },
         getWindow: () => win,
         run: (what, arg) => {
           const space = S.activeSpace(state);
@@ -751,6 +761,7 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'pinFirst') { S.pinTab(state, space.tabs[space.tabs.length - 1]); return changed(); }
           if (what === 'splitTwo') { const ids = S.orderedTabs(space); S.setSplit(state, ids[1], ids[0]); return afterSwitch(); }
           if (what === 'command') return runCommand(arg);
+          if (what === 'closeOverlay') return closeOverlay();
           if (what === 'state') return S.serialize(state);
         },
       });
