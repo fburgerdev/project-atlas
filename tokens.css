@@ -31,7 +31,9 @@
   --serif: 'Literata Variable', 'Literata', Georgia, serif;
   --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  /* Shape: square corners, hairlines */
-  --radius: 0;
+  /* Shape: rounded corners, hairlines */
+  --radius: 8px;        /* buttons, rows, fields */
+  --radius-panel: 12px; /* panels, cards, menus */
+  --radius-tile: 22.5%; /* app icon tiles */
   --hairline: 1px solid var(--line);
 }
