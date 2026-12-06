@@ -51,3 +51,6 @@ export function validRegistry(r) {
     && r.apps.every((a) => a && typeof a.id === 'string' && typeof a.name === 'string' && Array.isArray(a.installs || []))
     && r.connections.every((c) => c && typeof c.id === 'string' && typeof c.provides === 'string');
 }
+
+// Apps in alphabetical order, numbered from 1.
+export const sortedApps = (apps) => [...apps].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));

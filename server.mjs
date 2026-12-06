@@ -114,6 +114,34 @@ async function liveState(force = false) {
   };
 }
 
+/* ---------- App icons: each app's own icon, read from the page it serves ---------- */
+
+const iconCache = new Map(); // appId -> { at, type, body } (body null = none found)
+
+async function appIcon(appId) {
+  const hit = iconCache.get(appId);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
+  const reg = await readRegistry();
+  const app = reg.apps.find((a) => a.id === appId);
+  let found = null;
+  for (const inst of (app?.installs || []).filter((i) => i.url)) {
+    try {
+      const page = await fetch(inst.url, { signal: AbortSignal.timeout(5000) });
+      const html = await page.text();
+      const tag = (html.match(/<link[^>]+rel=["'](?:shortcut )?icon["'][^>]*>/i) || [])[0];
+      const href = tag && (tag.match(/href=["']([^"']+)["']/i) || [])[1];
+      if (!href) continue;
+      const res = await fetch(new URL(href, inst.url), { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) continue;
+      found = { type: res.headers.get('content-type') || 'image/svg+xml', body: Buffer.from(await res.arrayBuffer()) };
+      break;
+    } catch {}
+  }
+  const entry = { at: Date.now(), ...(found || { type: '', body: null }) };
+  iconCache.set(appId, entry);
+  return entry;
+}
+
 /* ---------- lib-ui tokens: fetched at start, bundled copy as fallback ---------- */
 
 async function refreshTokens() {
@@ -156,6 +184,12 @@ async function handle(req, res) {
   }
   if (req.method !== 'GET') return send(res, 405, { error: 'method' });
 
+  if (p.startsWith('/api/icon/') && req.method === 'GET') {
+    const icon = await appIcon(decodeURIComponent(p.slice('/api/icon/'.length)));
+    if (!icon.body) return send(res, 404, 'none', 'text/plain');
+    res.writeHead(200, { 'Content-Type': icon.type, 'Cache-Control': 'max-age=600' });
+    return res.end(icon.body);
+  }
   if (p === '/tokens.css') {
     const file = existsSync(TOKENS_CACHE) ? TOKENS_CACHE : path.join(PUBLIC, 'tokens.css');
     return send(res, 200, await fs.readFile(file), 'text/css');

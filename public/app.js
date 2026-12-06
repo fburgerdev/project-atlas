@@ -1,5 +1,5 @@
 // Atlas UI: four views over the registry (what Florian records) and live state (what the machine reports).
-import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId } from './model.js';
+import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -76,7 +76,7 @@ function installRow(app, i, label, extra = '') {
 
 const views = {
   apps() {
-    const tiles = reg.apps.map((app) => {
+    const tiles = sortedApps(reg.apps).map((app, n) => {
       const unmet = unmetRequired(app, reg, checks());
       const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
         `<button class="ghost small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
@@ -84,8 +84,8 @@ const views = {
       return `
         <article class="card ${unmet.length ? 'alert' : ''}">
           <div class="card-head">
-            <div class="app-mark">${esc(app.name[0] || '?')}</div>
-            <div class="grow"><div class="card-title">${esc(app.name)}</div><div class="card-about">${esc(app.about)}</div></div>
+            <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
+            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}</div><div class="card-about">${esc(app.about)}</div></div>
             <button class="ghost small" data-edit-app="${esc(app.id)}">Edit</button>
           </div>
           <div><div class="label">Needs</div><div class="row">
@@ -298,7 +298,7 @@ function install(appId, deviceId) {
     title: 'Install on device',
     okText: 'Install',
     fields: [
-      { name: 'app', label: 'App', type: 'select', options: reg.apps.map((a) => [a.id, a.name]), value: firstApp },
+      { name: 'app', label: 'App', type: 'select', options: sortedApps(reg.apps).map((a, n) => [a.id, `${n + 1} · ${a.name}`]), value: firstApp },
       { name: 'device', label: 'Device', type: 'select', options: devices.map((d) => [d.id, deviceName(d.id)]), value: deviceId || devices.find((d) => d.self)?.id || devices[0]?.id },
       { name: 'url', label: 'Where it answers (optional)', placeholder: 'http://127.0.0.1:4500/' },
       { name: 'install-check', type: 'html' },
