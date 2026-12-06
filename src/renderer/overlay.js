@@ -24,7 +24,7 @@ const ICONS = {
   key: '<svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M18 12v3M15 12v2"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 7V4.5h4V7M6.5 7l1 13h9l1-13"/></svg>',
 };
-const KINDS = { tab: 'Switch to tab', history: '', archive: 'Archive', go: '', search: '' };
+const KINDS = { tab: 'Switch to tab', history: '', archive: 'Archive', go: '', search: '', space: 'Go to space' };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -58,6 +58,7 @@ function close() {
 function renderResults() {
   $('results').replaceChildren(...items.map((it, i) => {
     const icon = el('span', { class: 'icon', html: ICONS[it.kind] || ICONS.go });
+    if (it.kind === 'space') icon.replaceChildren(el('span', { class: 'space-dot', style: `background:${it.color}` }));
     if (it.favicon && it.kind !== 'go' && it.kind !== 'search') {
       const img = el('img', { src: it.favicon, alt: '' });
       img.onload = () => icon.replaceChildren(img);
@@ -65,7 +66,7 @@ function renderResults() {
     const row = el('div', { class: 'item' + (i === sel ? ' sel' : '') },
       icon,
       el('span', { class: 'title', text: it.kind === 'search' ? `Search "${it.title}"` : it.kind === 'go' ? displayUrl(it.url) : it.title }),
-      el('span', { class: 'url', text: it.kind === 'search' || it.kind === 'go' ? '' : displayUrl(it.url) }),
+      el('span', { class: 'url', text: it.kind === 'search' || it.kind === 'go' || it.kind === 'space' ? '' : displayUrl(it.url) }),
       el('span', { class: 'kind', text: KINDS[it.kind] || '' }));
     row.onmousemove = () => { if (sel !== i) { sel = i; renderResults(); } };
     row.onmousedown = (e) => { e.preventDefault(); choose(i); };

@@ -60,7 +60,7 @@ function addSpace(state, name) {
   const color = COLORS[state.spaces.length % COLORS.length];
   const space = makeSpace(name || `Space ${state.spaces.length + 1}`, color);
   state.spaces.push(space);
-  state.activeSpaceId = space.id;
+  setActiveSpace(state, space.id);
   return space;
 }
 
@@ -74,8 +74,38 @@ function setSpaceColor(state, id, color) {
   if (space && /^#[0-9a-f]{6}$/i.test(color)) space.color = color;
 }
 
+// Every change of space goes through here, so "back to the last space" knows where.
+function setActiveSpace(state, id) {
+  if (!getSpace(state, id) || state.activeSpaceId === id) return;
+  state.previousSpaceId = state.activeSpaceId;
+  state.activeSpaceId = id;
+}
+
 function switchSpace(state, id) {
-  if (getSpace(state, id)) state.activeSpaceId = id;
+  setActiveSpace(state, id);
+}
+
+// Ctrl+Space: the space you were in before this one.
+function toggleLastSpace(state) {
+  if (getSpace(state, state.previousSpaceId)) setActiveSpace(state, state.previousSpaceId);
+}
+
+const isHome = (space) => /^home$/i.test(space.name.trim());
+
+// The number keys: the areas 1 to 8 in their order, Home always 9, so the
+// numbers stay put however many areas there are.
+function spaceNumbers(state) {
+  const numbers = new Map();
+  let n = 0;
+  for (const s of state.spaces) if (!isHome(s) && n < 8) numbers.set(s.id, ++n);
+  const home = state.spaces.find(isHome);
+  if (home) numbers.set(home.id, 9);
+  return numbers;
+}
+
+function spaceForNumber(state, number) {
+  for (const [id, n] of spaceNumbers(state)) if (n === number) return getSpace(state, id);
+  return null;
 }
 
 // Removes a space; its tabs go to the archive. The last space stays.
@@ -127,7 +157,7 @@ function activateTab(state, tabId, now = Date.now()) {
     space.activeTabId = tabId;
   }
   state.tabs[tabId].lastActive = now;
-  state.activeSpaceId = space.id;
+  setActiveSpace(state, space.id);
 }
 
 function updateTab(state, tabId, patch) {
@@ -315,6 +345,7 @@ function loadState(raw) {
     version: 1,
     spaces: [],
     activeSpaceId: raw.activeSpaceId,
+    previousSpaceId: raw.previousSpaceId || null,
     tabs: {},
     archive: Array.isArray(raw.archive) ? raw.archive.filter((a) => a && typeof a.url === 'string').slice(0, ARCHIVE_LIMIT) : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
@@ -371,6 +402,9 @@ module.exports = {
   renameSpace,
   setSpaceColor,
   switchSpace,
+  toggleLastSpace,
+  spaceNumbers,
+  spaceForNumber,
   removeSpace,
   moveSpace,
   openTab,

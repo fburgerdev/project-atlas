@@ -152,7 +152,7 @@ function viewModel() {
   const wc = activeContents();
   const activeTab = state.tabs[space.activeTabId];
   return {
-    spaces: state.spaces.map((s) => ({ id: s.id, name: s.name, color: s.color })),
+    spaces: (() => { const numbers = S.spaceNumbers(state); return state.spaces.map((s) => ({ id: s.id, name: s.name, color: s.color, number: numbers.get(s.id) || null })); })(),
     space: {
       id: space.id,
       name: space.name,
@@ -465,9 +465,12 @@ function runCommand(name) {
     case 'devTools': return wc && wc.toggleDevTools();
     case 'passwords': return openOverlay('passwords', {});
     case 'fullscreen': return win.setFullScreen(!win.isFullScreen());
+    case 'lastSpace':
+      S.toggleLastSpace(state);
+      return afterSwitch();
     default:
       if (/^space[1-9]$/.test(name)) {
-        const target = state.spaces[Number(name.slice(5)) - 1];
+        const target = S.spaceForNumber(state, Number(name.slice(5)));
         if (target) switchSpace(target.id);
       }
   }
@@ -543,13 +546,15 @@ function closeOverlay() {
 
 function suggestionsFor(text) {
   const tabs = Object.values(state.tabs).filter((t) => S.spaceOfTab(state, t.id));
-  return suggest(text, { tabs, history, archive: state.archive, engine: state.settings.searchEngine });
+  const spaces = state.spaces.filter((s) => s.id !== state.activeSpaceId);
+  return suggest(text, { tabs, history, archive: state.archive, spaces, engine: state.settings.searchEngine });
 }
 
 function chooseSuggestion(item, target) {
   closeOverlay();
   if (!item) return;
   if (item.kind === 'tab' && item.tabId && state.tabs[item.tabId]) return activateTab(item.tabId);
+  if (item.kind === 'space' && item.spaceId) return switchSpace(item.spaceId);
   const wc = activeContents();
   if (target === 'current' && wc) {
     wc.loadURL(item.url).catch(() => {});
@@ -935,7 +940,7 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'peek') return setPeek(arg);
           if (what === 'peekContents') return peekView.webContents;
           if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
-          if (what === 'switchFirst') return switchSpace(state.spaces[0].id);
+          if (what === 'switchFirst') return switchSpace(S.spaceForNumber(state, 1).id);
           if (what === 'activeSpace') return S.activeSpace(state).name;
           if (what === 'peekState') return { peeking, hidden: sidebarHidden, onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
           if (what === 'state') return S.serialize(state);

@@ -149,12 +149,17 @@ body.peek.drawer-open #sidebar {
 #downloads .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--space); }
 
 .bottombar { display: flex; align-items: center; gap: 2px; height: 40px; flex: none; padding-top: 6px; }
-#spaces { flex: 1; display: flex; justify-content: center; gap: 2px; overflow: hidden; }
-#spaces button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; }
-#spaces button:hover, #spaces button.drop-into { background: var(--veil); }
-#spaces button span { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: 0.55; transition: all 140ms; }
-#spaces button.active span { width: 10px; height: 10px; opacity: 1; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18); }
-#spaces button:hover span { opacity: 1; }
+/* The spaces as named chips, in their colours: the areas in order, Home last. */
+#spaces { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 2px 2px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+#spaces .chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 8px; max-width: 100%;
+  border-radius: 13px; color: var(--muted); font: 550 12.5px/1 var(--sans); white-space: nowrap;
+  transition: background 120ms, color 120ms;
+}
+#spaces .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+#spaces .chip .name { overflow: hidden; text-overflow: ellipsis; }
+#spaces .chip:hover, #spaces .chip.drop-into { background: var(--veil); color: var(--text); }
+#spaces .chip.active { background: var(--veil-strong); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); }
 
 #resize { position: absolute; top: 0; right: -5px; width: 8px; height: 100%; cursor: ew-resize; z-index: 2; }
 

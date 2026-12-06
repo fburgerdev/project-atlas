@@ -32,6 +32,7 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 - Closing a normal tab archives it. Closing a pinned tab only unloads it and brings it back to its pinned page.
 - Normal tabs not opened for `archiveAfterHours` (12 by default, 0 is never) go to the archive; checked at start and every 10 minutes. The active tab and the shown split stay.
 - A split is two tabs of one space; both show whenever one of them is active.
+- A space is an area of Florian's; Home is the one space outside the areas. The number keys give the areas 1 to 8 in their order and Home 9; the sidebar shows the spaces as named chips in that order, and the swipe follows it. Every change of space goes through one place in the model, so Ctrl+Space can go back to the space before.
 - Tabs load only when first shown, so a start with many tabs is fast.
 
 ## Saved data

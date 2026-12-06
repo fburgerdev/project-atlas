@@ -141,10 +141,12 @@ for (const list of [$('pinned'), $('tabs')]) {
 
 function renderSpaces() {
   const box = $('spaces');
-  box.replaceChildren(...model.spaces.map((s, i) => {
+  // The areas in their order, Home last: the same order as the number keys.
+  const ordered = [...model.spaces].sort((x, y) => (x.number || 99) - (y.number || 99));
+  box.replaceChildren(...ordered.map((s) => {
     const b = el('button', {
-      class: s.id === model.space.id ? 'active' : '',
-      title: `${s.name} (Ctrl+${i + 1})`,
+      class: 'chip' + (s.id === model.space.id ? ' active' : ''),
+      title: s.number ? `${s.name}  ·  Ctrl ${s.number} or Alt ${s.number}` : s.name,
       style: `--c:${s.color}`,
       onclick: () => send('switchSpace', { spaceId: s.id }),
       oncontextmenu: (e) => { e.preventDefault(); send('spaceMenu', { spaceId: s.id }); },
@@ -157,7 +159,7 @@ function renderSpaces() {
         dragging = null;
         clearDropMarks();
       },
-    }, el('span'));
+    }, el('span', { class: 'dot' }), el('span', { class: 'name', text: s.name }));
     return b;
   }));
 }
@@ -374,12 +376,15 @@ if (PEEK) {
 // ---- spaces on a slide, as in Arc: a sideways swipe on the sidebar (two fingers on
 // the touchpad) goes to the next or previous space, and the tabs slide with it ----
 
+// The spaces in the order the chips and number keys use: areas in order, Home last.
+const spaceOrder = () => [...model.spaces].sort((x, y) => (x.number || 99) - (y.number || 99)).map((s) => s.id);
+
 let shownSpaceId = null;
 function slideToSpace(spaceId) {
   const before = shownSpaceId;
   shownSpaceId = spaceId;
   if (!before || before === spaceId) return;
-  const ids = model.spaces.map((s) => s.id);
+  const ids = spaceOrder();
   const forward = ids.indexOf(spaceId) > ids.indexOf(before);
   const lists = $('lists');
   lists.classList.remove('slide-from-right', 'slide-from-left');
@@ -406,7 +411,7 @@ $('sidebar').addEventListener('wheel', (e) => {
   }, 180);
   if (swipeLocked) return;
   swipe += e.deltaX;
-  const ids = model.spaces.map((s) => s.id);
+  const ids = spaceOrder();
   const i = ids.indexOf(model.space.id);
   const next = swipe > 0 ? ids[i + 1] : ids[i - 1];
   // Follows the fingers a little, and resists where there is no space to go to.

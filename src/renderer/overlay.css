@@ -108,3 +108,5 @@ button.icon:hover { background: var(--raised); color: var(--text); }
 .login .acts button:hover { background: var(--line); color: var(--text); }
 .login .acts button.danger:hover { color: #ff8f8f; }
 .p-foot { padding: 10px 20px 14px; color: var(--faint); font-size: 12px; border-top: 1px solid var(--line); }
+
+.item .icon .space-dot { width: 10px; height: 10px; border-radius: 50%; }

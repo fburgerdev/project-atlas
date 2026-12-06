@@ -87,6 +87,7 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await base.executeJavaScript("(async () => { for (let i = 0; i < 6; i++) { document.getElementById('sidebar').dispatchEvent(new WheelEvent('wheel', { deltaX: -25, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 20)); } })()");
       await wait(600);
       note('swipe in page, fingers right: -> ' + run('activeSpace'));
+      await offscreen('chips', 'index.html', null);
       run('command', 'toggleSidebar');
       run('peek', true);
       await wait(600);

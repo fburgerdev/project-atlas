@@ -28,6 +28,7 @@ function shortcutFor(input) {
       case 's': return 'toggleSidebar';
       case 'r': return 'reload';
       case 'f': return 'find';
+      case ' ': return 'lastSpace';
       case 'tab': return 'nextTab';
       case 'pagedown': return 'nextTab';
       case 'pageup': return 'prevTab';
@@ -38,6 +39,8 @@ function shortcutFor(input) {
     }
   }
   if (alt && !ctrl && !shift) {
+    // As in Dot, Alt and a number goes somewhere: here, to that space.
+    if (/^[1-9]$/.test(key)) return 'space' + key;
     if (key === 'arrowleft') return 'back';
     if (key === 'arrowright') return 'forward';
     return null;
