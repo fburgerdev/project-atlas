@@ -1,12 +1,21 @@
 // Atlas UI: four views over the registry (what Florian records) and live state (what the machine reports).
-import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf } from './model.js';
+import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
+import { buildGraph, neighbours, contractsOf, summary, cleanPath } from './contracts.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let reg = null;   // registry
 let live = { devices: [], repos: [], checks: {}, probes: {} };
-const ui = { repoFilter: '' };
+let con = null;   // contracts: { written, contracts, results, checkedAt }
+const ui = { repoFilter: '', sel: null };
+
+async function loadContracts(refresh = false) {
+  const res = await fetch('/api/contracts' + (refresh ? '?refresh=1' : ''));
+  if (!res.ok) throw new Error('contracts ' + res.status);
+  con = await res.json();
+  render();
+}
 
 /* ---------- Data ---------- */
 
@@ -179,6 +188,43 @@ const views = {
       </table>`;
   },
 
+  contracts() {
+    const head = (extra = '') => `
+      <header class="view">
+        <div><h1>Contracts</h1><p class="sub">Atlas's ground truth. Every app has to match them; when one breaks, the app gets repaired, never the contract.</p>${extra}</div>
+        <div class="row"><button class="ghost" data-check-contracts>Check now</button><button class="primary" data-add-contract>Add contract</button></div>
+      </header>`;
+    if (!con) return head() + '<p class="sub">Checking the contracts…</p>';
+    const s = summary(con.results);
+    const counts = `<p class="sub row">
+      <span class="chip ok">${s.holds} hold</span>
+      ${s.broken ? `<span class="chip danger">${s.broken} broken</span>` : ''}
+      ${s.unknown ? `<span class="chip off">${s.unknown} not checked</span>` : ''}
+      ${s.idle ? `<span class="chip off">${s.idle} optional, idle</span>` : ''}
+      <span class="label">checked ${esc(con.checkedAt ? new Date(con.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–')}</span></p>`;
+    const graph = buildGraph(reg, con.contracts, con.results, live);
+    const byId = Object.fromEntries(con.contracts.map((c) => [c.id, c]));
+    const order = { broken: 0, unknown: 1, holds: 2, idle: 3 };
+    const KIND = { manifest: 'manifest', connection: 'connection', device: 'device', path: 'repo path' };
+    const rows = [...con.contracts].sort((a, b) => order[con.results[a.id]?.state] - order[con.results[b.id]?.state]).map((c) => {
+      const r = con.results[c.id] || {};
+      const on = ui.sel?.contract === c.id;
+      return `<tr class="${on ? 'focus' : ''}" data-sel-contract="${esc(c.id)}">
+        <td>${stateChip(r.state)}</td>
+        <td>${esc(c.intent)}</td>
+        <td><span class="chip">${KIND[c.kind]}</span></td>
+        <td class="card-about">${esc(r.detail || '')}</td>
+        <td class="right">${c.written ? `<button class="ghost small" data-edit-contract="${esc(c.id)}">Edit</button>` : '<span class="label" title="Follows from the registry">implied</span>'}</td></tr>`;
+    }).join('');
+    return head(counts) + `
+      <div class="graph-wrap">
+        <div class="graph" id="graph">${graphSvg(graph)}</div>
+        <aside class="graph-panel">${graphPanel(graph, byId)}</aside>
+      </div>
+      <div class="section-head"><h2>All contracts <span class="label">${con.contracts.length}</span></h2></div>
+      <table><thead><tr><th>State</th><th>Contract</th><th>Kind</th><th>Last check</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  },
+
   registry() {
     const places = reg.places.map((p, i) => `
       <tr><td class="mono">${esc(p.name)}</td><td><span class="chip">${esc(p.kind)}</span></td><td>${esc(p.where)}</td><td>${esc(p.truth)}</td>
@@ -203,6 +249,134 @@ const views = {
       <table><thead><tr><th>Repo</th><th>Visibility</th><th>Last push</th><th>Ground truth for</th><th></th></tr></thead><tbody>${repoRows || '<tr><td colspan="5" class="muted">No repos (is gh logged in?)</td></tr>'}</tbody></table>`;
   },
 };
+
+/* ---------- Contracts graph ---------- */
+
+const STATE_TEXT = { holds: 'holds', broken: 'broken', unknown: 'not checked', idle: 'idle' };
+const STATE_CLS = { holds: 'ok', broken: 'danger', unknown: 'off', idle: 'off' };
+const stateChip = (st) => `<span class="chip ${STATE_CLS[st] || 'off'}">${STATE_TEXT[st] || 'not checked'}</span>`;
+
+const G = { w: 200, h: 46, gap: 14, cols: [20, 380, 740], width: 960, top: 34 };
+
+// Lays the nodes out in three columns: devices | apps | connections, then repo paths grouped by repo.
+function layout(graph) {
+  const pos = new Map();
+  const labels = [];
+  const col = (c) => graph.nodes.filter((n) => n.col === c);
+  const apps = sortedApps(reg.apps).map((a) => graph.nodes.find((n) => n.id === `app:${a.id}`)).filter(Boolean);
+  const used = new Set(graph.edges.flatMap((e) => [e.from, e.to]));
+  const devices = col(0).sort((a, b) => (used.has(b.id) - used.has(a.id)) || a.label.localeCompare(b.label));
+  const conns = col(2).filter((n) => n.kind !== 'path');
+  const paths = col(2).filter((n) => n.kind === 'path').sort((a, b) => a.repo.localeCompare(b.repo) || a.path.localeCompare(b.path));
+  const right = [...conns.map((n) => ({ n })), ...paths.flatMap((n, i) => (i === 0 || paths[i - 1].repo !== n.repo ? [{ group: n.sub }, { n }] : [{ n }]))];
+  const step = G.h + G.gap;
+  const tall = (list) => list.reduce((y, it) => y + (it.group ? 26 : step), 0);
+  const height = Math.max(tall(devices.map((n) => ({ n }))), tall(apps.map((n) => ({ n }))), tall(right)) + G.top;
+  const place = (list, c) => {
+    let y = G.top + (height - G.top - tall(list)) / 2;
+    for (const it of list) {
+      if (it.group) { labels.push({ x: G.cols[c], y: y + 18, text: it.group }); y += 26; continue; }
+      pos.set(it.n.id, { x: G.cols[c], y }); y += step;
+    }
+  };
+  place(devices.map((n) => ({ n })), 0);
+  place(apps.map((n) => ({ n })), 1);
+  place(right, 2);
+  return { pos, labels, height: height + 6 };
+}
+
+function graphSvg(graph) {
+  const { pos, labels, height } = layout(graph);
+  const focus = ui.sel?.node ? neighbours(graph, ui.sel.node) : null;
+  const dimN = (id) => (focus && !focus.nodes.has(id) ? ' dim' : '');
+  const edgePath = (e) => {
+    const a = pos.get(e.from), b = pos.get(e.to);
+    if (!a || !b) return '';
+    const left = b.x < a.x;
+    const x1 = left ? a.x : a.x + G.w, x2 = left ? b.x + G.w : b.x;
+    const y1 = a.y + G.h / 2, y2 = b.y + G.h / 2, mx = (x1 + x2) / 2;
+    return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+  };
+  const edges = graph.edges.map((e) => {
+    const d = edgePath(e);
+    if (!d) return '';
+    const on = ui.sel?.contract === e.contract;
+    const dim = (focus && !focus.edges.includes(e)) || (ui.sel?.contract && !on) ? ' dim' : '';
+    return `<g class="edge s-${e.state}${e.optional ? ' optional' : ''}${on ? ' on' : ''}${dim}" data-sel-contract="${esc(e.contract)}">
+      <path class="hit" d="${d}"/><path class="line" d="${d}"><title>${esc(con.contracts.find((c) => c.id === e.contract)?.intent || '')}</title></path></g>`;
+  }).join('');
+  const nodes = graph.nodes.map((n) => {
+    const p = pos.get(n.id);
+    if (!p) return '';
+    const m = n.manifest ? `<circle class="mf s-${n.manifest.state}" cx="${p.x + 14}" cy="${p.y + G.h / 2}" r="4"><title>manifest: ${esc(STATE_TEXT[n.manifest.state])}</title></circle>` : '';
+    const tx = p.x + (n.manifest ? 26 : 14);
+    return `<g class="node k-${n.kind}${n.self ? ' self' : ''}${n.broken ? ' broken' : ''}${n.missing ? ' missing' : ''}${ui.sel?.node === n.id ? ' on' : ''}${dimN(n.id)}" data-sel-node="${esc(n.id)}">
+      <rect x="${p.x}" y="${p.y}" width="${G.w}" height="${G.h}" rx="10"/>${m}
+      <text x="${tx}" y="${p.y + (n.sub ? 19 : 28)}" class="t">${esc(n.label.length > 24 ? n.label.slice(0, 23) + '…' : n.label)}</text>
+      ${n.sub ? `<text x="${tx}" y="${p.y + 35}" class="s">${esc(n.sub)}</text>` : ''}</g>`;
+  }).join('');
+  const heads = ['Devices', 'Apps', 'Connections and repos'].map((t, i) => `<text class="colhead" x="${G.cols[i]}" y="14">${t.toUpperCase()}</text>`).join('');
+  const groups = labels.map((l) => `<text class="grouphead" x="${l.x}" y="${l.y}">${esc(l.text)}</text>`).join('');
+  return `<svg viewBox="0 0 ${G.width} ${height}" width="100%" role="img" aria-label="Contracts graph">${heads}${groups}${edges}${nodes}</svg>`;
+}
+
+function graphPanel(graph, byId) {
+  const one = (c) => {
+    const r = con.results[c.id] || {};
+    return `<div class="pc"><div class="row">${stateChip(r.state)}<span class="label">${esc(c.kind === 'path' ? `${c.access} · ${c.repo}` : c.kind)}</span></div>
+      <div>${esc(c.intent)}</div><div class="card-about">${esc(r.detail || '')}</div>
+      ${c.written ? `<div><button class="ghost small" data-edit-contract="${esc(c.id)}">Edit</button></div>` : ''}</div>`;
+  };
+  if (ui.sel?.contract && byId[ui.sel.contract]) return `<h2>Contract</h2>${one(byId[ui.sel.contract])}<p class="card-about"><a href="#contracts" data-clear-sel>Show everything</a></p>`;
+  if (ui.sel?.node) {
+    const n = graph.nodes.find((x) => x.id === ui.sel.node);
+    const ids = contractsOf(graph, ui.sel.node);
+    const broken = ids.filter((id) => con.results[id]?.state === 'broken').length;
+    return `<h2>${esc(n?.label || '')}</h2><p class="card-about">${ids.length} contract${ids.length === 1 ? '' : 's'}${broken ? `, <span class="danger-text">${broken} broken</span>` : ''}. A change here touches what is lit.</p>
+      ${ids.map((id) => byId[id] && one(byId[id])).join('')}<p class="card-about"><a href="#contracts" data-clear-sel>Show everything</a></p>`;
+  }
+  const broken = con.contracts.filter((c) => con.results[c.id]?.state === 'broken');
+  return `<h2>${broken.length ? 'Broken' : 'All hold'}</h2>
+    ${broken.length ? broken.map(one).join('') : '<p class="card-about">Every contract that could be checked holds.</p>'}
+    <p class="card-about">Click a node to light what a change to it touches; click a line for its contract. The dot on an app is its manifest.</p>`;
+}
+
+// A written contract: an app writes or reads a path in a repo (a brain folder, a file another app reads).
+function editContract(id) {
+  const written = con.written || [];
+  const c = written.find((x) => x.id === id);
+  const isNew = !c;
+  const cur = c || { app: sortedApps(reg.apps).find((a) => !isSelfApp(a))?.id || '', repo: 'fburgerdev/brain', path: '', access: 'writes', intent: '' };
+  const repoOptions = [...new Set(['fburgerdev/brain', ...live.repos.map((r) => r.name), cur.repo])].map((r) => [r, r]);
+  openDialog({
+    title: isNew ? 'Add contract' : 'Edit contract',
+    fields: [
+      { name: 'app', label: 'App', type: 'select', options: sortedApps(reg.apps).map((a) => [a.id, a.name]), value: cur.app },
+      { name: 'access', label: 'It', type: 'select', options: [['writes', 'writes'], ['reads', 'reads']], value: cur.access },
+      { name: 'repo', label: 'Repo', type: 'select', options: repoOptions, value: cur.repo },
+      { name: 'path', label: 'Path in the repo (a folder or a file)', value: cur.path, required: true, placeholder: 'Inbox/Hermes' },
+      { name: 'intent', label: 'Intent, in plain words', value: cur.intent, required: true, placeholder: 'Hermes writes one file per message here; nothing else writes here.' },
+    ],
+    onSave(v) {
+      if (!v.path || !v.intent) return;
+      const next = { id: c?.id || uniqueId(`${v.app}-${slug(cleanPath(v.path).split('/').pop())}`, written.map((x) => x.id)), app: v.app, repo: v.repo, path: cleanPath(v.path), access: v.access, intent: v.intent };
+      const list = isNew ? [...written, next] : written.map((x) => (x.id === id ? next : x));
+      saveContracts(list, isNew ? `contract ${next.id} added` : `contract ${next.id} changed`);
+    },
+    onDelete: isNew ? null : () => {
+      if (!confirm('Delete this contract? Atlas stops checking it.')) return;
+      saveContracts(written.filter((x) => x.id !== id), `contract ${id} deleted`);
+    },
+  });
+}
+
+async function saveContracts(list, message) {
+  const res = await fetch('/api/contracts', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Atlas-Message': message }, body: JSON.stringify({ contracts: list }) });
+  if (!res.ok) { toast('Could not save: ' + ((await res.json().catch(() => ({}))).error || res.status), true); return; }
+  toast(message[0].toUpperCase() + message.slice(1));
+  ui.sel = null;
+  loadContracts().catch(() => {});
+}
 
 /* ---------- Render ---------- */
 
@@ -571,6 +745,12 @@ document.addEventListener('click', (e) => {
   else if (d.editConn) editConnection(reg.connections.find((x) => x.id === d.editConn));
   else if (d.cred) editCredential(reg.connections.find((x) => x.id === d.cred));
   else if (d.handover) connectionDevices(reg.connections.find((x) => x.id === d.handover));
+  else if (d.addContract !== undefined) editContract(null);
+  else if (d.editContract) editContract(d.editContract);
+  else if (d.checkContracts !== undefined) {
+    b.disabled = true;
+    loadContracts(true).then(() => toast('Contracts checked')).catch((e) => toast(e.message, true)).finally(() => { b.disabled = false; });
+  }
   else if (d.addPlace !== undefined) editPlace();
   else if (d.editPlace) editPlace(Number(d.editPlace));
   else if (d.noteRepo) {
@@ -584,9 +764,22 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// Selecting in the contracts graph: a node lights what it touches, a line or a row shows its contract.
+document.addEventListener('click', (e) => {
+  if (e.target.closest('button, dialog')) return;
+  const t = e.target.closest('[data-sel-node], [data-sel-contract], [data-clear-sel]');
+  if (!t) return;
+  e.preventDefault();
+  const { selNode, selContract } = t.dataset;
+  if (selNode) ui.sel = ui.sel?.node === selNode ? null : { node: selNode };
+  else if (selContract) ui.sel = ui.sel?.contract === selContract ? null : { contract: selContract };
+  else ui.sel = null;
+  render();
+});
+
 document.addEventListener('input', (e) => {
   if (e.target.id === 'repo-filter') { ui.repoFilter = e.target.value; render(); }
 });
 
-load().catch((e) => { $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
-setInterval(() => { if (!dlg.open) load().catch(() => {}); }, 30_000);
+load().then(() => loadContracts()).catch((e) => { $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+setInterval(() => { if (!dlg.open) load().then(() => loadContracts()).catch(() => {}); }, 30_000);
