@@ -1,4 +1,4 @@
-/* Atlas. Palette and neutrals come from tokens.css (a copy of fburgerdev/lib-ui).
+/* Atlas. Palette and neutrals come from /tokens.css (lib-ui, fetched from GitHub at start; public/tokens.css is the fallback).
    Atlas's meaning layer: amber = the one thing that matters most on a screen,
    sea = met / online / connected, lilac = optional, soft red = danger (a required capability unmet),
    moon = headings. */
@@ -26,7 +26,6 @@ body {
 .rail nav a { display: block; padding: 8px 20px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
 .rail nav a:hover { color: var(--text); background: var(--panel); }
 .rail nav a.on { color: var(--text); border-left-color: var(--heading); background: var(--panel); }
-.mock-note { margin-top: auto; padding: 0 20px; font: 11px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
 
 /* View */
 main { padding: 32px 40px; overflow: auto; }
@@ -76,6 +75,7 @@ th { text-align: left; font: 11px var(--mono); text-transform: uppercase; letter
 td { padding: 10px 14px; border-bottom: var(--hairline); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
 td.mono { font: 13px var(--mono); }
+td.muted { white-space: nowrap; }
 tr.focus td { background: var(--raised); }
 
 /* Filters */
@@ -93,3 +93,35 @@ dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px; font
 
 /* Toast */
 #toast { position: fixed; bottom: 24px; right: 24px; background: var(--raised); border: var(--hairline); border-left: 2px solid var(--ok); padding: 10px 16px; font-size: 13px; }
+#toast.bad { border-left-color: var(--danger); }
+
+/* Real app: installs, links, forms */
+.rail-foot { margin-top: auto; padding: 0 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.grow { flex: 1; min-width: 0; }
+.installs { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.install { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.foot { margin-top: auto; justify-content: space-between; }
+a { color: var(--sea); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a.open { font: 12px var(--mono); }
+a.repo { font: 12px var(--mono); color: var(--faint); }
+button.icon { padding: 0 6px; line-height: 20px; color: var(--faint); }
+button.icon:hover { color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+.danger-text { color: var(--danger); }
+.muted { color: var(--muted); }
+.right { text-align: right; }
+.row.end { justify-content: flex-end; }
+.status.broken::before { background: var(--danger); }
+.status.broken { color: var(--danger); }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 32px 0 12px; }
+.section-head h2 { margin: 0; }
+main > h2 { margin-top: 0; }
+input { font: 14px var(--sans); padding: 8px; background: var(--sunken); color: var(--text); border: var(--hairline); }
+input:focus, select:focus { outline: 1px solid var(--moon); outline-offset: -1px; }
+#repo-filter { width: 240px; }
+dialog input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; }
+dialog fieldset { border: var(--hairline); padding: 10px 12px; margin: 0 0 14px; }
+dialog legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+label.tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px 0 0; font: 12px var(--mono); color: var(--text); }
+.actions .spacer { flex: 1; }

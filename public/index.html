@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Atlas</title>
   <link rel="icon" href="icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#1b1d2a">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500&display=swap">
-  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -19,27 +21,29 @@
       <a href="#connections" data-view="connections">Connections</a>
       <a href="#registry" data-view="registry">Registry</a>
     </nav>
-    <p class="mock-note">Mock · sample data</p>
+    <div class="rail-foot">
+      <button class="ghost small" id="refresh" title="Check devices, repos and apps again">Refresh</button>
+      <p class="label" id="checked"></p>
+    </div>
   </aside>
 
-  <main id="view"></main>
+  <main id="view"><p class="sub">Loading…</p></main>
 
-  <dialog id="install">
+  <dialog id="dlg">
     <form method="dialog">
-      <h2>Install on device</h2>
-      <label>App <select name="app"></select></label>
-      <label>Device <select name="device"></select></label>
-      <div class="check" id="install-check"></div>
+      <h2 id="dlg-title"></h2>
+      <div id="dlg-body"></div>
       <div class="actions">
-        <button value="cancel" class="ghost">Cancel</button>
-        <button value="ok" class="primary" id="install-ok">Install</button>
+        <button value="delete" class="ghost danger-text" id="dlg-delete" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+        <button value="ok" class="primary" id="dlg-ok">Save</button>
       </div>
     </form>
   </dialog>
 
   <div id="toast" hidden></div>
 
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
