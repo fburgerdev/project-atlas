@@ -45,7 +45,7 @@ for (const b of document.querySelectorAll('nav.tabs button')) b.onclick = () => 
 
 // Android's back button: close a panel or the player, then go back inside the tab.
 window.addEventListener('popstate', () => {
-  for (const id of ['queue', 'devices']) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); return; }
+  for (const id of ['queue']) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); return; }
   if (player.closeSheet(true)) return;
   if (tab === 'settings') { show(beforeSettings); return; }
   if (tab === 'music' || tab === 'audio') listen.back(tab);
