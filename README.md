@@ -40,7 +40,7 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`. No dependenc
 | `public/model.js` | pure logic shared by the UI and the tests: capabilities, connection state, install state |
 | `public/app.js` | the four views and the dialogs |
 | `public/app.css` | Atlas's layout and its meaning layer on top of the palette |
-| `public/icon.svg`, `public/icon.ico` | the Atlas icon: a globe of three Moon rings with one Amber star at its centre |
+| `public/icon.svg`, `public/icon.ico` | the Atlas icon: a ring of six Moon stars on a leaning axis, two Sea poles, one Amber star at the centre |
 | `seed/registry.json` | the first registry |
 | `deploy/windows/` | `run.cmd` (start loop), `install.ps1`, `uninstall.ps1` |
 | `test/` | `npm test` |
