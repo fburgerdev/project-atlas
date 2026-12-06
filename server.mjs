@@ -13,6 +13,9 @@ import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
+import { createSecrets } from './secrets.mjs';
+import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
+import os from 'node:os';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -92,7 +95,7 @@ function startJob(title, target, script, onDone) {
       else if (line.trim()) job.lines.push('  ' + line);
     });
     if (job.result && code === 0) {
-      try { await onDone(job.result); job.state = 'done'; }
+      try { await onDone(job.result, job); job.state = 'done'; }
       catch (e) { job.state = 'failed'; job.error = String(e.message || e); job.lines.push('✗ ' + job.error); }
     } else {
       job.state = 'failed';
@@ -119,6 +122,93 @@ async function installPlan(appId, deviceId) {
   out.installable = !out.reason;
   return out;
 }
+
+/* ---------- Connection broker: credentials encrypted in data-atlas, handed to devices ---------- */
+
+const secrets = createSecrets();
+
+async function readSecret(id) {
+  const text = await store.readText(secretPath(id));
+  return text ? secrets.decrypt(text) : null;
+}
+
+async function storeSecret(id, secret, message) {
+  if (!validSecret(secret)) throw new Error('that credential is incomplete');
+  await store.writeText(secretPath(id), await secrets.encrypt(secret), message);
+  const reg = await readRegistry();
+  const conn = reg.connections.find((c) => c.id === id);
+  conn.secret = true;
+  conn.status = 'connected';
+  if (secret.email) conn.note = conn.note || secret.email;
+  conn.kind = secret.type === 'key' ? 'key' : secret.type;
+  await writeRegistry(reg, `${message} (registry)`);
+  return conn;
+}
+
+// Puts (or takes back) connection files on one device: over SSH, or directly when it is this machine.
+// `onLine` gets progress lines. Updates handedTo in the registry.
+async function handOver(deviceId, { put = [], take = [] }, onLine = () => {}) {
+  const reg = await readRegistry();
+  const self = (await tailscale()).devices.find((d) => d.self)?.id;
+  const files = [];
+  for (const id of put) {
+    const conn = reg.connections.find((c) => c.id === id);
+    const secret = conn && await readSecret(id);
+    if (!secret) { onLine(`${id}: no stored credential, skipped`); continue; }
+    files.push({ id, file: deviceFile(conn, secret) });
+  }
+  // The index as it will be after this change.
+  for (const c of reg.connections) {
+    c.handedTo = (c.handedTo || []).filter((d) => !(d === deviceId && take.includes(c.id)));
+    if (files.some((f) => f.id === c.id) && !c.handedTo.includes(deviceId)) c.handedTo.push(deviceId);
+  }
+  const index = deviceIndex(reg, deviceId);
+  if (deviceId === self) {
+    const dir = path.join(os.homedir(), '.config', 'atlas', 'connections');
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    for (const f of files) { await fs.writeFile(path.join(dir, f.id + '.json'), JSON.stringify(f.file, null, 2) + '\n', { mode: 0o600 }); onLine(`${f.id}: handed over`); }
+    for (const id of take) { await fs.rm(path.join(dir, id + '.json'), { force: true }); onLine(`${id}: taken back`); }
+    await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify(index, null, 2) + '\n', { mode: 0o600 });
+  } else {
+    const target = reg.deviceSsh?.[deviceId];
+    if (!target) throw new Error(`${deviceId} has no SSH target`);
+    let ok = false;
+    const code = await sshRun(target, handoverScript({ put: files, remove: take, index }), (line) => {
+      const p = parseLine(line);
+      if (p.kind === 'done') ok = true; else if (p.kind === 'step') onLine(p.text); else if (line.trim()) onLine(line);
+    });
+    if (!ok || code !== 0) throw new Error(code === 255 ? `could not reach ${target} over SSH` : 'the handover did not finish');
+  }
+  const verb = [files.length && `handed ${files.map((f) => f.id).join(', ')} to`, take.length && `took ${take.join(', ')} back from`].filter(Boolean).join(' and ');
+  if (verb) await writeRegistry(reg, `atlas: ${verb} ${deviceId}`);
+}
+
+// A job that runs a local async task (for the dialog's log), like startJob does for SSH scripts.
+function taskJob(title, fn) {
+  const job = { id: randomUUID().slice(0, 8), title, state: 'running', lines: [], result: null, at: new Date().toISOString() };
+  jobs.set(job.id, job);
+  fn((l) => job.lines.push('· ' + l))
+    .then(() => { job.state = 'done'; })
+    .catch((e) => { job.state = 'failed'; job.error = String(e.message || e); job.lines.push('✗ ' + job.error); })
+    .finally(() => log('job', job.id, title, job.state, job.error || ''));
+  return job;
+}
+
+// Where Dot keeps its Google sign-in on this machine (to take it over without signing in again).
+function dotDir() {
+  const dirs = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'app-ai'), path.join(os.homedir(), '.local', 'share', 'app-ai')].filter(Boolean);
+  return dirs.find((d) => existsSync(path.join(d, 'config.json'))) || null;
+}
+async function googleClient(id) {
+  const stored = await readSecret(id).catch(() => null);
+  if (stored?.client_id) return { client_id: stored.client_id, client_secret: stored.client_secret };
+  const d = dotDir();
+  if (!d) return null;
+  const g = JSON.parse(await fs.readFile(path.join(d, 'config.json'), 'utf8')).google || {};
+  return g.clientId && g.clientSecret ? { client_id: g.clientId, client_secret: g.clientSecret } : null;
+}
+const googleStates = new Map(); // state -> { id, expires }
+const redirectUri = () => `http://127.0.0.1:${PORT}/api/conn/google/callback`;
 
 /* ---------- Live sources, cached ---------- */
 
@@ -187,6 +277,7 @@ async function liveState(force = false) {
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
     sync: store.status,
+    secrets: { available: secrets.state.available, reason: secrets.state.reason },
     at: new Date().toISOString(),
   };
 }
@@ -251,9 +342,98 @@ async function readBody(req) {
   return s;
 }
 
+async function connRoute(id, action, req, res) {
+  let body = {};
+  try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch { return send(res, 400, { error: 'not JSON' }); }
+  const reg = await readRegistry();
+  const conn = reg.connections.find((c) => c.id === id);
+  if (!conn) return send(res, 404, { error: 'no such connection' });
+  try {
+    if (action === 'key') {
+      await storeSecret(id, { type: 'key', key: String(body.key || '').trim() }, `atlas: key for ${conn.name} stored`);
+      return send(res, 200, { ok: true });
+    }
+    if (action === 'import' && body.source === 'brain') {
+      const brain = process.env.ATLAS_BRAIN || (dotDir() ? path.join(dotDir(), 'brain') : '');
+      const file = path.join(brain, 'Core', 'Secrets.md.age');
+      if (!brain || !existsSync(file)) throw new Error("the brain's secrets were not found on this machine");
+      const value = await secrets.lineFrom(file, String(body.name || '').trim());
+      await storeSecret(id, { type: 'key', key: value }, `atlas: key for ${conn.name} taken from the brain`);
+      return send(res, 200, { ok: true });
+    }
+    if (action === 'import' && body.source === 'dot') {
+      const d = dotDir();
+      if (!d || !existsSync(path.join(d, 'google-token.json'))) throw new Error("Dot's Google sign-in was not found on this machine");
+      const token = JSON.parse(await fs.readFile(path.join(d, 'google-token.json'), 'utf8'));
+      const g = JSON.parse(await fs.readFile(path.join(d, 'config.json'), 'utf8')).google || {};
+      await storeSecret(id, { type: 'google', client_id: g.clientId, client_secret: g.clientSecret, refresh_token: token.refresh_token, scope: token.scope || '', email: token.email || '' },
+        `atlas: ${conn.name} sign-in taken over from Dot`);
+      return send(res, 200, { ok: true });
+    }
+    if (action === 'handover' || action === 'takeback') {
+      const device = String(body.device || '');
+      if (!device) throw new Error('which device?');
+      const put = action === 'handover' ? [id] : [], take = action === 'takeback' ? [id] : [];
+      const job = taskJob(`${action === 'handover' ? 'Hand' : 'Take'} ${conn.name} ${action === 'handover' ? 'to' : 'back from'} ${device}`, (line) => handOver(device, { put, take }, line));
+      return send(res, 202, { job: job.id });
+    }
+    if (action === 'forget') {
+      const job = taskJob(`Forget ${conn.name}`, async (line) => {
+        for (const d of conn.handedTo || []) await handOver(d, { take: [id] }, line);
+        await store.remove(secretPath(id), `atlas: credential for ${conn.name} removed`);
+        const r = await readRegistry();
+        const c = r.connections.find((x) => x.id === id);
+        c.secret = false; c.status = 'off'; c.handedTo = [];
+        await writeRegistry(r, `atlas: ${conn.name} forgotten (registry)`);
+        line('the stored credential is deleted');
+      });
+      return send(res, 202, { job: job.id });
+    }
+    return send(res, 400, { error: 'unknown action' });
+  } catch (e) {
+    return send(res, 400, { error: String(e.message || e) });
+  }
+}
+
+function page(res, code, text) {
+  send(res, code, `<!doctype html><meta charset="utf-8"><body style="font:15px system-ui;background:#1b1d2a;color:#dfe1ee;padding:40px">${text.replace(/</g, '&lt;')}<p><a style="color:#f5b75c" href="/#connections">Back to Atlas</a></p>`, 'text/html');
+}
+
+async function googleRoute(p, url, res) {
+  if (p === '/api/conn/google/start') {
+    const id = url.searchParams.get('id') || 'google';
+    const client = await googleClient(id);
+    if (!client) return page(res, 400, 'No Google client: take over the sign-in from Dot first, or add the client in Dot\'s settings.');
+    const state = randomUUID();
+    googleStates.set(state, { id, client, expires: Date.now() + 10 * 60_000 });
+    res.writeHead(302, { Location: googleAuthUrl({ clientId: client.client_id, redirectUri: redirectUri(), state }) });
+    return res.end();
+  }
+  // callback
+  const pending = googleStates.get(url.searchParams.get('state') || '');
+  googleStates.delete(url.searchParams.get('state') || '');
+  if (!pending || pending.expires < Date.now()) return page(res, 400, 'This sign-in expired. Start it again in Atlas.');
+  if (url.searchParams.get('error')) return page(res, 400, 'Google said: ' + url.searchParams.get('error'));
+  const r = await fetch(GOOGLE_TOKEN_URI, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code: url.searchParams.get('code') || '', client_id: pending.client.client_id, client_secret: pending.client.client_secret, redirect_uri: redirectUri(), grant_type: 'authorization_code' }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.refresh_token) return page(res, 400, `Google gave no lasting sign-in (${data.error || r.status}). If it says redirect_uri_mismatch, add ${redirectUri()} to the client's redirect URIs in the Google Cloud console.`);
+  let email = '';
+  try { email = (await (await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + data.access_token } })).json()).emailAddress || ''; } catch {}
+  await storeSecret(pending.id, { type: 'google', ...pending.client, refresh_token: data.refresh_token, scope: data.scope || '', email }, 'atlas: signed in to Google');
+  res.writeHead(302, { Location: '/#connections' });
+  return res.end();
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+
+  const cm = /^\/api\/conn\/([a-z0-9-]+)\/(key|import|handover|takeback|forget)$/.exec(p);
+  if (cm && req.method === 'POST') return connRoute(cm[1], cm[2], req, res);
+  if ((p === '/api/conn/google/start' || p === '/api/conn/google/callback') && req.method === 'GET') return googleRoute(p, url, res);
 
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
@@ -277,7 +457,7 @@ async function handle(req, res) {
     const port = Number(body.port) || plan.manifest.port;
     if (!Number.isInteger(port) || port < 1024 || port > 65535) return send(res, 400, { error: 'bad port' });
     const script = installScript({ repo: plan.app.repo, manifest: plan.manifest, port, about: plan.app.about });
-    const job = startJob(`Install ${plan.app.name} on ${body.device}`, plan.target, script, async ({ servePort }) => {
+    const job = startJob(`Install ${plan.app.name} on ${body.device}`, plan.target, script, async ({ servePort }, job) => {
       const reg = await readRegistry();
       const app = reg.apps.find((a) => a.id === body.app);
       const host = plan.dev?.dns || body.device;
@@ -288,6 +468,14 @@ async function handle(req, res) {
       if (i >= 0) app.installs[i] = entry; else app.installs.push(entry);
       await writeRegistry(reg, `atlas: installed ${app.name} on ${body.device}`);
       probes.clear();
+      // Hand over the connections the app needs that Atlas holds a credential for.
+      const caps = new Set([...(app.requires || []), ...(app.optional || [])]);
+      const want = reg.connections.filter((c) => caps.has(c.provides) && c.secret).map((c) => c.id);
+      if (want.length) {
+        job.lines.push('· handing over ' + want.join(', '));
+        try { await handOver(body.device, { put: want }, (l) => job.lines.push('· ' + l)); }
+        catch (e) { job.lines.push('✗ handing over connections failed: ' + e.message); }
+      }
     });
     return send(res, 202, { job: job.id });
   }
@@ -353,6 +541,7 @@ server.on('error', (e) => {
 });
 
 await store.init().catch((e) => log('data-atlas:', e.message));
+await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
 setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
 
 server.listen(PORT, '127.0.0.1', () => {

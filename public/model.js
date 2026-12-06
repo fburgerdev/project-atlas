@@ -54,3 +54,11 @@ export function validRegistry(r) {
 
 // Apps in alphabetical order, numbered from 1.
 export const sortedApps = (apps) => [...apps].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+
+// What kind of credential a connection takes: 'key' (an API key), 'google' (a Google sign-in), or 'none'.
+export function kindOf(conn) {
+  if (conn.kind) return conn.kind;
+  if (['claude', 'chatgpt', 'openai', 'anthropic'].includes(conn.id)) return 'key';
+  if (conn.id === 'google') return 'google';
+  return 'none';
+}
