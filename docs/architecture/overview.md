@@ -14,6 +14,7 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 | Overlay | `src/renderer/overlay.*` | The command bar (Ctrl+T, Ctrl+L) and the find bar (Ctrl+F), in one transparent view. |
 | Bridge | `src/preload.js` | The only door between the browser's own pages and the main process. Web pages get no preload. |
 | Logins | `src/main/passwords.js`, `logins.js`, `src/tab-preload.js` | The saved logins, encrypted with age; the "Save password?" bar and the Passwords panel; the script in every tab that notices a login being sent and fills a saved one in. A page gets only its own site's logins, judged from the address Chromium reports for it. |
+| Identity | `src/main/main.js` (session), `src/tab-preload.js` | The user agent without Electron, German languages, and a `window.chrome` filled as in real Chrome, so bot filters do not take it for headless Chromium. Its brand stays Chromium. `scripts/sitecheck.js` measures it. |
 | Data on GitHub | `src/main/datasync.js` | Commits and pushes the data folder to `fburgerdev/app-browser-data`, like Dot with `app-ai-data`. |
 | Dia import | `src/main/dia.js`, `scripts/import-data.mjs` | Spaces, pinned tabs and tabs from a Dia export; logins from a browser's CSV. |
 | Typing and keys | `src/main/url.js`, `suggest.js`, `shortcuts.js`, `history.js` | What typed text means, what the command bar offers, which key does what, the visited pages. |

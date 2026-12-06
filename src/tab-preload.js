@@ -115,3 +115,69 @@ window.addEventListener('DOMContentLoaded', () => {
   soon();
   new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
 });
+
+// ---- looking like a complete Chrome ----
+// Plain Electron leaves window.chrome empty, which bot filters (Akamai, Cloudflare)
+// read as headless Chromium, the kind scrapers use. Real Chrome fills it with app,
+// csi and loadTimes, in every frame; this does the same in the page's own world.
+try {
+  require('electron').contextBridge.executeInMainWorld({
+    func: () => {
+      const fill = (w) => {
+        try {
+          if (!w) return;
+          // a new blank frame of this page has none at all
+          if (!w.chrome) w.chrome = {};
+          if (w.chrome.app) return;
+          const c = w.chrome;
+          c.app = {
+            isInstalled: false,
+            InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+            RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
+            getDetails() { return null; },
+            getIsInstalled() { return false; },
+            runningState() { return 'cannot_run'; },
+          };
+          c.csi = function csi() {
+            const t = w.performance.timing;
+            return { startE: t.navigationStart, onloadT: t.loadEventEnd, pageT: w.performance.now(), tran: 15 };
+          };
+          c.loadTimes = function loadTimes() {
+            const t = w.performance.timing;
+            const nav = w.performance.getEntriesByType('navigation')[0] || {};
+            const proto = nav.nextHopProtocol || 'http/1.1';
+            return {
+              requestTime: t.navigationStart / 1000,
+              startLoadTime: t.navigationStart / 1000,
+              commitLoadTime: t.responseStart / 1000,
+              finishDocumentLoadTime: t.domContentLoadedEventEnd / 1000,
+              finishLoadTime: t.loadEventEnd / 1000,
+              firstPaintTime: t.responseEnd / 1000,
+              firstPaintAfterLoadTime: 0,
+              navigationType: 'Other',
+              wasFetchedViaSpdy: proto === 'h2',
+              wasNpnNegotiated: proto !== 'http/1.1',
+              npnNegotiatedProtocol: proto,
+              wasAlternateProtocolAvailable: false,
+              connectionInfo: proto,
+            };
+          };
+        } catch {
+          // a frame of another site: not ours to touch
+        }
+      };
+      fill(window);
+      const frameWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+      Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+        ...frameWindow,
+        get() {
+          const w = frameWindow.get.call(this);
+          fill(w);
+          return w;
+        },
+      });
+    },
+  });
+} catch {
+  // an Electron without executeInMainWorld: pages just see the plain object
+}

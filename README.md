@@ -46,6 +46,10 @@ To bring in a Dia export and a password CSV with the browser closed:
 node scripts/import-data.mjs --dia "Dia Data Export.md" --passwords "Passwords.csv"
 ```
 
+## Sites that screen out bots
+
+The browser presents itself as the complete Chromium it is: a filled `window.chrome` in every frame, German first in its languages. `APP_BROWSER_DATA=.smoke/sc APP_BROWSER_SITECHECK=.smoke/sitecheck.txt` runs it against Kleinanzeigen and two public bot checks and writes down how they answered. A site that still refuses: right-click the tab or the page, Open in Edge.
+
 ## Not included
 
 No extensions, no passkeys, no sync of cookies. Netflix and Spotify web need DRM (Widevine), which plain Electron does not have.
