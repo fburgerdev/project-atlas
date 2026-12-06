@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $run = Join-Path $repo 'deploy\windows\run.cmd'
 $url = 'http://127.0.0.1:4700/'
-$icon = Join-Path $repo 'public\icon.ico'
 
 # Start at login, without a window
 $startup = [Environment]::GetFolderPath('Startup')
@@ -19,9 +18,10 @@ foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetF
   $lnk.TargetPath = $edge
   $lnk.Arguments = "--app=$url"
   $lnk.Description = 'Atlas: devices, connections and apps'
-  if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" }
   $lnk.Save()
 }
+# The icon, under a name that changes with its content, so Windows never shows a cached old one
+& (Join-Path $PSScriptRoot 'shortcuts.ps1')
 
 # Start it now
 Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$vbs`""

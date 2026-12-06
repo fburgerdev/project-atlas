@@ -7,6 +7,8 @@ if not exist "%DATA%" mkdir "%DATA%"
 set "OUT=%DATA%\atlas.log"
 echo %date% %time% starting > "%OUT%"
 git pull --ff-only -q >> "%OUT%" 2>&1
+rem A changed icon reaches the Start-menu and desktop shortcuts (see shortcuts.ps1).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\deploy\windows\shortcuts.ps1" >> "%OUT%" 2>&1
 set "RESTARTS=0"
 :run
 node "%CD%\server.mjs" >> "%OUT%" 2>&1

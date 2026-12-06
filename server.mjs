@@ -7,6 +7,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 
@@ -159,6 +160,15 @@ function send(res, code, body, type = 'application/json') {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
+/* Edge keeps a window's favicon by its URL, so a changed icon.svg would keep showing the old one.
+   The page and the manifest get icon.svg?v=<content hash>: a new icon is a new URL. */
+async function versionIcon(body) {
+  let svg;
+  try { svg = await fs.readFile(path.join(PUBLIC, 'icon.svg')); } catch { return body; }
+  const v = createHash('sha256').update(svg).digest('hex').slice(0, 8);
+  return body.toString('utf8').replace(/(["'])icon\.svg\1/g, `$1icon.svg?v=${v}$1`);
+}
+
 async function readBody(req) {
   let s = '';
   for await (const chunk of req) { s += chunk; if (s.length > 2 << 20) throw new Error('too large'); }
@@ -197,8 +207,11 @@ async function handle(req, res) {
   const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
-  try { return send(res, 200, await fs.readFile(file), TYPES[path.extname(file)] || 'application/octet-stream'); }
+  let body;
+  try { body = await fs.readFile(file); }
   catch { return send(res, 404, 'not found', 'text/plain'); }
+  if (rel === 'index.html' || rel === 'manifest.webmanifest') body = await versionIcon(body);
+  return send(res, 200, body, TYPES[path.extname(file)] || 'application/octet-stream');
 }
 
 const server = http.createServer((req, res) => {
