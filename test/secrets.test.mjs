@@ -20,7 +20,7 @@ test('credentials go through age and come back (where age is installed)', async 
   assert.doesNotMatch(text, /sk-test/);
   assert.deepEqual(await s.decrypt(text), { type: 'key', key: 'sk-test-123456' });
   const file = path.join(dir, 'Secrets.md');
-  writeFileSync(file, 'iban: X\napi_test: value-1\n');
+  writeFileSync(file, 'iban: X\n- api_test: value-1\n');
   execFileSync('age', ['-r', st.recipient, '-o', file + '.age', file]);
   assert.equal(await s.lineFrom(file + '.age', 'api_test'), 'value-1');
 });
