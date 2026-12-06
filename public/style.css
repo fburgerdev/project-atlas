@@ -149,3 +149,21 @@ input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:8px
 #banner { margin:6px 16px 0; padding:12px 14px; border-radius:12px; background:#3a2a12; color:#ffd9a0; font-size:.88rem; }
 #banner a { color:var(--yellow); font-weight:600; }
 #toast { position:fixed; left:50%; bottom:calc(var(--nav) + var(--mini) + var(--safe-b) + 22px); transform:translateX(-50%); background:var(--fg); color:var(--bg); padding:10px 16px; border-radius:22px; font-size:.88rem; font-weight:600; z-index:60; pointer-events:none; max-width:86vw; text-align:center; }
+/* round 3: queue, editing, swipe-to-queue, wave */
+#queue { position:fixed; inset:0; z-index:50; background:#0009; display:flex; align-items:flex-end; }
+#queue .panel { background:var(--surface); width:100%; border-radius:20px 20px 0 0; padding:18px 16px calc(var(--safe-b) + 18px); max-width:720px; margin:0 auto; max-height:80vh; overflow-y:auto; }
+.qhead { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:.8rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em; margin:14px 4px 4px; }
+.btn.small { padding:6px 12px; font-size:.8rem; text-transform:none; letter-spacing:0; }
+.btn.round.sm { width:38px; height:38px; border-radius:19px; flex:none; }
+.btn.round.sm svg { width:18px; height:18px; }
+.btn[disabled] { opacity:.3; }
+.row.faded { opacity:.45; }
+.row.swipeable { touch-action:pan-y; position:relative; background:var(--bg); }
+.row[data-swipe="queue"] { box-shadow:inset 4px 0 0 var(--teal); }
+.row[data-swipe="next"] { box-shadow:inset -4px 0 0 var(--yellow); }
+.hint { margin:-4px 0 6px; }
+#sheet-wave { width:100%; height:28px; display:block; margin-top:14px; touch-action:none; cursor:pointer; }
+#sheet-queue { position:relative; }
+#sheet-queue b { position:absolute; top:6px; right:4px; font-size:.68rem; background:var(--teal); color:var(--navy); border-radius:9px; min-width:18px; padding:0 4px; line-height:18px; }
+#sheet-queue b:empty { display:none; }
+.ctl .hidden + .play, .ctl .play { flex:none; }

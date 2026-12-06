@@ -1,12 +1,14 @@
-// Listen: your music and the Hörspiele, drawn from the library stored on this phone (and
-// on the Pi), so it shows at once; updates from the Pi are merged in when they come.
-import { $, esc, mmss, icon, api, toast, store, getStatus } from './util.js';
+// Music and Hörspiele & Podcasts: two tabs drawn from the library stored on this phone (and
+// on the Pi), so they show at once; updates from the Pi are merged in when they come.
+// On a song: swipe right adds it to the queue, swipe left plays it next.
+import { $, esc, mmss, icon, api, toast, store, getStatus, prefs, savePrefs, loadPrefs } from './util.js';
 import * as player from './player.js';
 
 let lib = store.get('echo.lib');      // { version, lists, tracks, hs: { series, albums, parts } }
-let views = [{ type: 'home' }];
-let needsLogin = false;
+const stacks = { music: [{ type: 'home' }], audio: [{ type: 'home' }] };
+let needsLogin = false, editing = false, active = 'music';
 const PAGE = 150;
+const screen = tab => $(tab === 'music' ? 'screen-music' : 'screen-audio');
 
 /* ---------- the library ---------- */
 async function syncLib() {
@@ -14,8 +16,8 @@ async function syncLib() {
     const r = await api(`/api/lib?v=${encodeURIComponent(lib?.version || '')}`);
     if (!r.same) {
       lib = r;
-      if (!store.set('echo.lib', lib)) store.set('echo.lib', { ...lib, tracks: {} }); // too big for this phone's storage: keep the lists only
-      render();
+      if (!store.set('echo.lib', lib)) store.set('echo.lib', { ...lib, tracks: {} });
+      render('music'); render('audio');
     }
     if (r.refreshing) setTimeout(syncLib, 8000);
   } catch { /* offline: keep what is stored */ }
@@ -24,76 +26,104 @@ const tracksOf = id => lib?.tracks?.[id] || null;
 const albumById = id => lib?.hs?.albums?.find(a => a.id === id);
 const partsOf = id => lib?.hs?.parts?.[id] || [];
 const seriesName = key => lib?.hs?.series?.find(s => s.key === key)?.name || key;
+const listMeta = id => (lib?.lists || []).find(l => l.id === id) || { id, name: 'Playlist', total: 0, kind: 'playlist' };
+const listName = l => l.kind === 'discovery' ? 'Discovery' : l.name;
+player.setSpokenTest(item => Boolean(item?.album && albumById(item.album.id)));
 
 /* ---------- views ---------- */
-function push(v) { views.push(v); history.pushState({ view: views.length }, ''); render(); $('screen-listen').scrollTop = 0; }
-export function back() { if (views.length > 1) { views.pop(); render(); return true; } return false; }
+export function setActive(tab) { active = tab; }
+function push(tab, v) { stacks[tab].push(v); history.pushState({ tab }, ''); render(tab); screen(tab).scrollTop = 0; }
+export function back(tab = active) { if (stacks[tab].length > 1) { stacks[tab].pop(); render(tab); return true; } return false; }
 
-export function render() {
-  const v = views.at(-1);
-  const el = $('screen-listen');
-  if (v.type === 'home') el.innerHTML = home();
+export function render(tab) {
+  const v = stacks[tab].at(-1);
+  const el = screen(tab);
+  if (v.type === 'home') el.innerHTML = tab === 'music' ? musicHome() : audioHome();
   if (v.type === 'list') el.innerHTML = listView(v);
   if (v.type === 'series') el.innerHTML = seriesView(v);
   if (v.type === 'case') el.innerHTML = caseView(v);
-  if (v.type === 'list') fillRows(v);
+  if (v.type === 'list') fillRows(tab, v);
   markNow();
 }
 
-const top = (title, withBack) => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `<h1>${esc(title)}</h1>`}<button class="chip" data-device-chip>${icon('speaker', false, 16)}<span>Speaker</span></button></div>`;
+const top = (title, withBack, extra = '') => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `<h1>${esc(title)}</h1>`}${extra}<button class="chip" data-device-chip>${icon('speaker', false, 16)}<span>Speaker</span></button></div>`;
+const banner = () => needsLogin ? `<div id="banner">To play here, Spotify needs one more permission. <a href="/api/spotify/login">Reconnect Spotify</a></div>` : '';
 
-function home() {
-  const lists = lib?.lists || [];
+function listTile(l, big) {
+  const s = big ? 48 : 24;
+  if (l.kind === 'liked') return `<div class="art tile-liked">${icon('heart', true, s)}</div>`;
+  if (l.image) return `<div class="art" style="background-image:url('${esc(l.image)}')"></div>`;
+  return `<div class="art ${l.kind === 'discovery' ? 'tile-disc' : ''}">${icon(l.kind === 'discovery' ? 'sparkle' : 'list', false, s)}</div>`;
+}
+
+// The Music screen's lists, in your order; hidden ones only while editing.
+function orderedMusicLists() {
+  const all = (lib?.lists || []).filter(l => l.kind !== 'show');
+  const order = prefs().order || [];
+  const rank = id => { const i = order.indexOf(id); return i < 0 ? 1000 + all.findIndex(l => l.id === id) : i; };
+  return all.sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+function musicHome() {
+  const hidden = new Set(prefs().hidden || []);
+  const lists = orderedMusicLists();
+  const shown = editing ? lists : lists.filter(l => !hidden.has(l.id));
+  const edit = `<button class="btn${editing ? ' primary' : ''}" data-act="edit" style="padding:8px 14px">${editing ? 'Done' : icon('edit', false, 18)}</button>`;
+  return `${top('Music', false, edit)}${banner()}<div class="page">
+    ${editing ? '<p class="small muted">Show or hide lists, and move them up or down.</p>' : ''}
+    ${shown.length ? shown.map((l, i) => `<div class="row${editing && hidden.has(l.id) ? ' faded' : ''}" ${editing ? '' : `data-list="${esc(l.id)}" role="button"`}>${listTile(l)}<div class="txt"><div class="t1">${esc(listName(l))}</div><div class="t2">${l.kind === 'discovery' ? 'New every morning · ' : ''}${l.total} songs</div></div>
+      ${editing ? `<button class="btn round sm" data-up="${esc(l.id)}" ${i ? '' : 'disabled'} aria-label="Up">${icon('up')}</button><button class="btn round sm" data-down="${esc(l.id)}" ${i < shown.length - 1 ? '' : 'disabled'} aria-label="Down">${icon('down')}</button><button class="btn round sm" data-eye="${esc(l.id)}" aria-label="Show or hide">${icon(hidden.has(l.id) ? 'eyeoff' : 'eye')}</button>` : ''}</div>`).join('')
+      : lists.length ? '<p class="muted small">All lists are hidden. Tap the pencil to show some.</p>' : '<p class="muted small">Your playlists are being loaded from Spotify. This happens once; after that they show at once.</p>'}
+  </div>`;
+}
+
+function audioHome() {
   const albums = lib?.hs?.albums || [];
+  const shows = (lib?.lists || []).filter(l => l.kind === 'show');
   const cont = albums.filter(a => a.progress && !a.progress.done).sort((a, b) => b.progress.at - a.progress.at).slice(0, 8);
-  const tile = l => l.kind === 'liked' ? `<div class="art tile-liked">${icon('heart', true)}</div>`
-    : l.image ? `<div class="art" style="background-image:url('${esc(l.image)}')"></div>`
-    : `<div class="art ${l.kind === 'discovery' ? 'tile-disc' : ''}">${icon(l.kind === 'discovery' ? 'sparkle' : 'list')}</div>`;
   const counts = key => albums.filter(a => a.series === key).length;
-  return `${top('Echo')}
-  ${needsLogin ? `<div id="banner">To play here, Spotify needs one more permission. <a href="/api/spotify/login">Reconnect Spotify</a></div>` : ''}
-  <div class="page">
+  return `${top('Hörspiele')}${banner()}<div class="page">
     ${cont.length ? `<h3 class="sec">Continue</h3><div class="cards">${cont.map(a => {
       const pct = a.tracks ? Math.round(((a.progress.n || 1) - 1) / a.tracks * 100) : 0;
       return `<button class="card" data-case="${a.id}"><div class="art" style="background-image:url('${esc(a.image || '')}')"><div class="bar" style="width:${Math.max(4, pct)}%"></div></div><div class="t1">Fall ${a.fall}: ${esc(a.title)}</div><div class="t2">Part ${a.progress.n || 1} of ${a.tracks}</div></button>`;
     }).join('')}</div>` : ''}
-    <h3 class="sec">Music</h3>
-    ${lists.length ? lists.map(l => `<button class="row" data-list="${esc(l.id)}">${tile(l)}<div class="txt"><div class="t1">${esc(l.kind === 'discovery' ? 'Discovery' : l.name)}</div><div class="t2">${l.kind === 'discovery' ? 'New every morning · ' : ''}${l.total} songs</div></div></button>`).join('')
-      : `<p class="muted small">Your playlists are being loaded from Spotify. This happens once; after that they show at once.</p>`}
-    <h3 class="sec">Hörspiele</h3>
-    ${(lib?.hs?.series || [{ key: 'originale', name: 'Die Originale' }, { key: 'neue', name: 'Die neuen Fälle' }]).map(s => `<button class="row" data-series="${s.key}"><div class="art tile-hs">${icon('book')}</div><div class="txt"><div class="t1">Sherlock Holmes · ${esc(s.name)}</div><div class="t2">${counts(s.key) || '…'} cases</div></div></button>`).join('')}
+    <h3 class="sec">Sherlock Holmes</h3>
+    ${(lib?.hs?.series || [{ key: 'originale', name: 'Die Originale' }, { key: 'neue', name: 'Die neuen Fälle' }]).map(s => `<button class="row" data-series="${s.key}"><div class="art tile-hs">${icon('book')}</div><div class="txt"><div class="t1">${esc(s.name)}</div><div class="t2">${counts(s.key) || '…'} cases</div></div></button>`).join('')}
+    <h3 class="sec">Podcasts</h3>
+    ${shows.length ? shows.map(l => `<button class="row" data-list="${esc(l.id)}">${listTile(l)}<div class="txt"><div class="t1">${esc(l.name)}</div><div class="t2">${l.total} episodes</div></div></button>`).join('') : '<p class="muted small">Podcasts you follow on Spotify show up here.</p>'}
   </div>`;
 }
-
-function listMeta(v) { return (lib?.lists || []).find(l => l.id === v.id) || { id: v.id, name: 'Playlist', total: 0, kind: 'playlist' }; }
 
 function listView(v) {
-  const l = listMeta(v);
-  const name = l.kind === 'discovery' ? 'Discovery' : l.name;
-  const art = l.kind === 'liked' ? `<div class="art tile-liked">${icon('heart', true, 48)}</div>` : `<div class="art${l.image ? '' : ' tile-disc'}" style="${l.image ? `background-image:url('${esc(l.image)}')` : ''}">${l.image ? '' : icon('sparkle', false, 48)}</div>`;
+  const l = listMeta(v.id);
+  const name = listName(l);
+  const show = l.kind === 'show';
   const t = tracksOf(v.id);
   return `${top(name, true)}<div class="page">
-    <div class="hero">${art}<div class="meta"><div class="t1">${esc(name)}</div><div class="t2">${l.total} songs${l.kind === 'discovery' ? ' · new every morning at 6' : ''}</div></div></div>
-    <div class="actions"><button class="btn primary" data-act="play-list">${icon('play', true, 18)} Play</button><button class="btn round${v.shuffle ? ' on' : ''}" data-act="shuffle-list" aria-label="Shuffle">${icon('shuffle')}</button></div>
+    <div class="hero">${listTile(l, true)}<div class="meta"><div class="t1">${esc(name)}</div><div class="t2">${show ? `${l.total} episodes` : `${l.total} songs`}${l.kind === 'discovery' ? ' · new every morning at 6' : ''}</div></div></div>
+    <div class="actions"><button class="btn primary" data-act="play-list">${icon('play', true, 18)} Play</button>${prefs().shuffleButton && !show ? `<button class="btn round${v.shuffle ? ' on' : ''}" data-act="shuffle-list" aria-label="Shuffle">${icon('shuffle')}</button>` : ''}</div>
     ${t && t.length > 25 ? `<input class="search" data-search placeholder="Search in ${esc(name)}" value="${esc(v.q || '')}">` : ''}
-    <div id="rows">${t ? '' : '<p class="muted small">Loading the songs…</p>'}</div><div id="more"></div>
+    ${!show ? '<p class="small muted hint">Swipe a song right to queue it, left to play it next.</p>' : ''}
+    <div class="rows">${t ? '' : '<p class="muted small">Loading…</p>'}</div><div class="more"></div>
   </div>`;
 }
 
-function fillRows(v, append = false) {
+function fillRows(tab, v, append = false) {
   const t = tracksOf(v.id);
+  const el = screen(tab);
   if (!t) return;
+  const show = listMeta(v.id).kind === 'show';
   const q = (v.q || '').toLowerCase();
   const idx = t.map((x, i) => i).filter(i => !q || `${t[i][1]} ${t[i][2]}`.toLowerCase().includes(q));
   v.shownUpTo = append ? v.shownUpTo + PAGE : PAGE;
   const html = idx.slice(append ? v.shownUpTo - PAGE : 0, v.shownUpTo).map(i => {
     const [uri, name, artists, , image, ms] = t[i];
-    return `<button class="row" data-track="${i}" data-uri="${esc(uri)}"><div class="art sm" style="background-image:url('${esc(image || '')}')"></div><div class="txt"><div class="t1">${esc(name)}</div><div class="t2">${esc(artists || '')}</div></div><span class="end">${mmss(ms)}</span></button>`;
+    return `<div class="row swipeable" role="button" data-track="${i}" data-uri="${esc(uri)}"><div class="art sm" style="background-image:url('${esc(image || '')}')"></div><div class="txt"><div class="t1">${esc(name)}</div><div class="t2">${esc(show ? (artists ? new Date(artists).toLocaleDateString('de-DE') : '') : artists || '')}</div></div><span class="end">${mmss(ms)}</span></div>`;
   }).join('');
-  const rows = $('rows');
+  const rows = el.querySelector('.rows');
   if (!rows) return;
   if (append) rows.insertAdjacentHTML('beforeend', html); else rows.innerHTML = html || '<p class="muted small">Nothing found.</p>';
-  $('more').innerHTML = v.shownUpTo < idx.length ? `<button class="btn" data-act="more" style="width:100%;margin-top:8px">Show more (${idx.length - v.shownUpTo})</button>` : '';
+  el.querySelector('.more').innerHTML = v.shownUpTo < idx.length ? `<button class="btn" data-act="more" style="width:100%;margin-top:8px">Show more (${idx.length - v.shownUpTo})</button>` : '';
   markNow();
 }
 
@@ -105,7 +135,7 @@ function seriesView(v) {
   const shown = albums.filter(a => (!num || String(a.fall) === num) && (!text || a.title.toLowerCase().includes(text)));
   return `${top(seriesName(v.key), true)}<div class="page">
     <input class="search" data-search placeholder="Title or case number" value="${esc(v.q || '')}">
-    ${shown.map(a => caseRow(a)).join('') || '<p class="muted small">Nothing found.</p>'}
+    ${shown.map(caseRow).join('') || '<p class="muted small">Nothing found.</p>'}
   </div>`;
 }
 
@@ -119,7 +149,6 @@ function caseView(v) {
   const a = albumById(v.id);
   if (!a) return `${top('Case', true)}<div class="page"><p class="muted">Not found.</p></div>`;
   const p = a.progress && !a.progress.done ? a.progress : null;
-  const parts = partsOf(a.id);
   const playingHere = player.current()?.item?.album?.id === a.id && player.current()?.is_playing;
   return `${top(`Fall ${a.fall}`, true)}<div class="page">
     <div class="hero"><div class="art" style="background-image:url('${esc(a.image || '')}')"></div><div class="meta"><div class="t1">${esc(a.title)}</div><div class="t2">Sherlock Holmes · ${esc(seriesName(a.series))} · ${a.tracks} parts</div></div></div>
@@ -128,26 +157,23 @@ function caseView(v) {
         : p ? `<button class="btn primary" data-act="continue">${icon('play', true, 18)} Continue · Part ${p.n || 1}, ${mmss(p.positionMs)}</button><button class="btn" data-act="from-start">From the start</button>`
         : `<button class="btn primary" data-act="from-start">${icon('play', true, 18)} Play</button>`}
     </div>
-    ${parts.map(([n, uri, ms]) => `<button class="row" data-part="${n}" data-uri="${esc(uri)}"><div class="art sm" style="font-weight:700;color:var(--muted)">${n}</div><div class="txt"><div class="t1">Part ${n}</div></div><span class="end">${p && p.n === n ? `<span class="progress-note">${mmss(p.positionMs)} / </span>` : ''}${mmss(ms)}</span></button>`).join('')}
+    ${partsOf(a.id).map(([n, uri, ms]) => `<button class="row" data-part="${n}" data-uri="${esc(uri)}"><div class="art sm" style="font-weight:700;color:var(--muted)">${n}</div><div class="txt"><div class="t1">Part ${n}</div></div><span class="end">${p && p.n === n ? `<span class="progress-note">${mmss(p.positionMs)} / </span>` : ''}${mmss(ms)}</span></button>`).join('')}
   </div>`;
 }
 
 /* ---------- playing ---------- */
 function playList(v, i = 0, shuffle = false) {
-  const l = listMeta(v);
+  const l = listMeta(v.id);
   const t = tracksOf(v.id) || [];
-  const tr = t[i] || [];
-  const meta = { title: tr[1] || l.name, sub: tr[2] || '', image: tr[4], ms: tr[5], context: l.name };
   const start = shuffle && t.length ? Math.floor(Math.random() * t.length) : i;
   const s = t[start] || [];
-  if (shuffle) Object.assign(meta, { title: s[1] || l.name, sub: s[2] || '', image: s[4], ms: s[5] });
+  const meta = { title: s[1] || l.name, sub: l.kind === 'show' ? l.name : s[2] || '', image: s[4], ms: s[5], context: l.name, spoken: l.kind === 'show' };
+  if (l.kind === 'show') return player.play({ context_uri: `spotify:show:${l.id.slice(5)}`, offset: { uri: s[0] } }, meta, { shuffle: false, fallback: { uris: [s[0]] } });
   if (l.kind === 'liked') {
-    const uris = t.slice(start, start + 300).map(x => x[0]);
-    const fallback = { uris };
+    const fallback = { uris: t.slice(start, start + 300).map(x => x[0]) };
     return getStatus().then(st => {
       const id = st?.spotify?.user?.id;
-      const body = id ? { context_uri: `spotify:user:${id}:collection`, offset: { position: start } } : fallback;
-      return player.play(body, meta, { shuffle, fallback });
+      return player.play(id ? { context_uri: `spotify:user:${id}:collection`, offset: { position: start } } : fallback, meta, { shuffle, fallback });
     });
   }
   return player.play({ context_uri: `spotify:playlist:${l.id}`, offset: { position: start } }, meta, { shuffle });
@@ -159,7 +185,20 @@ function playCase(a, fromStart, partN) {
   const n = partN || p?.n || 1;
   const part = parts.find(x => x[0] === n);
   const body = { context_uri: `spotify:album:${a.id}`, offset: part ? { uri: part[1] } : { position: n - 1 }, position_ms: p ? p.positionMs : 0 };
-  player.play(body, { title: `Fall ${a.fall}: ${a.title}`, sub: `Part ${n} of ${a.tracks}`, image: a.image, ms: part?.[2], positionMs: body.position_ms, context: seriesName(a.series) }, { shuffle: false });
+  player.play(body, { title: `Fall ${a.fall}: ${a.title}`, sub: `Part ${n} of ${a.tracks}`, image: a.image, ms: part?.[2], positionMs: body.position_ms, context: seriesName(a.series), spoken: true }, { shuffle: false });
+}
+
+function queueItem(tab, row) {
+  const v = stacks[tab].at(-1);
+  if (v.type === 'list') {
+    const t = tracksOf(v.id)?.[Number(row.dataset.track)];
+    if (t) return { uri: t[0], name: t[1], artists: listMeta(v.id).kind === 'show' ? listMeta(v.id).name : t[2], image: t[4], ms: t[5] };
+  }
+  if (v.type === 'case') {
+    const a = albumById(v.id); const n = Number(row.dataset.part);
+    return { uri: row.dataset.uri, name: `Fall ${a.fall}: ${a.title}`, artists: `Part ${n}`, image: a.image };
+  }
+  return null;
 }
 
 // Where you are in a case: saved every 10 s while it plays (the Pi saves too).
@@ -177,51 +216,101 @@ player.onState(s => {
 
 function markNow() {
   const uri = player.current()?.item?.uri;
-  for (const el of document.querySelectorAll('#screen-listen [data-uri]')) el.classList.toggle('now', el.dataset.uri === uri);
+  for (const el of document.querySelectorAll('[data-uri]')) el.classList.toggle('now', el.dataset.uri === uri);
+}
+
+/* ---------- swipe a song: right = queue, left = play next ---------- */
+function swipeRows(tab) {
+  const el = screen(tab);
+  let row = null, x0 = 0, y0 = 0, dx = 0, mode = null;
+  el.addEventListener('pointerdown', e => {
+    row = e.target.closest('.row[data-uri]');
+    if (!row) return;
+    x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null;
+  });
+  el.addEventListener('pointermove', e => {
+    if (!row) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode) { if (Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.4) { mode = 'swipe'; row.setPointerCapture(e.pointerId); } else if (Math.abs(my) > 10) { row = null; return; } }
+    if (mode !== 'swipe') return;
+    dx = Math.max(-120, Math.min(120, mx));
+    row.style.transform = `translateX(${dx}px)`;
+    row.dataset.swipe = dx > 70 ? 'queue' : dx < -70 ? 'next' : '';
+  });
+  const end = () => {
+    if (!row) return;
+    const r = row; row = null;
+    if (mode === 'swipe') {
+      r.dataset.swiped = '1';
+      setTimeout(() => delete r.dataset.swiped, 50);
+      const item = queueItem(tab, r);
+      if (item && dx > 70) player.enqueue(item, false);
+      if (item && dx < -70) player.enqueue(item, true);
+      r.style.transition = 'transform .2s'; r.style.transform = '';
+      setTimeout(() => { r.style.transition = ''; r.dataset.swipe = ''; }, 220);
+    }
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 
 /* ---------- events ---------- */
-export async function init() {
-  // Deep links: #/list/<id>, #/series/<key>, #/case/<id>
-  const [, kind, id] = location.hash.split('/');
-  if (kind && id) views.push({ type: kind, ...(kind === 'series' ? { key: id } : { id }) });
-  render(); // at once, from what is stored on the phone
-  const r = await player.init();
-  needsLogin = r?.needsLogin;
-  player.setContextOpener(uri => {
-    const [, kind, id] = uri.split(':');
-    if (kind === 'album' && albumById(id)) push({ type: 'case', id });
-    else if (kind === 'playlist') push({ type: 'list', id });
-    else if (uri.endsWith(':collection')) push({ type: 'list', id: 'liked' });
-  });
-  render();
-  syncLib();
-  api('/api/lib/refresh', {}).catch(() => {});
-  setTimeout(syncLib, 4000);
-
-  const el = $('screen-listen');
-  el.addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    const v = views.at(-1);
+function bind(tab) {
+  const el = screen(tab);
+  swipeRows(tab);
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button, [role=button]');
+    if (!b || b.dataset.swiped) return;
+    const v = stacks[tab].at(-1);
     if (b.dataset.act === 'back') { history.back(); return; }
-    if (b.dataset.list) return push({ type: 'list', id: b.dataset.list });
-    if (b.dataset.series) return push({ type: 'series', key: b.dataset.series });
-    if (b.dataset.case) return push({ type: 'case', id: b.dataset.case });
+    if (b.dataset.act === 'edit') { editing = !editing; render(tab); return; }
+    if (b.dataset.eye) { const h = new Set(prefs().hidden || []); h.has(b.dataset.eye) ? h.delete(b.dataset.eye) : h.add(b.dataset.eye); await savePrefs({ hidden: [...h] }); render(tab); return; }
+    if (b.dataset.up || b.dataset.down) {
+      const ids = orderedMusicLists().map(l => l.id);
+      const id = b.dataset.up || b.dataset.down, i = ids.indexOf(id), j = b.dataset.up ? i - 1 : i + 1;
+      if (j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      await savePrefs({ order: ids }); render(tab); return;
+    }
+    if (b.dataset.list) return push(tab, { type: 'list', id: b.dataset.list });
+    if (b.dataset.series) return push(tab, { type: 'series', key: b.dataset.series });
+    if (b.dataset.case) return push(tab, { type: 'case', id: b.dataset.case });
     if (b.dataset.track) return playList(v, Number(b.dataset.track));
     if (b.dataset.part) return playCase(albumById(v.id), false, Number(b.dataset.part));
     if (b.dataset.act === 'play-list') return playList(v, 0, Boolean(v.shuffle));
     if (b.dataset.act === 'shuffle-list') { v.shuffle = !v.shuffle; b.classList.toggle('on', v.shuffle); return; }
-    if (b.dataset.act === 'more') return fillRows(v, true);
+    if (b.dataset.act === 'more') return fillRows(tab, v, true);
     if (b.dataset.act === 'continue') return playCase(albumById(v.id), false);
     if (b.dataset.act === 'from-start') return playCase(albumById(v.id), true);
-    if (b.dataset.act === 'open-player') return document.getElementById('mini').click();
+    if (b.dataset.act === 'open-player') return $('mini').click();
   });
   el.addEventListener('input', e => {
     if (!e.target.matches('[data-search]')) return;
-    const v = views.at(-1);
+    const v = stacks[tab].at(-1);
     v.q = e.target.value;
-    if (v.type === 'list') fillRows(v);
-    else { const pos = e.target.selectionStart; render(); const s = el.querySelector('[data-search]'); s.focus(); s.setSelectionRange(pos, pos); }
+    if (v.type === 'list') fillRows(tab, v);
+    else { const pos = e.target.selectionStart; render(tab); const s = el.querySelector('[data-search]'); s.focus(); s.setSelectionRange(pos, pos); }
   });
+}
+
+export async function init() {
+  // Deep links: #/music/list/<id>, #/audio/case/<id>, #/audio/series/<key>
+  const [, tab, kind, id] = location.hash.split('/');
+  if (stacks[tab] && kind && id) stacks[tab].push({ type: kind, ...(kind === 'series' ? { key: id } : { id: decodeURIComponent(id) }) });
+  render('music'); render('audio');
+  bind('music'); bind('audio');
+  loadPrefs().then(() => { render('music'); render('audio'); });
+  const r = await player.init();
+  needsLogin = r?.needsLogin;
+  player.setContextOpener(uri => {
+    const [, kind, cid] = uri.split(':');
+    if (kind === 'album' && albumById(cid)) { window.echoShowTab?.('audio'); push('audio', { type: 'case', id: cid }); }
+    else if (kind === 'show') { window.echoShowTab?.('audio'); push('audio', { type: 'list', id: `show:${cid}` }); }
+    else if (kind === 'playlist') { window.echoShowTab?.('music'); push('music', { type: 'list', id: cid }); }
+    else if (uri.endsWith(':collection')) { window.echoShowTab?.('music'); push('music', { type: 'list', id: 'liked' }); }
+  });
+  render('music'); render('audio');
+  syncLib();
+  api('/api/lib/refresh', {}).catch(() => {});
+  setTimeout(syncLib, 4000);
+  return r;
 }

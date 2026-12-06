@@ -14,6 +14,7 @@ import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
 import { refillDeck, deck, swipe, undo } from './swipe.js';
 import * as hs from './hoerspiele.js';
 import * as lib from './library.js';
+import * as queue from './queue.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
 
@@ -27,6 +28,8 @@ const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
 hs.migrate(db);
 lib.migrate(db);
+queue.migrate(db);
+let queueLoop = null;
 const spApi = (method, p, body) => spotify.api(db, method, p, body);
 function syncHoerspiele() {
   if (!spotify.connected(db) || hs.isSyncing()) return;
@@ -212,6 +215,32 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  // Echo's queue. Adding wakes the hand-over loop.
+  if (p === '/api/queue' && m === 'GET') return send(res, 200, { items: queue.list(db) });
+  if (p === '/api/queue' && m === 'POST') {
+    const b = await readJson(req);
+    if (!b.uri) return send(res, 400, { error: 'no uri' });
+    queue.add(db, b, { first: Boolean(b.first) });
+    queueLoop?.kick();
+    return send(res, 200, { items: queue.list(db) });
+  }
+  if (p === '/api/queue/next' && m === 'POST') {
+    const h = await queue.next(db, spApi);
+    return send(res, 200, { played: h, items: queue.list(db) });
+  }
+  if (p === '/api/queue/clear' && m === 'POST') { queue.clear(db); return send(res, 200, { items: [] }); }
+  const qm = p.match(/^\/api\/queue\/(\d+)(\/top)?$/);
+  if (qm && m === 'DELETE') { queue.remove(db, Number(qm[1])); return send(res, 200, { items: queue.list(db) }); }
+  if (qm && qm[2] && m === 'POST') { queue.toTop(db, Number(qm[1])); queueLoop?.kick(); return send(res, 200, { items: queue.list(db) }); }
+
+  // What the page shows: which lists, in which order, and whether there is a shuffle button.
+  if (p === '/api/prefs' && m === 'GET') return send(res, 200, getKv(db, 'prefs', {}));
+  if (p === '/api/prefs' && m === 'POST') {
+    const b = await readJson(req);
+    const prefs = { ...getKv(db, 'prefs', {}), ...b };
+    setKv(db, 'prefs', prefs);
+    return send(res, 200, prefs);
+  }
   // The whole library in one answer (lists with their tracks, the Hörspiele with their
   // parts), or { same: true } when the page already has this version.
   if (p === '/api/lib' && m === 'GET') {
@@ -279,6 +308,7 @@ async function handle(req, res) {
     await spotify.finishLogin(db, PUBLIC_URL, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
     syncHoerspiele();
     refreshLibrary(null, 2e3);
+    queueLoop ||= queue.loop(db, spApi, log);
     // First connection: make the first playlist straight away.
     if (!getKv(db, 'last_playlist_on')) startDaily(false).catch(() => {});
     res.writeHead(302, { location: '/' });
@@ -302,6 +332,7 @@ http.createServer((req, res) => {
 }).listen(PORT, HOST, () => {
   log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
   pollPlayer();
+  if (spotify.connected(db)) queueLoop = queue.loop(db, spApi, log);
   refreshLibrary(null, 15e3);
   setInterval(() => refreshLibrary(), 30 * 60e3);
 });

@@ -33,3 +33,17 @@ export const store = {
   get(key, fallback = null) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
 };
+// What the page shows (lists hidden or reordered on the Music screen, the shuffle button),
+// kept on the Pi so phone and laptop agree, and on the phone so it is there at once.
+let prefsCache = store.get('echo.prefs', {});
+export const prefs = () => prefsCache;
+export async function loadPrefs() {
+  try { prefsCache = await api('/api/prefs'); store.set('echo.prefs', prefsCache); } catch { /* keep the stored ones */ }
+  return prefsCache;
+}
+export async function savePrefs(patch) {
+  prefsCache = { ...prefsCache, ...patch };
+  store.set('echo.prefs', prefsCache);
+  try { prefsCache = await api('/api/prefs', patch); store.set('echo.prefs', prefsCache); } catch (e) { toast(e.message); }
+  return prefsCache;
+}

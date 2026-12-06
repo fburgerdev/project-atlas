@@ -36,7 +36,14 @@ do with them.
   shows them at once and starts playing as soon as Spotify answers; a background refresh
   (start, every 30 min, after a swipe or the morning run) re-reads only lists whose Spotify
   snapshot changed. `GET /api/lib?v=` returns the whole library or `{ same: true }`.
-- **Listen** tab (the first tab): Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
+- **Queue** (`server/queue.js`): Echo keeps its own Up next on the Pi and hands Spotify one
+  song at a time, about 20 s before the current one ends, so play-next really comes first
+  (Spotify's API can only append). On a song in a list: swipe right adds it to the queue,
+  swipe left plays it next.
+- **Tabs**: Music (your lists; the pencil hides and orders them, kept in `/api/prefs`),
+  Hoerspiele (Sherlock Holmes and your podcasts), Swipe, Settings (also the shuffle-button
+  switch). The player shows a moving wave for music, a flat line and +-15 s for spoken word.
+- **Listen** (now split into Music and Hoerspiele): Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
   the Discovery playlist, each to play or shuffle, above the Hörspiele, all through the same
   player bar (with a shuffle toggle).
 - The page (`public/index.html`) has four tabs: Swipe, Discovery (today's list, pause,

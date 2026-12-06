@@ -1,5 +1,5 @@
 // Settings: Spotify, the daily Discovery playlist, mood, artists, and what ran lately.
-import { $, esc, icon, api, toast, getStatus } from './util.js';
+import { $, esc, icon, api, toast, getStatus, prefs, savePrefs } from './util.js';
 
 function runLine(r) {
   const s = r.summary, when = new Date(r.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
@@ -25,6 +25,9 @@ export async function render() {
       <div class="toggle"><span class="small">A new Discovery playlist every morning at 6${s.lastPlaylistOn ? ` · last ${esc(s.lastPlaylistOn)}` : ''}</span><button class="switch${s.paused ? '' : ' on'}" id="st-daily" aria-label="Daily playlist on or off"></button></div>
       <div class="btns"><button class="btn" id="st-redo"${s.running ? ' disabled' : ''}>${s.running ? 'Making one…' : 'Make a new one now'}</button>${sp.playlistUrl ? `<a class="btn" href="${esc(sp.playlistUrl)}" target="_blank" rel="noopener">Open in Spotify</a>` : ''}</div>
     </div>
+    <div class="panel"><h4>Player</h4>
+      <div class="toggle"><span class="small">Shuffle button</span><button class="switch${prefs().shuffleButton ? ' on' : ''}" id="st-shuffle" aria-label="Shuffle button on or off"></button></div>
+      <p class="small muted" style="margin:8px 0 0">Which lists show on the Music screen: tap the pencil there.</p></div>
     <div class="panel"><h4>Mood</h4><p class="small muted">Claude reads it the next time it picks artists.</p>
       <input id="st-mood" placeholder="e.g. calm for studying" value="${esc(s.mood || '')}"><div class="btns"><button class="btn" id="st-save-mood">Save</button></div></div>
     <div class="panel"><h4>Your artists</h4><p class="small muted">${esc(s.seeds.join(', ') || 'None yet.')}</p>
@@ -36,6 +39,7 @@ export async function render() {
   on('st-save-client', async () => { await api('/api/spotify/client', { clientId: $('st-client').value }); render(); });
   on('st-daily', async () => { await api('/api/pause', { paused: !s.paused }); toast(s.paused ? 'Daily playlist on' : 'Daily playlist paused'); render(); });
   on('st-redo', async () => { if (!confirm('Replace today\'s Discovery playlist with a new one?')) return; await fetch('/api/daily?force=1', { method: 'POST' }); toast('Making a new playlist…'); setTimeout(render, 800); });
+  on('st-shuffle', async () => { await savePrefs({ shuffleButton: !prefs().shuffleButton }); render(); });
   on('st-save-mood', async () => { await api('/api/mood', { mood: $('st-mood').value }); toast('Saved'); });
   on('st-add', async () => { const r = await api('/api/seeds', { artists: $('st-more').value.split(/[,\n]/) }); toast(`Added ${r.added.length}`); render(); });
   if (s.running) setTimeout(render, 5000);
