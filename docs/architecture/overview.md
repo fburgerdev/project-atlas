@@ -13,6 +13,9 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 | Sidebar | `src/renderer/index.html`, `sidebar.js`, `sidebar.css` | Draws what the window sends (`state`), sends back what was clicked (`action`). Holds nothing itself. |
 | Overlay | `src/renderer/overlay.*` | The command bar (Ctrl+T, Ctrl+L) and the find bar (Ctrl+F), in one transparent view. |
 | Bridge | `src/preload.js` | The only door between the browser's own pages and the main process. Web pages get no preload. |
+| Logins | `src/main/passwords.js`, `logins.js`, `src/tab-preload.js` | The saved logins, encrypted with age; the "Save password?" bar and the Passwords panel; the script in every tab that notices a login being sent and fills a saved one in. A page gets only its own site's logins, judged from the address Chromium reports for it. |
+| Data on GitHub | `src/main/datasync.js` | Commits and pushes the data folder to `fburgerdev/app-browser-data`, like Dot with `app-ai-data`. |
+| Dia import | `src/main/dia.js`, `scripts/import-data.mjs` | Spaces, pinned tabs and tabs from a Dia export; logins from a browser's CSV. |
 | Typing and keys | `src/main/url.js`, `suggest.js`, `shortcuts.js`, `history.js` | What typed text means, what the command bar offers, which key does what, the visited pages. |
 
 ## How a change flows
@@ -31,4 +34,12 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 
 ## Saved data
 
-In `%APPDATA%\app-browser`: `state.json` (spaces, tabs, archive, settings, window), `history.json` (up to 3000 pages), and Chromium's own profile (cookies, logins, cache). `APP_BROWSER_DATA=<folder>` starts on another profile.
+Everything about Florian is in one folder, `%APPDATA%\app-browser\data`, a git repository saved to the private repo `fburgerdev/app-browser-data` every 5 minutes and when the browser closes:
+
+- `state.json`: spaces, tabs, archive, settings, window.
+- `history.json`: up to 3000 visited pages.
+- `logins.age`: the saved logins, encrypted to Florian's age public key, the key the brain's secrets use. Writing needs only the public key; reading needs the identity at `~/.config/age/brain.agekey` (setting `ageKey`), which never leaves the laptop. Without it the logins stay locked and are never written over.
+
+Chromium's own profile (cookies, cache) stays beside it in `%APPDATA%\app-browser` and is not saved to GitHub: Windows encrypts cookies to this user, so they would be useless elsewhere. On a new computer the browser takes the data folder from GitHub and fills saved logins in; sites need one new login each.
+
+If GitHub has something the laptop has not, it is merged in, and the laptop's version wins where both changed the same file. `APP_BROWSER_DATA=<folder>` starts on another profile, which is never saved to GitHub.

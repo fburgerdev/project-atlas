@@ -34,6 +34,18 @@ npm test
 
 Right-click a tab for split, move to space, duplicate and close below; right-click a space for rename, colour and delete. Tabs drag between pinned and normal, and onto a space's square at the bottom. Middle-click closes.
 
+## Logins and your data
+
+When you log in somewhere, a bar offers to save the login; next time it is filled in. Right-click a field for "Fill login". Settings has Passwords… (view, copy, delete, import a CSV) and Import from Dia….
+
+Everything is saved to the private repo `fburgerdev/app-browser-data`, the logins encrypted with your age key (`~/.config/age/brain.agekey`). Details: [docs/architecture/overview.md](docs/architecture/overview.md#saved-data).
+
+To bring in a Dia export and a password CSV with the browser closed:
+
+```
+node scripts/import-data.mjs --dia "Dia Data Export.md" --passwords "Passwords.csv"
+```
+
 ## Not included
 
-No extensions, no passkeys, no password manager, no sync. Netflix and Spotify web need DRM (Widevine), which plain Electron does not have.
+No extensions, no passkeys, no sync of cookies. Netflix and Spotify web need DRM (Widevine), which plain Electron does not have.

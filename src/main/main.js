@@ -830,6 +830,10 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'command') return runCommand(arg);
           if (what === 'closeOverlay') return closeOverlay();
           if (what === 'state') return S.serialize(state);
+          if (what === 'logins') return store.status();
+          if (what === 'contents') return views.get(arg).webContents;
+          if (what === 'overlayMode') return overlayMode;
+          if (what === 'answer') return actions.pwAnswer({ choice: arg });
         },
       });
     }
