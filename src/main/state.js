@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS = {
   searchEngine: 'https://www.google.com/search?q=%s',
   archiveAfterHours: 12,
   sidebarWidth: 260,
+  sidebarHidden: false, // true: the sidebar shows only when the pointer rests at the left edge
   neverSavePasswords: [], // sites where the "Save password?" bar does not come
 };
 

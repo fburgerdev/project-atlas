@@ -42,12 +42,13 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
 
   // Draws one of the browser's own pages off screen, so it can be checked even
   // when the display is locked. Page views are not part of it.
-  const offscreen = async (name, file, open, query) => {
+  const offscreen = async (name, file, open, query, js) => {
     const { BrowserWindow } = require('electron');
     const [w, h] = getWindow().getContentSize();
     const off = new BrowserWindow({ show: false, width: w, height: h, webPreferences: { offscreen: true, preload: paths.preload, sandbox: true, contextIsolation: true } });
     await off.loadFile(path.join(paths.renderer, file), query ? { query } : undefined);
     if (open) off.webContents.send('open', open);
+    if (js) { await wait(500); await off.webContents.executeJavaScript(js); }
     await wait(900);
     const img = await off.webContents.capturePage();
     fs.writeFileSync(path.join(dir, `${name}-offscreen.png`), img.toPNG());
@@ -88,6 +89,19 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await wait(600);
       note('swipe in page, fingers right: -> ' + run('activeSpace'));
       await offscreen('chips', 'index.html', null);
+      // The archive: a closed tab lands there, and the panel folds away by itself once
+      // the pointer has left the sidebar.
+      run('open', 'https://example.org/');
+      await wait(1500);
+      run('command', 'closeTab');
+      await wait(400);
+      await base.executeJavaScript("document.getElementById('archive-btn').click()");
+      await wait(300);
+      note('archive open: ' + await base.executeJavaScript("!document.getElementById('panel').hidden && document.querySelectorAll('#panel .row.arch').length"));
+      await offscreen('archive', 'index.html', null, undefined, "document.getElementById('archive-btn').click()");
+      await base.executeJavaScript("document.getElementById('sidebar').dispatchEvent(new MouseEvent('mouseleave'))");
+      await wait(700);
+      note('archive folded away after leaving: ' + await base.executeJavaScript("document.getElementById('panel').hidden"));
       run('command', 'toggleSidebar');
       run('peek', true);
       await wait(600);

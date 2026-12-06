@@ -143,24 +143,28 @@ body.peek.drawer-open #sidebar {
 #panel .pill { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.16); color: var(--text); font-weight: 550; font-size: 12.5px; }
 #panel .pill:hover { background: var(--veil); }
 #panel .note.bad { color: var(--bad); }
+#panel:not([hidden]) { animation: panel-in 180ms cubic-bezier(.22, .9, .25, 1); }
+@keyframes panel-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* the archive: grouped by day, title over address, "open again" on hover */
+#panel .group { font: 600 11px/1 var(--sans); letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); padding: 14px 10px 6px; }
+#panel h3 + .group { padding-top: 4px; }
+#panel .row.arch { height: 44px; gap: 11px; }
+#panel .row.arch .lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#panel .row.arch .title { flex: none; font-weight: 520; overflow: hidden; text-overflow: ellipsis; }
+#panel .row.arch .host { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+#panel .row.arch .restore { display: none; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--text); flex: none; }
+#panel .row.arch .restore svg { width: 14px; height: 14px; }
+#panel .row.arch:hover .when { display: none; }
+#panel .row.arch:hover .restore { display: grid; background: var(--veil-strong); }
+#panel .empty-arch { margin: 28px 10px; padding: 22px 16px; border: 1px dashed rgba(255, 255, 255, 0.14); border-radius: 10px; color: var(--faint); font-size: 12.5px; line-height: 1.45; text-align: center; }
+#panel .empty-arch .big { color: var(--muted); font-weight: 600; font-size: 13.5px; margin-bottom: 4px; }
 
 #downloads { display: flex; flex-direction: column; gap: 2px; }
 #downloads .row { height: 30px; font-size: 12.5px; color: var(--muted); background: var(--veil); }
 #downloads .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--space); }
 
-.bottombar { display: flex; align-items: center; gap: 2px; height: 40px; flex: none; padding-top: 6px; }
-/* The spaces as named chips, in their colours: the areas in order, Home last. */
-#spaces { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 2px 2px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-#spaces .chip {
-  display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 8px; max-width: 100%;
-  border-radius: 13px; color: var(--muted); font: 550 12.5px/1 var(--sans); white-space: nowrap;
-  transition: background 120ms, color 120ms;
-}
-#spaces .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
-#spaces .chip .name { overflow: hidden; text-overflow: ellipsis; }
-#spaces .chip:hover, #spaces .chip.drop-into { background: var(--veil); color: var(--text); }
-#spaces .chip.active { background: var(--veil-strong); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); }
-
+.bottombar { display: flex; align-items: center; gap: 2px; height: 40px; flex: none; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 #resize { position: absolute; top: 0; right: -5px; width: 8px; height: 100%; cursor: ew-resize; z-index: 2; }
 
 /* ---------- top bar and the content area ---------- */
@@ -184,6 +188,18 @@ body.hidden-sidebar .topbar { padding-left: 12px; }
 #url-title { overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
 #url-title:not(:empty)::before { content: "·"; margin-right: 8px; }
 #urlbox.loading .lock { animation: breathe 1.4s ease-in-out infinite; color: var(--space); }
+/* The spaces as named chips, right of the address, in their colours: the areas in order,
+   Home last. When the bar gets narrow the names shorten, the dots stay. */
+#spaces { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+#spaces .chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 9px; min-width: 27px; flex: 0 1 auto;
+  border-radius: 8px; color: var(--muted); font: 550 12.5px/1 var(--sans); white-space: nowrap; overflow: hidden;
+  transition: background 120ms, color 120ms;
+}
+#spaces .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+#spaces .chip .name { overflow: hidden; text-overflow: ellipsis; }
+#spaces .chip:hover, #spaces .chip.drop-into { background: var(--veil); color: var(--text); }
+#spaces .chip.active { background: var(--veil-strong); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); }
 .grow { flex: 1; }
 
 #main .empty {
