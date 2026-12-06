@@ -1,6 +1,6 @@
 {
   "name": "app-browser",
-  "productName": "Browser",
+  "productName": "Odysseus",
   "version": "0.1.0",
   "description": "A fast Arc/Dia-style browser for Florian's laptop",
   "private": true,
@@ -8,7 +8,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
-    "package": "electron-packager . Browser --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --ignore=/dist --ignore=/test --ignore=/docs --ignore=/scripts --ignore=/.smoke",
+    "package": "electron-packager . Odysseus --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --ignore=/dist --ignore=/test --ignore=/docs --ignore=/scripts --ignore=/.smoke",
     "install-local": "npm run package && powershell -ExecutionPolicy Bypass -File scripts/install-local.ps1"
   },
   "devDependencies": {

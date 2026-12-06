@@ -1,13 +1,13 @@
 # app-browser
 
-A fast Arc/Dia-style browser for the laptop: vertical tabs, spaces, pinned tabs, a command bar, split view and an archive. Built on Electron. How it is built: [docs/architecture/overview.md](docs/architecture/overview.md).
+Odysseus: a fast Arc/Dia-style browser for the laptop: vertical tabs, spaces, pinned tabs, a command bar, split view and an archive. Built on Electron. How it is built: [docs/architecture/overview.md](docs/architecture/overview.md).
 
 ## Run and install
 
 ```
 npm install
 npm start               # run from the code
-npm run install-local   # package and install for this user, with a Start menu entry "Browser"
+npm run install-local   # package and install for this user, with a Start menu entry "Odysseus"
 npm test
 ```
 
