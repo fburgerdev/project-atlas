@@ -41,12 +41,23 @@ test('the handover script carries values base64-encoded, never in clear', () => 
 
 test('the script really writes the files (where bash and base64 exist)', (t) => {
   try { execFileSync('bash', ['-c', 'command -v base64']); } catch { return t.skip('no bash'); }
-  const home = mkdtempSync(path.join(tmpdir(), 'atlas-home-'));
+  // The temporary home is made, used and read inside bash: on Windows `bash` may be WSL's, where a Windows path
+  // means nothing, so the test must not pass paths across. Everything goes in through stdin (no arguments to quote).
   const s = handoverScript({ put: [{ id: 'claude', file: { key: 'k-123456789' } }], index: { llm: ['claude'] } });
-  const out = execFileSync('bash', ['-s'], { input: s, env: { ...process.env, HOME: home }, encoding: 'utf8' });
+  const wrapper = `h=$(mktemp -d) || exit 1
+HOME="$h" bash -s <<'ATLAS_TEST_EOF' || { rm -rf "$h"; exit 1; }
+${s}
+ATLAS_TEST_EOF
+echo "--claude--"; cat "$h/.config/atlas/connections/claude.json"
+echo "--index--"; cat "$h/.config/atlas/connections/index.json"
+rm -rf "$h"
+`;
+  const out = execFileSync('bash', ['-s'], { input: wrapper, encoding: 'utf8' }).replace(/\r/g, '');
   assert.match(out, /ATLAS:DONE/);
-  assert.equal(JSON.parse(readFileSync(path.join(home, '.config/atlas/connections/claude.json'), 'utf8')).key, 'k-123456789');
-  assert.deepEqual(JSON.parse(readFileSync(path.join(home, '.config/atlas/connections/index.json'), 'utf8')), { llm: ['claude'] });
+  const claude = out.split('--claude--\n')[1].split('--index--\n')[0];
+  const index = out.split('--index--\n')[1];
+  assert.equal(JSON.parse(claude).key, 'k-123456789');
+  assert.deepEqual(JSON.parse(index), { llm: ['claude'] });
 });
 
 test('atlas-connect reads keys and renews sign-ins', async () => {
