@@ -1,7 +1,7 @@
 // Swipe: one song at a time from the Pi's deck. Right saves it to Liked Songs, left skips.
 // The 30-second preview starts at its loudest 10 seconds; the middle button stops and
 // starts it.
-import { $, esc, icon, api, toast } from './util.js';
+import { $, esc, icon, api, toast, logo } from './util.js';
 import * as player from './player.js';
 
 const audio = () => $('swipe-audio');
@@ -148,7 +148,7 @@ export function init() {
   $('screen-swipe').id = 'swipe-screen';
   const s = $('swipe-screen');
   s.classList.add('screen');
-  s.innerHTML = `<div class="topbar"><h1>Swipe</h1></div>
+  s.innerHTML = `<div class="topbar">${logo()}<h1>Swipe</h1></div>
     <div id="swipe-start"><div><h1 style="margin:0 0 8px">Find new music</h1><p class="muted">Right: into your Liked Songs. Left: skip.<br>Each song starts at its strongest part.</p><button id="s-go" class="btn primary" style="margin-top:12px">${icon('play', true, 18)} Start</button></div></div>
     <div id="stack"><div id="swipe-empty" class="hidden">Looking for songs…</div></div>
     <div class="sctl">

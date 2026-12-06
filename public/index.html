@@ -41,6 +41,7 @@
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M17.9 17.9A10.8 10.8 0 0 1 12 19c-7 0-11-7-11-7a19.8 19.8 0 0 1 5.1-5.9M9.9 5.2A10.1 10.1 0 0 1 12 5c7 0 11 7 11 7a19.6 19.6 0 0 1-2.2 3.2M1 1l22 22"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-pi" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><circle cx="12" cy="13" r="3"/><path d="M8 7l-1-3M16 7l1-3"/></symbol>
   <symbol id="i-queue" viewBox="0 0 24 24"><path d="M3 6h13M3 12h13M3 18h8"/><path d="M17 15v6l4-3z"/></symbol>
 </svg>
 <div id="app">
@@ -53,6 +54,7 @@
 <div id="mini" class="hidden">
   <div class="art"></div>
   <div class="txt"><div class="t1"></div><div class="t2"></div></div>
+  <button class="lk hidden" aria-label="Liked Songs"><svg class="i"><use href="#i-heart"/></svg></button>
   <button class="pp" aria-label="Play or pause"><svg class="i fill"><use href="#i-play"/></svg></button>
   <div class="line"><i></i></div>
 </div>
@@ -64,8 +66,10 @@
     <button id="sheet-list" class="btn round" aria-label="Open the list"><svg class="i"><use href="#i-list"/></svg></button>
   </div>
   <div class="cover"><div id="sheet-cover"></div></div>
-  <div class="t1" id="sheet-t1"></div>
-  <div class="t2" id="sheet-t2"></div>
+  <div class="titlerow">
+    <div class="tt"><div class="t1" id="sheet-t1"></div><div class="t2" id="sheet-t2"></div></div>
+    <button id="sheet-like" class="like hidden" aria-label="Liked Songs"><svg class="i"><use href="#i-heart"/></svg></button>
+  </div>
   <canvas id="sheet-wave" aria-label="Position"></canvas>
   <div class="times"><span id="sheet-pos">0:00</span><span id="sheet-dur">0:00</span></div>
   <div class="ctl">
@@ -79,6 +83,7 @@
   </div>
   <div class="foot">
     <button id="sheet-device" class="chip"><svg class="i" style="width:18px;height:18px"><use href="#i-speaker"/></svg><span>Choose a speaker</span></button>
+    <button class="chip pi" data-pi aria-label="Play on the Pi"><svg class="i" style="width:18px;height:18px"><use href="#i-pi"/></svg><span>Pi</span></button>
     <input id="sheet-vol" type="range" min="0" max="100" value="60" aria-label="Volume">
   </div>
 </div>
@@ -107,7 +112,6 @@
   <button data-tab="music" class="active"><svg class="i"><use href="#i-music"/></svg>Music</button>
   <button data-tab="audio"><svg class="i"><use href="#i-book"/></svg>Hörspiele</button>
   <button data-tab="swipe"><svg class="i"><use href="#i-swipe"/></svg>Swipe</button>
-  <button data-tab="settings"><svg class="i"><use href="#i-settings"/></svg>Settings</button>
 </nav>
 <div id="toast" class="hidden"></div>
 <audio id="swipe-audio" preload="auto" playsinline></audio>

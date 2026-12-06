@@ -1,5 +1,5 @@
-// Echo: the page. Four tabs (Music, Hörspiele, Swipe, Settings), a mini player above them
-// and a full player sheet. The shell is cached by a service worker, so it opens at once.
+// Echo: the page. Three tabs (Music, Hörspiele, Swipe), Settings behind the logo top left,
+// a mini player above the tabs and a full player sheet. The shell is cached by a service worker, so it opens at once.
 import { $ } from './util.js';
 import * as listen from './listen.js';
 import * as swipe from './swipe.js';
@@ -7,8 +7,9 @@ import * as settings from './settings.js';
 import * as player from './player.js';
 
 const screens = { music: 'screen-music', audio: 'screen-audio', swipe: 'swipe-screen', settings: 'screen-settings' };
-let tab = 'music';
+let tab = 'music', beforeSettings = 'music';
 function show(name) {
+  if (name === 'settings' && tab !== 'settings') beforeSettings = tab;
   tab = name;
   for (const b of document.querySelectorAll('nav.tabs button')) b.classList.toggle('active', b.dataset.tab === name);
   for (const [k, id] of Object.entries(screens)) $(id).classList.toggle('hidden', k !== name);
@@ -18,6 +19,12 @@ function show(name) {
   if (name === 'settings') settings.render();
 }
 window.echoShowTab = show;
+
+// The logo opens Settings; its back arrow (or Android's back) returns to the tab you came from.
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-settings]')) { history.pushState({ settings: true }, ''); show('settings'); }
+  if (e.target.closest('[data-act="settings-back"]')) history.back();
+});
 
 for (const b of document.querySelectorAll('nav.tabs button')) b.onclick = () => {
   // Tapping the tab you are on goes back to its start.
@@ -29,6 +36,7 @@ for (const b of document.querySelectorAll('nav.tabs button')) b.onclick = () => 
 window.addEventListener('popstate', () => {
   for (const id of ['queue', 'devices']) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); return; }
   if (player.closeSheet(true)) return;
+  if (tab === 'settings') { show(beforeSettings); return; }
   if (tab === 'music' || tab === 'audio') listen.back(tab);
 });
 

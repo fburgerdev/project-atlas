@@ -36,6 +36,7 @@ test('library: lists and tracks are stored; unchanged lists are not read again',
   assert.equal(lib.version(db), v1);
 
   state.liked.unshift(tr('z', 'New'));
+  state.calls.length = 0;
   state.playlists[0] = { ...state.playlists[0], snap: 's2', tracks: [tr('y', 'Fresh')] };
   state.playlists.pop();
   await lib.refresh(db, api);
@@ -43,4 +44,23 @@ test('library: lists and tracks are stored; unchanged lists are not read again',
   assert.deepEqual(lib.tracks(db, 'disc').map(t => t.name), ['Fresh']);
   assert.ok(!lib.lists(db).some(l => l.id === 'p2'), 'a deleted playlist leaves the library');
   assert.notEqual(lib.version(db), v1);
+});
+test('a heart changes Liked Songs at once, with the snapshot Spotify will report', async () => {
+  const db = openDb(':memory:'); lib.migrate(db); hs.migrate(db);
+  setKv(db, 'spotify_user', { id: 'me' });
+  const state = { liked: [tr('a', 'One'), tr('b', 'Two')], playlists: [] };
+  const api = fakeApi(state);
+  await lib.refresh(db, api);
+  const v1 = lib.version(db);
+  lib.setLiked(db, 'spotify:track:z', true, { name: 'New', artists: 'B' });
+  assert.deepEqual(lib.tracks(db, 'liked').map(t => t.name), ['New', 'One', 'Two']);
+  assert.notEqual(lib.version(db), v1);
+  // Spotify now reports the same: the refresh does not read the whole list again.
+  state.liked.unshift(tr('z', 'New'));
+  state.calls.length = 0;
+  await lib.refresh(db, api, { only: 'liked' });
+  assert.deepEqual(state.calls, ['/me/tracks?limit=1']);
+  lib.setLiked(db, 'spotify:track:a', false);
+  assert.deepEqual(lib.tracks(db, 'liked').map(t => t.name), ['New', 'Two']);
+  assert.equal(lib.lists(db).find(l => l.id === 'liked').total, 2);
 });

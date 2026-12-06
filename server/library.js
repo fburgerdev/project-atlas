@@ -154,12 +154,36 @@ export function tracks(db, listId) {
   return db.prepare('SELECT pos, uri, name, artists, album, image, ms FROM lib_tracks WHERE list_id = ? ORDER BY pos').all(listId);
 }
 
+// A heart in the player: Liked Songs change here at once, with the snapshot Spotify will
+// report afterwards, so the next refresh does not read the whole list again.
+export function setLiked(db, uri, liked, meta = {}) {
+  const l = db.prepare("SELECT total FROM lib_lists WHERE id = 'liked'").get();
+  if (!l) return;
+  const has = db.prepare("SELECT 1 FROM lib_tracks WHERE list_id = 'liked' AND uri = ?").get(uri);
+  db.exec('BEGIN');
+  try {
+    let total = l.total;
+    if (liked && !has) {
+      db.prepare("UPDATE lib_tracks SET pos = -(pos + 1) WHERE list_id = 'liked'").run();
+      db.prepare("UPDATE lib_tracks SET pos = -pos WHERE list_id = 'liked'").run();
+      db.prepare("INSERT INTO lib_tracks (list_id, pos, uri, name, artists, album, image, ms) VALUES ('liked', 0, ?, ?, ?, ?, ?, ?)")
+        .run(uri, String(meta.name || ''), meta.artists || null, meta.album || null, meta.image || null, Number(meta.ms) || null);
+      total++;
+    }
+    if (!liked && has) { db.prepare("DELETE FROM lib_tracks WHERE list_id = 'liked' AND uri = ?").run(uri); total = Math.max(0, total - 1); }
+    const newest = db.prepare("SELECT uri FROM lib_tracks WHERE list_id = 'liked' ORDER BY pos LIMIT 1").get()?.uri || '';
+    db.prepare("UPDATE lib_lists SET total = ?, snapshot = ?, updated_at = ? WHERE id = 'liked'").run(total, `${total}:${newest}`, Date.now());
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 // A version stamp for the whole library, so the page re-downloads only when something changed.
 export function version(db) {
   const r = db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u, GROUP_CONCAT(snapshot) AS s FROM lib_lists').get();
   const hs = db.prepare('SELECT COUNT(*) AS n FROM hs_albums').get().n;
-  const prog = db.prepare('SELECT MAX(updated_at) AS u FROM hs_progress').get().u || 0;
+  const prog = db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM hs_progress').get();
+  const parts = db.prepare('SELECT COUNT(*) AS n FROM hs_tracks').get().n;
   let h = 0;
-  for (const c of `${r.n}|${r.s}|${hs}|${prog}`) h = (h * 31 + c.charCodeAt(0)) | 0;
+  for (const c of `${r.n}|${r.s}|${hs}|${prog.n}:${prog.u || 0}|${parts}`) h = (h * 31 + c.charCodeAt(0)) | 0;
   return String(h >>> 0);
 }

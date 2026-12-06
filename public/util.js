@@ -11,13 +11,16 @@ export async function api(path, body, method) {
   return j;
 }
 
+// The Echo logo, top left on each main screen; it opens Settings.
+export const logo = () => '<button class="logo" data-settings aria-label="Settings"><img src="/icon.svg" alt=""></button>';
+
 let toastTimer;
-export function toast(msg) {
+export function toast(msg, ms = 2200) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
 // /api/status, shared and cached for a few seconds.
