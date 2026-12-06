@@ -1,0 +1,119 @@
+// Hermes: reads and sorts Florian's Gmail on a timer and shows what it read.
+// Google and Claude come from Atlas (lib/atlas-connect.mjs); the look from lib-ui.
+
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { existsSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import * as gmail from './lib/gmail.mjs';
+import { aiSort, aiAvailable } from './lib/ai.mjs';
+import { loadBrain } from './lib/brain.mjs';
+import { openStore, syncOnce, acknowledge, view } from './lib/sync.mjs';
+import { extractCode, CATEGORIES } from './lib/classify.mjs';
+import { connection } from './lib/atlas-connect.mjs';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const PORT = Number(process.env.PORT || process.env.HERMES_PORT || 4950);
+const HOST = process.env.HOST || '127.0.0.1';
+const DATA = process.env.HERMES_DATA || path.join(os.homedir(), '.local', 'share', 'hermes');
+const BRAIN = process.env.HERMES_BRAIN || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain');
+const EVERY_MIN = Number(process.env.HERMES_EVERY_MIN || 5);
+const TOKENS_CACHE = path.join(DATA, 'tokens.css');
+
+const store = openStore(DATA);
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+let syncing = null;
+let nextSync = 0;
+async function sync(reason) {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try {
+      const r = await syncOnce(store, { gmail, ai: aiAvailable() ? aiSort : null, brain: loadBrain(BRAIN) }, log);
+      log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
+    } catch (e) {
+      store.data.lastError = e.message;
+      store.save();
+      log('sync failed:', e.message);
+    } finally {
+      syncing = null;
+      nextSync = Date.now() + EVERY_MIN * 60_000;
+    }
+  })();
+  return syncing;
+}
+
+// lib-ui's tokens, fetched at start like Atlas does; the bundled copy as fallback.
+execFile('gh', ['api', 'repos/fburgerdev/lib-ui/contents/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
+  if (!err && String(out).includes(':root')) { writeFileSync(TOKENS_CACHE, out); log('tokens.css taken from lib-ui'); }
+});
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
+const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+const readBody = (req) => new Promise((ok) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 1e6) req.destroy(); }); req.on('end', () => ok(b)); });
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (p === '/api/health') return send(res, 200, { ok: true });
+    if (p === '/api/state') {
+      return send(res, 200, {
+        ...view(store), nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
+        connected: { google: Boolean(connection('google')), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
+      });
+    }
+    if (p === '/api/sync' && req.method === 'POST') { await sync('by hand'); return send(res, 200, { ok: true }); }
+    if (p === '/api/ack' && req.method === 'POST') {
+      let ids; try { ids = JSON.parse(await readBody(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
+      if (!Array.isArray(ids)) return send(res, 400, { error: 'ids missing' });
+      const done = acknowledge(store, ids.map(String));
+      const failed = [];
+      for (const id of done) { try { await gmail.markRead(id); } catch (e) { failed.push(id); log('mark read failed:', e.message); } }
+      return send(res, 200, { done, failed });
+    }
+    let m = /^\/api\/code\/([\w-]+)$/.exec(p);
+    if (m) {
+      // Read live from Gmail, never stored.
+      const msg = await gmail.getMessage(m[1]);
+      return send(res, 200, { code: extractCode(msg.subject, msg.text) || '' });
+    }
+    m = /^\/api\/code\/([\w-]+)\/copied$/.exec(p);
+    if (m && req.method === 'POST') {
+      await gmail.trash(m[1]);
+      delete store.data.items[m[1]];
+      store.save();
+      return send(res, 200, { ok: true });
+    }
+    m = /^\/api\/text\/([\w-]+)$/.exec(p);
+    if (m) {
+      const msg = await gmail.getMessage(m[1]);
+      return send(res, 200, { from: msg.from, to: msg.to, subject: msg.subject, text: msg.text.slice(0, 50_000), files: msg.files });
+    }
+    if (p === '/tokens.css') {
+      const file = existsSync(TOKENS_CACHE) ? TOKENS_CACHE : path.join(PUBLIC, 'tokens.css');
+      res.writeHead(200, { 'Content-Type': 'text/css' });
+      return res.end(await readFile(file));
+    }
+    const rel = p === '/' ? 'index.html' : p.slice(1);
+    const file = path.join(PUBLIC, path.normalize(rel));
+    if (!file.startsWith(PUBLIC) || !existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(await readFile(file));
+  } catch (e) {
+    log('error', p, e.message);
+    send(res, 500, { error: e.message });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  log(`Hermes on http://${HOST}:${PORT}/, sorting every ${EVERY_MIN} min, data in ${DATA}`);
+  if (process.env.HERMES_NO_SYNC !== '1') {
+    sync('start');
+    setInterval(() => { if (Date.now() >= nextSync) sync('timer'); }, 30_000);
+  }
+});

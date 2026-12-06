@@ -1,0 +1,16 @@
+{
+  "name": "app-hermes",
+  "private": true,
+  "type": "module",
+  "description": "Hermes: reads and sorts Gmail for Project Atlas",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}
