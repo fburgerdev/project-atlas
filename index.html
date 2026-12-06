@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atlas</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500&display=swap">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand"><img src="icon.svg" alt=""><span>Atlas</span></div>
+    <nav>
+      <a href="#apps" data-view="apps">Apps</a>
+      <a href="#devices" data-view="devices">Devices</a>
+      <a href="#connections" data-view="connections">Connections</a>
+      <a href="#registry" data-view="registry">Registry</a>
+    </nav>
+    <p class="mock-note">Mock · sample data</p>
+  </aside>
+
+  <main id="view"></main>
+
+  <dialog id="install">
+    <form method="dialog">
+      <h2>Install on device</h2>
+      <label>App <select name="app"></select></label>
+      <label>Device <select name="device"></select></label>
+      <div class="check" id="install-check"></div>
+      <div class="actions">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="ok" class="primary" id="install-ok">Install</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" hidden></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

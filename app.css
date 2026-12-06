@@ -1,0 +1,95 @@
+/* Atlas. Palette and neutrals come from tokens.css (a copy of fburgerdev/lib-ui).
+   Atlas's meaning layer: amber = the one thing that matters most on a screen,
+   sea = met / online / connected, lilac = optional, soft red = danger (a required capability unmet),
+   moon = headings. */
+
+:root {
+  --ok: var(--sea);
+  --optional: var(--lilac);
+  --danger: var(--soft-red);
+  --key: var(--amber);
+  --heading: var(--moon);
+}
+
+* { box-sizing: border-box; border-radius: var(--radius); }
+html, body { margin: 0; height: 100%; }
+body {
+  display: grid; grid-template-columns: 200px 1fr;
+  background: var(--ground); color: var(--text);
+  font: 14px/1.5 var(--sans);
+}
+
+/* Rail */
+.rail { background: var(--rail); border-right: var(--hairline); padding: 20px 0; display: flex; flex-direction: column; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 20px 24px; font: 500 18px var(--serif); color: var(--heading); }
+.brand img { width: 28px; height: 28px; }
+.rail nav a { display: block; padding: 8px 20px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
+.rail nav a:hover { color: var(--text); background: var(--panel); }
+.rail nav a.on { color: var(--text); border-left-color: var(--heading); background: var(--panel); }
+.mock-note { margin-top: auto; padding: 0 20px; font: 11px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+
+/* View */
+main { padding: 32px 40px; overflow: auto; }
+header.view { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+h1 { font: 500 28px/1.2 var(--serif); color: var(--heading); margin: 0; }
+h2 { font: 500 18px var(--serif); color: var(--heading); margin: 0 0 12px; }
+.sub { color: var(--muted); margin: 4px 0 0; }
+.label { font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--faint); }
+
+/* Buttons */
+button { font: 500 13px var(--sans); padding: 8px 14px; border: var(--hairline); background: var(--panel); color: var(--text); cursor: pointer; }
+button:hover { background: var(--raised); }
+button.primary { background: var(--key); color: var(--amber-ink); border-color: var(--key); }
+button.primary:hover { filter: brightness(1.06); }
+button.primary:disabled { background: var(--raised); color: var(--faint); border-color: var(--line); cursor: not-allowed; filter: none; }
+button.ghost { background: transparent; }
+button.small { padding: 4px 10px; font-size: 12px; }
+
+/* Tiles and cards */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.card { background: var(--panel); border: var(--hairline); padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.card.alert { border-color: var(--danger); }
+.card-head { display: flex; align-items: center; gap: 12px; }
+.app-mark { width: 40px; height: 40px; flex: none; background: var(--sunken); border: var(--hairline); display: grid; place-items: center; font: 500 18px var(--serif); color: var(--heading); }
+.card-title { font: 500 16px var(--sans); }
+.card-about { color: var(--muted); font-size: 13px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Chips */
+.chip { font: 12px var(--mono); padding: 2px 8px; border: var(--hairline); color: var(--muted); white-space: nowrap; }
+.chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.chip.optional { color: var(--optional); border-color: color-mix(in srgb, var(--optional) 45%, transparent); }
+.chip.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.chip.off { color: var(--faint); border-style: dashed; }
+
+/* Status dot */
+.status { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
+.status::before { content: ''; width: 7px; height: 7px; background: var(--faint); }
+.status.online::before, .status.connected::before { background: var(--ok); }
+.status.expired::before { background: var(--danger); }
+.status.expired { color: var(--danger); }
+.status.offline::before { background: transparent; border: 1px solid var(--faint); }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: var(--hairline); }
+th { text-align: left; font: 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--faint); padding: 10px 14px; border-bottom: var(--hairline); background: var(--sunken); }
+td { padding: 10px 14px; border-bottom: var(--hairline); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.mono { font: 13px var(--mono); }
+tr.focus td { background: var(--raised); }
+
+/* Filters */
+.filters { display: flex; gap: 6px; margin-bottom: 16px; }
+.filters button.on { border-color: var(--heading); color: var(--heading); }
+
+/* Dialog */
+dialog { background: var(--panel); color: var(--text); border: var(--hairline); padding: 24px; width: 420px; }
+dialog::backdrop { background: rgb(10 11 18 / .7); }
+dialog label { display: block; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+dialog select { display: block; width: 100%; margin-top: 4px; padding: 8px; font: 14px var(--sans); background: var(--sunken); color: var(--text); border: var(--hairline); }
+.check { border-top: var(--hairline); padding-top: 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.check .line { display: flex; justify-content: space-between; gap: 10px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Toast */
+#toast { position: fixed; bottom: 24px; right: 24px; background: var(--raised); border: var(--hairline); border-left: 2px solid var(--ok); padding: 10px 16px; font-size: 13px; }
