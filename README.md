@@ -29,7 +29,7 @@ Every app's icon is a star pattern, so all icons read as one family.
 
 - Stars (filled dots) joined by hairlines, on the Night tile with rounded corners (22.5 % of its size).
 - The brightest star is Amber, the other stars are Moon, and the lines are Moon too.
-- Each app gets one secondary colour of its own (Sea or Lilac) for one or two stars.
+- One or two stars are Deep Sea, the icons' secondary colour. Lilac stays in the palette for the apps, not for icons.
 - The shape says what the app does (an envelope, a thread, a lyre). A real constellation or star sign is allowed when it is simple enough to read at 16 px (Corona Borealis, Libra); most are not, and blur into noise at small sizes, so the shape is invented then.
 - Only the figure changes from app to app. It must still read at 16 px: few stars, clear lines.
 - No gradients, no glow, no other colours.
