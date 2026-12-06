@@ -1,0 +1,31 @@
+# Every app and package is tested in its own job, on GitHub's machines. The app pushes a
+# thread's branch when its turn ends, waits for this run and merges into main if all jobs passed.
+name: tests
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        folder: [apps/hestia, apps/atlas, apps/odysseus, apps/lyra, apps/hermes, apps/chronos, packages/lib-ui]
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git config --global user.name "CI" && git config --global user.email "ci@localhost" && git config --global init.defaultBranch main
+      - run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+        env:
+          CI: '1'

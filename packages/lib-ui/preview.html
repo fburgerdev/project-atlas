@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>lib-ui — preview</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; border-radius:var(--radius); }
+  body { background:var(--sunken); color:var(--text); font-family:var(--sans); font-size:14.5px; line-height:1.5; }
+  .page { max-width:980px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-family:var(--serif); font-weight:400; font-size:28px; color:var(--moon); }
+  .sub { color:var(--muted); margin-bottom:28px; }
+  .label { font-family:var(--mono); font-size:11px; text-transform:uppercase; letter-spacing:.09em; color:var(--faint); margin:30px 0 10px; }
+  .row { display:grid; grid-template-columns:repeat(6,1fr); border:var(--hairline); }
+  .chip { height:84px; padding:8px 10px; display:flex; flex-direction:column; justify-content:flex-end; font-family:var(--mono); font-size:11px; border-right:var(--hairline); }
+  .chip:last-child { border-right:0; }
+  .chip i { font-style:normal; opacity:.7; }
+  .screen { background:var(--ground); border:var(--hairline); padding:24px; display:grid; grid-template-columns:1.2fr 1fr; gap:24px; }
+  .li { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:var(--hairline); }
+  .li b { width:6px; height:6px; flex:none; }
+  .li span { flex:1; }
+  .card { background:var(--panel); border:var(--hairline); border-left:3px solid var(--amber); padding:16px 18px; }
+  .card h3 { font-family:var(--serif); font-weight:400; font-size:17px; color:var(--moon); margin-bottom:6px; }
+  .card p { color:var(--read); margin-bottom:12px; }
+  .btn { font:inherit; font-size:13px; padding:7px 14px; border:var(--hairline); background:var(--raised); color:var(--text); margin-right:6px; }
+  .btn.p { background:var(--amber); border-color:var(--amber); color:var(--amber-ink); font-weight:600; }
+  .comp { border:var(--hairline); padding:24px; display:flex; flex-direction:column; gap:16px; }
+  .comp-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .comp-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>lib-ui</h1>
+  <p class="sub">Night background, Amber primary, Deep Sea · Soft Red · Moon secondary, Lilac in the palette.</p>
+
+  <div class="label">Palette</div>
+  <div class="row">
+    <div class="chip" style="background:var(--night);color:var(--muted)">Night<i>#1b1d2a</i></div>
+    <div class="chip" style="background:var(--amber);color:var(--amber-ink)">Amber<i>#f5b75c</i></div>
+    <div class="chip" style="background:var(--sea);color:#0c2523">Deep Sea<i>#2fbfb0</i></div>
+    <div class="chip" style="background:var(--lilac);color:#1d1033">Lilac<i>#c3a6ff</i></div>
+    <div class="chip" style="background:var(--soft-red);color:#33100f">Soft Red<i>#ff8f8f</i></div>
+    <div class="chip" style="background:var(--moon);color:#1b1d2a">Moon<i>#c9cde0</i></div>
+  </div>
+
+  <div class="label">Neutrals</div>
+  <div class="row">
+    <div class="chip" style="background:var(--sunken)">sunken</div>
+    <div class="chip" style="background:var(--panel)">panel</div>
+    <div class="chip" style="background:var(--raised)">raised</div>
+    <div class="chip" style="background:var(--line)">line</div>
+    <div class="chip" style="background:var(--muted);color:var(--night)">muted</div>
+    <div class="chip" style="background:var(--text);color:var(--night)">text</div>
+  </div>
+
+  <div class="label">Sample screen</div>
+  <div class="screen">
+    <div>
+      <div class="li"><b style="background:var(--amber)"></b><span>The one thing that matters</span></div>
+      <div class="li"><b style="background:var(--sea)"></b><span>Sea item</span></div>
+      <div class="li"><b style="background:var(--lilac)"></b><span>Lilac item</span></div>
+      <div class="li"><b style="background:var(--soft-red)"></b><span>Danger</span></div>
+      <div class="li"><b style="background:var(--faint)"></b><span>Quiet item</span></div>
+    </div>
+    <div class="card"><h3>A card</h3><p>Reading text on a panel, with the primary action in Amber.</p><button class="btn p">Primary</button><button class="btn">Secondary</button></div>
+  </div>
+
+  <div class="label">Components (components.css)</div>
+  <div class="ui comp">
+    <div class="comp-row">
+      <button class="ui-primary">Primary</button><button>Plain</button><button class="ui-quiet">Quiet</button>
+      <button class="ui-danger">Danger</button><button class="ui-small">Small</button><button class="ui-quiet ui-small ui-danger">Remove</button><button disabled>Disabled</button>
+    </div>
+    <div class="comp-row">
+      <span class="ui-chip">plain</span><span class="ui-chip ui-amber">amber</span><span class="ui-chip ui-sea">sea</span>
+      <span class="ui-chip ui-lilac">lilac</span><span class="ui-chip ui-danger">danger</span><span class="ui-chip ui-off">off</span>
+      <span class="ui-label">a label</span><span class="ui-hint">a hint</span><kbd>Ctrl K</kbd>
+    </div>
+    <div class="comp-row"><input placeholder="A field"><select><option>A select</option></select></div>
+    <div class="ui-tabs"><button class="ui-tab is-on">Open tab</button><button class="ui-tab">Other tab</button></div>
+    <div class="comp-grid">
+      <div class="ui-card"><strong>A ui-card</strong><span class="ui-muted">Panel ground, hairline, 12 px corners.</span><div><button class="ui-primary ui-small">Act</button></div></div>
+      <div class="ui-panel"><div class="ui-panel-head"><h3 class="ui-panel-title">A ui-panel</h3><button class="ui-quiet ui-small">Close</button></div><div class="ui-panel-body">Head, title and a scrolling body.</div></div>
+    </div>
+    <table><thead><tr><th>Table</th><th>State</th></tr></thead><tbody><tr><td>Row</td><td><span class="ui-chip ui-sea">met</span></td></tr><tr><td>Row</td><td><span class="ui-chip ui-off">without</span></td></tr></tbody></table>
+    <div class="ui-toast" style="position:static;transform:none;animation:none;display:inline-block">A ui-toast (fixed at the top in an app)</div>
+  </div>
+</div>
+</body>
+</html>

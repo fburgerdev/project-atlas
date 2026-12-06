@@ -1,0 +1,11 @@
+{
+  "name": "app-chronos",
+  "private": true,
+  "type": "module",
+  "description": "Chronos: the calendar, single source of truth for time",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

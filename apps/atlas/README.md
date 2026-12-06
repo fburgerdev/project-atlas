@@ -1,0 +1,113 @@
+# app-atlas
+
+Atlas is the workspace: one place for every **device**, every **connection** (an LLM provider, Google, Spotify, Tailscale, GitHub), every **app** and where it runs, and every ground-truth place in a **registry**.
+
+## What is live and what is recorded
+
+| | Source |
+| --- | --- |
+| Devices | live from `tailscale status --json`: every machine in the tailnet, online or not |
+| Repos | live from `gh repo list` for `fburgerdev` and `TheOater` (refreshed every 10 min) |
+| GitHub, Tailscale connections | checked live (`gh auth status`, Tailscale running) |
+| Whether an app answers | each install's URL is probed (up / down) every 20 s while Atlas is open |
+| The look | lib-ui (`fburgerdev/lib-ui`): its copy in `lib-ui/` is served at `/lib-ui/…`; once Atlas has started, `lib-ui/sync.mjs` checks GitHub once and a newer lib-ui is used from the next load |
+| Apps, installs, other connections, places, notes, SSH targets | recorded by you in Atlas, kept in the repo **`fburgerdev/data-atlas`** (`registry.json`): Atlas clones it into its data folder, pulls at start and every 5 min, and commits and pushes every change, so any Atlas on any device starts from the same state. App data stays in each app's own data repo. |
+
+If data-atlas can't be reached at the first start, Atlas works on a local `registry.json` and shows "local only" under the clock. `ATLAS_DATA_REPO` points it at another repo (`owner/name`, a URL or a path); `ATLAS_DATA_REPO=""` keeps it local.
+
+## Connections: credentials in one place
+
+Apps don't log in themselves: Atlas holds the credentials and hands them to the devices that need them.
+
+- **Stored** encrypted with age to your key, in data-atlas under `secrets/<connection>.age`; the registry only says a credential exists and where it was handed. Atlas finds the age key at `ATLAS_AGE_IDENTITY`, else where Dot keeps it (`secretsKey` in Dot's config); without it the Connections view says credentials are off. Needs the `age` and `age-keygen` tools on the PATH.
+- **Getting one in** (Connections → Credential): an API key is pasted or taken from the brain's `Core/Secrets.md.age` by name (e.g. `api_claude_music_ai`); Google is taken over from Dot's sign-in on this machine, or signed in fresh in the browser (the Google client needs `http://127.0.0.1:4700/api/conn/google/callback` as a redirect URI).
+- **Handed over** (Connections → Devices, and automatically when Atlas installs an app that needs it): written to `~/.config/atlas/connections/<connection>.json` on the device, readable only by your user, with `index.json` mapping each capability to the connections there. Over SSH, or directly on this machine. Taking it back deletes the file; "Forget" takes it back everywhere and deletes the stored credential.
+- **Used by apps** through `client/atlas-connect.mjs` (copy the file into the app): `apiKey('llm')`, `await accessToken('google')` (renews Google's token when needed), `connection(name)`. Spotify comes next.
+
+## Contracts
+
+Contracts are Atlas's ground truth: every app, device and connection has to match them. When one breaks, the app is what gets repaired, never the contract; only Florian changes a contract, as work on Atlas. The **Contracts** view shows them as a graph (devices | apps | connections and repo paths), each line one contract, coloured by its state; clicking a node lights everything a change to it touches.
+
+| Kind | Where it comes from | Checked by |
+| --- | --- | --- |
+| Manifest | every app with a repo | `atlas.json` is in the repo, has `"atlas": 1` and the name Atlas knows the app by |
+| Connection | the app's required and optional capabilities | a working connection provides it |
+| Device | each install with an address | the address answers |
+| Repo path | written in Atlas (Add contract), kept in data-atlas `contracts/contracts.json` | the folder or file exists in the repo; each has its intent in plain words |
+
+The checks are deterministic, no AI: at start, every 10 minutes (a push is seen at the next sweep, since a repo is read again only when it was pushed), after a registry change, and on "Check now". When GitHub can't be reached a contract shows "not checked" rather than broken. Pure logic in `public/contracts.js`; the first contracts come from `seed/contracts.json` and go into data-atlas at the first start.
+
+The smallest manifest an app carries:
+
+```json
+{ "atlas": 1, "name": "Hestia", "about": "Threads, inbox and the brain" }
+```
+
+## Installing apps on a device
+
+"Install on device" installs the app itself when three things hold: the app's repo has an `atlas.json`, the device has an SSH target (Devices → Edit, e.g. `pi`, a host alias from `~/.ssh/config`), and the device runs Linux. Atlas then runs a script there over SSH:
+
+1. clones the repo into `~/<repo name>` (or pulls it), runs the install steps;
+2. writes a systemd user service `<repo name>.service`, marked as Atlas's, and starts it;
+3. waits until it answers on `127.0.0.1:<port><health>`;
+4. publishes it on the tailnet with `tailscale serve` on a free HTTPS port (12443, 13443, …), and records that address.
+
+It never touches a service it did not write (Dot, Piano and the other apps set up by hand stay as they are) and refuses a port that is in use. Removing an app Atlas installed stops and removes its service and takes it off the tailnet; its files stay. Otherwise the dialog records where the app runs, as before. Windows devices come later.
+
+`atlas.json` (see this repo's own):
+
+```json
+{
+  "name": "Atlas",
+  "port": 4710,
+  "health": "/api/health",
+  "serve": true,
+  "env": { "ATLAS_PORT": "{port}" },
+  "linux": { "install": [], "start": "node server.mjs" }
+}
+```
+
+Atlas always sets `PORT` and `HOST=127.0.0.1`; `{port}` in `env` is replaced. The device needs `git`, `gh` logged in (for private repos), lingering user services and passwordless `sudo` for `tailscale serve`.
+
+## Install on Windows
+
+```
+git clone https://github.com/fburgerdev/app-atlas %USERPROFILE%\app-atlas
+powershell -ExecutionPolicy Bypass -File %USERPROFILE%\app-atlas\deploy\windows\install.ps1
+```
+
+This starts Atlas at login without a window (it pulls the newest version first), adds "Atlas" to the Start menu and the desktop, opening `http://127.0.0.1:4700/` in its own Edge window, and starts it now. `deploy\windows\uninstall.ps1` takes it out again; the log is `%LOCALAPPDATA%\atlas\atlas.log`.
+
+## Run by hand
+
+```
+npm start
+```
+
+Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state repo with `ATLAS_DATA_REPO`. No dependencies; Node 20 or newer, `git`, `gh`, `ssh` and `tailscale` on the PATH.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/api/plan`, `/api/install`, `/api/uninstall`, `/api/jobs/:id`, `/lib-ui/…` |
+| `datarepo.mjs` | the registry in the data-atlas repo: clone, pull, commit, push; local file as fallback |
+| `deploy-script.mjs` | pure builders for the install and removal scripts and the systemd unit |
+| `atlas.json` | how Atlas installs Atlas |
+| `secrets.mjs` | age encryption of credentials (the `age` tool) |
+| `connections.mjs` | the broker's pure parts: credential shapes, device files, the handover script, Google's sign-in URL |
+| `client/atlas-connect.mjs` | what apps copy to read their connections |
+| `public/model.js` | pure logic shared by the UI and the tests: capabilities, connection state, install state |
+| `public/app.js` | the four views and the dialogs |
+| `public/app.css` | Atlas's layout and its meaning layer on top of the palette |
+| `public/icon.svg`, `public/icon.ico` | the Atlas icon: a ring of six Moon stars on a leaning axis, two Sea poles, one Amber star at the centre |
+| `seed/registry.json` | the first registry |
+| `deploy/windows/` | `run.cmd` (start loop), `install.ps1`, `uninstall.ps1` |
+| `test/` | `npm test` |
+
+## The model
+
+- Apps declare **capabilities, not providers**: Dot requires `llm` and `git`, optionally `google`; Echo requires `music`. A capability is met when any connection that provides it is up, so Claude or ChatGPT both meet `llm`.
+- Apps are shown in the registry's order, **Atlas first** and outlined in amber; Atlas can't be removed from Atlas, nor from the device it runs on.
+- An app is **installed onto devices**. An app whose required capability has no working connection is shown as blocked.
+- Colours (meaning layer in `app.css`): amber for the one thing that matters most on a screen, sea for met and up, lilac for optional, soft red only for danger (blocked, down), moon for headings.

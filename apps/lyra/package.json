@@ -1,0 +1,16 @@
+{
+  "name": "app-music-ai",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Every morning the Raspberry Pi fills a Spotify playlist \"Discovery\" with 30 songs you might like and don't know yet, and learns from what you save, play and delete.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/index.js",
+    "daily": "node bin/run.js daily",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}

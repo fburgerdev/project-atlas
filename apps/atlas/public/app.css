@@ -1,0 +1,128 @@
+/* Atlas. Palette, neutrals and the shared parts (buttons, fields, chips, cards, tables, dialogs, toast)
+   come from lib-ui: /lib-ui/tokens.css and /lib-ui/components.css, served from the copy in lib-ui/
+   and taken newer from GitHub after start. Only what is Atlas's own is here.
+   Atlas's meaning layer: amber = the one thing that matters most on a screen,
+   sea = met / online / connected, lilac = optional, soft red = danger (a required capability unmet),
+   moon = headings. */
+
+:root {
+  --ok: var(--sea);
+  --key: var(--amber);
+  --danger: var(--soft-red);
+  --heading: var(--moon);
+}
+
+html, body { margin: 0; height: 100%; }
+body { display: grid; grid-template-columns: 200px 1fr; }
+
+/* Rail */
+.rail { background: var(--rail); border-right: var(--hairline); padding: 20px 0; display: flex; flex-direction: column; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 20px 24px; font: 500 18px var(--serif); color: var(--heading); }
+.brand img { width: 28px; height: 28px; border-radius: 22.5%; }
+.rail nav { padding: 0 10px; }
+.rail nav a { display: block; padding: 8px 12px; margin-bottom: 2px; color: var(--muted); text-decoration: none; border-radius: var(--radius); }
+.rail nav a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
+.rail nav a.on { color: var(--text); background: var(--raised); }
+.rail-foot { margin-top: auto; padding: 0 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+
+/* View */
+main { padding: 32px 40px; overflow: auto; }
+header.view { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+h1 { font: 500 28px/1.2 var(--serif); color: var(--heading); margin: 0; }
+h2 { font: 500 18px var(--serif); color: var(--heading); margin: 0 0 12px; }
+main > h2 { margin-top: 0; }
+.sub { color: var(--muted); margin: 4px 0 0; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 32px 0 12px; }
+.section-head h2 { margin: 0; }
+
+/* Cards (ui-card from lib-ui; these are Atlas's parts inside it) */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.card { padding: 20px; }
+.card.alert { border-color: var(--danger); }
+.card.self { border-color: var(--key); }
+.card-head { display: flex; align-items: center; gap: 12px; }
+.card-title { font: 500 16px var(--sans); }
+.card-about { color: var(--muted); font-size: 13px; }
+.app-mark { width: 44px; height: 44px; flex: none; overflow: hidden; display: grid; place-items: center; border-radius: 22.5%; }
+.app-mark img { width: 100%; height: 100%; display: block; border-radius: 22.5%; }
+.num { font: 12px var(--mono); color: var(--faint); margin-right: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.row.end { justify-content: flex-end; }
+.grow { flex: 1; min-width: 0; }
+.installs { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.install { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.foot { margin-top: auto; justify-content: space-between; }
+
+/* Status dot: Atlas's own states */
+.status { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--mono); color: var(--muted); }
+.status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.status.online::before, .status.connected::before { background: var(--ok); }
+.status.expired::before, .status.broken::before { background: var(--danger); }
+.status.expired, .status.broken { color: var(--danger); }
+.status.offline::before { background: transparent; border: 1px solid var(--faint); }
+
+/* Tables (look from lib-ui) */
+td.mono { font: 13px var(--mono); }
+td.muted { white-space: nowrap; }
+tr.focus td { background: var(--raised); }
+
+/* Links and small buttons */
+a.open { font: 12px var(--mono); }
+a.repo { font: 12px var(--mono); color: var(--faint); }
+.ui button.icon { padding: 0 6px; line-height: 20px; color: var(--faint); }
+.ui button.icon:hover { color: var(--danger); }
+.danger-text { color: var(--danger); }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); }
+.right { text-align: right; }
+.filters { display: flex; gap: 6px; margin-bottom: 16px; }
+.filters button.on { border-color: var(--heading); color: var(--heading); }
+
+/* Dialog (look from lib-ui) */
+dialog { width: 420px; }
+dialog label { display: block; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; }
+dialog fieldset { border: var(--hairline); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 14px; }
+dialog legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+label.tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px 0 0; font: 12px var(--mono); color: var(--text); }
+.check { border-top: var(--hairline); padding-top: 14px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.check .line { display: flex; justify-content: space-between; gap: 10px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.actions .spacer { flex: 1; }
+#repo-filter { width: 240px; }
+#checked .danger-text { color: var(--soft-red); }
+
+/* Contracts graph: lines are contracts, coloured by state; a node lights what a change to it touches */
+.graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.graph { background: var(--panel); border: var(--hairline); border-radius: var(--radius); padding: 16px; }
+.graph svg { display: block; overflow: visible; }
+.graph-panel { background: var(--panel); border: var(--hairline); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; }
+.graph-panel h2 { margin: 0; }
+.graph-panel .pc { border-top: var(--hairline); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.colhead, .grouphead { font: 10px var(--mono); letter-spacing: .06em; fill: var(--faint); }
+.grouphead { fill: var(--muted); }
+.node { cursor: pointer; }
+.node rect { fill: var(--raised); stroke: var(--line); stroke-width: 1; }
+.node:hover rect, .node.on rect { stroke: var(--moon); }
+.node.self rect { stroke: var(--amber); }
+.node.broken rect { stroke: var(--danger); }
+.node.missing rect { fill: none; stroke-dasharray: 4 3; }
+.node .t { font: 500 13px var(--sans); fill: var(--text); }
+.node .s { font: 11px var(--mono); fill: var(--faint); }
+.mf { fill: var(--faint); }
+.mf.s-holds { fill: var(--ok); } .mf.s-broken { fill: var(--danger); }
+.edge { cursor: pointer; }
+.edge .hit { stroke: transparent; stroke-width: 12; fill: none; }
+.edge .line { fill: none; stroke: var(--faint); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.edge.s-holds .line { stroke: var(--ok); stroke-dasharray: none; opacity: .75; }
+.edge.s-broken .line { stroke: var(--danger); stroke-width: 2; stroke-dasharray: none; }
+.edge.optional .line { stroke-width: 1; }
+.edge.s-idle .line { opacity: .5; }
+.edge:hover .line, .edge.on .line { stroke-width: 3; opacity: 1; }
+.dim { opacity: .15; }
+tr[data-sel-contract] { cursor: pointer; }
+tr[data-sel-contract]:hover td { background: var(--raised); }
+@media (max-width: 1100px) { .graph-wrap { grid-template-columns: 1fr; } }
+
+/* Install and removal logs */
+pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunken); border: var(--hairline); border-radius: var(--radius); padding: 12px 14px; max-height: 320px; min-width: 460px; overflow: auto; white-space: pre-wrap; margin-bottom: 12px; }
