@@ -23,6 +23,17 @@ Neutrals (panel, raised, line, text greys) are derived from Night; see `tokens.c
 - Square corners, hairlines instead of fills, no decoration.
 - Type: Instrument Sans for text, Literata for headings, JetBrains Mono for labels and code.
 
+## Icons
+
+Every app's icon is a star pattern, so all icons read as one family.
+
+- Stars (filled dots) joined by hairlines, on the Night tile.
+- The brightest star is Amber, the other stars are Moon, and the lines are Moon too.
+- Each app gets one secondary colour of its own (Sea or Lilac) for one or two stars.
+- The shape is invented to say what the app does (an envelope, a thread, a lyre), not a real constellation. Real constellations blur into noise at small sizes.
+- Only the figure changes from app to app. It must still read at 16 px: few stars, clear lines.
+- No gradients, no glow, no other colours.
+
 ## Use
 
 - CSS: `@import` `tokens.css` and use the variables (`var(--amber)`).
