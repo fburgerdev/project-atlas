@@ -52,8 +52,12 @@ export function validRegistry(r) {
     && r.connections.every((c) => c && typeof c.id === 'string' && typeof c.provides === 'string');
 }
 
-// Apps in alphabetical order, numbered from 1.
-export const sortedApps = (apps) => [...apps].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+// Atlas itself: always first, highlighted, and never removed from the device it runs on.
+export const SELF_APP = 'atlas';
+export const isSelfApp = (app) => app?.id === SELF_APP;
+
+// Apps in the registry's own order, Atlas first, numbered from 1.
+export const sortedApps = (apps) => [...apps.filter(isSelfApp), ...apps.filter((a) => !isSelfApp(a))];
 
 // What kind of credential a connection takes: 'key' (an API key), 'google' (a Google sign-in), or 'none'.
 export function kindOf(conn) {

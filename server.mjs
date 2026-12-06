@@ -485,6 +485,8 @@ async function handle(req, res) {
     const app = reg.apps.find((a) => a.id === body.app);
     const inst = app?.installs?.find((i) => i.device === body.device);
     if (!inst) return send(res, 404, { error: 'not installed there' });
+    if (app.id === 'atlas' && body.device === (await tailscale()).devices.find((d) => d.self)?.id)
+      return send(res, 400, { error: 'Atlas can’t remove itself from the device it runs on' });
     const drop = async (message) => {
       const r = await readRegistry();
       const a = r.apps.find((x) => x.id === body.app);
