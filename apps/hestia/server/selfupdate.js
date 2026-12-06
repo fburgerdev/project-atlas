@@ -192,6 +192,7 @@ const NOTES = {
 // "Lock for update": nothing new starts; as soon as nothing runs, the app updates.
 export function lockForUpdate() {
   if (mode === 'off') return { outcome: 'off', status: updateStatus() };
+  if (gate.holder()) return { outcome: 'held', status: updateStatus() }; // Atlas holds everything (hold.js)
   gate.lockFor('update');
   status.note = '';
   log('update: locked; nothing new starts until the app has updated');
@@ -235,7 +236,10 @@ export function noteMerged(repo) {
   soonTimer.unref?.();
 }
 
-export function startSelfUpdate(cfg, { busy }) {
+// While the Atlas app holds everything quiet (hold.js) the app counts as busy, so it does
+// not restart in the middle of that work.
+export function startSelfUpdate(cfg, { busy: given }) {
+  const busy = () => Boolean(gate.holder()) || given();
   config = cfg;
   isBusy = busy;
   // It started: whatever the version before was, this one works.

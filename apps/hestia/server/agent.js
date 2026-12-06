@@ -76,7 +76,7 @@ export async function runAgent(params) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fakeBrainLimited = false;
 
-async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain }) {
+async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain, holdEverything }) {
   // In the no-tools modes the instructions are the system prompt; the stand-in reads both.
   const mode = givenMode === 'lookup' ? 'plain' : givenMode;
   const prompt = mode === 'plain' ? `${systemAppend || ''}\n${userPrompt}` : userPrompt;
@@ -292,6 +292,23 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       const hold = /REPO-HOLD=([\w-]+)/.exec(newest);
       for (let i = 0; hold && i < 3000 && fs.existsSync(path.join(DATA_DIR, `hold-${hold[1]}`)); i += 1) await new Promise((res) => setTimeout(res, 100));
     } catch (err) { onEvent?.({ type: 'activity', text: err.message }); }
+  }
+  // "HOLD-TEST": hold the whole app quiet (hold.js), as the real Claude would in an Atlas
+  // thread; "HOLD-WAIT=name" stays in the turn while the file hold-<name> is there.
+  if (/HOLD-TEST/.test(newest)) {
+    let said = 'HOLD-NONE: this thread has no hold_everything tool.';
+    if (holdEverything) {
+      onEvent?.({ type: 'tool', name: 'mcp__app__hold_everything', summary: 'Held everything' });
+      try {
+        let r = await holdEverything.take();
+        while (!r.quiet && !signal?.aborted) r = await holdEverything.take();
+        const wait = /HOLD-WAIT=([\w-]+)/.exec(newest);
+        for (let i = 0; wait && i < 3000 && fs.existsSync(path.join(DATA_DIR, `hold-${wait[1]}`)); i += 1) await new Promise((res) => setTimeout(res, 100));
+        said = 'HOLD-QUIET: held everything and did the work.';
+      } catch (err) { said = `HOLD-REFUSED: ${err.message}`; }
+    }
+    await say(said);
+    return { sessionId, text: said, finalText: said, error: '', aborted: false };
   }
   // The app's turn to fix a clash: the stand-in brings the branch it goes into in, its own side winning.
   const fixAsk = repoTools && /could not merge this thread's branch `[^`]+` into (\S+) of [\w./-]+: \S+ has changed in a way that clashes/.exec(newest);

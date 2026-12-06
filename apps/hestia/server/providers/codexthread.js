@@ -181,8 +181,8 @@ export function connect({ command, args, env, cwd, onNotification, onRequest, on
 // One turn of a thread. `bin` is Codex's program, `slug` and `reasoning` the model and
 // effort already mapped (codex.js), `codexNote` what the app tells ChatGPT on top.
 export async function runThread(params, { bin, slug, reasoning, friendlyError, limitFromError, unavailable, codexNote }) {
-  const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain } = params;
-  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) } : {}) };
+  const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
+  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
   if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }

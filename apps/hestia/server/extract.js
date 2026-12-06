@@ -407,10 +407,10 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   // Locked for an update or a handover (gate.js): it runs once that is through, on the
   // computer that works then (watchHold).
   if (gate.isLocked()) {
-    const why = gate.reason() === 'handover' ? 'handover' : 'update';
+    const why = gate.reason() === 'handover' ? 'handover' : gate.reason() === 'hold' ? 'hold' : 'update';
     setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId, provider } });
     store.events.emit('brain', extractionStatus());
-    return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the Pi has taken over' : 'the app has restarted'}.` };
+    return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the Pi has taken over' : why === 'hold' ? 'Atlas lets the app go' : 'the app has restarted'}.` };
   }
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();

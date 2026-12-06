@@ -55,6 +55,7 @@ const shipping = new Set(); // threads whose branch is being tested or merged ri
 const again = new Set(); // threads whose turn ended again meanwhile: shipped once more after
 export const isShipping = (threadId) => shipping.has(threadId);
 export const anyShipping = () => shipping.size > 0;
+export const shippingIds = () => [...shipping];
 
 // Told when a branch went into main (selfupdate.noteMerged: the app's own repo means a
 // new version of the app).
