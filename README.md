@@ -20,14 +20,14 @@ Neutrals (panel, raised, line, text greys) are derived from Night; see `tokens.c
 - Colours are named by what they are, not by what they mean. Each app maps meaning onto them itself (Dot: Amber = wants you, Sea = running, Lilac = done).
 - One convention holds everywhere: Soft Red means danger and nothing else.
 - Amber is the only primary: use it for the one thing on screen that matters most.
-- Square corners, hairlines instead of fills, no decoration.
+- Rounded corners: 8 px on buttons, rows and fields, 12 px on panels and cards, 22.5 % of the size on icon tiles. Hairlines instead of fills, no decoration.
 - Type: Instrument Sans for text, Literata for headings, JetBrains Mono for labels and code.
 
 ## Icons
 
 Every app's icon is a star pattern, so all icons read as one family.
 
-- Stars (filled dots) joined by hairlines, on the Night tile.
+- Stars (filled dots) joined by hairlines, on the Night tile with rounded corners (22.5 % of its size).
 - The brightest star is Amber, the other stars are Moon, and the lines are Moon too.
 - Each app gets one secondary colour of its own (Sea or Lilac) for one or two stars.
 - The shape says what the app does (an envelope, a thread, a lyre). A real constellation or star sign is allowed when it is simple enough to read at 16 px (Corona Borealis, Libra); most are not, and blur into noise at small sizes, so the shape is invented then.
