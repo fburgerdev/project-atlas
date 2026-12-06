@@ -198,7 +198,7 @@ input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:8px
 #sheet-queue b:empty { display:none; }
 .ctl .hidden + .play, .ctl .play { flex:none; }
 /* volume of a remote speaker: the bar in the full player and the rail on the left edge.
-   While Echo waits for Spotify to take a new value, the filled part pulses. */
+   While Lyra waits for Spotify to take a new value, the filled part pulses. */
 @keyframes volpulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
 #sheet-vol::-webkit-slider-runnable-track { background:linear-gradient(to right, var(--fg) var(--v, 60%), var(--line) var(--v, 60%)); }
 #sheet-vol.pending::-webkit-slider-thumb { animation:volpulse 1s ease-in-out infinite; background:var(--teal); }

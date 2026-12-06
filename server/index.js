@@ -218,7 +218,7 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
-  // Echo's queue. Adding wakes the hand-over loop.
+  // Lyra's queue. Adding wakes the hand-over loop.
   if (p === '/api/queue' && m === 'GET') return send(res, 200, { items: queue.list(db) });
   if (p === '/api/queue' && m === 'POST') {
     const b = await readJson(req);

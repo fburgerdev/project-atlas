@@ -11,7 +11,7 @@ export async function api(path, body, method) {
   return j;
 }
 
-// The Echo logo, top left on each main screen; it opens Settings.
+// The Lyra logo, top left on each main screen; it opens Settings.
 export const logo = () => '<button class="logo" data-settings aria-label="Settings"><img src="/icon.svg" alt=""></button>';
 
 let toastTimer;

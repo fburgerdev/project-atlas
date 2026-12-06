@@ -1,4 +1,4 @@
-// Echo's queue ("Up next"). Spotify's own queue can only be added to at the end, so Echo
+// Lyra's queue ("Up next"). Spotify's own queue can only be added to at the end, so Lyra
 // keeps the order itself and hands Spotify one song at a time, shortly before the current
 // one ends. That is what makes "play next" (first place) possible. The handing runs here on
 // the Pi, so the queue keeps going with the phone in the pocket or the page closed.
@@ -26,7 +26,7 @@ export function toTop(db, id) {
 export const clear = db => db.exec('DELETE FROM q_items');
 const head = db => db.prepare('SELECT * FROM q_items ORDER BY pos LIMIT 1').get();
 
-// Hands the first song to Spotify and drops it from Echo's queue.
+// Hands the first song to Spotify and drops it from Lyra's queue.
 async function hand(db, api) {
   const h = head(db);
   if (!h) return null;
@@ -35,7 +35,7 @@ async function hand(db, api) {
   return h;
 }
 
-// "Next" with something in Echo's queue: hand it over, then skip to it.
+// "Next" with something in Lyra's queue: hand it over, then skip to it.
 export async function next(db, api) {
   const h = await hand(db, api);
   await api('POST', '/me/player/next');

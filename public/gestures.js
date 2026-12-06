@@ -1,4 +1,4 @@
-// Echo: swipe gestures for the phone.
+// Lyra: swipe gestures for the phone.
 // - mini player: sideways = next / previous song, up = open the player
 // - full player: down = close it, sideways on the cover = next / previous
 // - speaker and queue panels: down = close

@@ -48,7 +48,7 @@ export async function sp(method, path, body, retry = true) {
 function loadSdk() {
   if (sdk || window.onSpotifyWebPlaybackSDKReady) return;
   window.onSpotifyWebPlaybackSDKReady = () => {
-    sdk = new window.Spotify.Player({ name: 'Echo', getOAuthToken: cb => getToken().then(cb).catch(() => {}), volume: 0.8 });
+    sdk = new window.Spotify.Player({ name: 'Lyra', getOAuthToken: cb => getToken().then(cb).catch(() => {}), volume: 0.8 });
     sdk.addListener('ready', ({ device_id }) => { localId = device_id; sdkWaiters.splice(0).forEach(f => f()); renderDevice(); });
     sdk.addListener('not_ready', ({ device_id }) => {
       // Spotify dropped this phone's player (sleep, network change). Reconnect it, and if it
@@ -129,11 +129,11 @@ async function piDevice({ connect = true } = {}) {
 async function chooseDevice() {
   if (out() === 'pi') return (await piDevice()).id;
   const id = await ensureLocal();
-  if (!id) throw new Error('This phone\'s player didn\'t start. Reload Echo and try again.');
+  if (!id) throw new Error('This phone\'s player didn\'t start. Reload Lyra and try again.');
   return id;
 }
 
-const playingOn = () => !now?.device ? null : now.device.id === localId || now.device.name === 'Echo' ? 'local' : now.device.name === piName ? 'pi' : 'other';
+const playingOn = () => !now?.device ? null : now.device.id === localId || now.device.name === 'Lyra' ? 'local' : now.device.name === piName ? 'pi' : 'other';
 
 // The one button: switch to the other one.
 export async function toggleOut() {
@@ -149,7 +149,7 @@ async function toLocal() {
   toast('Moving to this phone…', 10000);
   try {
     const id = await ensureLocal();
-    if (!id) throw new Error('This phone\'s player didn\'t start. Reload Echo and try again.');
+    if (!id) throw new Error('This phone\'s player didn\'t start. Reload Lyra and try again.');
     if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(id, p.body); }
     else await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(now?.is_playing) });
     toast('Playing on this phone');
@@ -195,7 +195,7 @@ async function toggleLike() {
   } catch (e) { likedNow.delete(it.uri); render(); toast(e.message); }
 }
 
-/* ---------- Echo's queue (kept on the Pi) ---------- */
+/* ---------- Lyra's queue (kept on the Pi) ---------- */
 let queueItems = [];
 export async function loadQueue() {
   try { queueItems = (await api('/api/queue')).items; } catch { /* keep the last list */ }
@@ -246,7 +246,7 @@ async function send(id, body) {
     if (e.status !== 404) throw e;
     if (id === localId || out() === 'local') {
       const fresh = await ensureLocal(true);
-      if (!fresh) throw new Error('This phone\'s player didn\'t come back. Reload Echo and try again.');
+      if (!fresh) throw new Error('This phone\'s player didn\'t come back. Reload Lyra and try again.');
       await sp('PUT', `/me/player/play?device_id=${fresh}`, body);
       store.set(deviceKey, 'local');
       setTimeout(poll, 400); setTimeout(poll, 1500);
@@ -309,7 +309,7 @@ export async function poll() {
     now = s; nowAt = Date.now();
     if (s?.device && s.device.id === localId && s.is_playing) lastLocalPlay = Date.now();
     // This phone was playing, nobody paused, and now nothing plays anywhere: it was dropped.
-    if (out() === 'local' && recentlyLocal() && !pending && (!s?.device || (s.device.name === 'Echo' && s.device.id !== localId))) heal(true);
+    if (out() === 'local' && recentlyLocal() && !pending && (!s?.device || (s.device.name === 'Lyra' && s.device.id !== localId))) heal(true);
     if (pending && s?.item && (Date.now() - pending.at > 1200 || s.item.name === pending.title)) pending = null;
     if (pending && Date.now() - pending.at > 15000) pending = null;
     vol.check();
@@ -371,9 +371,9 @@ export function render() {
 
 /* ---------- the phone's media controls: notification and lock screen ----------
    Android shows them only for a page that plays sound itself. When the music plays on
-   another speaker (the Pi), Echo plays a silent loop on the phone, so the phone shows the
+   another speaker (the Pi), Lyra plays a silent loop on the phone, so the phone shows the
    song, its cover and the speaker's name with play/pause, previous, next and a seek bar,
-   and sends those taps back to Spotify. It starts with your first tap in Echo (browsers
+   and sends those taps back to Spotify. It starts with your first tap in Lyra (browsers
    allow sound only after one) and stops on its own once nothing plays for a while. */
 const media = (() => {
   const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
@@ -410,7 +410,7 @@ const media = (() => {
     const key = `${v.title}|${v.sub}|${v.image}|${deviceLabel()}`;
     if (key !== lastKey) {
       lastKey = key;
-      ms.metadata = new MediaMetadata({ title: v.title || '', artist: v.sub || '', album: deviceLabel() || 'Echo', artwork: v.image ? [{ src: v.image, sizes: '640x640', type: 'image/jpeg' }] : [{ src: '/icon.svg', sizes: '512x512', type: 'image/svg+xml' }] });
+      ms.metadata = new MediaMetadata({ title: v.title || '', artist: v.sub || '', album: deviceLabel() || 'Lyra', artwork: v.image ? [{ src: v.image, sizes: '640x640', type: 'image/jpeg' }] : [{ src: '/icon.svg', sizes: '512x512', type: 'image/svg+xml' }] });
     }
     const spoken = isSpoken();
     try { ms.setActionHandler('seekbackward', spoken ? () => control('back') : null); ms.setActionHandler('seekforward', spoken ? () => control('fwd') : null); } catch { /* not supported */ }

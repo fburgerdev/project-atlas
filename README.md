@@ -1,4 +1,4 @@
-# app-music-ai (Echo)
+# app-music-ai (Lyra)
 
 Every morning at 6 the Raspberry Pi replaces the songs in a private Spotify playlist,
 **Discovery**, with 30 songs you might like and don't know yet, and learns from what you
@@ -36,7 +36,7 @@ do with them.
   shows them at once and starts playing as soon as Spotify answers; a background refresh
   (start, every 30 min, after a swipe or the morning run) re-reads only lists whose Spotify
   snapshot changed. `GET /api/lib?v=` returns the whole library or `{ same: true }`.
-- **Queue** (`server/queue.js`): Echo keeps its own Up next on the Pi and hands Spotify one
+- **Queue** (`server/queue.js`): Lyra keeps its own Up next on the Pi and hands Spotify one
   song at a time, about 20 s before the current one ends, so play-next really comes first
   (Spotify's API can only append). On a song in a list: swipe right adds it to the queue,
   swipe left plays it next.

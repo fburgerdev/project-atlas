@@ -1,4 +1,4 @@
-// Echo: the page. Three tabs (Music, Hörspiele, Swipe), Settings behind the logo top left,
+// Lyra: the page. Three tabs (Music, Hörspiele, Swipe), Settings behind the logo top left,
 // a mini player above the tabs and a full player sheet. The shell is cached by a service worker, so it opens at once.
 import { $ } from './util.js';
 import * as listen from './listen.js';
