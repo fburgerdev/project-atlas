@@ -11,6 +11,10 @@ const H = require('./history');
 const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
+const { PasswordStore } = require('./passwords');
+const { DataSync } = require('./datasync');
+const { createLogins } = require('./logins');
+const { importDia } = require('./dia');
 
 const GAP = 8;
 const TOP = 40; // the top bar, as tall as Windows' own window buttons
@@ -18,11 +22,16 @@ const RADIUS = 10;
 const RAIL = '#171924';
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
+const TAB_PRELOAD = path.join(__dirname, '..', 'tab-preload.js');
+const SYNC_MS = 5 * 60 * 1000;
 const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
 
 let win = null;
 let overlay = null; // WebContentsView for the command bar and find bar
-let overlayMode = null; // null | 'command' | 'find'
+let overlayMode = null; // null | 'command' | 'find' | 'save-password' | 'passwords'
+let store; // saved logins
+let sync; // the data folder on GitHub
+let logins; // saving and filling logins
 let state;
 let history;
 let sidebarHidden = false;
@@ -36,7 +45,20 @@ const permissionAnswers = new Map(); // "origin|permission" -> boolean
 
 // ---------- saving ----------
 
-const dataFile = (name) => path.join(app.getPath('userData'), name);
+// Everything about Florian lives in one folder, saved to GitHub (see datasync.js);
+// Chromium's own profile (cookies, cache) stays beside it, on this laptop only.
+const dataDir = () => path.join(app.getPath('userData'), 'data');
+const dataFile = (name) => path.join(dataDir(), name);
+const DATA_REPO = 'https://github.com/fburgerdev/app-browser-data.git';
+
+// The first version kept its files in the profile folder itself.
+function moveOldFiles() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  for (const name of ['state.json', 'history.json']) {
+    const old = path.join(app.getPath('userData'), name);
+    if (fs.existsSync(old) && !fs.existsSync(dataFile(name))) fs.renameSync(old, dataFile(name));
+  }
+}
 
 function readJson(name) {
   try {
@@ -48,7 +70,7 @@ function readJson(name) {
 
 function writeJson(name, data) {
   const file = dataFile(name);
-  fs.writeFileSync(file + '.tmp', JSON.stringify(data));
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 1)); // one value a line: small diffs on GitHub
   fs.renameSync(file + '.tmp', file);
 }
 
@@ -130,6 +152,8 @@ function viewModel() {
     downloads: downloads.slice(0, 5),
     maximized: !!(win && win.isMaximized()),
     colors: S.COLORS,
+    sync: sync ? { ...sync.status } : null,
+    logins: store ? store.status() : null,
   };
 }
 
@@ -146,7 +170,7 @@ function ensureView(tabId) {
   if (view) return view;
   const tab = state.tabs[tabId];
   view = new WebContentsView({
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
+    webPreferences: { preload: TAB_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
   });
   view.setBackgroundColor('#ffffff');
   view.setBorderRadius(RADIUS);
@@ -202,6 +226,9 @@ function layout() {
     if (overlayMode === 'find') {
       const fw = 360;
       overlay.setBounds({ x: left + width - fw - 12, y: top + 10, width: fw, height: 48 });
+    } else if (overlayMode === 'save-password') {
+      const fw = 380;
+      overlay.setBounds({ x: left + width - fw - 12, y: top + 10, width: fw, height: 132 });
     } else {
       overlay.setBounds({ x: 0, y: 0, width: w, height: h });
     }
@@ -404,6 +431,7 @@ function runCommand(name) {
     case 'zoomOut': return zoom(-1);
     case 'zoomReset': return zoom(0);
     case 'devTools': return wc && wc.toggleDevTools();
+    case 'passwords': return openOverlay('passwords', {});
     case 'fullscreen': return win.setFullScreen(!win.isFullScreen());
     default:
       if (/^space[1-9]$/.test(name)) {
@@ -493,6 +521,8 @@ function pageMenu(tabId, wc, p) {
     sep();
   }
   if (p.isEditable) {
+    for (const item of logins.menuItems(wc, p.frameURL || wc.getURL())) items.push(item);
+    if (items.length) items.push({ type: 'separator' });
     for (const s of (p.dictionarySuggestions || []).slice(0, 4)) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
     sep();
     items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'selectAll' });
@@ -605,6 +635,18 @@ const actions = {
     else if (op === 'close') win.close();
   },
   overlayClose: () => closeOverlay(),
+  syncNow: async () => { saveNow(); await sync.sync(); changed(); },
+  importDia: async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Import spaces from a Dia export (Markdown)',
+      filters: [{ name: 'Markdown', extensions: ['md', 'txt'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths[0]) return;
+    const c = importDia(state, fs.readFileSync(filePaths[0], 'utf8'));
+    changed();
+    win.webContents.send('toast', `Imported ${c.spaces} spaces, ${c.pinned} pinned and ${c.tabs} tabs`);
+  },
   overlayChoose: ({ item, target }) => chooseSuggestion(item, target),
   find: ({ text, forward, findNext }) => {
     const wc = activeContents();
@@ -743,8 +785,33 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    moveOldFiles();
     state = S.loadState(readJson('state.json'));
     history = H.loadHistory(readJson('history.json'));
+    store = new PasswordStore({ file: dataFile('logins.age'), keyFile: state.settings.ageKey || undefined });
+    logins = createLogins({
+      store, ipcMain, clipboard, dialog,
+      getWin: () => win,
+      getState: () => state,
+      changed,
+      openOverlay, closeOverlay,
+      isOverlay: (wc) => !!overlay && wc === overlay.webContents,
+      toast: (text) => win && win.webContents.send('toast', text),
+    });
+    Object.assign(actions, logins.actions);
+    store.load().then(changed);
+    sync = new DataSync({ dir: dataDir(), remote: process.env.APP_BROWSER_DATA ? '' : DATA_REPO, log: (m) => console.error('sync:', m) });
+    sync.init().then(async (fromGitHub) => {
+      if (fromGitHub) {
+        // A new computer: take spaces, tabs and logins from GitHub.
+        state = S.loadState(readJson('state.json'));
+        history = H.loadHistory(readJson('history.json'));
+        await store.load();
+      }
+      await sync.sync();
+      changed();
+    });
+    setInterval(() => { saveNow(); sync.sync().then(changed); }, SYNC_MS);
     S.archiveStale(state);
     setUpSession();
     Menu.setApplicationMenu(null);
@@ -763,6 +830,10 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'command') return runCommand(arg);
           if (what === 'closeOverlay') return closeOverlay();
           if (what === 'state') return S.serialize(state);
+          if (what === 'logins') return store.status();
+          if (what === 'contents') return views.get(arg).webContents;
+          if (what === 'overlayMode') return overlayMode;
+          if (what === 'answer') return actions.pwAnswer({ choice: arg });
         },
       });
     }
@@ -775,6 +846,14 @@ if (!app.requestSingleInstanceLock()) {
     }, ARCHIVE_CHECK_MS);
   });
 
-  app.on('before-quit', saveNow);
+  let pushedOnQuit = false;
+  app.on('before-quit', (e) => {
+    saveNow();
+    if (pushedOnQuit || !sync) return;
+    e.preventDefault();
+    pushedOnQuit = true;
+    const done = () => app.quit();
+    Promise.race([sync.sync(), new Promise((r) => setTimeout(r, 15000))]).then(done, done);
+  });
   app.on('window-all-closed', () => app.quit());
 }

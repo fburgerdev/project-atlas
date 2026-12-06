@@ -74,6 +74,32 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await shoot('find');
       await offscreen('sidebar', 'index.html', null);
       await offscreen('commandbar', 'overlay.html', { mode: 'command', target: 'new', text: 'wiki', color: '#7aa8ff' });
+      await offscreen('savebar', 'overlay.html', { mode: 'save-password', host: 'github.com', username: 'florian', update: false, color: '#7aa8ff' });
+      await offscreen('passwords', 'overlay.html', { mode: 'passwords', color: '#7aa8ff' });
+      run('command', 'passwords');
+      await wait(800);
+      note('passwords overlay open: ' + JSON.stringify(run('logins')));
+      run('closeOverlay');
+      // A login, end to end, on a local test page: submit, save, reload, filled in.
+      const http = require('node:http');
+      const page = '<form action="/done" method="get"><input name="email" type="email"><input name="pw" type="password"><button>Log in</button></form>';
+      const server = http.createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(req.url.startsWith('/done') ? 'ok' : page); });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      const url = 'http://127.0.0.1:' + server.address().port + '/login';
+      const tab = run('open', url);
+      await wait(1500);
+      const wc = run('contents', tab.id);
+      await wc.executeJavaScript("document.querySelector('[name=email]').value='test@example.org'; document.querySelector('[name=pw]').value='smoke-pass-123'; document.querySelector('button').click();");
+      await wait(1200);
+      note('after submit, overlay: ' + run('overlayMode'));
+      run('answer', 'save');
+      await wait(800);
+      note('logins after saving: ' + JSON.stringify(run('logins')));
+      wc.loadURL(url);
+      await wait(1800);
+      const filled = await wc.executeJavaScript("[document.querySelector('[name=email]').value, document.querySelector('[name=pw]').value === 'smoke-pass-123']");
+      note('filled after reload: ' + JSON.stringify(filled));
+      server.close();
       note('state: ' + JSON.stringify(run('state')));
       note('ok');
     } catch (e) {
