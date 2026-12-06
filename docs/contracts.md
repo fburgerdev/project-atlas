@@ -1,0 +1,80 @@
+# Atlas Contracts: structure
+
+**Abstract.** Atlas holds the contracts: the ground truth that every app, device and connection has to match. Atlas checks them and never bends them. When an app breaks a contract, Atlas brings the app back into line. It doesn't write the code itself: it raises the break in one repair thread for all apps, which Hestia shows, or Atlas's own backup chat if Hestia is down. Florian repairs Atlas by hand. The whole thing is a graph, and Atlas shows it as one. The first thing to build is the app manifest, the checker and the graph view.
+
+## Principles (Florian, 06-12-2026)
+
+- Contracts are Project Atlas's ground truth. They are never fixed to suit an app; the app is fixed to suit them.
+- Atlas repairs everything else. Florian repairs Atlas by hand, which should never be needed.
+- Atlas doesn't write code into itself. A repair goes to a thread, shown in Hestia.
+- If Hestia is down, Atlas has a backup chat of its own.
+- Atlas owns the repair threads and stores them in `data-atlas`.
+- A business or open source later, not now.
+
+## The parts of the graph
+
+| Node | Examples |
+| --- | --- |
+| App | Atlas, Hestia, Hermes, Lyra, Browser, Chronos |
+| Device | Laptop, Pi, the coming server, phone |
+| Connection | Claude, ChatGPT, Google, Spotify, Tailscale, GitHub |
+| Brain folder | the Hermes folder, `Artifacts/Opportunities/`, `Work/`, `Threads/` |
+| Library | lib-ui |
+
+Every edge is a contract.
+
+## Contract types
+
+| # | Type | Between | Example | What is checked |
+| --- | --- | --- | --- | --- |
+| 1 | Manifest | Atlas ↔ every app | each app carries `atlas.json` | the file exists and matches the schema |
+| 2 | Brain folder | app ↔ brain | Hermes owns its message folder; Hestia writes opportunities | the folder exists, the files match their format, only the owner writes there |
+| 3 | App to app | app ↔ app | Hermes → Hestia (mails needing an answer); Atlas → Hestia (repair threads) | the endpoint or file exists and the format matches |
+| 4 | Design | lib-ui ↔ every app | palette, rounded corners, star icon | the app uses lib-ui, at a version that isn't too old, with no stray colours |
+| 5 | Connection | app ↔ connection | Lyra ↔ Spotify, Hermes ↔ Google | the credential is valid and has the scopes the app needs |
+| 6 | Device | app ↔ device | Hermes on the Pi, always on | the service runs and comes back after a reboot |
+
+The manifest (1) declares the app's side of all the others: which devices it runs on, which connections and brain folders it needs, its lib-ui version and its data repo. Every other check starts from it.
+
+## A contract has two halves
+
+- **Check:** machine-readable and deterministic, no AI. Cheap, so it can run often.
+- **Intent:** one or two sentences in plain language ("Hermes writes one file per message here; nothing else writes here"). This is what the repair agent works from, so its fix keeps the meaning and doesn't just make the check pass.
+
+## The loop
+
+1. **Check.** On every commit to an app's repo, only the contracts that touch that app. Plus a sweep for drift nobody commits (an expired token, a service that's down), run from the always-on device.
+2. **Match:** the edge stays green.
+3. **Break:** Atlas writes the break into the repair thread. The repair agent proposes a fix to the app, never to the contract.
+4. **Florian accepts** the proposal in Hestia, or in Atlas's backup chat. The fix is merged and the check runs again.
+5. **No fix possible:** the thread stays open and turns red, for a deeper coding session.
+6. **The contract itself is wrong:** only Florian changes it, as development on Atlas, never through a repair.
+
+## Repair threads
+
+- One repair thread for all apps (Florian, 06-12-2026), stored in `data-atlas`.
+- Hestia shows it, under contract 3 (Atlas → Hestia).
+- If Hestia doesn't answer, Atlas opens the same thread in its own backup chat. It's the same thread with the same history, just in another window.
+- A break in Hestia goes into the same thread. That's exactly the case the backup chat exists for.
+
+## Graph view in Atlas
+
+- Nodes as above, one secondary colour per type.
+- Edges coloured by state: Moon when the contract holds, Amber when a fix is proposed, Soft Red when it's broken.
+- Clicking an edge shows the contract (check and intent) and the last check. Clicking a node shows all its contracts.
+- Blast radius: select lib-ui or a brain folder and every edge that depends on it lights up.
+
+## Build order
+
+1. The manifest schema, and manifests in Atlas, Hestia, Hermes, Lyra, Odysseus and Chronos. Built 06-12-2026.
+2. A deterministic checker for types 1, 2, 5 and 6, and the graph view. This is useful before any repair exists. Built 06-12-2026.
+3. The repair thread in `data-atlas`, with Atlas's backup chat.
+4. Contract 3: Hestia shows the repair thread.
+5. The repair agent: a fix proposal on every break.
+6. Design checks (type 4), once Hestia has moved to lib-ui.
+
+## Defaults set (object if wrong)
+
+- The contracts live in `data-atlas`, as Atlas's ground truth. The apps carry only their manifest.
+- Contracts are added one by one by hand when an app is built or changed. Atlas doesn't suggest new ones itself.
+- The sweep runs on the Pi or the coming server. It only reads and never writes into the brain, so it doesn't touch the rule that the brain is written only at Update brain.

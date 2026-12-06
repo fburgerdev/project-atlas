@@ -15,6 +15,7 @@ import { createStore } from './datarepo.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
+import { allContracts, evaluate, validContracts } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
 
@@ -282,6 +283,85 @@ async function liveState(force = false) {
   };
 }
 
+/* ---------- Contracts: checked against what the repos, connections and devices really are ---------- */
+
+const CONTRACTS_FILE = 'contracts/contracts.json';
+const CONTRACTS_SEED = path.join(ROOT, 'seed', 'contracts.json');
+
+async function readContracts() {
+  const text = await store.readText(CONTRACTS_FILE);
+  if (text) { try { const doc = JSON.parse(text); if (validContracts(doc)) return doc; } catch {} log('contracts: data-atlas copy unreadable, using the seed'); }
+  return JSON.parse(await fs.readFile(CONTRACTS_SEED, 'utf8'));
+}
+
+// gh api for one file or folder of a repo: { status: ok | missing | error, out }.
+function ghContents(repo, p, raw) {
+  const args = ['api', `repos/${repo}/contents/${p.split('/').map(encodeURIComponent).join('/')}`];
+  if (raw) args.push('-H', 'Accept: application/vnd.github.raw');
+  else args.push('--jq', 'if type == "array" then "dir" else .type end');
+  return new Promise((resolve) => {
+    execFile('gh', args, { timeout: 20000, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+      if (!err) return resolve({ status: 'ok', out: stdout || '' });
+      resolve({ status: /HTTP 404|Not Found/.test(String(stderr) + String(stdout)) ? 'missing' : 'error', out: String(stderr || err.message).split('\n')[0] });
+    });
+  });
+}
+
+// Read again only when the repo was pushed since (the repo list refreshes every 10 minutes), so a push is seen within 10.
+const factCache = new Map(); // key -> { stamp, value }
+async function perPush(key, repo, fn) {
+  const stamp = (await github()).repos.find((r) => r.name === repo)?.pushedAt || 'unknown';
+  const hit = factCache.get(key);
+  if (hit && hit.stamp === stamp && stamp !== 'unknown') return hit.value;
+  const value = await fn();
+  if (!(value && value.unreachable)) factCache.set(key, { stamp, value });
+  return value;
+}
+
+async function readManifestFact(repo) {
+  return perPush(`manifest:${repo}`, repo, async () => {
+    const r = await ghContents(repo, 'atlas.json', true);
+    if (r.status === 'missing') return { manifest: null, error: 'no atlas.json in the repo' };
+    if (r.status === 'error') return { manifest: null, error: 'GitHub did not answer: ' + r.out, unreachable: true };
+    try { return { manifest: JSON.parse(r.out), error: null }; } catch { return { manifest: null, error: 'atlas.json is not valid JSON' }; }
+  });
+}
+
+async function readPathFact(repo, p) {
+  return perPush(`path:${repo}:${p}`, repo, async () => {
+    const r = await ghContents(repo, p, false);
+    if (r.status === 'error') return { unreachable: true };
+    return r.status === 'ok';
+  });
+}
+
+const contractState = { contracts: [], results: {}, checkedAt: null, running: null };
+
+async function checkContracts() {
+  if (contractState.running) return contractState.running;
+  contractState.running = (async () => {
+    const [reg, doc, live] = await Promise.all([readRegistry(), readContracts(), liveState()]);
+    const contracts = allContracts(reg, doc.contracts);
+    const facts = { manifests: {}, paths: {}, checks: live.checks, probes: live.probes };
+    await Promise.all([
+      ...[...new Set(contracts.filter((c) => c.kind === 'manifest').map((c) => c.repo))].map(async (repo) => { facts.manifests[repo] = await readManifestFact(repo); }),
+      ...contracts.filter((c) => c.kind === 'path').map(async (c) => {
+        const v = await readPathFact(c.repo, c.path);
+        if (typeof v === 'boolean') facts.paths[`${c.repo}:${c.path}`] = v;
+      }),
+    ]);
+    const at = new Date().toISOString();
+    const results = Object.fromEntries(contracts.map((c) => [c.id, { ...evaluate(c, reg, facts), at }]));
+    for (const [id, r] of Object.entries(results)) {
+      const before = contractState.results[id]?.state;
+      if (before && before !== r.state && (before === 'broken' || r.state === 'broken')) log('contract', id, before, '->', r.state, r.detail);
+    }
+    Object.assign(contractState, { contracts, results, checkedAt: at });
+    return contractState;
+  })().finally(() => { contractState.running = null; });
+  return contractState.running;
+}
+
 /* ---------- App icons: each app's own icon, read from the page it serves ---------- */
 
 const iconCache = new Map(); // appId -> { at, type, body } (body null = none found)
@@ -443,6 +523,25 @@ async function handle(req, res) {
     const msg = String(req.headers['x-atlas-message'] || '').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').slice(0, 120);
     await writeRegistry(reg, 'atlas: ' + (msg || 'registry changed'));
     probes.clear();
+    checkContracts().catch(() => {});
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/contracts' && req.method === 'GET') {
+    if (url.searchParams.has('refresh') || !contractState.checkedAt) {
+      if (url.searchParams.has('refresh')) { factCache.clear(); probes.clear(); }
+      await checkContracts();
+    }
+    const doc = await readContracts();
+    return send(res, 200, { written: doc.contracts, contracts: contractState.contracts, results: contractState.results, checkedAt: contractState.checkedAt });
+  }
+  if (p === '/api/contracts' && req.method === 'PUT') {
+    let doc;
+    try { doc = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
+    if (!validContracts(doc)) return send(res, 400, { error: 'a contract needs an id, an app, a repo (owner/name), a path, writes or reads, and its intent' });
+    if (new Set(doc.contracts.map((c) => c.id)).size !== doc.contracts.length) return send(res, 400, { error: 'two contracts with the same id' });
+    const msg = String(req.headers['x-atlas-message'] || '').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').slice(0, 120);
+    await store.writeText(CONTRACTS_FILE, JSON.stringify({ contracts: doc.contracts }, null, 2) + '\n', 'atlas: ' + (msg || 'contracts changed'));
+    await checkContracts();
     return send(res, 200, { ok: true });
   }
   if (p === '/api/install' && req.method === 'POST') {
@@ -542,9 +641,15 @@ server.on('error', (e) => {
 await store.init().catch((e) => log('data-atlas:', e.message));
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
 setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
+// The contracts in data-atlas are the ground truth: the seed goes in once, at the first start with the repo.
+if (store.status.mode === 'git' && !(await store.readText(CONTRACTS_FILE))) {
+  await store.writeText(CONTRACTS_FILE, await fs.readFile(CONTRACTS_SEED, 'utf8'), 'atlas: first contracts, from the seed').catch((e) => log('contracts:', e.message));
+}
+// The sweep: every 10 minutes, so drift nobody commits (a token, a service down) shows too; a push is seen at the next one.
+setInterval(() => checkContracts().catch((e) => log('contracts:', e.message)), 10 * 60_000).unref();
 
 server.listen(PORT, '127.0.0.1', () => {
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}`);
-  liveState().catch(() => {});
+  liveState().then(() => checkContracts()).catch(() => {});
   libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });

@@ -1,0 +1,12 @@
+{
+  "contracts": [
+    { "id": "hestia-core", "app": "dot", "repo": "fburgerdev/brain", "path": "Core", "access": "writes",
+      "intent": "Hestia's brain update files what Florian said, did and was mailed into Core, when he presses Update brain." },
+    { "id": "hestia-threads", "app": "dot", "repo": "fburgerdev/brain", "path": "Threads", "access": "writes",
+      "intent": "Hestia's script writes every thread here as a file on each brain update; nothing else writes here." },
+    { "id": "hestia-work", "app": "dot", "repo": "fburgerdev/brain", "path": "Work", "access": "writes",
+      "intent": "Hestia keeps each project's working documents here, one folder per project; written by the app only." },
+    { "id": "hestia-opportunities", "app": "dot", "repo": "fburgerdev/brain", "path": "Artifacts/Opportunities", "access": "writes",
+      "intent": "Every card Hestia makes gets a row in Log.md here, so no opportunity comes twice." }
+  ]
+}

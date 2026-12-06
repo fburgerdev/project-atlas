@@ -92,5 +92,37 @@ label.tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px
 #repo-filter { width: 240px; }
 #checked .danger-text { color: var(--soft-red); }
 
+/* Contracts graph: lines are contracts, coloured by state; a node lights what a change to it touches */
+.graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.graph { background: var(--panel); border: var(--hairline); border-radius: var(--radius); padding: 16px; }
+.graph svg { display: block; overflow: visible; }
+.graph-panel { background: var(--panel); border: var(--hairline); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; }
+.graph-panel h2 { margin: 0; }
+.graph-panel .pc { border-top: var(--hairline); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.colhead, .grouphead { font: 10px var(--mono); letter-spacing: .06em; fill: var(--faint); }
+.grouphead { fill: var(--muted); }
+.node { cursor: pointer; }
+.node rect { fill: var(--raised); stroke: var(--line); stroke-width: 1; }
+.node:hover rect, .node.on rect { stroke: var(--moon); }
+.node.self rect { stroke: var(--amber); }
+.node.broken rect { stroke: var(--danger); }
+.node.missing rect { fill: none; stroke-dasharray: 4 3; }
+.node .t { font: 500 13px var(--sans); fill: var(--text); }
+.node .s { font: 11px var(--mono); fill: var(--faint); }
+.mf { fill: var(--faint); }
+.mf.s-holds { fill: var(--ok); } .mf.s-broken { fill: var(--danger); }
+.edge { cursor: pointer; }
+.edge .hit { stroke: transparent; stroke-width: 12; fill: none; }
+.edge .line { fill: none; stroke: var(--faint); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.edge.s-holds .line { stroke: var(--ok); stroke-dasharray: none; opacity: .75; }
+.edge.s-broken .line { stroke: var(--danger); stroke-width: 2; stroke-dasharray: none; }
+.edge.optional .line { stroke-width: 1; }
+.edge.s-idle .line { opacity: .5; }
+.edge:hover .line, .edge.on .line { stroke-width: 3; opacity: 1; }
+.dim { opacity: .15; }
+tr[data-sel-contract] { cursor: pointer; }
+tr[data-sel-contract]:hover td { background: var(--raised); }
+@media (max-width: 1100px) { .graph-wrap { grid-template-columns: 1fr; } }
+
 /* Install and removal logs */
 pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunken); border: var(--hairline); border-radius: var(--radius); padding: 12px 14px; max-height: 320px; min-width: 460px; overflow: auto; white-space: pre-wrap; margin-bottom: 12px; }
