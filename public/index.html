@@ -4,19 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hermes</title>
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1b1d2a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500&display=swap">
 <link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>
-  <h1>Hermes</h1>
+<aside class="rail">
+  <div class="brand"><img src="icon.svg" alt=""><span>Hermes</span></div>
   <nav>
-    <button data-tab="open" class="tab on">Inbox <span id="n-open"></span></button>
-    <button data-tab="log" class="tab">What I read <span id="n-log"></span></button>
+    <a href="#inbox" data-tab="open">Inbox <span class="count" id="n-open"></span></a>
+    <a href="#read" data-tab="log">What I read <span class="count" id="n-log"></span></a>
   </nav>
-  <div class="status"><span id="status"></span><button id="sync" class="quiet">Sync now</button></div>
-</header>
+  <div class="rail-foot">
+    <button class="ghost small" id="sync">Sync now</button>
+    <p class="label" id="status"></p>
+  </div>
+</aside>
 <main>
+  <header class="view">
+    <div><h1 id="title">Inbox</h1><p class="sub" id="sub"></p></div>
+  </header>
   <section id="warn" hidden></section>
   <section id="codes"></section>
   <section id="open"></section>
@@ -24,6 +35,6 @@
   <section id="log" hidden></section>
 </main>
 <div id="toast" hidden></div>
-<script src="/app.js" type="module"></script>
+<script src="app.js" type="module"></script>
 </body>
 </html>
