@@ -66,6 +66,19 @@ export function setActive(tab) { active = tab; }
 function push(tab, v) { stacks[tab].push(v); history.pushState({ tab }, ''); render(tab); screen(tab).scrollTop = 0; }
 export function back(tab = active) { if (stacks[tab].length > 1) { stacks[tab].pop(); render(tab); return true; } return false; }
 
+// A sideways swipe on a screen: inside an opened list, right goes back; on Music's home it
+// moves between the two slides first. Returns true if it was used here, false to change tab.
+export function swipeStep(tab, dir) {
+  if (stacks[tab].length > 1) { if (dir < 0) { history.back(); return true; } return false; }
+  if (tab === 'music' && !editing) {
+    if (dir > 0 && slide === 'liked') { setSlide('lists'); return true; }
+    if (dir < 0 && slide === 'lists') { setSlide('liked'); return true; }
+  }
+  return false;
+}
+export const atSlide = () => slide;
+export function setSlide(s) { editing = false; slide = s; store.set('echo.musicSlide', slide); render('music'); screen('music').scrollTop = 0; }
+
 export function render(tab) {
   const v = stacks[tab].at(-1);
   const el = screen(tab);
@@ -96,8 +109,8 @@ function orderedMusicLists() {
 }
 
 // The Music tab has two slides: Liked Songs itself (what opens first) and your lists.
-// Picked by the pills at the top, not by swiping sideways, since a sideways swipe on a song
-// already queues it.
+// Picked by the pills at the top, or by a sideways swipe that does not start on a song
+// (a sideways swipe on a song queues it).
 let slide = store.get('echo.musicSlide', 'liked');
 const likedHome = (tab, v) => tab === 'music' && v.type === 'home' && slide === 'liked' && !editing;
 
@@ -328,7 +341,7 @@ function bind(tab) {
     const v = stacks[tab].at(-1);
     if (b.dataset.act === 'back') { history.back(); return; }
     if (b.dataset.act === 'edit') { editing = !editing; render(tab); return; }
-    if (b.dataset.slide) { editing = false; slide = b.dataset.slide; store.set('echo.musicSlide', slide); render(tab); screen(tab).scrollTop = 0; return; }
+    if (b.dataset.slide) { setSlide(b.dataset.slide); return; }
     if (b.dataset.eye) { const h = new Set(prefs().hidden || []); h.has(b.dataset.eye) ? h.delete(b.dataset.eye) : h.add(b.dataset.eye); await savePrefs({ hidden: [...h] }); render(tab); return; }
     if (b.dataset.up || b.dataset.down) {
       const ids = orderedMusicLists().map(l => l.id);

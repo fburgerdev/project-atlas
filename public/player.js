@@ -252,6 +252,8 @@ async function control(action) {
   }
 }
 
+export const skip = dir => control(dir === 'prev' ? 'prev' : 'next');
+
 export async function pauseIfLocal() {
   if (now?.is_playing && now.device?.id === localId) { try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
 }
@@ -463,7 +465,8 @@ export function renderDevice() {
   for (const el of document.querySelectorAll('[data-pi]')) el.classList.toggle('on', now?.device?.name === piName);
 }
 
-function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
+export function openSheet() {
+  if ($('sheet').classList.contains('open')) return; setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
 export function closeSheet(fromHistory) {
   if (!$('sheet').classList.contains('open')) return false;
   $('sheet').classList.remove('open'); $('sheet').setAttribute('aria-hidden', 'true');
@@ -473,7 +476,7 @@ export function closeSheet(fromHistory) {
 
 /* ---------- start ---------- */
 export async function init() {
-  $('mini').addEventListener('click', e => { if (e.target.closest('.pp')) control('toggle'); else if (e.target.closest('.lk')) toggleLike(); else openSheet(); });
+  $('mini').addEventListener('click', e => { if (Date.now() - (window.echoSwipedAt?.() || 0) < 400) return; if (e.target.closest('.pp')) control('toggle'); else if (e.target.closest('.lk')) toggleLike(); else openSheet(); });
   $('sheet-like').onclick = toggleLike;
   document.addEventListener('click', e => { if (e.target.closest('[data-pi]')) toPi(); });
   $('sheet-close').onclick = () => closeSheet();
