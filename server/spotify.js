@@ -7,7 +7,9 @@ import { getKv, setKv } from './db.js';
 
 const ACCOUNTS = 'https://accounts.spotify.com';
 const API = 'https://api.spotify.com/v1';
-export const SCOPES = ['playlist-modify-private', 'playlist-read-private', 'user-library-read', 'user-library-modify', 'user-read-recently-played'];
+export const SCOPES = ['playlist-modify-private', 'playlist-read-private', 'user-library-read', 'user-library-modify', 'user-read-recently-played',
+  // Hörspiele tab: control Spotify devices, and the page as its own player (Web Playback SDK).
+  'user-read-playback-state', 'user-modify-playback-state', 'streaming', 'user-read-email', 'user-read-private'];
 
 // True when the login predates a scope the app now needs (then "Connect Spotify" again).
 export function missingScopes(db) {
@@ -70,7 +72,7 @@ export async function finishLogin(db, publicUrl, { code, state }) {
 
 export const connected = db => Boolean(getKv(db, 'spotify_tokens')?.refresh);
 
-async function accessToken(db) {
+export async function accessToken(db) {
   const t = getKv(db, 'spotify_tokens');
   if (!t?.refresh) throw new Error('Spotify is not connected');
   if (t.access && t.expires > Date.now()) return t.access;

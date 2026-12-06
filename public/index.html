@@ -55,6 +55,40 @@
     .tabs { position:fixed; left:0; right:0; bottom:0; height:calc(56px + env(safe-area-inset-bottom)); padding-bottom:env(safe-area-inset-bottom); display:flex; background:#0c0c0e; border-top:1px solid var(--line); }
     .tabs button { flex:1; border:0; border-radius:0; background:none; color:var(--muted); }
     .tabs button.active { color:var(--fg); font-weight:600; }
+
+    /* hoerspiele */
+    #view-hoerspiele .wrap, .hs-on .wrap { padding-bottom:190px; }
+    .hs-chips { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; }
+    .hs-chip { padding:.35em .8em; border-radius:20px; font-size:.9rem; }
+    .hs-chip.active { background:var(--accent); color:#0b0b10; border-color:transparent; }
+    .hs-row { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:8px; margin:0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; }
+    .hs-row img { width:52px; height:52px; border-radius:6px; object-fit:cover; background:#222; flex:none; }
+    .hs-row.playing { background:#1d2333; }
+    .hs-meta { display:flex; flex-direction:column; min-width:0; }
+    .hs-meta b { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .hs-meta small { color:var(--muted); }
+    .hs-cont { color:var(--accent); } .hs-done { color:var(--like); }
+    #hs-bar { position:fixed; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); background:#18181d; border-top:1px solid var(--line); padding:8px 12px 10px; z-index:6; }
+    #hs-bar .top { display:flex; align-items:center; gap:10px; }
+    #hs-cover { width:44px; height:44px; border-radius:6px; object-fit:cover; background:#222; }
+    #hs-bar .txt { flex:1; min-width:0; } #hs-bar .txt div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #hs-part { color:var(--muted); font-size:.85rem; }
+    #hs-device { font-size:.8rem; padding:.3em .6em; max-width:40vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #hs-bar .ctl { display:flex; justify-content:center; align-items:center; gap:10px; margin-top:6px; }
+    #hs-bar .ctl button { border-radius:50%; width:44px; height:44px; padding:0; display:grid; place-items:center; font-size:1.05rem; }
+    #hs-bar .ctl #hs-toggle { width:54px; height:54px; font-size:1.4rem; background:var(--fg); color:#111; }
+    #hs-bar input[type=range] { width:100%; margin:6px 0 0; padding:0; accent-color:var(--fg); }
+    #hs-bar .row2 { display:flex; align-items:center; gap:10px; font-size:.8rem; color:var(--muted); }
+    #hs-vol { max-width:110px; }
+    #hs-devices { position:fixed; inset:0; z-index:30; background:#000a; display:flex; align-items:flex-end; }
+    #hs-devices .sheet { background:var(--card); width:100%; border-radius:16px 16px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
+    .hs-dev { display:block; width:100%; text-align:left; margin:6px 0; }
+    .hs-dev.active { border-color:var(--green); color:var(--green); }
+    .mu-cards { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
+    .mu-card { border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:4px; }
+    .mu-card.liked { background:linear-gradient(135deg,#3b2a7a,#1c1c20); } .mu-card.disc { background:linear-gradient(135deg,#1f4d3a,#1c1c20); }
+    .mu-card small { color:var(--muted); min-height:1.2em; } .mu-card .row { margin-top:6px; } .mu-card button { padding:.4em .7em; font-size:.9rem; }
+    #hs-shuffle { opacity:.45; } #hs-shuffle.on { opacity:1; color:var(--green); border-color:var(--green); }
   </style>
 </head>
 <body>
@@ -90,6 +124,29 @@
       <p id="paused-note" class="small hidden" style="color:#ffc94a">Paused: no new playlist at 6 until you resume. The current one stays as it is.</p>
       <div class="row" style="margin-top:10px"><button id="pause">Pause</button><button id="redo">Make a new one now</button></div>
     </div>
+  </div></section>
+
+  <!-- Hörspiele -->
+  <section id="view-hoerspiele" class="view hidden"><div class="wrap">
+    <h1>Listen</h1>
+    <div id="hs-banner" class="panel hidden small">To play here, Spotify needs one more permission: <a href="/api/spotify/login">Reconnect Spotify</a>.</div>
+    <div class="mu-cards">
+      <div class="mu-card liked"><b>♥ Liked Songs</b><small id="mu-liked-count"></small>
+        <div class="row"><button data-music="liked">▶ Play</button><button data-music="liked" data-shuffle="1">🔀 Shuffle</button></div></div>
+      <div class="mu-card disc"><b>✦ Discovery</b><small id="mu-disc-count"></small>
+        <div class="row"><button data-music="discovery">▶ Play</button><button data-music="discovery" data-shuffle="1">🔀 Shuffle</button></div></div>
+    </div>
+    <h2 style="margin-top:18px">Hörspiele · Sherlock Holmes</h2>
+    <input id="hs-q" placeholder="Search: title or case number" autocomplete="off">
+    <div class="hs-chips">
+      <button class="hs-chip active" data-series="all">All</button>
+      <button class="hs-chip" data-series="originale">Die Originale</button>
+      <button class="hs-chip" data-series="neue">Die neuen Fälle</button>
+    </div>
+    <p id="hs-sync" class="muted small"></p>
+    <p id="hs-local-note" class="muted small"></p>
+    <div id="hs-continue"></div>
+    <div id="hs-list"></div>
   </div></section>
 
   <!-- Settings -->
@@ -131,8 +188,30 @@
 <nav class="tabs">
   <button data-view="swipe" class="active">Swipe</button>
   <button data-view="discovery">Discovery</button>
+  <button data-view="hoerspiele">Listen</button>
   <button data-view="settings">Settings</button>
 </nav>
+<div id="hs-bar" class="hidden">
+  <div class="top">
+    <img id="hs-cover" alt="">
+    <div class="txt"><div id="hs-title"></div><div id="hs-part"></div></div>
+    <button id="hs-device">🔊 Speaker</button>
+  </div>
+  <input id="hs-seek" type="range" min="0" max="1000" value="0">
+  <div class="row2"><span id="hs-time">0:00 / 0:00</span><span style="flex:1"></span>🔉<input id="hs-vol" type="range" min="0" max="100" value="50"></div>
+  <div class="ctl">
+    <button id="hs-prev" aria-label="Previous part">⏮</button>
+    <button id="hs-back" aria-label="Back 15 seconds">−15</button>
+    <button id="hs-toggle" aria-label="Play or pause">▶</button>
+    <button id="hs-fwd" aria-label="Forward 15 seconds">+15</button>
+    <button id="hs-next" aria-label="Next">⏭</button>
+    <button id="hs-shuffle" aria-label="Shuffle">🔀</button>
+  </div>
+</div>
+<div id="hs-devices" class="hidden"><div class="sheet">
+  <div class="row" style="justify-content:space-between"><h2>Play on</h2><button id="hs-devices-close">Close</button></div>
+  <div id="hs-device-list"></div>
+</div></div>
 <div id="toast" class="hidden"></div>
 <audio id="player" preload="auto" playsinline></audio>
 
@@ -147,10 +226,15 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.rem
 /* ---------- tabs ---------- */
 function showView(name) {
   for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('active', b.dataset.view === name);
-  for (const v of ['swipe', 'discovery', 'settings']) $('view-' + v).classList.toggle('hidden', v !== name);
-  if (name !== 'swipe') player.pause(); else if (started && current) player.play().catch(() => {});
-  if (name !== 'swipe') loadStatus();
+  for (const v of ['swipe', 'discovery', 'hoerspiele', 'settings']) $('view-' + v).classList.toggle('hidden', v !== name);
+  if (name !== 'swipe') player.pause(); else { window.hs?.pauseLocal(); if (started && current) player.play().catch(() => {}); }
+  // The Hörspiele player bar stays visible on every tab except Swipe.
+  $('hs-bar').style.display = name === 'swipe' ? 'none' : '';
+  if (name === 'hoerspiele') api('/api/status').then(s => window.hs?.showHoerspiele(true, s)).catch(e => toast(e.message));
+  else if (name === 'swipe') window.hs?.showHoerspiele(false);
+  if (name !== 'swipe' && name !== 'hoerspiele') loadStatus();
 }
+window.musicToast = msg => toast(msg);
 for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => showView(b.dataset.view);
 
 /* ---------- audio: the strongest stretch of the preview ---------- */
@@ -372,6 +456,11 @@ $('redo').onclick = async () => { if (!confirm('Replace today\'s Discovery playl
 
 loadStatus().catch(e => toast(e.message));
 fetchMore();
+</script>
+<script type="module">
+import * as hs from '/hoerspiele.js';
+window.hs = hs;
+hs.initHoerspiele();
 </script>
 </body>
 </html>

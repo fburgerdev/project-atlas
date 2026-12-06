@@ -25,8 +25,18 @@ do with them.
   swipe back (and a right swipe's save out of Liked Songs). The 30-second Deezer preview is
   fetched through the Pi (`/api/preview/:id`), and the page starts it at its loudest
   10 seconds (RMS over the decoded audio), so you land on the chorus rather than the intro.
-- The page (`public/index.html`) has three tabs: Swipe, Discovery (today's list, make a
-  new one now), Settings (Spotify login, mood line for Claude, more artists, last runs).
+- **Hörspiele** (`server/hoerspiele.js`, `public/hoerspiele.js`): Sherlock Holmes, Die Originale
+  and Die neuen Fälle, as a library on the Pi (found by album search, weekly; one entry per
+  case). Played through Spotify without its app: the page sends play, pause, skip, ±15 s,
+  seek, volume and the choice of speaker straight to Spotify's player API (token from the
+  Pi), and can be a speaker itself ("Music AI", Web Playback SDK; not on iPhones). Where
+  you are in each case is saved: by the page, and by the Pi every 30 s while it plays.
+- **Listen** tab: Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
+  the Discovery playlist, each to play or shuffle, above the Hörspiele, all through the same
+  player bar (with a shuffle toggle).
+- The page (`public/index.html`) has four tabs: Swipe, Discovery (today's list, pause,
+  make a new one now), Listen, Settings (Spotify login, mood line for Claude, more
+  artists, last runs).
 
 ## On the Pi
 
