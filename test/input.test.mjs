@@ -70,3 +70,20 @@ test('shortcuts', () => {
   assert.equal(k('c', { control: true }), null); // copy stays with the page
   assert.equal(shortcutFor({ type: 'keyUp', key: 't', control: true }), null);
 });
+
+test('the command bar offers spaces first, by the start of their name', () => {
+  const spaces = [{ id: 's1', name: 'KStW', color: '#7aa8ff' }, { id: 's2', name: 'Farmer Coalition', color: '#f5b75c' }, { id: 's3', name: 'Home', color: '#c3a6ff' }];
+  const kst = suggest('kst', { spaces, engine: G });
+  assert.equal(kst[0].kind, 'space');
+  assert.equal(kst[0].spaceId, 's1');
+  assert.equal(suggest('farm co', { spaces, engine: G })[0].spaceId, 's2');
+  assert.equal(suggest('coal', { spaces, engine: G })[0].spaceId, 's2');
+  assert.equal(suggest('wikipedia', { spaces, engine: G })[0].kind, 'search');
+});
+
+test('space keys: Ctrl+Space back to the last space, Alt and a number as in Dot', () => {
+  const k = (key, mods = {}) => shortcutFor({ type: 'keyDown', key, ...mods });
+  assert.equal(k(' ', { control: true }), 'lastSpace');
+  assert.equal(k('4', { alt: true }), 'space4');
+  assert.equal(k('9', { control: true }), 'space9');
+});

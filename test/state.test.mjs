@@ -165,3 +165,34 @@ test('a saved state loads back the same, and broken parts are repaired', () => {
   assert.equal(S.loadState(null).spaces.length, 1);
   assert.equal(S.loadState({ spaces: [] }).spaces.length, 1);
 });
+
+test('back to the last space toggles between the two most recent', () => {
+  const state = S.createState(); // Home
+  const home = S.activeSpace(state);
+  const kstw = S.addSpace(state, 'KStW');
+  const yt = S.addSpace(state, 'YouTube Channel');
+  S.switchSpace(state, kstw.id);
+  S.toggleLastSpace(state);
+  assert.equal(state.activeSpaceId, yt.id);
+  S.toggleLastSpace(state);
+  assert.equal(state.activeSpaceId, kstw.id);
+  // opening a tab in another space counts as going there
+  const t = S.openTab(state, 'https://h.org/', { spaceId: home.id, background: true });
+  S.activateTab(state, t.id);
+  S.toggleLastSpace(state);
+  assert.equal(state.activeSpaceId, kstw.id);
+});
+
+test('number keys: the areas 1 to 8 in order, Home always 9', () => {
+  const state = S.createState(); // Home first
+  const home = S.activeSpace(state);
+  const a = S.addSpace(state, 'KStW');
+  const b = S.addSpace(state, 'Farmer Coalition');
+  const n = S.spaceNumbers(state);
+  assert.equal(n.get(a.id), 1);
+  assert.equal(n.get(b.id), 2);
+  assert.equal(n.get(home.id), 9);
+  assert.equal(S.spaceForNumber(state, 9).id, home.id);
+  assert.equal(S.spaceForNumber(state, 2).id, b.id);
+  assert.equal(S.spaceForNumber(state, 5), null);
+});

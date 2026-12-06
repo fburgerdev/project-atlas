@@ -22,7 +22,10 @@ npm test
 | Ctrl+D | Pin or unpin |
 | Ctrl+Shift+S | Split view with the previous tab, or leave it |
 | Ctrl+S | Hide or show the sidebar |
-| Ctrl+1…9 | Go to space 1…9 |
+| Ctrl+1…8, Alt+1…8 | Go to the areas' spaces, in order |
+| Ctrl+9, Alt+9 | Go to Home |
+| Ctrl+Space | Back to the space before |
+| Ctrl+K, then a few letters | Jump to a space by name ('kst' is KStW) or to any tab |
 | Ctrl+Shift+N | New space |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next, previous tab |
 | Ctrl+F | Find in page |

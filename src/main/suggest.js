@@ -19,9 +19,23 @@ function score(entry, words) {
   return s;
 }
 
-function suggest(query, { tabs = [], history = [], archive = [], engine, limit = 8 } = {}) {
+// A space whose name starts with what was typed, word by word: "kst" is KStW,
+// "farm co" is Farmer Coalition.
+function spaceMatches(name, words) {
+  const parts = name.toLowerCase().split(/\s+/);
+  return words.every((w, i) => (parts[i] || '').startsWith(w)) || (words.length === 1 && parts.some((p) => p.startsWith(words[0])));
+}
+
+function suggest(query, { tabs = [], history = [], archive = [], spaces = [], engine, limit = 8 } = {}) {
   const text = String(query || '').trim();
   const out = [];
+  // Spaces come first, so typing a few letters and Enter jumps there.
+  const typed = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (typed.length) {
+    for (const s of spaces) {
+      if (spaceMatches(s.name, typed)) out.push({ kind: 'space', spaceId: s.id, title: s.name, color: s.color, url: '' });
+    }
+  }
   const target = resolveInput(text, engine);
   if (target) {
     const isSearch = target === searchUrl(text, engine);
