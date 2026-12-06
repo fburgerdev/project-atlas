@@ -1,22 +1,24 @@
 <p align="center">
-  <img src="docs/readme/hero.svg" alt="Project Atlas: the Atlas icon in the centre, the other apps around it like a constellation" width="100%">
+  <img src="docs/readme/hero.svg" alt="Software is over. Introducing Project Atlas: the Atlas icon in the centre, the other apps around it like a constellation" width="100%">
 </p>
 
 <p align="center">
-  <b>Every app you build, one design, one place for data and credentials, held together by Atlas.</b>
+  <b>Software is over. Introducing Project Atlas: all your software in one place, with one login, one look and one home for your data.</b>
 </p>
 
 ---
 
 ## The idea
 
-Centralising your digital life around AI usually ends as one more app with its own logins, its own data and its own look. Project Atlas ends that pattern.
+Software used to mean apps: a separate product for every job, each with its own account, its own data and its own look. You adapt to each one, and none of them knows about the others.
+
+Project Atlas centralises it. You stop collecting apps and run one system of software that belongs together, built around AI and shaped to you.
 
 - **Atlas holds up the sky.** In Greek myth Atlas carries the heavens. Here Atlas carries everything else: every device, every connection and every app, and the places where the ground truth lives.
-- **No app logs in by itself.** Credentials (Claude or ChatGPT, Google, Spotify, Tailscale, GitHub) go into Atlas once, encrypted. Atlas hands them to the devices that need them. You never connect through a specific app, always through Atlas.
+- **One login.** Credentials (Claude or ChatGPT, Google, Spotify, Tailscale, GitHub) go into Atlas once, encrypted. Atlas hands them to the devices that need them. You never connect through a specific app, always through Atlas.
 - **One look.** `lib-ui` holds the palette, the components and the icon grid. Change lib-ui, and every app changes with it.
-- **One data repo.** Every app's data sits in `data-atlas`, one folder per app. Atlas is the only thing that commits to it.
-- **Built for one person.** A personal toolkit, not a product or a business. AI agents write most of the code, and you steer and give feedback.
+- **One home for data.** Every app's data sits in `data-atlas`, one folder per app. Atlas is the only thing that commits to it.
+- **Software that is yours.** Apps are small and made for one person, and AI agents write most of the code while you steer and give feedback. It is not a product or a business.
 - **Not tied to one AI provider.** The apps work with Claude, and with ChatGPT through Codex.
 
 ## The family
