@@ -143,3 +143,20 @@ export function saveProgress(db, { albumId, trackUri, positionMs }) {
     .run(albumId, trackUri, t?.n ?? null, Math.max(0, Math.round(positionMs)), done, Date.now());
   return true;
 }
+
+// Reads the part lists of every case once, in the background, so a case opens and starts
+// without asking Spotify first.
+export async function prefetchTracks(db, api, log = () => {}) {
+  const missing = db.prepare('SELECT a.id FROM hs_albums a WHERE NOT EXISTS (SELECT 1 FROM hs_tracks t WHERE t.album_id = a.id)').all();
+  for (const { id } of missing) {
+    try { await tracks(db, api, id); } catch (e) { log(`hoerspiele tracks ${id}: ${e.message}`); if (e.status === 429) break; }
+    await sleep(400);
+  }
+  return missing.length;
+}
+
+export function allTracks(db) {
+  const out = {};
+  for (const t of db.prepare('SELECT album_id, n, uri, name, ms FROM hs_tracks ORDER BY album_id, n').all()) (out[t.album_id] ||= []).push([t.n, t.uri, t.ms]);
+  return out;
+}

@@ -13,6 +13,7 @@ import { artistStats, pollPlays } from './learn.js';
 import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
 import { refillDeck, deck, swipe, undo } from './swipe.js';
 import * as hs from './hoerspiele.js';
+import * as lib from './library.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
 
@@ -25,6 +26,7 @@ const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
 hs.migrate(db);
+lib.migrate(db);
 const spApi = (method, p, body) => spotify.api(db, method, p, body);
 function syncHoerspiele() {
   if (!spotify.connected(db) || hs.isSyncing()) return;
@@ -32,6 +34,17 @@ function syncHoerspiele() {
 }
 const log = msg => console.log(new Date().toISOString(), msg);
 
+// Library cache refreshes: never block a request, at most one at a time.
+let libTimer = null;
+function refreshLibrary(only = null, delay = 0) {
+  if (!spotify.connected(db)) return;
+  clearTimeout(libTimer);
+  libTimer = setTimeout(() => {
+    lib.refresh(db, spApi, { log, only })
+      .then(() => hs.prefetchTracks(db, spApi, log))
+      .catch(e => log(`library: ${e.message}`));
+  }, delay);
+}
 // Where you are in a Hörspiel is also saved from here, every 30 s while something plays
 // (every 2 min otherwise), so it holds even when you listen through the Spotify app.
 async function pollPlayer() {
@@ -50,7 +63,7 @@ async function pollPlayer() {
   setTimeout(pollPlayer, next);
 }
 function startDaily(force) {
-  return runDaily(db, { deezer, sp, log, force }).catch(e => {
+  return runDaily(db, { deezer, sp, log, force }).then(r => { refreshLibrary('playlists', 5e3); return r; }).catch(e => {
     log(`daily: ${e.message}`);
     logRun(db, 'error', { today: localDate(), error: e.message });
     throw e;
@@ -157,6 +170,7 @@ async function handle(req, res) {
     const { id, direction } = await readJson(req);
     if (!spotify.connected(db) && direction === 'right') return send(res, 409, { error: 'Connect Spotify first' });
     const r = await swipe(db, { deezer, sp, id: Number(id), direction: direction === 'right' ? 'right' : 'left', log });
+    if (r.saved) refreshLibrary('liked', 20e3);
     topUpDeck();
     maybeClaude();
     return send(res, r.error ? 404 : 200, r);
@@ -198,6 +212,24 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  // The whole library in one answer (lists with their tracks, the Hörspiele with their
+  // parts), or { same: true } when the page already has this version.
+  if (p === '/api/lib' && m === 'GET') {
+    const v = lib.version(db);
+    if (url.searchParams.get('v') === v) return send(res, 200, { same: true, version: v, refreshing: lib.isRefreshing() });
+    const lists = lib.lists(db);
+    const tracks = {};
+    for (const l of lists) tracks[l.id] = lib.tracks(db, l.id).map(t => [t.uri, t.name, t.artists, t.album, t.image, t.ms]);
+    return send(res, 200, {
+      version: v, refreshing: lib.isRefreshing(), lists, tracks,
+      hs: { series: hs.SERIES.map(s => ({ key: s.key, name: s.name })), albums: hs.library(db), parts: hs.allTracks(db) },
+    });
+  }
+  if (p === '/api/lib/refresh' && m === 'POST') {
+    const age = Date.now() - getKv(db, 'lib_refreshed_at', 0);
+    if (age > 60e3) refreshLibrary();
+    return send(res, 202, { refreshing: true });
+  }
   // Hörspiele. The page talks to Spotify's player directly with a short-lived token.
   if (p === '/api/spotify/token' && m === 'GET') {
     if (!spotify.connected(db)) return send(res, 409, { error: 'Spotify is not connected' });
@@ -246,6 +278,7 @@ async function handle(req, res) {
     if (url.searchParams.get('error')) throw new Error(`Spotify said: ${url.searchParams.get('error')}`);
     await spotify.finishLogin(db, PUBLIC_URL, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
     syncHoerspiele();
+    refreshLibrary(null, 2e3);
     // First connection: make the first playlist straight away.
     if (!getKv(db, 'last_playlist_on')) startDaily(false).catch(() => {});
     res.writeHead(302, { location: '/' });
@@ -269,4 +302,6 @@ http.createServer((req, res) => {
 }).listen(PORT, HOST, () => {
   log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
   pollPlayer();
+  refreshLibrary(null, 15e3);
+  setInterval(() => refreshLibrary(), 30 * 60e3);
 });

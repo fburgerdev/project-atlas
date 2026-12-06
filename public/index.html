@@ -2,465 +2,97 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#111113">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0f14">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Echo">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg">
-  <title>Music AI</title>
-  <style>
-    :root { --bg:#111113; --fg:#f2f2f4; --muted:#9a9aa3; --card:#1c1c20; --line:#2a2a30; --accent:#7aa2ff; --green:#1db954; --like:#3ddc84; --red:#ff5b6e; color-scheme: dark; }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; overscroll-behavior:none; }
-    main { position:fixed; inset:0 0 calc(56px + env(safe-area-inset-bottom)) 0; }
-    .view { position:absolute; inset:0; overflow-y:auto; padding:env(safe-area-inset-top) 0 0; }
-    .wrap { max-width:640px; margin:0 auto; padding:12px; }
-    h1 { font-size:1.4rem; margin:8px 4px 4px; } h2 { font-size:1rem; margin:0 0 8px; }
-    .panel { background:var(--card); border-radius:14px; padding:14px; margin:12px 0; }
-    .muted { color:var(--muted); } .small { font-size:.85rem; } .hidden { display:none !important; } .err { color:var(--red); }
-    button, .button { font:inherit; color:var(--fg); background:#26262c; border:1px solid var(--line); border-radius:10px; padding:.5em 1em; cursor:pointer; text-decoration:none; display:inline-block; }
-    .primary { background:var(--accent); color:#0b0b10; border-color:transparent; font-weight:600; }
-    .spotify { background:var(--green); color:#0b0b10; border-color:transparent; font-weight:600; }
-    input, textarea { width:100%; font:inherit; color:var(--fg); background:#141417; border:1px solid var(--line); border-radius:10px; padding:.55em; margin:.3em 0 .6em; }
-    code { font-size:.8rem; word-break:break-all; background:#141417; padding:2px 5px; border-radius:4px; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    ol { padding-left:1.4em; margin:0; } li { padding:2px 0; }
-    .tag { font-size:.75rem; color:var(--accent); }
-
-    /* swipe */
-    #view-swipe { overflow:hidden; display:flex; flex-direction:column; }
-    #banner { margin:10px 14px 0; padding:10px 12px; border-radius:12px; background:#2a2414; font-size:.9rem; }
-    #banner a { color:var(--accent); }
-    #stack { position:relative; flex:1; margin:12px 14px 0; max-width:520px; width:calc(100% - 28px); align-self:center; }
-    .card { position:absolute; inset:0; background:var(--card); border-radius:18px; overflow:hidden; box-shadow:0 10px 30px #0008; touch-action:none; user-select:none; -webkit-user-select:none; display:flex; flex-direction:column; transition:transform .25s ease, opacity .25s ease; }
-    .card.dragging { transition:none; }
-    .card.behind { transform:scale(.95) translateY(10px); filter:brightness(.55); pointer-events:none; }
-    .card .cover { flex:1; min-height:0; background:#222 center/cover no-repeat; }
-    .card .info { padding:14px 16px 16px; }
-    .card .title { font-size:1.35rem; font-weight:700; line-height:1.2; }
-    .card .artist { font-size:1.05rem; color:var(--muted); margin-top:2px; }
-    .card .why { font-size:.82rem; color:var(--accent); margin-top:6px; min-height:1.1em; }
-    .card .progress { height:3px; background:var(--line); } .card .progress i { display:block; height:100%; width:0; background:var(--fg); }
-    .stamp { position:absolute; top:26px; padding:4px 12px; border:3px solid; border-radius:8px; font-weight:800; font-size:1.7rem; opacity:0; }
-    .stamp.like { left:20px; color:var(--like); transform:rotate(-12deg); } .stamp.nope { right:20px; color:var(--red); transform:rotate(12deg); }
-    .controls { display:flex; justify-content:center; align-items:center; gap:26px; padding:14px 0 12px; }
-    .round { width:64px; height:64px; border-radius:50%; font-size:1.7rem; padding:0; display:grid; place-items:center; }
-    .round.small { width:46px; height:46px; font-size:1.2rem; }
-    .round.nope { color:var(--red); } .round.like { color:var(--like); }
-    #empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); text-align:center; padding:20px; }
-    #start { position:absolute; inset:0; z-index:5; background:var(--bg); display:grid; place-items:center; text-align:center; padding:24px; }
-    #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:#2a2a32; padding:8px 14px; border-radius:20px; font-size:.9rem; z-index:20; pointer-events:none; }
-
-    .tabs { position:fixed; left:0; right:0; bottom:0; height:calc(56px + env(safe-area-inset-bottom)); padding-bottom:env(safe-area-inset-bottom); display:flex; background:#0c0c0e; border-top:1px solid var(--line); }
-    .tabs button { flex:1; border:0; border-radius:0; background:none; color:var(--muted); }
-    .tabs button.active { color:var(--fg); font-weight:600; }
-
-    /* hoerspiele */
-    #view-hoerspiele .wrap, .hs-on .wrap { padding-bottom:190px; }
-    .hs-chips { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; }
-    .hs-chip { padding:.35em .8em; border-radius:20px; font-size:.9rem; }
-    .hs-chip.active { background:var(--accent); color:#0b0b10; border-color:transparent; }
-    .hs-row { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:8px; margin:0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; }
-    .hs-row img { width:52px; height:52px; border-radius:6px; object-fit:cover; background:#222; flex:none; }
-    .hs-row.playing { background:#1d2333; }
-    .hs-meta { display:flex; flex-direction:column; min-width:0; }
-    .hs-meta b { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .hs-meta small { color:var(--muted); }
-    .hs-cont { color:var(--accent); } .hs-done { color:var(--like); }
-    #hs-bar { position:fixed; left:0; right:0; bottom:calc(56px + env(safe-area-inset-bottom)); background:#18181d; border-top:1px solid var(--line); padding:8px 12px 10px; z-index:6; }
-    #hs-bar .top { display:flex; align-items:center; gap:10px; }
-    #hs-cover { width:44px; height:44px; border-radius:6px; object-fit:cover; background:#222; }
-    #hs-bar .txt { flex:1; min-width:0; } #hs-bar .txt div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    #hs-part { color:var(--muted); font-size:.85rem; }
-    #hs-device { font-size:.8rem; padding:.3em .6em; max-width:40vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    #hs-bar .ctl { display:flex; justify-content:center; align-items:center; gap:10px; margin-top:6px; }
-    #hs-bar .ctl button { border-radius:50%; width:44px; height:44px; padding:0; display:grid; place-items:center; font-size:1.05rem; }
-    #hs-bar .ctl #hs-toggle { width:54px; height:54px; font-size:1.4rem; background:var(--fg); color:#111; }
-    #hs-bar input[type=range] { width:100%; margin:6px 0 0; padding:0; accent-color:var(--fg); }
-    #hs-bar .row2 { display:flex; align-items:center; gap:10px; font-size:.8rem; color:var(--muted); }
-    #hs-vol { max-width:110px; }
-    #hs-devices { position:fixed; inset:0; z-index:30; background:#000a; display:flex; align-items:flex-end; }
-    #hs-devices .sheet { background:var(--card); width:100%; border-radius:16px 16px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
-    .hs-dev { display:block; width:100%; text-align:left; margin:6px 0; }
-    .hs-dev.active { border-color:var(--green); color:var(--green); }
-    .mu-cards { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
-    .mu-card { border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:4px; }
-    .mu-card.liked { background:linear-gradient(135deg,#3b2a7a,#1c1c20); } .mu-card.disc { background:linear-gradient(135deg,#1f4d3a,#1c1c20); }
-    .mu-card small { color:var(--muted); min-height:1.2em; } .mu-card .row { margin-top:6px; } .mu-card button { padding:.4em .7em; font-size:.9rem; }
-    #hs-shuffle { opacity:.45; } #hs-shuffle.on { opacity:1; color:var(--green); border-color:var(--green); }
-  </style>
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <title>Echo</title>
 </head>
 <body>
-<main>
-  <!-- Swipe -->
-  <section id="view-swipe" class="view">
-    <div id="start">
-      <div>
-        <h1>Music AI</h1>
-        <p class="muted">Right: into your Liked Songs. Left: skip.<br>Each song starts at its strongest part.</p>
-        <button id="start-btn" class="primary">Start listening</button>
-      </div>
-    </div>
-    <div id="banner" class="hidden"></div>
-    <div id="stack"><div id="empty" class="hidden">Looking for songs…</div></div>
-    <div class="controls">
-      <button id="btn-nope" class="round nope" aria-label="Skip">✕</button>
-      <button id="btn-undo" class="round small" aria-label="Undo">↺</button>
-      <button id="btn-like" class="round like" aria-label="Like">♥</button>
-    </div>
-  </section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-listen" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="2"/><rect x="17" y="14" width="4" height="7" rx="2"/></symbol>
+  <symbol id="i-swipe" viewBox="0 0 24 24"><rect x="4" y="5" width="11" height="15" rx="2" transform="rotate(-8 9.5 12.5)"/><rect x="9" y="4" width="11" height="15" rx="2" transform="rotate(8 14.5 11.5)"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 4.5v15a1 1 0 0 0 1.5.9L17 13v6.5a1 1 0 0 0 2 0v-15a1 1 0 0 0-2 0V11L6.5 3.6A1 1 0 0 0 5 4.5z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 4.5v15a1 1 0 0 1-1.5.9L7 13v6.5a1 1 0 0 1-2 0v-15a1 1 0 0 1 2 0V11l10.5-7.4A1 1 0 0 1 19 4.5z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><circle cx="12" cy="6" r="1"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3 1.8-1.8 3.3-3 5.4-3 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-computer" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+</svg>
 
-  <!-- Discovery -->
-  <section id="view-discovery" class="view hidden"><div class="wrap">
-    <div class="panel">
-      <div class="row" style="justify-content:space-between">
-        <h2 id="today-title">Discovery</h2>
-        <a id="open" class="button spotify" target="_blank" rel="noopener">Open in Spotify</a>
-      </div>
-      <p class="muted small">A new one every morning at 6.</p>
-      <p id="running" class="muted small hidden">Making a playlist… (a minute or two)</p>
-      <ol id="songs" class="small"></ol>
-      <p id="paused-note" class="small hidden" style="color:#ffc94a">Paused: no new playlist at 6 until you resume. The current one stays as it is.</p>
-      <div class="row" style="margin-top:10px"><button id="pause">Pause</button><button id="redo">Make a new one now</button></div>
-    </div>
-  </div></section>
+<div id="app">
+  <section id="screen-listen" class="screen"></section>
+  <section id="screen-swipe" class="screen hidden"></section>
+  <section id="screen-settings" class="screen hidden"></section>
+</div>
 
-  <!-- Hörspiele -->
-  <section id="view-hoerspiele" class="view hidden"><div class="wrap">
-    <h1>Listen</h1>
-    <div id="hs-banner" class="panel hidden small">To play here, Spotify needs one more permission: <a href="/api/spotify/login">Reconnect Spotify</a>.</div>
-    <div class="mu-cards">
-      <div class="mu-card liked"><b>♥ Liked Songs</b><small id="mu-liked-count"></small>
-        <div class="row"><button data-music="liked">▶ Play</button><button data-music="liked" data-shuffle="1">🔀 Shuffle</button></div></div>
-      <div class="mu-card disc"><b>✦ Discovery</b><small id="mu-disc-count"></small>
-        <div class="row"><button data-music="discovery">▶ Play</button><button data-music="discovery" data-shuffle="1">🔀 Shuffle</button></div></div>
-    </div>
-    <h2 style="margin-top:18px">Hörspiele · Sherlock Holmes</h2>
-    <input id="hs-q" placeholder="Search: title or case number" autocomplete="off">
-    <div class="hs-chips">
-      <button class="hs-chip active" data-series="all">All</button>
-      <button class="hs-chip" data-series="originale">Die Originale</button>
-      <button class="hs-chip" data-series="neue">Die neuen Fälle</button>
-    </div>
-    <p id="hs-sync" class="muted small"></p>
-    <p id="hs-local-note" class="muted small"></p>
-    <div id="hs-continue"></div>
-    <div id="hs-list"></div>
-  </div></section>
+<div id="mini" class="hidden">
+  <div class="art"></div>
+  <div class="txt"><div class="t1"></div><div class="t2"></div></div>
+  <button class="pp" aria-label="Play or pause"><svg class="i fill"><use href="#i-play"/></svg></button>
+  <div class="line"><i></i></div>
+</div>
 
-  <!-- Settings -->
-  <section id="view-settings" class="view hidden"><div class="wrap">
-    <section id="setup" class="panel">
-      <h2>Spotify</h2>
-      <p id="sp-state" class="small muted"></p>
-      <div id="sp-steps">
-        <ol class="small">
-          <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, <b>Create app</b>.</li>
-          <li>Redirect URI: <code id="redirect"></code>. Tick <b>Web API</b>. Save.</li>
-          <li>Paste the app's <b>Client ID</b>:</li>
-        </ol>
-        <input id="client" placeholder="Client ID" autocomplete="off" spellcheck="false">
-        <button id="save-client">Save</button>
-      </div>
-      <a id="connect" class="button spotify" href="/api/spotify/login">Connect Spotify</a>
-    </section>
-    <section class="panel">
-      <h2>Mood</h2>
-      <p class="muted small">Optional. Claude reads it the next time it picks artists.</p>
-      <input id="mood" placeholder="e.g. calm for studying, more English-language">
-      <button id="save-mood">Save</button>
-    </section>
-    <section class="panel">
-      <h2>Your artists</h2>
-      <p id="seeds" class="small muted"></p>
-      <textarea id="more" rows="2" placeholder="Add artists, separated by commas"></textarea>
-      <button id="add">Add</button>
-    </section>
-    <section class="panel">
-      <h2>Last runs</h2>
-      <p id="swipe-count" class="small muted"></p>
-      <ol id="runs" class="small"></ol>
-    </section>
-  </div></section>
-</main>
-
-<nav class="tabs">
-  <button data-view="swipe" class="active">Swipe</button>
-  <button data-view="discovery">Discovery</button>
-  <button data-view="hoerspiele">Listen</button>
-  <button data-view="settings">Settings</button>
-</nav>
-<div id="hs-bar" class="hidden">
-  <div class="top">
-    <img id="hs-cover" alt="">
-    <div class="txt"><div id="hs-title"></div><div id="hs-part"></div></div>
-    <button id="hs-device">🔊 Speaker</button>
+<div id="sheet" class="sheet" aria-hidden="true">
+  <div class="grab">
+    <button id="sheet-close" class="btn round" aria-label="Close"><svg class="i"><use href="#i-down"/></svg></button>
+    <span class="muted small" id="sheet-context"></span>
+    <button id="sheet-list" class="btn round" aria-label="Open the list"><svg class="i"><use href="#i-list"/></svg></button>
   </div>
-  <input id="hs-seek" type="range" min="0" max="1000" value="0">
-  <div class="row2"><span id="hs-time">0:00 / 0:00</span><span style="flex:1"></span>🔉<input id="hs-vol" type="range" min="0" max="100" value="50"></div>
+  <div class="cover"><div id="sheet-cover"></div></div>
+  <div class="t1" id="sheet-t1"></div>
+  <div class="t2" id="sheet-t2"></div>
+  <input id="sheet-seek" type="range" min="0" max="1000" value="0" aria-label="Position">
+  <div class="times"><span id="sheet-pos">0:00</span><span id="sheet-dur">0:00</span></div>
   <div class="ctl">
-    <button id="hs-prev" aria-label="Previous part">⏮</button>
-    <button id="hs-back" aria-label="Back 15 seconds">−15</button>
-    <button id="hs-toggle" aria-label="Play or pause">▶</button>
-    <button id="hs-fwd" aria-label="Forward 15 seconds">+15</button>
-    <button id="hs-next" aria-label="Next">⏭</button>
-    <button id="hs-shuffle" aria-label="Shuffle">🔀</button>
+    <button id="sheet-shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
+    <button id="sheet-prev" aria-label="Previous"><svg class="i fill"><use href="#i-prev"/></svg></button>
+    <button id="sheet-back" class="jump" aria-label="Back 15 seconds">−15</button>
+    <button id="sheet-play" class="play" aria-label="Play or pause"><svg class="i fill"><use href="#i-play"/></svg></button>
+    <button id="sheet-fwd" class="jump" aria-label="Forward 15 seconds">+15</button>
+    <button id="sheet-next" aria-label="Next"><svg class="i fill"><use href="#i-next"/></svg></button>
+    <span style="width:52px"></span>
+  </div>
+  <div class="foot">
+    <button id="sheet-device" class="chip"><svg class="i" style="width:18px;height:18px"><use href="#i-speaker"/></svg><span>Choose a speaker</span></button>
+    <input id="sheet-vol" type="range" min="0" max="100" value="60" aria-label="Volume">
   </div>
 </div>
-<div id="hs-devices" class="hidden"><div class="sheet">
-  <div class="row" style="justify-content:space-between"><h2>Play on</h2><button id="hs-devices-close">Close</button></div>
-  <div id="hs-device-list"></div>
-</div></div>
+
+<div id="devices" class="hidden">
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <h3 class="sec" style="margin:0">Play on</h3>
+      <button id="devices-close" class="btn">Close</button>
+    </div>
+    <div id="device-list"></div>
+  </div>
+</div>
+
+<nav class="tabs">
+  <button data-tab="listen" class="active"><svg class="i"><use href="#i-listen"/></svg>Listen</button>
+  <button data-tab="swipe"><svg class="i"><use href="#i-swipe"/></svg>Swipe</button>
+  <button data-tab="settings"><svg class="i"><use href="#i-settings"/></svg>Settings</button>
+</nav>
 <div id="toast" class="hidden"></div>
-<audio id="player" preload="auto" playsinline></audio>
-
-<script>
-const $ = id => document.getElementById(id);
-const api = (path, body) => fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; });
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-let toastTimer;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 1800); }
-
-/* ---------- tabs ---------- */
-function showView(name) {
-  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('active', b.dataset.view === name);
-  for (const v of ['swipe', 'discovery', 'hoerspiele', 'settings']) $('view-' + v).classList.toggle('hidden', v !== name);
-  if (name !== 'swipe') player.pause(); else { window.hs?.pauseLocal(); if (started && current) player.play().catch(() => {}); }
-  // The Hörspiele player bar stays visible on every tab except Swipe.
-  $('hs-bar').style.display = name === 'swipe' ? 'none' : '';
-  if (name === 'hoerspiele') api('/api/status').then(s => window.hs?.showHoerspiele(true, s)).catch(e => toast(e.message));
-  else if (name === 'swipe') window.hs?.showHoerspiele(false);
-  if (name !== 'swipe' && name !== 'hoerspiele') loadStatus();
-}
-window.musicToast = msg => toast(msg);
-for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => showView(b.dataset.view);
-
-/* ---------- audio: the strongest stretch of the preview ---------- */
-const player = $('player');
-let audioCtx = null;
-const audioCache = new Map(); // id -> Promise<{ url, start }>
-
-// Loudest 10 seconds of the 30-second preview (by RMS in half-second steps); playback
-// starts a second before it, so you land on the chorus or the drop rather than an intro.
-function strongestStart(buffer) {
-  const data = buffer.getChannelData(0), sr = buffer.sampleRate;
-  if (buffer.duration < 14) return 0;
-  const step = Math.floor(sr * 0.5), bins = [];
-  for (let i = 0; i + step <= data.length; i += step) {
-    let s = 0;
-    for (let j = i; j < i + step; j += 8) s += data[j] * data[j];
-    bins.push(Math.sqrt(s / (step / 8)));
-  }
-  const W = 20;
-  if (bins.length <= W) return 0;
-  let sum = bins.slice(0, W).reduce((a, b) => a + b, 0), best = sum, at = 0;
-  for (let i = 1; i + W <= bins.length; i++) { sum += bins[i + W - 1] - bins[i - 1]; if (sum > best * 1.02) { best = sum; at = i; } }
-  return Math.max(0, at * 0.5 - 1);
-}
-
-function loadAudio(id) {
-  if (!audioCache.has(id)) {
-    audioCache.set(id, (async () => {
-      const r = await fetch(`/api/preview/${id}`);
-      if (!r.ok) throw new Error('no preview');
-      const buf = await r.arrayBuffer();
-      const url = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }));
-      let start = 0;
-      try { if (audioCtx) start = strongestStart(await audioCtx.decodeAudioData(buf.slice(0))); } catch { /* play from 0 */ }
-      return { url, start };
-    })());
-    audioCache.get(id).catch(() => {});
-  }
-  return audioCache.get(id);
-}
-
-let playToken = 0;
-async function playCard(card) {
-  const token = ++playToken;
-  player.pause();
-  try {
-    const { url, start } = await loadAudio(card.id);
-    if (token !== playToken) return;
-    card.start = start;
-    player.src = url;
-    await new Promise(res => { player.onloadedmetadata = res; player.load(); });
-    if (token !== playToken) return;
-    player.currentTime = start;
-    if (started && !$('view-swipe').classList.contains('hidden')) await player.play();
-  } catch (e) { if (token === playToken) toast('No preview for this one'); }
-}
-player.onended = () => { if (current) { player.currentTime = current.start || 0; player.play().catch(() => {}); } };
-player.ontimeupdate = () => {
-  const bar = document.querySelector('.card:not(.behind) .progress i');
-  if (!bar || !player.duration) return;
-  const s = current?.start || 0;
-  bar.style.width = `${Math.min(100, ((player.currentTime - s) / Math.max(1, player.duration - s)) * 100)}%`;
-};
-
-/* ---------- the deck ---------- */
-let cards = [], current = null, started = false, loading = false;
-const seen = new Set();
-
-async function fetchMore() {
-  if (loading) return;
-  loading = true;
-  try {
-    const { cards: more } = await api('/api/deck?n=4');
-    for (const c of more) if (!seen.has(c.id)) { seen.add(c.id); cards.push(c); loadAudio(c.id); }
-  } catch (e) { toast(e.message); }
-  loading = false;
-  render();
-}
-
-function cardEl(c, behind) {
-  const el = document.createElement('div');
-  el.className = 'card' + (behind ? ' behind' : '');
-  el.innerHTML = `<div class="cover" style="background-image:url('${esc(c.cover || '')}')"></div>
-    <div class="progress"><i></i></div>
-    <div class="info"><div class="title">${esc(c.title)}</div><div class="artist">${esc(c.artist)}</div><div class="why">${esc(c.why || '')}</div></div>
-    <div class="stamp like">LIKE</div><div class="stamp nope">NOPE</div>`;
-  return el;
-}
-
-function render() {
-  const stack = $('stack');
-  for (const el of [...stack.querySelectorAll('.card')]) el.remove();
-  $('empty').classList.toggle('hidden', cards.length > 0);
-  if (!cards.length) { current = null; if (!loading) setTimeout(fetchMore, 3000); return; }
-  if (cards[1]) stack.appendChild(cardEl(cards[1], true));
-  const top = cardEl(cards[0], false);
-  stack.appendChild(top);
-  attachDrag(top);
-  if (current !== cards[0]) { current = cards[0]; playCard(current); }
-  if (cards.length < 3) fetchMore();
-}
-
-function decide(direction) {
-  const card = cards[0];
-  if (!card) return;
-  const el = document.querySelector('.card:not(.behind)');
-  if (el) {
-    el.style.transform = `translate(${direction === 'right' ? 140 : -140}%, 0) rotate(${direction === 'right' ? 25 : -25}deg)`;
-    el.style.opacity = '0';
-  }
-  cards.shift();
-  current = null;
-  setTimeout(render, 180);
-  api('/api/swipe', { id: card.id, direction }).then(r => {
-    if (direction !== 'right') return;
-    toast(r.saved ? '♥ Saved to Liked Songs' : `Liked, but not saved: ${r.note || 'Spotify error'}`);
-  }).catch(e => toast(e.message));
-}
-
-async function undoLast() {
-  const r = await api('/api/undo', {}).catch(e => ({ error: e.message }));
-  if (!r.undone) return toast(r.error || 'Nothing to undo');
-  const { cards: top } = await api('/api/deck?n=1');
-  if (top[0] && top[0].id === r.undone.id) { cards.unshift(top[0]); current = null; render(); }
-  toast(`Back: ${r.undone.title}`);
-}
-
-function attachDrag(el) {
-  let x0 = 0, y0 = 0, dx = 0, dy = 0, down = false;
-  const like = el.querySelector('.stamp.like'), nope = el.querySelector('.stamp.nope');
-  el.addEventListener('pointerdown', e => { down = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; el.classList.add('dragging'); el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointermove', e => {
-    if (!down) return;
-    dx = e.clientX - x0; dy = e.clientY - y0;
-    el.style.transform = `translate(${dx}px, ${dy * 0.3}px) rotate(${dx / 18}deg)`;
-    like.style.opacity = Math.max(0, Math.min(1, dx / 90));
-    nope.style.opacity = Math.max(0, Math.min(1, -dx / 90));
-  });
-  const end = () => {
-    if (!down) return;
-    down = false; el.classList.remove('dragging');
-    if (dx > 90) decide('right');
-    else if (dx < -90) decide('left');
-    else { el.style.transform = ''; like.style.opacity = nope.style.opacity = 0; }
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
-
-$('btn-like').onclick = () => decide('right');
-$('btn-nope').onclick = () => decide('left');
-$('btn-undo').onclick = undoLast;
-document.addEventListener('keydown', e => {
-  if ($('view-swipe').classList.contains('hidden') || e.target.matches('input, textarea')) return;
-  if (e.key === 'ArrowRight') decide('right');
-  if (e.key === 'ArrowLeft') decide('left');
-  if (e.key === 'Backspace' || e.key === 'z') undoLast();
-  if (e.key === ' ') { e.preventDefault(); player.paused ? player.play() : player.pause(); }
-});
-
-// Browsers only allow sound after a tap: the start button unlocks the audio.
-$('start-btn').onclick = () => {
-  started = true;
-  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  audioCtx.resume();
-  player.play().catch(() => {});
-  $('start').classList.add('hidden');
-  audioCache.clear();
-  if (current) { const c = current; current = null; playCard(c); current = c; }
-  else fetchMore();
-};
-
-/* ---------- discovery + settings ---------- */
-function runLine(r) {
-  const s = r.summary, when = new Date(r.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-  if (r.kind === 'daily') {
-    const f = s.feedback || {};
-    return `${when}: ${s.songs} songs · feedback: ${f.like || 0} saved, ${f.played || 0} played, ${f.removed || 0} deleted, ${f.unplayed || 0} not played${s.claude ? ` · Claude added ${s.claude.length}` : ''}`;
-  }
-  if (r.kind === 'claude') return `${when}: Claude added ${esc((s.added || []).join(', ') || 'nobody')}`;
-  if (r.kind === 'error') return `<span class="err">${when}: ${esc(s.error)}</span>`;
-  return `${when}: ${r.kind}`;
-}
-
-async function loadStatus() {
-  const s = await api('/api/status');
-  const sp = s.spotify;
-  $('redirect').textContent = sp.redirectUri;
-  if (sp.clientId && !$('client').value) $('client').value = sp.clientId;
-  $('sp-steps').classList.toggle('hidden', sp.connected);
-  $('connect').classList.toggle('hidden', !sp.clientId);
-  $('connect').textContent = sp.connected ? 'Reconnect Spotify' : 'Connect Spotify';
-  $('sp-state').textContent = sp.connected ? `Connected as ${sp.user?.name || '…'}.` : 'Not connected.';
-  const needSave = sp.connected && sp.missingScopes.includes('user-library-modify');
-  $('banner').classList.toggle('hidden', sp.connected && !needSave);
-  $('banner').innerHTML = !sp.connected
-    ? 'Spotify is not connected yet: see <a href="#" onclick="showView(\'settings\');return false">Settings</a>.'
-    : 'Right swipes need one more Spotify permission (saving to Liked Songs): <a href="/api/spotify/login">Reconnect Spotify</a>.';
-  $('running').classList.toggle('hidden', !s.running);
-  $('redo').disabled = s.running;
-  $('pause').textContent = s.paused ? '▶ Resume' : '⏸ Pause';
-  $('pause').dataset.paused = s.paused ? '1' : '';
-  $('paused-note').classList.toggle('hidden', !s.paused);
-  if (sp.playlistUrl) $('open').href = sp.playlistUrl;
-  $('today-title').textContent = s.lastPlaylistOn ? `Discovery · ${s.lastPlaylistOn}` : 'Discovery';
-  $('songs').innerHTML = s.lastPlaylist.map(t => `<li>${esc(t.artist)} – ${esc(t.title)} ${t.familiar ? '' : `<span class="tag">${esc(t.reason || 'new')}</span>`}</li>`).join('') || '<li class="muted">None yet.</li>';
-  if (document.activeElement !== $('mood')) $('mood').value = s.mood || '';
-  $('seeds').textContent = s.seeds.join(', ') || 'None yet.';
-  $('swipe-count').textContent = `Swipes so far: ${s.swipes.right} right, ${s.swipes.left} left.`;
-  $('runs').innerHTML = s.runs.map(r => `<li>${runLine(r)}</li>`).join('') || '<li class="muted">None yet.</li>';
-  if (s.running) setTimeout(loadStatus, 4000);
-}
-
-$('save-client').onclick = async () => { await api('/api/spotify/client', { clientId: $('client').value }); loadStatus(); };
-$('save-mood').onclick = async () => { await api('/api/mood', { mood: $('mood').value }); toast('Saved'); };
-$('add').onclick = async () => { const r = await api('/api/seeds', { artists: $('more').value.split(/[,\n]/) }); $('more').value = ''; toast(`Added ${r.added.length}`); loadStatus(); };
-$('pause').onclick = async () => { await api('/api/pause', { paused: !$('pause').dataset.paused }); loadStatus(); };
-$('redo').onclick = async () => { if (!confirm('Replace today\'s Discovery playlist with a new one?')) return; await fetch('/api/daily?force=1', { method: 'POST' }); setTimeout(loadStatus, 500); };
-
-loadStatus().catch(e => toast(e.message));
-fetchMore();
-</script>
-<script type="module">
-import * as hs from '/hoerspiele.js';
-window.hs = hs;
-hs.initHoerspiele();
-</script>
+<audio id="swipe-audio" preload="auto" playsinline></audio>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

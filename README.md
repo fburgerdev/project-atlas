@@ -1,4 +1,4 @@
-# app-music-ai
+# app-music-ai (Echo)
 
 Every morning at 6 the Raspberry Pi replaces the songs in a private Spotify playlist,
 **Discovery**, with 30 songs you might like and don't know yet, and learns from what you
@@ -31,7 +31,12 @@ do with them.
   seek, volume and the choice of speaker straight to Spotify's player API (token from the
   Pi), and can be a speaker itself ("Music AI", Web Playback SDK; not on iPhones). Where
   you are in each case is saved: by the page, and by the Pi every 30 s while it plays.
-- **Listen** tab: Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
+- **Library cache** (`server/library.js`): Liked Songs, Discovery and your own playlists with
+  their tracks, plus every Sherlock case's parts, stored on the Pi and on the phone. The page
+  shows them at once and starts playing as soon as Spotify answers; a background refresh
+  (start, every 30 min, after a swipe or the morning run) re-reads only lists whose Spotify
+  snapshot changed. `GET /api/lib?v=` returns the whole library or `{ same: true }`.
+- **Listen** tab (the first tab): Liked Songs (context `spotify:user:<id>:collection`, else the newest 50) and
   the Discovery playlist, each to play or shuffle, above the Hörspiele, all through the same
   player bar (with a shuffle toggle).
 - The page (`public/index.html`) has four tabs: Swipe, Discovery (today's list, pause,
