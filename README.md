@@ -21,7 +21,7 @@ Then open the address it prints. Opening `index.html` directly in a browser work
 | `data.js` | the sample data: capabilities, connections, devices, apps, registry |
 | `app.css` | Atlas's layout and its meaning layer on top of the palette |
 | `tokens.css` | a copy of `fburgerdev/lib-ui/tokens.css`; replace it when lib-ui changes |
-| `icon.svg` | placeholder icon; swap the file for the chosen Atlas icon |
+| `icon.svg` | the Atlas icon: a globe of three Moon rings with one Amber star at its centre |
 
 ## The model
 
