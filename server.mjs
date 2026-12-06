@@ -86,11 +86,15 @@ const github = cached(10 * 60_000, async () => {
   return { loggedIn: auth.ok, repos };
 });
 
+// Two tries before "down": the first request after a start can be slow (DNS, TLS over Tailscale).
 async function probe(url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000), redirect: 'manual' });
-    return res.status < 500 ? 'up' : 'down';
-  } catch { return 'down'; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
+      if (res.status < 500) return 'up';
+    } catch {}
+  }
+  return 'down';
 }
 
 const probes = cached(20_000, async () => {
