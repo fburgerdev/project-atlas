@@ -32,7 +32,7 @@ test('serves the bundled copy until a check has filled the cache', async () => {
 });
 
 test('a new commit is fetched into the cache and served from then on', async () => {
-  const { libUi, cache } = setup((p) => (p.endsWith('commits/main') ? SHA + '\n' : GOOD[p.split('/contents/')[1].split('?')[0]]));
+  const { libUi, cache } = setup((p) => (p.endsWith('commits/main') ? SHA + '\n' : GOOD[p.split('?')[0].split('/').pop()]));
   assert.equal(await libUi.refresh(), 'updated');
   assert.equal(libUi.path('components.css'), path.join(cache, 'components.css'));
   assert.equal(readFileSync(path.join(cache, 'components.css'), 'utf8'), GOOD['components.css']);
@@ -40,18 +40,18 @@ test('a new commit is fetched into the cache and served from then on', async () 
 });
 
 test('the same commit costs one request and fetches nothing', async () => {
-  const { libUi, calls } = setup((p) => (p.endsWith('commits/main') ? SHA : GOOD[p.split('/contents/')[1].split('?')[0]]));
+  const { libUi, calls } = setup((p) => (p.endsWith('commits/main') ? SHA : GOOD[p.split('?')[0].split('/').pop()]));
   await libUi.refresh();
   calls.length = 0;
   assert.equal(await libUi.refresh(), 'current');
-  assert.deepEqual(calls, ['repos/fburgerdev/lib-ui/commits/main']);
+  assert.deepEqual(calls, ['repos/fburgerdev/project-atlas/commits/main']);
 });
 
 test('a file that looks wrong leaves the old copy whole', async () => {
   let sha = SHA;
   const { libUi, cache } = setup((p) => {
     if (p.endsWith('commits/main')) return sha;
-    const n = p.split('/contents/')[1].split('?')[0];
+    const n = p.split('?')[0].split('/').pop();
     return sha === SHA2 && n === 'components.css' ? '<html>error</html>' : GOOD[n];
   });
   await libUi.refresh();
@@ -70,4 +70,10 @@ test('afterBoot waits before it asks GitHub', async () => {
   clearTimeout(keepAlive);
   assert.equal(calls.length, 1);
   assert.ok(!existsSync(path.join(libUi.path('tokens.css'), '..', '.sha')));
+});
+
+test('lib-ui is read from its folder in project-atlas', async () => {
+  const { libUi, calls } = setup((p) => (p.endsWith('commits/main') ? SHA : GOOD[p.split('?')[0].split('/').pop()]));
+  await libUi.refresh();
+  assert.ok(calls.includes(`repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css?ref=${SHA}`));
 });

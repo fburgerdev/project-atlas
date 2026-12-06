@@ -10,7 +10,7 @@ Atlas is the workspace: one place for every **device**, every **connection** (an
 | Repos | live from `gh repo list` for `fburgerdev` and `TheOater` (refreshed every 10 min) |
 | GitHub, Tailscale connections | checked live (`gh auth status`, Tailscale running) |
 | Whether an app answers | each install's URL is probed (up / down) every 20 s while Atlas is open |
-| The look | lib-ui (`fburgerdev/lib-ui`): its copy in `lib-ui/` is served at `/lib-ui/…`; once Atlas has started, `lib-ui/sync.mjs` checks GitHub once and a newer lib-ui is used from the next load |
+| The look | lib-ui (`packages/lib-ui` in project-atlas): its copy in `lib-ui/` is served at `/lib-ui/…`; once Atlas has started, `lib-ui/sync.mjs` checks GitHub once and a newer lib-ui is used from the next load |
 | Apps, installs, other connections, places, notes, SSH targets | recorded by you in Atlas, kept in the repo **`fburgerdev/data-atlas`** (`registry.json`): Atlas clones it into its data folder, pulls at start and every 5 min, and commits and pushes every change, so any Atlas on any device starts from the same state. App data stays in each app's own data repo. |
 
 If data-atlas can't be reached at the first start, Atlas works on a local `registry.json` and shows "local only" under the clock. `ATLAS_DATA_REPO` points it at another repo (`owner/name`, a URL or a path); `ATLAS_DATA_REPO=""` keeps it local.

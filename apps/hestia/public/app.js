@@ -358,7 +358,7 @@ function heldText(held) {
   return `Held by the ${LIMIT_NAMES[held.type] || 'usage limit'} · carries on at ${at}`;
 }
 // Waiting for the lock (an update or a handover): it starts once that is through.
-const gateText = (held) => (held.reason === 'handover' ? 'Queued for the handover · starts on the Pi' : 'Queued for the update · starts after the restart');
+const gateText = (held) => (held.reason === 'handover' ? 'Queued for the handover · starts on the Pi' : held.reason === 'hold' ? 'Queued · Atlas holds the app quiet' : 'Queued for the update · starts after the restart');
 function holdClock(ts) {
   const d = new Date(ts);
   const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -2073,7 +2073,7 @@ function markGated(t) {
     if (!el.classList.contains('msg-you')) continue;
     el.classList.toggle('is-gated', gated && tail);
     const time = el.querySelector('.msg-time');
-    if (time && gated && tail) time.dataset.gateNote = t.held.reason === 'handover' ? 'queued, starts on the Pi after the handover' : 'queued, starts after the update';
+    if (time && gated && tail) time.dataset.gateNote = t.held.reason === 'handover' ? 'queued, starts on the Pi after the handover' : t.held.reason === 'hold' ? 'queued, starts once Atlas lets the app go' : 'queued, starts after the update';
   }
 }
 

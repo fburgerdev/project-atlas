@@ -30,7 +30,8 @@ import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
 import { git as runGit } from './git.js';
-import { initShip, isShipping, anyShipping, onMerged } from './ship.js';
+import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
+import { initHold } from './hold.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
 import { stats, recount as recountStats } from './stats.js';
@@ -745,6 +746,16 @@ const lockWaitsFor = () => [
   ...(anyShipping() ? [{ title: 'a merge into main' }] : []),
   ...(pruner.status().partRunning ? [{ title: 'the night prune' }] : []),
 ];
+// The hold (hold.js): what still runs on this computer besides the holder and its stack.
+const holdWaitsFor = (exempt) => [
+  ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
+  ...(extraction.extractionStatus().running ? [{ title: 'the brain update' }] : []),
+  ...(cards.cardsStatus().running ? [{ title: 'the card run' }] : []),
+  ...(days.reportsRunning() ? [{ title: 'the daily report' }] : []),
+  ...(shippingIds().some((id) => !exempt(store.getThread(id) || { id })) ? [{ title: 'a merge into main' }] : []),
+  ...(pruner.status().partRunning ? [{ title: 'the night prune' }] : []),
+];
+initHold(config, { getThread: (id) => store.getThread(id), holdsRepo: (full, id) => repos.holds(full, id), waitsFor: holdWaitsFor });
 const queuedForLock = () => store.listThreads().filter((t) => t.state === 'working' && t.held?.kind === 'gate').length + (getState().brainHeld?.gate ? 1 : 0);
 const updateView = () => ({ ...updateStatus(), lock: gate.status(), waitsFor: lockWaitsFor(), queued: queuedForLock() });
 app.get('/api/update', (req, res) => res.json(updateView()));

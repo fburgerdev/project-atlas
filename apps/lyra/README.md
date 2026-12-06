@@ -53,7 +53,7 @@ do with them.
 ## On the Pi
 
 ```
-git clone https://github.com/fburgerdev/app-music-ai ~/app-music-ai && sh ~/app-music-ai/deploy/install.sh
+git clone https://github.com/fburgerdev/project-atlas ~/project-atlas && sh ~/project-atlas/apps/lyra/deploy/install.sh
 ```
 
 Runs as the user service `app-music-ai` on 127.0.0.1:4800, published on the tailnet as

@@ -18,8 +18,8 @@ Nothing changes until you do this. The app on the laptop keeps working as it is.
 ```
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs git
-git clone https://github.com/fburgerdev/app-ai ~/app-ai
-cd ~/app-ai && npm install
+git clone https://github.com/fburgerdev/project-atlas ~/project-atlas
+cd ~/project-atlas/apps/hestia && npm install
 ```
 
 Both repositories are private, so Git on the Pi needs access to them. The simplest way is the GitHub CLI: `sudo apt-get install -y gh`, then `gh auth login` and `gh auth setup-git`. (Do this before the `git clone` above.) It needs to be able to push to the brain repo.
@@ -64,7 +64,7 @@ Start the app once (`npm run serve`, stop with Ctrl+C) so it creates its data fo
 
 ```
 mkdir -p ~/.config/systemd/user
-cp ~/app-ai/deploy/app-ai.service ~/.config/systemd/user/
+cp ~/project-atlas/apps/hestia/deploy/app-ai.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now app-ai
 sudo loginctl enable-linger $USER
@@ -77,8 +77,8 @@ The last line lets it run without you being logged in, and start after a reboot.
 So that a change pushed to GitHub reaches the Pi without you:
 
 ```
-chmod +x ~/app-ai/deploy/update.sh
-cp ~/app-ai/deploy/app-ai-update.service ~/app-ai/deploy/app-ai-update.timer ~/.config/systemd/user/
+chmod +x ~/project-atlas/apps/hestia/deploy/update.sh
+cp ~/project-atlas/apps/hestia/deploy/app-ai-update.service ~/project-atlas/apps/hestia/deploy/app-ai-update.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now app-ai-update.timer
 ```
@@ -90,7 +90,7 @@ Every five minutes the Pi asks GitHub whether there is something new. If there i
 - Update right now: `systemctl --user start app-ai-update`
 - Switch it off: `systemctl --user disable --now app-ai-update.timer`
 
-It needs the Pi's copy of the app to be untouched: do not edit files in `~/app-ai` on the Pi. Your settings live in `~/.local/share/app-ai`, outside it.
+It needs the Pi's copy of the app to be untouched: do not edit files in `~/project-atlas/apps/hestia` on the Pi. Your settings live in `~/.local/share/app-ai`, outside it.
 
 ### 7. Open it
 
@@ -106,7 +106,7 @@ The Talk page needs the app reachable from your phone over https. The Tailscale 
 - **Gmail and Calendar** need the Pi's address as a second redirect URI and one more "Connect Google", done from the Pi's address (docs/google.md, step 5).
 - **Your threads come along by themselves.** With the same `dataRepo` on both, the Pi takes over the saved state on its first start. Claude's own session files do not move; a thread continued on the other side carries on from the app's transcript.
 - **Laptop and Pi together** work through the handover in [laptop.md](laptop.md): set `remote` on the laptop. Without it, run the app in one place at a time, or the two will hold different threads. The brain itself is safe either way, since both only push through GitHub.
-- **Updating the app:** by itself, once step 6 is done. By hand: `cd ~/app-ai && git pull && npm install && systemctl --user restart app-ai`.
+- **Updating the app:** by itself, once step 6 is done. By hand: `cd ~/project-atlas/apps/hestia && git pull && npm install && systemctl --user restart app-ai`.
 
 ## Claude runs the Pi
 

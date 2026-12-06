@@ -26,7 +26,8 @@ function ghApi(args) {
   });
 }
 
-export function createLibUi({ bundled, cache, repo = 'fburgerdev/lib-ui', files = FILES, log = () => {}, gh = ghApi }) {
+// lib-ui lives in project-atlas, in packages/lib-ui (since 06-12-2026; before in fburgerdev/lib-ui, dir '').
+export function createLibUi({ bundled, cache, repo = 'fburgerdev/project-atlas', dir = 'packages/lib-ui', files = FILES, log = () => {}, gh = ghApi }) {
   const shaFile = path.join(cache, '.sha');
 
   // The newest copy there is: the cache once a check has filled it, else the copy in the app's repo.
@@ -45,7 +46,7 @@ export function createLibUi({ bundled, cache, repo = 'fburgerdev/lib-ui', files 
       if (had === sha) return 'current';
       const got = {};
       for (const name of files) {
-        const body = await gh([`repos/${repo}/contents/${name}?ref=${sha}`, '-H', 'Accept: application/vnd.github.raw']);
+        const body = await gh([`repos/${repo}/contents/${dir ? dir + '/' : ''}${name}?ref=${sha}`, '-H', 'Accept: application/vnd.github.raw']);
         if (!body.includes(LOOKS_RIGHT[name] ?? '')) throw new Error(`${name} looks wrong`);
         got[name] = body;
       }

@@ -33,6 +33,14 @@ git fetch -q origin "$BRANCH" || { say "could not reach GitHub"; exit 0; }
 OLD="$(git rev-parse HEAD)"
 NEW="$(git rev-parse "origin/$BRANCH")"
 if [ "$OLD" = "$NEW" ]; then rm -f "$STATE/waiting-since" "$STATE/waiting-said"; exit 0; fi
+
+# project-atlas holds all apps (since 06-12-2026): a commit that changes nothing in this
+# folder (apps/hestia) is taken without a restart.
+if git diff --quiet "$OLD" "$NEW" -- .; then
+  git merge -q --ff-only "origin/$BRANCH" && say "took ${NEW%"${NEW#???????}"} without a restart: nothing in apps/hestia changed"
+  rm -f "$STATE/waiting-since" "$STATE/waiting-said"
+  exit 0
+fi
 if [ -f "$STATE/bad" ] && [ "$(cat "$STATE/bad")" = "$NEW" ]; then exit 0; fi
 
 # Asked once. An app that runs but does not answer (the Pi is busy) may be in the middle of

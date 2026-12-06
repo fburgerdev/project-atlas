@@ -16,6 +16,8 @@ export const MARK = '# Managed by Atlas.';
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+// The app's folder in its repo, when the repo holds several apps (project-atlas: apps/<name>).
+const DIR = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SAFE = (s) => typeof s === 'string' && !/['\n\r]/.test(s);
 
@@ -29,11 +31,12 @@ export function validManifest(m) {
   return null;
 }
 
-export const serviceName = (repo) => repo.split('/')[1];
+// The service is named after the repo, or for an app in a folder after the folder: apps/chronos → app-chronos.
+export const serviceName = (repo, dir = '') => (dir ? `app-${dir.split('/').pop()}` : repo.split('/')[1]);
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-export function unitFile({ name, manifest, port, about = '' }) {
+export function unitFile({ name, manifest, port, about = '', workdir = name }) {
   const env = { PORT: port, HOST: '127.0.0.1', ...Object.fromEntries(Object.entries(manifest.env || {}).map(([k, v]) => [k, String(v).replaceAll('{port}', port)])) };
   return [
     `${MARK} Changes here are overwritten on the next install from Atlas.`,
@@ -43,7 +46,7 @@ export function unitFile({ name, manifest, port, about = '' }) {
     'Wants=network-online.target',
     '',
     '[Service]',
-    `WorkingDirectory=%h/${name}`,
+    `WorkingDirectory=%h/${workdir}`,
     ...Object.entries(env).map(([k, v]) => `Environment=${k}=${v}`),
     `ExecStart=/bin/bash -lc 'exec ${manifest.linux.start}'`,
     'Restart=on-failure',
@@ -56,9 +59,12 @@ export function unitFile({ name, manifest, port, about = '' }) {
 }
 
 // Lines starting with "ATLAS:" are read by the server: STEP (progress), DONE <port> <servePort|-> (success), FAIL <why>.
-export function installScript({ repo, manifest, port, about }) {
+export function installScript({ repo, path: dir = '', manifest, port, about }) {
   if (!REPO.test(repo)) throw new Error('bad repo name');
-  const name = serviceName(repo);
+  if (dir && !DIR.test(dir)) throw new Error('bad app folder');
+  const name = serviceName(repo, dir);
+  const clone = repo.split('/')[1];
+  const workdir = dir ? `${clone}/${dir}` : clone;
   if (!NAME.test(name)) throw new Error('bad app name');
   const health = manifest.health || '/';
   const serve = manifest.serve !== false;
@@ -68,7 +74,8 @@ export function installScript({ repo, manifest, port, about }) {
 say() { echo "ATLAS:STEP $*"; }
 fail() { echo "ATLAS:FAIL $*"; exit 1; }
 name=${q(name)}
-dir="$HOME/$name"
+dir="$HOME/"${q(clone)}
+app="$HOME/"${q(workdir)}
 unit="$HOME/.config/systemd/user/$name.service"
 port=${port}
 
@@ -84,13 +91,13 @@ else
   say "cloning ${repo}"
   gh repo clone ${q(repo)} "$dir" -- -q || git clone -q ${q('https://github.com/' + repo)} "$dir" || fail "could not clone ${repo}"
 fi
-cd "$dir" || fail "no $dir"
+cd "$app" || fail "no $app"
 ${steps}
 
 say "writing the service $name.service"
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$unit" <<'ATLAS_UNIT'
-${unitFile({ name, manifest, port, about })}ATLAS_UNIT
+${unitFile({ name, manifest, port, about, workdir })}ATLAS_UNIT
 systemctl --user daemon-reload
 systemctl --user enable -q "$name.service"
 systemctl --user restart "$name.service" || fail "the service did not start"
@@ -121,8 +128,8 @@ echo "ATLAS:DONE $port $serve_port"
 `;
 }
 
-export function uninstallScript({ repo, port }) {
-  const name = serviceName(repo);
+export function uninstallScript({ repo, path: dir = '', port }) {
+  const name = serviceName(repo, dir);
   if (!NAME.test(name)) throw new Error('bad app name');
   return `set -u
 say() { echo "ATLAS:STEP $*"; }

@@ -5,7 +5,7 @@ import { defineServer, defineTool, ok, fail } from './mcptools.js';
 
 // The app's own tools for a thread, free of any provider's SDK (mcptools.js); the
 // provider adapter turns them into what its agent takes. `spinOff` starts a new thread.
-export async function buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain }) {
+export async function buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) {
   const { z } = await import('zod');
   const tool = defineTool;
   return defineServer({
@@ -65,6 +65,19 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
           why: z.string().describe('What you are waiting for, in a few words ("the v14 render", "npm install on the Pi")'),
         },
         async (args) => { try { return ok(await continueLater(args)); } catch (err) { return fail(err); } })] : []),
+      ...(holdEverything ? [
+        tool('hold_everything', 'Make the whole app quiet for work that needs nothing else running: renaming many repos, a migration across apps, moving shared folders. Only a turn working in the Atlas app can take it: open the Atlas repo with open_repo first. While held, what already runs finishes (turns, merges, the brain update, the card run), and nothing new starts except this thread and its stack\'s subthreads; everything else waits and starts by itself afterwards. It ends by itself when this thread\'s work ends (this turn, or the last turn of its stack); there is no time limit. This waits until it is quiet, up to about ten minutes; if something still runs then, it says what, and you may call it again. Use it only when the work really needs it, and say in your reply that you held everything and why.', {},
+          async () => {
+            try {
+              const r = await holdEverything.take();
+              return ok(r.quiet
+                ? 'Quiet now: nothing else runs and nothing new starts until this thread\'s work ends. Do the work, then end the turn; the hold ends with it.'
+                : `Held: nothing new starts, but these still run: ${r.waitsFor.map((w) => w.title).join(', ')}. Call hold_everything again to keep waiting; do not start the work before it says quiet.`);
+            } catch (err) { return fail(err); }
+          }),
+        tool('release_everything', 'End the hold taken with hold_everything before this turn ends, so everything that waited starts again now.', {},
+          async () => { try { return ok((await holdEverything.release()) ? 'Released: everything that waited starts again.' : 'This thread held nothing.'); } catch (err) { return fail(err); } }),
+      ] : []),
       ...(rerunBrain ? [tool('run_brain_update_again', 'Run the brain update again in this thread, after it failed or when Florian asks for it ("retry"). It starts once this turn has ended; end the turn right after calling it, with one short line.',
         {},
         async () => { try { return ok(await rerunBrain()); } catch (err) { return fail(err); } })] : []),

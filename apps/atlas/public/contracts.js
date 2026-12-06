@@ -50,6 +50,9 @@ export function validContract(c) {
 
 export const validContracts = (doc) => !!doc && Array.isArray(doc.contracts) && doc.contracts.every(validContract);
 
+// An app's manifest: atlas.json at the root of its repo, or in its folder (project-atlas: apps/<name>).
+export const manifestKey = (repo, dir = '') => (dir ? `${repo}/${dir}` : repo);
+
 const shortRepo = (repo) => (repo === 'fburgerdev/brain' ? 'brain' : repo.split('/')[1] || repo);
 
 // Every contract, implied and written, in one list. Each: { id, kind, from, to, intent, written, ... }.
@@ -57,7 +60,7 @@ export function allContracts(reg, written = []) {
   const out = [];
   for (const app of reg.apps || []) {
     if (app.repo) out.push({
-      id: `manifest-${app.id}`, kind: 'manifest', app: app.id, repo: app.repo,
+      id: `manifest-${app.id}`, kind: 'manifest', app: app.id, repo: app.repo, ...(app.path ? { path: app.path } : {}),
       from: node.app(app.id), to: node.app('atlas'),
       intent: `${app.name}'s repo carries atlas.json (format ${MANIFEST_VERSION}) naming it "${app.name}", so Atlas can read what it is.`,
     });
@@ -94,7 +97,7 @@ export function evaluate(c, reg, facts = {}) {
   const app = (reg.apps || []).find((a) => a.id === c.app);
   if (!app) return { state: 'broken', detail: `no app "${c.app}" in Atlas` };
   if (c.kind === 'manifest') {
-    const m = facts.manifests?.[c.repo];
+    const m = facts.manifests?.[manifestKey(c.repo, c.path)];
     if (!m) return { state: 'unknown', detail: 'not read yet' };
     if (m.error) return { state: m.unreachable ? 'unknown' : 'broken', detail: m.error };
     const bad = manifestProblem(m.manifest, app);

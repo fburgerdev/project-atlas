@@ -55,6 +55,7 @@ const shipping = new Set(); // threads whose branch is being tested or merged ri
 const again = new Set(); // threads whose turn ended again meanwhile: shipped once more after
 export const isShipping = (threadId) => shipping.has(threadId);
 export const anyShipping = () => shipping.size > 0;
+export const shippingIds = () => [...shipping];
 
 // Told when a branch went into main (selfupdate.noteMerged: the app's own repo means a
 // new version of the app).
@@ -308,7 +309,7 @@ ${out}` };
           : onGithub ? 'had GitHub run the tests, they passed, and it' : 'ran the tests, they passed, and it';
         note(repair
           ? `The app ${tested} merged the fix into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.`
-          : `The app ${tested} merged the branch ${branch} into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.${full.toLowerCase() === (config?.repair?.repo || 'fburgerdev/app-ai').toLowerCase() ? ' The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.' : ''}`);
+          : `The app ${tested} merged the branch ${branch} into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.${full.toLowerCase() === (config?.repair?.repo || 'fburgerdev/project-atlas').toLowerCase() ? ' The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.' : ''}`);
         if (repair) store.updateThread(threadId, { state: 'done', doneAt: Date.now() });
         log(`ship: merged ${branch} into ${full} ${base}${result.ran ? ` after its tests passed${onGithub ? ' on GitHub' : ''}` : ' (no tests)'}`);
       };

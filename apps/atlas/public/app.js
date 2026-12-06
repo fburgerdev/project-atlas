@@ -129,7 +129,7 @@ const views = {
           ${unmet.length ? `<div class="card-about danger-text">Won't start: no working connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
           <div class="row foot">
             <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
-            ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}" target="_blank" rel="noopener">${esc(app.repo)}</a>` : ''}
+            ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
           </div>
         </article>`;
     }).join('');

@@ -48,7 +48,7 @@ async function sync(reason) {
 }
 
 // lib-ui's tokens, fetched at start like Atlas does; the bundled copy as fallback.
-execFile('gh', ['api', 'repos/fburgerdev/lib-ui/contents/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
+execFile('gh', ['api', 'repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
   if (!err && String(out).includes(':root')) { writeFileSync(TOKENS_CACHE, out); log('tokens.css taken from lib-ui'); }
 });
 

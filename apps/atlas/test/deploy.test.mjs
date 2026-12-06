@@ -54,3 +54,14 @@ test('marker lines are read', () => {
   assert.deepEqual(parseLine('ATLAS:FAIL port busy'), { kind: 'fail', text: 'port busy' });
   assert.equal(parseLine('npm WARN x').kind, 'out');
 });
+
+test('an app in a folder of project-atlas: one clone, its own service, run from its folder', () => {
+  const s = installScript({ repo: 'fburgerdev/project-atlas', path: 'apps/chronos', manifest: m, port: 4720 });
+  assert.match(s, /name='app-chronos'/);
+  assert.match(s, /dir="\$HOME\/"'project-atlas'/);
+  assert.match(s, /app="\$HOME\/"'project-atlas\/apps\/chronos'/);
+  assert.match(s, /cd "\$app"/);
+  assert.match(s, /WorkingDirectory=%h\/project-atlas\/apps\/chronos/);
+  assert.match(uninstallScript({ repo: 'fburgerdev/project-atlas', path: 'apps/chronos', port: 4720 }), /name='app-chronos'/);
+  assert.throws(() => installScript({ repo: 'fburgerdev/project-atlas', path: '../etc', manifest: m, port: 4720 }), /bad app folder/);
+});
