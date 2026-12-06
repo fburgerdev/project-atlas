@@ -10,7 +10,7 @@
   --amber: #f5b75c;   /* primary */
   --amber-ink: #2a1f08; /* text on amber */
   --sea: #2fbfb0;     /* secondary: Deep Sea, strong enough to stand out next to Moon */
-  --lilac: #c3a6ff;   /* secondary */
+  --lilac: #c3a6ff;   /* palette colour, not a secondary; not in icons */
   --soft-red: #ff8f8f; /* secondary; by convention: danger, never anything else */
   --moon: #c9cde0;    /* secondary */
 
