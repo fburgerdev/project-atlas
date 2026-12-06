@@ -220,3 +220,11 @@ body.vol-rail .screen { padding-left:30px; }
 #vol-rail.pending .fill { background:var(--teal); animation:volpulse 1s ease-in-out infinite; }
 #vol-rail.pending .bub { background:var(--teal); color:var(--navy); }
 #vol-rail.failed .fill, #vol-rail.failed .bub { background:var(--coral); }
+
+/* gestures */
+#screen-music, #screen-audio { touch-action:pan-y; }
+#mini, nav.tabs { touch-action:none; }
+.sheet { touch-action:none; }
+.sheet .cover div { will-change:transform; }
+#devices .panel, #queue .panel { touch-action:pan-y; overscroll-behavior:contain; }
+#devices .panel::before, #queue .panel::before { content:""; display:block; width:36px; height:4px; border-radius:2px; background:var(--line); margin:-8px auto 10px; }

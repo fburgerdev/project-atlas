@@ -62,7 +62,7 @@ export function parseAlbum(name, artists = null) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function pages(api, first, max = 400) {
+async function pages(api, first, max = 400, pace = 300) {
   const out = [];
   let next = first, n = 0;
   while (next && n++ < max) {

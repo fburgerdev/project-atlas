@@ -1,7 +1,7 @@
 // Keeps the page's shell on the phone, so Echo opens at once; each file is refreshed in the
 // background and used from the next start on. The API is never cached here.
-const CACHE = 'echo-shell-v2';
-const SHELL = ['/', '/style.css', '/app.js', '/util.js', '/player.js', '/listen.js', '/swipe.js', '/settings.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'echo-shell-v3';
+const SHELL = ['/', '/style.css', '/app.js', '/util.js', '/player.js', '/listen.js', '/swipe.js', '/settings.js', '/gestures.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
