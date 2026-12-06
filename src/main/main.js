@@ -20,6 +20,15 @@ const GAP = 8;
 const TOP = 40; // the top bar, as tall as Windows' own window buttons
 const RADIUS = 10;
 const RAIL = '#171924';
+const FRAME_TINT = 0.3; // how much of the space's colour the frame takes, as in sidebar.css
+
+// The frame colour, as Arc does: the space's colour laid over the rail. Matches
+// sidebar.css's color-mix, so Windows' own buttons sit on the same colour.
+function frameColor(space) {
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [a, b] = [hex(space), hex(RAIL)];
+  return '#' + a.map((v, i) => Math.round(v * FRAME_TINT + b[i] * (1 - FRAME_TINT)).toString(16).padStart(2, '0')).join('');
+}
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const TAB_PRELOAD = path.join(__dirname, '..', 'tab-preload.js');
@@ -29,6 +38,9 @@ const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
 let win = null;
 let overlay = null; // WebContentsView for the command bar and find bar
 let overlayMode = null; // null | 'command' | 'find' | 'save-password' | 'passwords'
+let peekView = null; // the sidebar brought in over the page from the left edge
+let peeking = false;
+let frame = '';
 let store; // saved logins
 let sync; // the data folder on GitHub
 let logins; // saving and filling logins
@@ -106,7 +118,15 @@ function changed() {
     pushPending = false;
     if (!win || win.isDestroyed()) return;
     layout();
-    win.webContents.send('state', viewModel());
+    const model = viewModel();
+    win.webContents.send('state', model);
+    if (peekView) peekView.webContents.send('state', model);
+    const color = frameColor(S.activeSpace(state).color);
+    if (color !== frame) {
+      frame = color;
+      win.setBackgroundColor(color);
+      if (win.setTitleBarOverlay) win.setTitleBarOverlay({ color, symbolColor: '#dfe1ee', height: TOP });
+    }
   });
 }
 
@@ -221,6 +241,14 @@ function layout() {
       attached.add(id);
     }
   });
+
+  if (peeking && sidebarHidden && !full) {
+    ensurePeek().setBounds({ x: 0, y: 0, width: state.settings.sidebarWidth, height: h });
+    win.contentView.addChildView(peekView); // on top of the tabs
+  } else if (peekView && peeking) {
+    peeking = false;
+    win.contentView.removeChildView(peekView);
+  }
 
   if (overlay && overlayMode) {
     if (overlayMode === 'find') {
@@ -406,6 +434,7 @@ function runCommand(name) {
     }
     case 'toggleSidebar':
       sidebarHidden = !sidebarHidden;
+      setPeek(false);
       return changed();
     case 'toggleSplit': return toggleSplit();
     case 'nextTab': return cycleTab(1);
@@ -446,6 +475,31 @@ function onInput(event, input) {
   if (!name) return;
   event.preventDefault();
   runCommand(name);
+}
+
+// ---------- the peeking sidebar ----------
+
+function ensurePeek() {
+  if (peekView) return peekView;
+  peekView = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true } });
+  peekView.setBackgroundColor('#00000000');
+  peekView.webContents.on('before-input-event', (e, input) => onInput(e, input));
+  peekView.webContents.loadFile(path.join(RENDERER, 'index.html'), { query: { peek: '1' } });
+  peekView.webContents.once('did-finish-load', () => peekView.webContents.send('state', viewModel()));
+  return peekView;
+}
+
+function setPeek(open) {
+  if (open && !sidebarHidden) return;
+  if (open === peeking) return;
+  peeking = open;
+  if (open) {
+    layout();
+    peekView.webContents.send('peek-open');
+  } else if (peekView) {
+    win.contentView.removeChildView(peekView);
+    focusActive();
+  }
 }
 
 // ---------- the overlay: command bar and find bar ----------
@@ -642,6 +696,7 @@ const actions = {
     else if (op === 'close') win.close();
   },
   overlayClose: () => closeOverlay(),
+  peek: ({ open }) => setPeek(!!open),
   syncNow: async () => { saveNow(); await sync.sync(); changed(); },
   importDia: async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -741,7 +796,7 @@ function createWindow() {
     minHeight: 400,
     // No title bar of its own; Windows draws minimise, maximise and close at the top right.
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: RAIL, symbolColor: '#949ab7', height: TOP },
+    titleBarOverlay: { color: RAIL, symbolColor: '#dfe1ee', height: TOP },
     backgroundColor: RAIL,
     title: 'Browser',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
@@ -846,6 +901,8 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'splitTwo') { const ids = S.orderedTabs(space); S.setSplit(state, ids[1], ids[0]); return afterSwitch(); }
           if (what === 'command') return runCommand(arg);
           if (what === 'closeOverlay') return closeOverlay();
+          if (what === 'peek') return setPeek(arg);
+          if (what === 'peekState') return { peeking, hidden: sidebarHidden, onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
           if (what === 'state') return S.serialize(state);
           if (what === 'logins') return store.status();
           if (what === 'contents') return views.get(arg).webContents;

@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('browser', {
   logins: () => ipcRenderer.invoke('pw:list'),
   reveal: (id) => ipcRenderer.invoke('pw:reveal', id),
   on: (channel, fn) => {
-    if (!['state', 'toast', 'rename-space', 'open', 'found'].includes(channel)) return;
+    if (!['state', 'toast', 'rename-space', 'open', 'found', 'peek-open'].includes(channel)) return;
     ipcRenderer.on(channel, (_e, data) => fn(data));
   },
 });
