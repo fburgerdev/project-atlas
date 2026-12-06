@@ -14,7 +14,7 @@ const assets = path.join(__dirname, '..', 'assets');
 app.whenReady().then(async () => {
   const svg = fs.readFileSync(path.join(assets, 'icon.svg'), 'utf8');
   const pngs = [];
-  const win = new BrowserWindow({ show: false, width: 300, height: 300, useContentSize: true, frame: false, webPreferences: { offscreen: true } });
+  const win = new BrowserWindow({ show: false, width: 300, height: 300, useContentSize: true, frame: false, transparent: true, backgroundColor: '#00000000', webPreferences: { offscreen: true } });
   for (const size of SIZES) {
     const html = `<style>html,body{margin:0;background:transparent;overflow:hidden}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`;
     const file = path.join(os.tmpdir(), 'app-browser-icon-' + size + '.html');
