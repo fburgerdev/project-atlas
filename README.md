@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/hero.svg" alt="Software is over. Introducing Project Atlas: the Atlas icon in the centre, the other apps around it like a constellation" width="100%">
+  <img src="docs/readme/hero.svg" alt="Introducing Atlas: the Atlas icon in the centre, the other apps around it like a constellation" width="100%">
 </p>
 
 ---

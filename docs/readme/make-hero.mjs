@@ -54,10 +54,9 @@ const serif = `font-family="Literata, Georgia, 'Times New Roman', serif"`;
 const sans = `font-family="'Instrument Sans', 'Segoe UI', Helvetica, Arial, sans-serif"`;
 const mono = `font-family="'JetBrains Mono', Consolas, Menlo, monospace"`;
 const text = `
-  <text x="78" y="170" ${serif} font-size="56" fill="#eef0f8">Software is over.</text>
-  <text x="78" y="238" ${serif} font-size="56" fill="#eef0f8">Introducing <tspan fill="${C.amber}">Project Atlas</tspan></text>
-  <text x="80" y="292" ${sans} font-size="21" fill="${C.moon}" opacity="0.75">One home for all your software: one login, one look,</text>
-  <text x="80" y="320" ${sans} font-size="21" fill="${C.moon}" opacity="0.75">one place for your data.</text>
+  <text x="76" y="214" ${serif} font-size="76" fill="#eef0f8">Introducing <tspan fill="${C.amber}">Atlas</tspan></text>
+  <text x="80" y="272" ${sans} font-size="22" fill="${C.moon}">One home for your digital life that grows with you.</text>
+  <text x="80" y="304" ${sans} font-size="22" fill="${C.moon}" opacity="0.75">One place for your data, one login, one look.</text>
   <line x1="80" y1="358" x2="560" y2="358" stroke="${C.moon}" stroke-opacity="0.2"/>
   <text x="80" y="392" ${mono} font-size="14" letter-spacing="1" fill="${C.moon}" opacity="0.75">ATLAS · CHRONOS · HERMES · HESTIA · LYRA · ODYSSEUS</text>`;
 
