@@ -53,7 +53,7 @@ const knownDevices = () => {
 
 function toast(text, bad = false) {
   const t = $('#toast');
-  t.textContent = text; t.hidden = false; t.classList.toggle('bad', bad);
+  t.textContent = text; t.hidden = false; t.classList.toggle('ui-danger', bad);
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
 }
@@ -71,9 +71,11 @@ function capChip(cap, required) {
   const by = providers(cap, reg, checks()).map((c) => c.name).join(' or ');
   const cls = met ? (required ? 'ok' : 'optional') : (required ? 'danger' : 'off');
   const title = met ? `${CAPABILITIES[cap] || cap}: ${by}` : `${CAPABILITIES[cap] || cap}: no working connection`;
-  return `<span class="chip ${cls}" title="${esc(title)}">${esc(cap)}${required ? '' : '?'}</span>`;
+  return `<span class="ui-chip ${TONE[cls]}" title="${esc(title)}">${esc(cap)}${required ? '' : '?'}</span>`;
 }
 
+// Atlas's meanings onto lib-ui's colours: met or up = Sea, optional = Lilac, unmet = Soft Red, without = off.
+const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui-off', '': '' };
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
 function installRow(app, i, label, extra = '') {
@@ -81,7 +83,7 @@ function installRow(app, i, label, extra = '') {
   return `<div class="install">
     <span>${esc(label)}</span>
     <span class="row">
-      <span class="chip ${STATE_CHIP[st]}">${st}</span>
+      <span class="ui-chip ${TONE[STATE_CHIP[st]]}">${st}</span>
       ${i.url && st === 'up' ? `<a class="open" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>` : ''}${extra}
     </span></div>`;
 }
@@ -96,33 +98,33 @@ const views = {
       const here = live.devices.find((d) => d.self)?.id;
       const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
         me && i.device === here
-          ? '<span class="label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
-          : `<button class="ghost small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
+          ? '<span class="ui-label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
+          : `<button class="ui-quiet ui-small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
         || '<div class="card-about">Not on any device yet.</div>';
       return `
-        <article class="card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
+        <article class="ui-card card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
           <div class="card-head">
             <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
-            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}${me ? ' <span class="label">this workspace</span>' : ''}</div><div class="card-about">${esc(app.about)}</div></div>
-            <button class="ghost small" data-edit-app="${esc(app.id)}">Edit</button>
+            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}${me ? ' <span class="ui-label">this workspace</span>' : ''}</div><div class="card-about">${esc(app.about)}</div></div>
+            <button class="ui-quiet ui-small" data-edit-app="${esc(app.id)}">Edit</button>
           </div>
-          <div><div class="label">Needs</div><div class="row">
+          <div><div class="ui-label">Needs</div><div class="row">
             ${(app.requires || []).map((c) => capChip(c, true)).join('')}
             ${(app.optional || []).map((c) => capChip(c, false)).join('')}
-            ${(app.requires || []).length + (app.optional || []).length ? '' : '<span class="chip">nothing</span>'}
+            ${(app.requires || []).length + (app.optional || []).length ? '' : '<span class="ui-chip">nothing</span>'}
           </div></div>
-          <div><div class="label">Runs on</div><div class="installs">${installs}</div></div>
+          <div><div class="ui-label">Runs on</div><div class="installs">${installs}</div></div>
           ${unmet.length ? `<div class="card-about danger-text">Won't start: no working connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
           <div class="row foot">
-            <button class="small" data-install-app="${esc(app.id)}">Install on device</button>
+            <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
             ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}" target="_blank" rel="noopener">${esc(app.repo)}</a>` : ''}
           </div>
         </article>`;
     }).join('');
     return `
       <header class="view">
-        <div><h1>Apps</h1><p class="sub">Each app needs capabilities, not providers. <span class="chip ok">met</span> <span class="chip optional">optional?</span> <span class="chip danger">unmet</span></p></div>
-        <div class="row"><button class="ghost" data-add-app>Add app</button><button class="primary" data-install-app="">Install on device</button></div>
+        <div><h1>Apps</h1><p class="sub">Each app needs capabilities, not providers. <span class="ui-chip ui-sea">met</span> <span class="ui-chip ui-lilac">optional?</span> <span class="ui-chip ui-danger">unmet</span></p></div>
+        <div class="row"><button class="ui-quiet" data-add-app>Add app</button><button class="ui-primary" data-install-app="">Install on device</button></div>
       </header>
       <div class="grid">${tiles}</div>`;
   },
@@ -134,17 +136,17 @@ const views = {
         || '<div class="card-about">No apps yet.</div>';
       const status = dev.missing ? 'not in Tailscale' : dev.online ? 'online' : 'offline';
       return `
-        <article class="card">
+        <article class="ui-card card">
           <div class="card-head">
-            <div class="grow"><div class="card-title">${esc(deviceName(dev.id))}${dev.self ? ' <span class="label">this one</span>' : ''}</div>
+            <div class="grow"><div class="card-title">${esc(deviceName(dev.id))}${dev.self ? ' <span class="ui-label">this one</span>' : ''}</div>
               <div class="card-about">${esc(dev.os || '')}${dev.lastSeen && !dev.online ? ' · seen ' + esc(ago(dev.lastSeen)) : ''}</div></div>
             <span class="status ${dev.online ? 'online' : 'offline'}">${status}</span>
           </div>
-          <div class="label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}${reg.deviceSsh?.[dev.id] ? ' · ssh ' + esc(reg.deviceSsh[dev.id]) : ''}</div>
-          <div><div class="label">Installed</div><div class="installs">${list}</div></div>
+          <div class="ui-label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}${reg.deviceSsh?.[dev.id] ? ' · ssh ' + esc(reg.deviceSsh[dev.id]) : ''}</div>
+          <div><div class="ui-label">Installed</div><div class="installs">${list}</div></div>
           <div class="row foot">
-            <button class="small" data-install-device="${esc(dev.id)}">Install an app here</button>
-            <button class="ghost small" data-rename-device="${esc(dev.id)}">Edit</button>
+            <button class="ui-small" data-install-device="${esc(dev.id)}">Install an app here</button>
+            <button class="ui-quiet ui-small" data-rename-device="${esc(dev.id)}">Edit</button>
           </div>
         </article>`;
     }).join('');
@@ -165,22 +167,22 @@ const views = {
       return `
         <tr>
           <td><strong>${esc(c.name)}</strong><div class="card-about">${esc(c.note || '')}</div></td>
-          <td><span class="chip">${esc(c.provides)}</span><div class="card-about">${esc(CAPABILITIES[c.provides] || '')}</div></td>
+          <td><span class="ui-chip">${esc(c.provides)}</span><div class="card-about">${esc(CAPABILITIES[c.provides] || '')}</div></td>
           <td><span class="status ${up ? 'connected' : 'broken'}">${statusText}</span><div class="card-about">${checked ? 'checked live' : 'recorded by you'}</div></td>
-          <td><div class="row">${users.length ? users.map((a) => `<span class="chip ${(a.requires || []).includes(c.provides) ? '' : 'optional'}">${esc(a.name)}</span>`).join('') : '<span class="card-about">none</span>'}</div></td>
+          <td><div class="row">${users.length ? users.map((a) => `<span class="ui-chip ${(a.requires || []).includes(c.provides) ? '' : 'ui-lilac'}">${esc(a.name)}</span>`).join('') : '<span class="card-about">none</span>'}</div></td>
           <td>${credentialCell(c)}</td>
           <td class="right"><div class="row end">
-            ${kindOf(c) !== 'none' && live.secrets?.available ? `<button class="ghost small" data-cred="${esc(c.id)}">Credential</button>` : ''}
-            ${c.secret ? `<button class="ghost small" data-handover="${esc(c.id)}">Devices</button>` : ''}
-            ${checked || c.secret ? '' : `<button class="ghost small" data-toggle-conn="${esc(c.id)}">${up ? 'Mark off' : 'Mark connected'}</button>`}
-            <button class="ghost small" data-edit-conn="${esc(c.id)}">Edit</button>
+            ${kindOf(c) !== 'none' && live.secrets?.available ? `<button class="ui-quiet ui-small" data-cred="${esc(c.id)}">Credential</button>` : ''}
+            ${c.secret ? `<button class="ui-quiet ui-small" data-handover="${esc(c.id)}">Devices</button>` : ''}
+            ${checked || c.secret ? '' : `<button class="ui-quiet ui-small" data-toggle-conn="${esc(c.id)}">${up ? 'Mark off' : 'Mark connected'}</button>`}
+            <button class="ui-quiet ui-small" data-edit-conn="${esc(c.id)}">Edit</button>
           </div></td>
         </tr>`;
     }).join('');
     return `
       <header class="view">
         <div><h1>Connections</h1><p class="sub">Accounts and services. Each provides one capability; apps take whichever provider works. Credentials are stored encrypted in data-atlas and handed to the devices that need them.</p>${live.secrets && !live.secrets.available ? `<p class="sub danger-text">Credentials are off: ${esc(live.secrets.reason)}</p>` : ''}</div>
-        <button class="primary" data-add-conn>Add connection</button>
+        <button class="ui-primary" data-add-conn>Add connection</button>
       </header>
       <table>
         <thead><tr><th>Connection</th><th>Provides</th><th>Status</th><th>Used by</th><th>Credential</th><th></th></tr></thead>
@@ -192,16 +194,16 @@ const views = {
     const head = (extra = '') => `
       <header class="view">
         <div><h1>Contracts</h1><p class="sub">Atlas's ground truth. Every app has to match them; when one breaks, the app gets repaired, never the contract.</p>${extra}</div>
-        <div class="row"><button class="ghost" data-check-contracts>Check now</button><button class="primary" data-add-contract>Add contract</button></div>
+        <div class="row"><button class="ui-quiet" data-check-contracts>Check now</button><button class="ui-primary" data-add-contract>Add contract</button></div>
       </header>`;
     if (!con) return head() + '<p class="sub">Checking the contracts…</p>';
     const s = summary(con.results);
     const counts = `<p class="sub row">
-      <span class="chip ok">${s.holds} hold</span>
-      ${s.broken ? `<span class="chip danger">${s.broken} broken</span>` : ''}
-      ${s.unknown ? `<span class="chip off">${s.unknown} not checked</span>` : ''}
-      ${s.idle ? `<span class="chip off">${s.idle} optional, idle</span>` : ''}
-      <span class="label">checked ${esc(con.checkedAt ? new Date(con.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–')}</span></p>`;
+      <span class="ui-chip ui-sea">${s.holds} hold</span>
+      ${s.broken ? `<span class="ui-chip ui-danger">${s.broken} broken</span>` : ''}
+      ${s.unknown ? `<span class="ui-chip ui-off">${s.unknown} not checked</span>` : ''}
+      ${s.idle ? `<span class="ui-chip ui-off">${s.idle} optional, idle</span>` : ''}
+      <span class="ui-label">checked ${esc(con.checkedAt ? new Date(con.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–')}</span></p>`;
     const graph = buildGraph(reg, con.contracts, con.results, live);
     const byId = Object.fromEntries(con.contracts.map((c) => [c.id, c]));
     const order = { broken: 0, unknown: 1, holds: 2, idle: 3 };
@@ -212,39 +214,39 @@ const views = {
       return `<tr class="${on ? 'focus' : ''}" data-sel-contract="${esc(c.id)}">
         <td>${stateChip(r.state)}</td>
         <td>${esc(c.intent)}</td>
-        <td><span class="chip">${KIND[c.kind]}</span></td>
+        <td><span class="ui-chip">${KIND[c.kind]}</span></td>
         <td class="card-about">${esc(r.detail || '')}</td>
-        <td class="right">${c.written ? `<button class="ghost small" data-edit-contract="${esc(c.id)}">Edit</button>` : '<span class="label" title="Follows from the registry">implied</span>'}</td></tr>`;
+        <td class="right">${c.written ? `<button class="ui-quiet ui-small" data-edit-contract="${esc(c.id)}">Edit</button>` : '<span class="ui-label" title="Follows from the registry">implied</span>'}</td></tr>`;
     }).join('');
     return head(counts) + `
       <div class="graph-wrap">
         <div class="graph" id="graph">${graphSvg(graph)}</div>
         <aside class="graph-panel">${graphPanel(graph, byId)}</aside>
       </div>
-      <div class="section-head"><h2>All contracts <span class="label">${con.contracts.length}</span></h2></div>
+      <div class="section-head"><h2>All contracts <span class="ui-label">${con.contracts.length}</span></h2></div>
       <table><thead><tr><th>State</th><th>Contract</th><th>Kind</th><th>Last check</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   },
 
   registry() {
     const places = reg.places.map((p, i) => `
-      <tr><td class="mono">${esc(p.name)}</td><td><span class="chip">${esc(p.kind)}</span></td><td>${esc(p.where)}</td><td>${esc(p.truth)}</td>
-      <td class="right"><button class="ghost small" data-edit-place="${i}">Edit</button></td></tr>`).join('');
+      <tr><td class="mono">${esc(p.name)}</td><td><span class="ui-chip">${esc(p.kind)}</span></td><td>${esc(p.where)}</td><td>${esc(p.truth)}</td>
+      <td class="right"><button class="ui-quiet ui-small" data-edit-place="${i}">Edit</button></td></tr>`).join('');
     const f = ui.repoFilter.toLowerCase();
     const repos = live.repos.filter((r) => !f || r.name.toLowerCase().includes(f) || (reg.repoNotes?.[r.name] || '').toLowerCase().includes(f));
     const repoRows = repos.map((r) => `
       <tr><td class="mono"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a></td>
-      <td>${r.private ? '<span class="chip">private</span>' : '<span class="chip optional">public</span>'}</td>
+      <td>${r.private ? '<span class="ui-chip">private</span>' : '<span class="ui-chip ui-lilac">public</span>'}</td>
       <td class="muted">${esc(ago(r.pushedAt))}</td>
       <td>${esc(reg.repoNotes?.[r.name] || r.description || '')}</td>
-      <td class="right"><button class="ghost small" data-note-repo="${esc(r.name)}">Note</button></td></tr>`).join('');
+      <td class="right"><button class="ui-quiet ui-small" data-note-repo="${esc(r.name)}">Note</button></td></tr>`).join('');
     return `
       <header class="view">
         <div><h1>Registry</h1><p class="sub">Every ground-truth place, and what it is the truth for.</p></div>
-        <button class="primary" data-add-place>Add place</button>
+        <button class="ui-primary" data-add-place>Add place</button>
       </header>
       <h2>Places</h2>
       <table><thead><tr><th>Place</th><th>Kind</th><th>Where</th><th>Ground truth for</th><th></th></tr></thead><tbody>${places}</tbody></table>
-      <div class="section-head"><h2>Repos <span class="label">${live.repos.length} on GitHub, live</span></h2>
+      <div class="section-head"><h2>Repos <span class="ui-label">${live.repos.length} on GitHub, live</span></h2>
         <input id="repo-filter" placeholder="Filter repos" value="${esc(ui.repoFilter)}"></div>
       <table><thead><tr><th>Repo</th><th>Visibility</th><th>Last push</th><th>Ground truth for</th><th></th></tr></thead><tbody>${repoRows || '<tr><td colspan="5" class="muted">No repos (is gh logged in?)</td></tr>'}</tbody></table>`;
   },
@@ -254,7 +256,7 @@ const views = {
 
 const STATE_TEXT = { holds: 'holds', broken: 'broken', unknown: 'not checked', idle: 'idle' };
 const STATE_CLS = { holds: 'ok', broken: 'danger', unknown: 'off', idle: 'off' };
-const stateChip = (st) => `<span class="chip ${STATE_CLS[st] || 'off'}">${STATE_TEXT[st] || 'not checked'}</span>`;
+const stateChip = (st) => `<span class="ui-chip ${TONE[STATE_CLS[st] || 'off']}">${STATE_TEXT[st] || 'not checked'}</span>`;
 
 const G = { w: 200, h: 46, gap: 14, cols: [20, 380, 740], width: 960, top: 34 };
 
@@ -323,9 +325,9 @@ function graphSvg(graph) {
 function graphPanel(graph, byId) {
   const one = (c) => {
     const r = con.results[c.id] || {};
-    return `<div class="pc"><div class="row">${stateChip(r.state)}<span class="label">${esc(c.kind === 'path' ? `${c.access} · ${c.repo}` : c.kind)}</span></div>
+    return `<div class="pc"><div class="row">${stateChip(r.state)}<span class="ui-label">${esc(c.kind === 'path' ? `${c.access} · ${c.repo}` : c.kind)}</span></div>
       <div>${esc(c.intent)}</div><div class="card-about">${esc(r.detail || '')}</div>
-      ${c.written ? `<div><button class="ghost small" data-edit-contract="${esc(c.id)}">Edit</button></div>` : ''}</div>`;
+      ${c.written ? `<div><button class="ui-quiet ui-small" data-edit-contract="${esc(c.id)}">Edit</button></div>` : ''}</div>`;
   };
   if (ui.sel?.contract && byId[ui.sel.contract]) return `<h2>Contract</h2>${one(byId[ui.sel.contract])}<p class="card-about"><a href="#contracts" data-clear-sel>Show everything</a></p>`;
   if (ui.sel?.node) {
@@ -526,11 +528,11 @@ function install(appId, deviceId) {
       for (const cap of app.requires || []) {
         const met = isMet(cap, reg, checks()); if (!met) ok = false;
         const by = providers(cap, reg, checks()).map((c) => c.name).join(' or ');
-        lines.push(`<div class="line"><span>${esc(CAPABILITIES[cap] || cap)}</span><span class="chip ${met ? 'ok' : 'danger'}">${met ? esc(by) : 'missing'}</span></div>`);
+        lines.push(`<div class="line"><span>${esc(CAPABILITIES[cap] || cap)}</span><span class="ui-chip ${met ? 'ui-sea' : 'ui-danger'}">${met ? esc(by) : 'missing'}</span></div>`);
       }
       for (const cap of app.optional || []) {
         const met = isMet(cap, reg, checks());
-        lines.push(`<div class="line"><span>${esc(CAPABILITIES[cap] || cap)} <span class="card-about">optional</span></span><span class="chip ${met ? 'optional' : 'off'}">${met ? 'available' : 'without'}</span></div>`);
+        lines.push(`<div class="line"><span>${esc(CAPABILITIES[cap] || cap)} <span class="card-about">optional</span></span><span class="ui-chip ${met ? 'ui-lilac' : 'ui-off'}">${met ? 'available' : 'without'}</span></div>`);
       }
       if (!lines.length) lines.push('<div class="card-about">Needs no connections.</div>');
       if (existing) lines.push(`<div class="card-about">Already on ${esc(deviceName(v.device))}; this updates it.</div>`);
@@ -569,8 +571,8 @@ function showJob(id, title) {
     if (job.state === 'running') return setTimeout(tick, 1200);
     $('#dlg-ok').disabled = false;
     $('#job-log').insertAdjacentHTML('beforeend', job.state === 'done'
-      ? '<div class="check"><span class="chip ok">done</span></div>'
-      : `<div class="check"><span class="chip danger">failed</span> <span class="card-about">${esc(job.error || '')}</span></div>`);
+      ? '<div class="check"><span class="ui-chip ui-sea">done</span></div>'
+      : `<div class="check"><span class="ui-chip ui-danger">failed</span> <span class="card-about">${esc(job.error || '')}</span></div>`);
     load().catch(() => {});
   };
   tick();
@@ -578,9 +580,9 @@ function showJob(id, title) {
 
 function credentialCell(c) {
   if (kindOf(c) === 'none') return '<span class="card-about">none needed</span>';
-  if (!c.secret) return '<span class="chip off">not stored</span>';
+  if (!c.secret) return '<span class="ui-chip ui-off">not stored</span>';
   const on = (c.handedTo || []).map((d) => esc(deviceName(d))).join(', ');
-  return `<span class="chip ok">stored</span><div class="card-about">${on ? 'on ' + on : 'on no device yet'}</div>`;
+  return `<span class="ui-chip ui-sea">stored</span><div class="card-about">${on ? 'on ' + on : 'on no device yet'}</div>`;
 }
 
 async function post(url, body) {

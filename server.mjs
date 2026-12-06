@@ -1,6 +1,6 @@
 // Atlas server: serves the UI on 127.0.0.1 and gathers live state from the machine.
 // No dependencies. Live sources: `tailscale status --json` (devices), `gh` (repos, login),
-// HTTP probes of each install's URL, and lib-ui's tokens.css fetched from GitHub at start.
+// HTTP probes of each install's URL. lib-ui is served from its copy in lib-ui/; once Atlas has started, lib-ui/sync.mjs takes a newer one from GitHub.
 // The registry (what Florian records: apps, installs, connections, places) lives in the data-atlas repo (datarepo.mjs).
 // Installing an app on a Linux device runs a script there over SSH (deploy-script.mjs).
 
@@ -14,6 +14,7 @@ import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
+import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
@@ -22,7 +23,6 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
-const TOKENS_CACHE = path.join(DATA, 'tokens.css');
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/lib-ui';
 const DATA_REPO = process.env.ATLAS_DATA_REPO ?? 'fburgerdev/data-atlas';
 const MANIFEST_REF = process.env.ATLAS_MANIFEST_REF || '';
@@ -390,13 +390,9 @@ async function appIcon(appId) {
   return entry;
 }
 
-/* ---------- lib-ui tokens: fetched at start, bundled copy as fallback ---------- */
+/* ---------- lib-ui: the copy in lib-ui/, a newer one from GitHub taken after start ---------- */
 
-async function refreshTokens() {
-  const r = await run('gh', ['api', `repos/${LIB_UI}/contents/tokens.css`, '-H', 'Accept: application/vnd.github.raw']);
-  if (r.ok && r.out.includes(':root')) { await fs.writeFile(TOKENS_CACHE, r.out); log('tokens.css taken from', LIB_UI); }
-  else log('tokens.css: could not reach', LIB_UI, '- using the last copy');
-}
+const libUi = createLibUi({ bundled: path.join(ROOT, 'lib-ui'), cache: path.join(DATA, 'lib-ui'), repo: LIB_UI, log });
 
 /* ---------- HTTP ---------- */
 
@@ -618,9 +614,10 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': icon.type, 'Cache-Control': 'max-age=600' });
     return res.end(icon.body);
   }
-  if (p === '/tokens.css') {
-    const file = existsSync(TOKENS_CACHE) ? TOKENS_CACHE : path.join(PUBLIC, 'tokens.css');
-    return send(res, 200, await fs.readFile(file), 'text/css');
+  if (p.startsWith('/lib-ui/')) {
+    const file = libUi.path(p.slice('/lib-ui/'.length));
+    if (!file) return send(res, 404, 'not found', 'text/plain');
+    return send(res, 200, await fs.readFile(file), p.endsWith('.json') ? 'application/json' : 'text/css');
   }
   const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
   const file = path.normalize(path.join(PUBLIC, rel));
@@ -653,6 +650,6 @@ setInterval(() => checkContracts().catch((e) => log('contracts:', e.message)), 1
 
 server.listen(PORT, '127.0.0.1', () => {
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}`);
-  refreshTokens();
   liveState().then(() => checkContracts()).catch(() => {});
+  libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });

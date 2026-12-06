@@ -9,8 +9,8 @@
   --night: #1b1d2a;   /* background */
   --amber: #f5b75c;   /* primary */
   --amber-ink: #2a1f08; /* text on amber */
-  --sea: #9fcfca;     /* secondary */
-  --lilac: #c3a6ff;   /* secondary */
+  --sea: #2fbfb0;     /* secondary: Deep Sea, strong enough to stand out next to Moon */
+  --lilac: #c3a6ff;   /* palette colour, not a secondary; not in icons */
   --soft-red: #ff8f8f; /* secondary; by convention: danger, never anything else */
   --moon: #c9cde0;    /* secondary */
 
@@ -31,7 +31,9 @@
   --serif: 'Literata Variable', 'Literata', Georgia, serif;
   --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  /* Shape: square corners, hairlines */
-  --radius: 0;
+  /* Shape: rounded corners, hairlines */
+  --radius: 8px;        /* buttons, rows, fields */
+  --radius-panel: 12px; /* panels, cards, menus */
+  --radius-tile: 22.5%; /* app icon tiles */
   --hairline: 1px solid var(--line);
 }
