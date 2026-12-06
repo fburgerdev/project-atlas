@@ -1,5 +1,5 @@
 // The Pi as a speaker: Spotify Connect (raspotify, "Florians Pi") plays through a Bluetooth
-// speaker. Before Echo moves playback to the Pi it makes sure that speaker is connected, since
+// speaker. Before Lyra moves playback to the Pi it makes sure that speaker is connected, since
 // without it the Pi takes the song and then fails ("Audio Sink Error").
 // MUSIC_PI_DEVICE: the Pi's name in Spotify. MUSIC_BT_SPEAKER: the speaker's address; if
 // unset, the first paired Bluetooth device. Off the Pi (no bluetoothctl) this does nothing.
