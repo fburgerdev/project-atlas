@@ -3,25 +3,25 @@
 </p>
 
 <p align="center">
-  <b>Every app I build, one design, one place for data and credentials, held together by Atlas.</b>
+  <b>Every app you build, one design, one place for data and credentials, held together by Atlas.</b>
 </p>
 
 ---
 
 ## The idea
 
-For years I have been trying to centralise my digital life around AI. Each attempt became one more app with its own logins, its own data and its own look. Project Atlas ends that pattern.
+Centralising your digital life around AI usually ends as one more app with its own logins, its own data and its own look. Project Atlas ends that pattern.
 
 - **Atlas holds up the sky.** In Greek myth Atlas carries the heavens. Here Atlas carries everything else: every device, every connection and every app, and the places where the ground truth lives.
-- **No app logs in by itself.** Credentials (Claude or ChatGPT, Google, Spotify, Tailscale, GitHub) go into Atlas once, encrypted. Atlas hands them to the devices that need them. "I would never connect via a specific app but always via Atlas."
+- **No app logs in by itself.** Credentials (Claude or ChatGPT, Google, Spotify, Tailscale, GitHub) go into Atlas once, encrypted. Atlas hands them to the devices that need them. You never connect through a specific app, always through Atlas.
 - **One look.** `lib-ui` holds the palette, the components and the icon grid. Change lib-ui, and every app changes with it.
 - **One data repo.** Every app's data sits in `data-atlas`, one folder per app. Atlas is the only thing that commits to it.
-- **Built for me.** It is my own tool, not a product or a business. Most of it was written by AI agents in threads of Hestia, and I steer and give feedback.
-- **Not tied to one AI provider.** The apps and the brain work with Claude, and with ChatGPT through Codex.
+- **Built for one person.** A personal toolkit, not a product or a business. AI agents write most of the code, and you steer and give feedback.
+- **Not tied to one AI provider.** The apps work with Claude, and with ChatGPT through Codex.
 
 ## The family
 
-Every app is named after a figure from Greek myth. Every icon is a star pattern on the same grid: one Amber star (the brightest), one Deep Sea star, and the rest Moon. Only the figure changes from app to app.
+The apps below are in alphabetical order. Every app is named after a figure from Greek myth. Every icon is a star pattern on the same grid: one Amber star (the brightest), one Deep Sea star, and the rest Moon. Only the figure changes from app to app.
 
 <table>
   <tr>
@@ -29,28 +29,33 @@ Every app is named after a figure from Greek myth. Every icon is a star pattern 
     <td><b>Atlas</b> · <i>the titan who holds up the heavens</i><br>The workspace and bootstrapper. Atlas registers devices, connections and apps, installs apps onto devices, and brokers credentials. Its contracts are the ground truth that every app must match.<br><sub><code>apps/atlas</code> · installed on the laptop</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="apps/hestia/public/icon.svg" width="88" alt="Hestia icon"></td>
-    <td><b>Hestia</b> · <i>goddess of the hearth, the centre of the home</i><br>The inbox for working with AI. Agents work on many threads in parallel, and Hestia shows only the next thing that needs me. Behind it sits the brain, a git vault of notes.<br><sub><code>apps/hestia</code> · in daily use, on the laptop with a handover to the Pi</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="apps/odysseus/assets/icon.svg" width="88" alt="Odysseus icon"></td>
-    <td><b>Odysseus</b> · <i>the wanderer</i><br>A fast browser with vertical tabs, a command bar and split view. Its spaces are my areas of life, and each space has its own set of logins.<br><sub><code>apps/odysseus</code> · installed on the laptop</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="apps/lyra/public/icon.svg" width="88" alt="Lyra icon"></td>
-    <td><b>Lyra</b> · <i>the lyre of Orpheus, set among the stars</i><br>Music discovery. Every morning a Spotify playlist gets 30 songs I don't know yet, and Lyra learns from what I save, skip and swipe.<br><sub><code>apps/lyra</code> · runs on the Pi</sub></td>
+    <td align="center"><img src="apps/chronos/public/icon.svg" width="88" alt="Chronos icon"></td>
+    <td><b>Chronos</b> · <i>time itself</i><br>Your own calendar and the single source of truth for your time. It replaces Google Calendar. Entries carry a project, and every other app reads and writes through Chronos.<br><sub><code>apps/chronos</code> · v1 built</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="apps/hermes/public/icon.svg" width="88" alt="Hermes icon"></td>
-    <td><b>Hermes</b> · <i>messenger of the gods</i><br>The communication layer. Hermes reads Gmail (WhatsApp later) on a timer and sorts every message. I only acknowledge.<br><sub><code>apps/hermes</code> · phase 1: read and sort</sub></td>
+    <td><b>Hermes</b> · <i>messenger of the gods</i><br>The communication layer. Hermes reads Gmail (WhatsApp later) on a timer and sorts every message. You only acknowledge.<br><sub><code>apps/hermes</code> · phase 1: read and sort</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="apps/chronos/public/icon.svg" width="88" alt="Chronos icon"></td>
-    <td><b>Chronos</b> · <i>time itself</i><br>My own calendar and the single source of truth for my time. It replaces Google Calendar. Entries carry a project, and every other app reads and writes through Chronos.<br><sub><code>apps/chronos</code> · v1 built</sub></td>
+    <td align="center"><img src="apps/hestia/public/icon.svg" width="88" alt="Hestia icon"></td>
+    <td><b>Hestia</b> · <i>goddess of the hearth, the centre of the home</i><br>The inbox for working with AI. Agents work on many threads in parallel, and Hestia shows only the next thing that needs you. Behind it sits the brain, a git vault of notes.<br><sub><code>apps/hestia</code> · in daily use, on the laptop with a handover to the Pi</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="apps/lyra/public/icon.svg" width="88" alt="Lyra icon"></td>
+    <td><b>Lyra</b> · <i>the lyre of Orpheus, set among the stars</i><br>Music discovery. Every morning a Spotify playlist gets 30 songs you don't know yet, and Lyra learns from what you save, skip and swipe.<br><sub><code>apps/lyra</code> · runs on the Pi</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="apps/odysseus/assets/icon.svg" width="88" alt="Odysseus icon"></td>
+    <td><b>Odysseus</b> · <i>the wanderer</i><br>A fast browser with vertical tabs, a command bar and split view. Its spaces are your areas of life, and each space has its own set of logins.<br><sub><code>apps/odysseus</code> · installed on the laptop</sub></td>
+  </tr>
+</table>
+
+Behind the apps:
+
+<table>
   <tr>
     <td align="center"><img src="packages/lib-ui/icons/brain.svg" width="88" alt="The brain icon"></td>
-    <td><b>The brain</b> · <i>the memory behind it all</i><br>My second brain: a vault of Markdown notes on GitHub. It gives the agents context and holds what I decide. It changes only when I press <i>Update brain</i>.<br><sub>its own repo · shown on Hestia's Update brain button</sub></td>
+    <td><b>The brain</b> · <i>the memory behind it all</i><br>A second brain: a vault of Markdown notes on GitHub. It gives the agents context and holds what you decide. It changes only when you press <i>Update brain</i>.<br><sub>its own repo · shown on Hestia's Update brain button</sub></td>
   </tr>
   <tr>
     <td align="center"><code>lib-ui</code></td>
@@ -106,16 +111,16 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 
 **In**
 
-- My own apps, in one repo: one change across several apps is one commit, one merge and one revert.
+- All your apps, in one repo: one change across several apps is one commit, one merge and one revert.
 - One design for all of them, through lib-ui and the star icons.
 - One place for credentials: Atlas, encrypted, handed out to devices.
 - One data repo, `data-atlas`, synced by Atlas on one server, with one folder per app that can be restored on its own ([concept](docs/data.md)).
-- An overview of all my ground-truth software and places: devices, repos and connections.
+- An overview of all your ground-truth software and places: devices, repos and connections.
 - Freedom to choose the AI provider: Claude, or ChatGPT through Codex.
 
 **Out**
 
-- A product, a business, or my own operating system. This is a toolkit for one person.
+- A product, a business, or an operating system of its own. This is a toolkit for one person.
 - Apps that log in by themselves, or that keep credentials only on one laptop.
 - App data in this repo. Data lives in `data-atlas`, never here.
 - An agent on every device from the start. SSH comes first.
@@ -125,7 +130,7 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 - [x] Hestia, Atlas, Odysseus, Lyra, Hermes, Chronos and lib-ui gathered here, each with its full history
 - [x] The palette, the icon grid and a star icon for every app
 - [x] The Atlas connection broker, with credentials encrypted in `data-atlas`
-- [ ] Switch over: make this repo the one that runs and gets changed, and archive the old repos
+- [ ] Switch over: make this repo the one that runs and gets changed, and archive the original repos
 - [ ] All app data in `data-atlas`, synced by Atlas on the new server
 - [ ] Hermes phase 2: Hestia and the brain update read from Hermes instead of Gmail
 - [ ] Chronos takes over from Google Calendar, and Hestia reads and writes through it
@@ -136,21 +141,21 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 
 ## The repo
 
-| Folder | App | Came from |
-| --- | --- | --- |
-| `apps/hestia` | Hestia, the inbox app (internal name `app-ai`) | `fburgerdev/app-dot` |
-| `apps/atlas` | Atlas, devices, connections and apps | `fburgerdev/app-atlas` |
-| `apps/odysseus` | Odysseus, the browser | `fburgerdev/app-browser` |
-| `apps/lyra` | Lyra, music discovery on the Pi | `fburgerdev/app-music-ai` |
-| `apps/hermes` | Hermes, the communication layer | `fburgerdev/app-hermes` |
-| `apps/chronos` | Chronos, the calendar | `fburgerdev/app-chronos` |
-| `packages/lib-ui` | lib-ui, colours, type and look of all apps | `fburgerdev/lib-ui` |
+| Folder | What it is |
+| --- | --- |
+| `apps/atlas` | Atlas, devices, connections and apps |
+| `apps/chronos` | Chronos, the calendar |
+| `apps/hermes` | Hermes, the communication layer |
+| `apps/hestia` | Hestia, the inbox app (internal name `app-ai`) |
+| `apps/lyra` | Lyra, music discovery on the Pi |
+| `apps/odysseus` | Odysseus, the browser |
+| `packages/lib-ui` | lib-ui, the shared look (a package, not an app) |
 
 Each folder was imported with its full history (`git subtree add`, 06-12-2026). Data stays in the data repos, never here.
 
 ### Status
 
-The old repos are still the ones that run and get changed. This repo is the copy that takes over once the switch is made. Until then, a change made in an old repo does not reach this one.
+The original repos are still the ones that run and get changed. This repo is the copy that takes over once the switch is made. Until then, a change made in an original repo does not reach this one.
 
 ### Tests
 

@@ -15,11 +15,11 @@ const icon = (rel) => fs.readFileSync(path.join(root, rel), 'utf8')
 const W = 1280, H = 480;
 const centre = { x: 940, y: 240 };
 const ring = [
-  ['apps/hestia/public/icon.svg', 'Hestia'],
-  ['apps/odysseus/assets/icon.svg', 'Odysseus'],
-  ['apps/lyra/public/icon.svg', 'Lyra'],
-  ['apps/hermes/public/icon.svg', 'Hermes'],
   ['apps/chronos/public/icon.svg', 'Chronos'],
+  ['apps/hermes/public/icon.svg', 'Hermes'],
+  ['apps/hestia/public/icon.svg', 'Hestia'],
+  ['apps/lyra/public/icon.svg', 'Lyra'],
+  ['apps/odysseus/assets/icon.svg', 'Odysseus'],
   ['packages/lib-ui/icons/brain.svg', 'Brain'],
 ];
 const R = 172, small = 92, big = 148;
@@ -54,12 +54,11 @@ const serif = `font-family="Literata, Georgia, 'Times New Roman', serif"`;
 const sans = `font-family="'Instrument Sans', 'Segoe UI', Helvetica, Arial, sans-serif"`;
 const mono = `font-family="'JetBrains Mono', Consolas, Menlo, monospace"`;
 const text = `
-  <text x="80" y="128" ${mono} font-size="15" letter-spacing="3" fill="${C.sea}">FBURGERDEV / PROJECT-ATLAS</text>
   <text x="76" y="222" ${serif} font-size="88" fill="#eef0f8">Project <tspan fill="${C.amber}">Atlas</tspan></text>
-  <text x="80" y="278" ${sans} font-size="26" fill="${C.moon}">One sky for everything I build.</text>
-  <text x="80" y="314" ${sans} font-size="20" fill="${C.moon}" opacity="0.7">My digital life, centred on AI, held up in one place.</text>
+  <text x="80" y="278" ${sans} font-size="26" fill="${C.moon}">One sky for everything you build.</text>
+  <text x="80" y="314" ${sans} font-size="20" fill="${C.moon}" opacity="0.7">Your digital life, centred on AI, held up in one place.</text>
   <line x1="80" y1="358" x2="560" y2="358" stroke="${C.moon}" stroke-opacity="0.2"/>
-  <text x="80" y="392" ${mono} font-size="14" letter-spacing="1" fill="${C.moon}" opacity="0.75">ATLAS · HESTIA · ODYSSEUS · LYRA · HERMES · CHRONOS · LIB-UI</text>`;
+  <text x="80" y="392" ${mono} font-size="14" letter-spacing="1" fill="${C.moon}" opacity="0.75">ATLAS · CHRONOS · HERMES · HESTIA · LYRA · ODYSSEUS</text>`;
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
   + `<rect width="${W}" height="${H}" rx="24" fill="${C.night}"/>`
