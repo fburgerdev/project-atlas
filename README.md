@@ -8,7 +8,7 @@ The shared look of all of Florian's apps: one palette, one set of neutrals, one 
 | --- | --- | --- |
 | Background | Night | `#1b1d2a` |
 | Primary | Amber | `#f5b75c` (text on it `#2a1f08`) |
-| Secondary | Sea | `#9fcfca` |
+| Secondary | Deep Sea | `#2fbfb0` (variable `--sea`) |
 | Secondary | Lilac | `#c3a6ff` |
 | Secondary | Soft Red | `#ff8f8f` |
 | Secondary | Moon | `#c9cde0` |
