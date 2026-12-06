@@ -1,5 +1,7 @@
 {
+  "atlas": 1,
   "name": "Hermes",
+  "about": "Mail, read and sorted",
   "port": 4950,
   "health": "/api/health",
   "serve": true,
