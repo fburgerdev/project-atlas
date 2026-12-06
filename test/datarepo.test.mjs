@@ -61,3 +61,18 @@ test('without a reachable repo it works on the local file', async () => {
   await s.write(reg);
   assert.deepEqual((await s.read()).places, []);
 });
+
+test('other files (credentials) are committed and removed in the repo', async () => {
+  const { root, bare } = remote();
+  const a = path.join(root, 'c');
+  execFileSync('node', ['-e', `require('fs').mkdirSync(${JSON.stringify(a)})`]);
+  const s = createStore({ dataDir: a, repo: bare, seedFile: seed });
+  await s.init();
+  await s.writeText('secrets/claude.age', 'ENCRYPTED', 'atlas: key stored');
+  assert.equal(await s.readText('secrets/claude.age'), 'ENCRYPTED');
+  assert.match(g(path.join(a, 'data-atlas'), 'log', '-1', '--format=%s'), /key stored/);
+  await s.remove('secrets/claude.age', 'atlas: key removed');
+  assert.equal(await s.readText('secrets/claude.age'), null);
+  assert.equal(g(path.join(a, 'data-atlas'), 'ls-files', 'secrets'), '');
+  await assert.rejects(() => s.writeText('../escape', 'x', 'm'));
+});

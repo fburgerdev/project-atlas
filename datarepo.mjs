@@ -49,8 +49,8 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
     return r.ok;
   }
 
-  async function commit(message) {
-    await git(dir, ['add', 'registry.json']);
+  async function commit(message, paths = ['registry.json']) {
+    await git(dir, ['add', '-A', '--', ...paths]);
     const staged = await git(dir, ['diff', '--cached', '--quiet']);
     if (staged.ok) return push(); // nothing new; still try to push what is waiting
     const r = await git(dir, [...(await identity()), 'commit', '-q', '-m', message]);
@@ -92,6 +92,9 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
   }
 
   const current = () => (status.mode === 'git' ? file : localFile);
+  // Other files in the repo (encrypted credentials under secrets/); in local mode under the data folder.
+  const base = () => (status.mode === 'git' ? dir : path.join(dataDir, 'local'));
+  const safeRel = (rel) => { if (!/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(rel)) throw new Error('bad path'); return rel; };
 
   return {
     status,
@@ -99,6 +102,25 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
     init,
     pull: () => serial(pull),
     async read() { return JSON.parse(await fs.readFile(current(), 'utf8')); },
+    async readText(rel) {
+      try { return await fs.readFile(path.join(base(), safeRel(rel)), 'utf8'); } catch { return null; }
+    },
+    writeText(rel, text, message) {
+      return serial(async () => {
+        if (status.mode === 'git') await pull();
+        const f = path.join(base(), safeRel(rel));
+        await fs.mkdir(path.dirname(f), { recursive: true });
+        await fs.writeFile(f, text);
+        if (status.mode === 'git') await commit(message, [rel]);
+      });
+    },
+    remove(rel, message) {
+      return serial(async () => {
+        if (status.mode === 'git') await pull();
+        await fs.rm(path.join(base(), safeRel(rel)), { force: true });
+        if (status.mode === 'git') await commit(message, [rel]);
+      });
+    },
     write(reg, message = 'atlas: registry changed') {
       return serial(async () => {
         if (status.mode === 'git') await pull();

@@ -1,5 +1,5 @@
 // Atlas UI: four views over the registry (what Florian records) and live state (what the machine reports).
-import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps } from './model.js';
+import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, kindOf } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,19 +155,22 @@ const views = {
           <td><span class="chip">${esc(c.provides)}</span><div class="card-about">${esc(CAPABILITIES[c.provides] || '')}</div></td>
           <td><span class="status ${up ? 'connected' : 'broken'}">${statusText}</span><div class="card-about">${checked ? 'checked live' : 'recorded by you'}</div></td>
           <td><div class="row">${users.length ? users.map((a) => `<span class="chip ${(a.requires || []).includes(c.provides) ? '' : 'optional'}">${esc(a.name)}</span>`).join('') : '<span class="card-about">none</span>'}</div></td>
+          <td>${credentialCell(c)}</td>
           <td class="right"><div class="row end">
-            ${checked ? '' : `<button class="ghost small" data-toggle-conn="${esc(c.id)}">${up ? 'Mark off' : 'Mark connected'}</button>`}
+            ${kindOf(c) !== 'none' && live.secrets?.available ? `<button class="ghost small" data-cred="${esc(c.id)}">Credential</button>` : ''}
+            ${c.secret ? `<button class="ghost small" data-handover="${esc(c.id)}">Devices</button>` : ''}
+            ${checked || c.secret ? '' : `<button class="ghost small" data-toggle-conn="${esc(c.id)}">${up ? 'Mark off' : 'Mark connected'}</button>`}
             <button class="ghost small" data-edit-conn="${esc(c.id)}">Edit</button>
           </div></td>
         </tr>`;
     }).join('');
     return `
       <header class="view">
-        <div><h1>Connections</h1><p class="sub">Accounts and services. Each provides one capability; apps take whichever provider works.</p></div>
+        <div><h1>Connections</h1><p class="sub">Accounts and services. Each provides one capability; apps take whichever provider works. Credentials are stored encrypted in data-atlas and handed to the devices that need them.</p>${live.secrets && !live.secrets.available ? `<p class="sub danger-text">Credentials are off: ${esc(live.secrets.reason)}</p>` : ''}</div>
         <button class="primary" data-add-conn>Add connection</button>
       </header>
       <table>
-        <thead><tr><th>Connection</th><th>Provides</th><th>Status</th><th>Used by</th><th></th></tr></thead>
+        <thead><tr><th>Connection</th><th>Provides</th><th>Status</th><th>Used by</th><th>Credential</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
   },
@@ -232,7 +235,7 @@ function field(f) {
       `<label class="tick"><input type="checkbox" name="${f.name}" value="${cap}" ${v.includes(cap) ? 'checked' : ''}> ${cap}</label>`).join('')}</div></fieldset>`;
   }
   if (f.type === 'html') return `<div id="${f.name}"></div>`;
-  return `<label>${esc(f.label)} <input name="${f.name}" value="${esc(v)}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder || '')}"></label>`;
+  return `<label>${esc(f.label)} <input name="${f.name}" type="${f.type === 'password' ? 'password' : 'text'}" autocomplete="off" value="${esc(v)}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder || '')}"></label>`;
 }
 
 function values(form) {
@@ -395,6 +398,82 @@ function showJob(id, title) {
   tick();
 }
 
+function credentialCell(c) {
+  if (kindOf(c) === 'none') return '<span class="card-about">none needed</span>';
+  if (!c.secret) return '<span class="chip off">not stored</span>';
+  const on = (c.handedTo || []).map((d) => esc(deviceName(d))).join(', ');
+  return `<span class="chip ok">stored</span><div class="card-about">${on ? 'on ' + on : 'on no device yet'}</div>`;
+}
+
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+// Store a credential: paste a key, take a key from the brain's secrets, take over Dot's Google sign-in, or sign in.
+function editCredential(conn) {
+  const kind = kindOf(conn);
+  const sources = kind === 'key'
+    ? [['paste', 'Paste the key'], ['brain', "Take it from the brain's secrets"]]
+    : [['dot', "Take over Dot's sign-in on this machine"], ['signin', 'Sign in with Google in the browser']];
+  openDialog({
+    title: `${conn.name}: credential`,
+    okText: conn.secret ? 'Replace' : 'Store',
+    fields: [
+      { name: 'source', label: 'From', type: 'select', options: sources, value: sources[0][0] },
+      ...(kind === 'key' ? [
+        { name: 'key', label: 'API key', type: 'password', placeholder: 'sk-…' },
+        { name: 'name', label: 'Name in the brain\'s secrets', placeholder: 'api_claude_music_ai' },
+      ] : []),
+      { name: 'cred-note', type: 'html' },
+    ],
+    onChange(v, form) {
+      if (kind === 'key') {
+        form.elements.key.closest('label').hidden = v.source !== 'paste';
+        form.elements.name.closest('label').hidden = v.source !== 'brain';
+      }
+      $('#cred-note').innerHTML = `<div class="check"><div class="card-about">${conn.secret ? 'Replaces the stored credential. ' : ''}Stored encrypted with your age key in data-atlas; never shown again. Hand it to devices with "Devices".${v.source === 'signin' ? ' Google needs http://127.0.0.1:4700/api/conn/google/callback as an allowed redirect URI of the client.' : ''}</div></div>`;
+    },
+    onSave(v) {
+      if (v.source === 'signin') { location.href = '/api/conn/google/start?id=' + encodeURIComponent(conn.id); return; }
+      const body = v.source === 'paste' ? null : { source: v.source, name: v.name };
+      (v.source === 'paste' ? post(`/api/conn/${conn.id}/key`, { key: v.key }) : post(`/api/conn/${conn.id}/import`, body))
+        .then(() => { toast(`${conn.name}: credential stored`); load(); })
+        .catch((e) => toast('Could not store: ' + e.message, true));
+    },
+    onDelete: conn.secret ? () => {
+      if (!confirm(`Forget ${conn.name}? Atlas takes it back from every device and deletes the stored credential.`)) return;
+      post(`/api/conn/${conn.id}/forget`).then((j) => showJob(j.job, `Forgetting ${conn.name}`)).catch((e) => toast(e.message, true));
+    } : null,
+  });
+}
+
+// Hand a stored credential to a device, or take it back.
+function connectionDevices(conn) {
+  const devices = knownDevices().filter((d) => !d.missing);
+  openDialog({
+    title: `${conn.name} on devices`,
+    okText: 'Do it',
+    fields: [
+      { name: 'device', label: 'Device', type: 'select', options: devices.map((d) => [d.id, deviceName(d.id) + ((conn.handedTo || []).includes(d.id) ? ' · has it' : '')]), value: devices[0]?.id },
+      { name: 'action', label: 'Action', type: 'select', options: [['handover', 'Hand over'], ['takeback', 'Take back']], value: 'handover' },
+      { name: 'dev-note', type: 'html' },
+    ],
+    onChange(v, form, target) {
+      if (target?.name === 'device' || !target) form.elements.action.value = (conn.handedTo || []).includes(v.device) ? 'takeback' : 'handover';
+      const self = live.devices.find((d) => d.self)?.id;
+      $('#dev-note').innerHTML = `<div class="check"><div class="card-about">${v.device === self ? 'This machine: written directly' : 'Over SSH (' + esc(reg.deviceSsh?.[v.device] || 'no SSH target yet') + ')'} into ~/.config/atlas/connections/${esc(conn.id)}.json, readable only by your user.</div></div>`;
+    },
+    onSave(v) {
+      post(`/api/conn/${conn.id}/${v.action}`, { device: v.device })
+        .then((j) => showJob(j.job, `${conn.name}: ${v.action === 'handover' ? 'handing to' : 'taking back from'} ${deviceName(v.device)}`))
+        .catch((e) => toast(e.message, true));
+    },
+  });
+}
+
 function editConnection(conn) {
   const isNew = !conn;
   conn ||= { name: '', provides: 'llm', status: 'connected', note: '' };
@@ -486,6 +565,8 @@ document.addEventListener('click', (e) => {
     save(`${c.name}: ${c.status}`);
   } else if (d.addConn !== undefined) editConnection(null);
   else if (d.editConn) editConnection(reg.connections.find((x) => x.id === d.editConn));
+  else if (d.cred) editCredential(reg.connections.find((x) => x.id === d.cred));
+  else if (d.handover) connectionDevices(reg.connections.find((x) => x.id === d.handover));
   else if (d.addPlace !== undefined) editPlace();
   else if (d.editPlace) editPlace(Number(d.editPlace));
   else if (d.noteRepo) {
