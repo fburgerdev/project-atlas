@@ -4,7 +4,11 @@
 // Every function changes the state in place.
 
 const ARCHIVE_LIMIT = 500;
-const COLORS = ['#6b7bd6', '#d9785a', '#3f9e8f', '#9a62b3', '#c9a227', '#6f8796'];
+// Dot's colours: blue, amber, green, violet, sea, rose.
+const COLORS = ['#7aa8ff', '#f5b75c', '#8fd0a8', '#c3a6ff', '#9fcfca', '#ff8f8f'];
+const COLOR_NAMES = ['Blue', 'Amber', 'Green', 'Violet', 'Sea', 'Rose'];
+// The first version's colours, carried over to their new counterparts.
+const OLD_COLORS = { '#6b7bd6': '#7aa8ff', '#d9785a': '#ff8f8f', '#3f9e8f': '#9fcfca', '#9a62b3': '#c3a6ff', '#c9a227': '#f5b75c', '#6f8796': '#8fd0a8' };
 const DEFAULT_SETTINGS = {
   searchEngine: 'https://www.google.com/search?q=%s',
   archiveAfterHours: 12,
@@ -329,7 +333,7 @@ function loadState(raw) {
     const space = {
       id: s.id,
       name: s.name || 'Space',
-      color: s.color || COLORS[0],
+      color: OLD_COLORS[s.color] || (COLORS.includes(s.color) ? s.color : COLORS[0]),
       pinned: (s.pinned || []).filter(keepTab),
       tabs: (s.tabs || []).filter(keepTab),
       activeTabId: null,
@@ -354,6 +358,7 @@ function loadState(raw) {
 module.exports = {
   ARCHIVE_LIMIT,
   COLORS,
+  COLOR_NAMES,
   DEFAULT_SETTINGS,
   createState,
   getSpace,

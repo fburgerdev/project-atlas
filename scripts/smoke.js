@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = function smoke({ app, getWindow, run }) {
+module.exports = function smoke({ app, getWindow, run, paths }) {
   const dir = path.resolve(process.env.APP_BROWSER_SMOKE);
   fs.mkdirSync(dir, { recursive: true });
   const log = [];
@@ -17,6 +17,16 @@ module.exports = function smoke({ app, getWindow, run }) {
 
   const shoot = async (name) => {
     const win = getWindow();
+    try {
+      const { desktopCapturer } = require('electron');
+      const [w, h] = win.getSize();
+      const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: Math.round(w * 1.25), height: Math.round(h * 1.25) } });
+      const mine = sources.find((s) => s.id === win.getMediaSourceId());
+      if (mine) fs.writeFileSync(path.join(dir, `${name}-window.png`), mine.thumbnail.toPNG());
+      else note('  window: not found among sources');
+    } catch (e) {
+      note('  window: no picture (' + e.message + ')');
+    }
     const parts = [['sidebar', win.webContents], ...win.contentView.children.map((v, i) => [`view${i}`, v.webContents])];
     note(`${name}: visible ${win.isVisible()}, ${parts.length} parts, bounds ${JSON.stringify(win.contentView.children.map((v) => v.getBounds()))}`);
     for (const [part, wc] of parts) {
@@ -28,6 +38,20 @@ module.exports = function smoke({ app, getWindow, run }) {
         note(`  ${part}: no picture (${e.message})`);
       }
     }
+  };
+
+  // Draws one of the browser's own pages off screen, so it can be checked even
+  // when the display is locked. Page views are not part of it.
+  const offscreen = async (name, file, open) => {
+    const { BrowserWindow } = require('electron');
+    const [w, h] = getWindow().getContentSize();
+    const off = new BrowserWindow({ show: false, width: w, height: h, webPreferences: { offscreen: true, preload: paths.preload, sandbox: true, contextIsolation: true } });
+    await off.loadFile(path.join(paths.renderer, file));
+    if (open) off.webContents.send('open', open);
+    await wait(900);
+    const img = await off.webContents.capturePage();
+    fs.writeFileSync(path.join(dir, `${name}-offscreen.png`), img.toPNG());
+    off.destroy();
   };
 
   (async () => {
@@ -44,6 +68,12 @@ module.exports = function smoke({ app, getWindow, run }) {
       run('command', 'newTab');
       await wait(800);
       await shoot('command');
+      run('closeOverlay');
+      run('command', 'find');
+      await wait(600);
+      await shoot('find');
+      await offscreen('sidebar', 'index.html', null);
+      await offscreen('commandbar', 'overlay.html', { mode: 'command', target: 'new', text: 'wiki', color: '#7aa8ff' });
       note('state: ' + JSON.stringify(run('state')));
       note('ok');
     } catch (e) {

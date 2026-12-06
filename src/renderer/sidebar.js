@@ -43,6 +43,18 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+const ICON = {
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  audio: '<svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10H4z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg>',
+  split: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M12 5v14"/></svg>',
+};
+
+function icon(cls, svg) {
+  const span = el('span', { class: cls });
+  span.innerHTML = svg;
+  return span;
+}
+
 function favicon(tab) {
   const box = el('span', { class: 'fav' });
   const letter = () => {
@@ -80,8 +92,13 @@ function tabRow(tab, space) {
   },
   favicon(tab),
   el('span', { class: 'title', text: tab.title || displayUrl(tab.url) }),
-  tab.audible ? el('span', { class: 'badge', text: '♪' }) : null,
-  el('button', { class: 'x', title: tab.pinned ? 'Back to pinned page' : 'Close (Ctrl+W)', text: '✕', onclick: () => send('closeTab', { tabId: tab.id }) }));
+  tab.audible ? icon('badge', ICON.audio) : null,
+  icon('splitmark', ICON.split),
+  (() => {
+    const x = el('button', { class: 'x', title: tab.pinned ? 'Back to pinned page' : 'Close (Ctrl+W)', onclick: () => send('closeTab', { tabId: tab.id }) });
+    x.innerHTML = ICON.close;
+    return x;
+  })());
   return row;
 }
 
@@ -217,11 +234,16 @@ function render() {
   document.documentElement.style.setProperty('--space', space.color);
   document.documentElement.style.setProperty('--w', model.settings.sidebarWidth + 'px');
   document.body.classList.toggle('hidden-sidebar', model.sidebarHidden);
-  $('win-max').innerHTML = model.maximized ? '&#x2750;' : '&#x25a1;';
   $('back').disabled = !nav.canGoBack;
   $('forward').disabled = !nav.canGoForward;
-  $('urlbox').textContent = nav.url ? displayUrl(nav.url) : 'Search or enter address';
-  $('space-name').textContent = space.name;
+  $('reload').disabled = !nav.url;
+  $('urlbox').classList.toggle('loading', !!nav.loading);
+  let host = '';
+  try { host = new URL(nav.url).host.replace(/^www\./, ''); } catch {}
+  $('url-host').textContent = nav.url ? host || displayUrl(nav.url) : 'Search or enter address';
+  $('url-title').textContent = nav.url && nav.title && nav.title !== nav.url ? nav.title : '';
+  const name = $('space-name');
+  if (name) name.textContent = space.name;
   $('pinned').replaceChildren(...space.pinned.map((t) => tabRow(t, space)));
   $('tabs').replaceChildren(...space.tabs.map((t) => tabRow(t, space)));
   renderSpaces();
@@ -237,12 +259,9 @@ $('reload').onclick = () => send('command', { name: 'reload' });
 $('urlbox').onclick = () => send('command', { name: 'editUrl' });
 $('newtab').onclick = () => send('command', { name: 'newTab' });
 $('add-space').onclick = () => send('command', { name: 'newSpace' });
-$('win-min').onclick = () => send('window', { op: 'minimize' });
-$('win-max').onclick = () => send('window', { op: 'maximize' });
-$('win-close').onclick = () => send('window', { op: 'close' });
+$('toggle-sidebar').onclick = () => send('command', { name: 'toggleSidebar' });
 $('archive-btn').onclick = () => { panel = panel === 'archive' ? null : 'archive'; render(); };
 $('settings-btn').onclick = () => { panel = panel === 'settings' ? null : 'settings'; render(); };
-document.querySelector('.topbar').ondblclick = (e) => { if (!e.target.closest('button')) send('window', { op: 'maximize' }); };
 $('space-head').oncontextmenu = (e) => { e.preventDefault(); send('spaceMenu', { spaceId: model.space.id }); };
 $('space-head').ondblclick = () => startRename(model.space.id);
 
@@ -295,6 +314,18 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
 }
+
+// Keep the top bar clear of Windows' own minimise, maximise and close buttons.
+function fitControls() {
+  const wco = navigator.windowControlsOverlay;
+  if (!wco || !wco.visible) return;
+  const r = wco.getTitlebarAreaRect();
+  const width = Math.max(0, window.innerWidth - (r.x + r.width));
+  document.documentElement.style.setProperty('--controls', width + 'px');
+}
+if (navigator.windowControlsOverlay) navigator.windowControlsOverlay.addEventListener('geometrychange', fitControls);
+window.addEventListener('resize', fitControls);
+fitControls();
 
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) render(); }, 0));
 

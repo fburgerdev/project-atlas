@@ -34,7 +34,7 @@ function suggest(query, { tabs = [], history = [], archive = [], engine, limit =
       .map((e) => ({ e, s: words.length ? score(e, words) : 1 }))
       .filter((x) => x.s > 0)
       .map((x) => ({ ...x, s: x.s + bonus + Math.min(3, Math.log2(1 + (x.e.visits || 0))) }))
-      .map((x) => ({ kind, url: x.e.url, title: x.e.title || displayUrl(x.e.url), tabId: x.e.id, s: x.s }));
+      .map((x) => ({ kind, url: x.e.url, title: x.e.title || displayUrl(x.e.url), tabId: x.e.id, favicon: x.e.favicon || null, s: x.s }));
   const candidates = [
     ...ranked(tabs, 'tab', 3),
     ...ranked(words.length ? history : [], 'history', 0),
