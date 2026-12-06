@@ -5,44 +5,186 @@
     "a15-von-florian": "Phone",
     "ipad-pro-10-5": "iPad"
   },
-  "deviceSsh": { "pi": "pi" },
+  "deviceSsh": {
+    "pi": "pi"
+  },
   "connections": [
-    { "id": "claude", "name": "Claude", "provides": "llm", "status": "connected", "note": "API key in the brain's secrets" },
-    { "id": "chatgpt", "name": "ChatGPT", "provides": "llm", "status": "connected", "note": "Through Codex" },
-    { "id": "google", "name": "Google", "provides": "google", "status": "connected", "note": "Gmail and Calendar" },
-    { "id": "spotify", "name": "Spotify", "provides": "music", "status": "connected", "note": "" },
-    { "id": "tailscale", "name": "Tailscale", "provides": "network", "check": "tailscale", "note": "tail6ecf60.ts.net" },
-    { "id": "github", "name": "GitHub", "provides": "git", "check": "github", "note": "fburgerdev, TheOater" }
+    {
+      "id": "claude",
+      "name": "Claude",
+      "provides": "llm",
+      "status": "connected",
+      "note": "API key in the brain's secrets"
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "provides": "llm",
+      "status": "connected",
+      "note": "Through Codex"
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "provides": "google",
+      "status": "connected",
+      "note": "Gmail and Calendar"
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "provides": "music",
+      "status": "connected",
+      "note": ""
+    },
+    {
+      "id": "tailscale",
+      "name": "Tailscale",
+      "provides": "network",
+      "check": "tailscale",
+      "note": "tail6ecf60.ts.net"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "provides": "git",
+      "check": "github",
+      "note": "fburgerdev, TheOater"
+    }
   ],
   "apps": [
-    { "id": "atlas", "name": "Atlas", "about": "This workspace", "repo": "fburgerdev/app-atlas",
-      "requires": ["network", "git"], "optional": [],
-      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4700/" } ] },
-    { "id": "browser", "name": "Odysseus", "about": "The browser", "repo": "fburgerdev/app-browser",
-      "requires": [], "optional": ["llm"], "installs": [] },
-    { "id": "dot", "name": "Hestia", "about": "Threads, inbox and the brain", "repo": "fburgerdev/app-dot",
-      "requires": ["llm", "git"], "optional": ["google", "network"],
+    {
+      "id": "atlas",
+      "name": "Atlas",
+      "about": "This workspace",
+      "repo": "fburgerdev/project-atlas",
+      "requires": [
+        "network",
+        "git"
+      ],
+      "optional": [],
       "installs": [
-        { "device": "flo-lenovo", "url": "http://127.0.0.1:4317/" },
-        { "device": "pi", "url": "https://pi.tail6ecf60.ts.net/" }
-      ] },
-    { "id": "echo", "name": "Lyra", "about": "Music", "repo": "fburgerdev/app-music-ai",
-      "requires": ["music"], "optional": ["llm"], "installs": [] }
+        {
+          "device": "flo-lenovo",
+          "url": "http://127.0.0.1:4700/"
+        }
+      ],
+      "path": "apps/atlas"
+    },
+    {
+      "id": "browser",
+      "name": "Odysseus",
+      "about": "The browser",
+      "repo": "fburgerdev/project-atlas",
+      "requires": [],
+      "optional": [
+        "llm"
+      ],
+      "installs": [],
+      "path": "apps/odysseus"
+    },
+    {
+      "id": "dot",
+      "name": "Hestia",
+      "about": "Threads, inbox and the brain",
+      "repo": "fburgerdev/project-atlas",
+      "requires": [
+        "llm",
+        "git"
+      ],
+      "optional": [
+        "google",
+        "network"
+      ],
+      "installs": [
+        {
+          "device": "flo-lenovo",
+          "url": "http://127.0.0.1:4317/"
+        },
+        {
+          "device": "pi",
+          "url": "https://pi.tail6ecf60.ts.net/"
+        }
+      ],
+      "path": "apps/hestia"
+    },
+    {
+      "id": "echo",
+      "name": "Lyra",
+      "about": "Music",
+      "repo": "fburgerdev/project-atlas",
+      "requires": [
+        "music"
+      ],
+      "optional": [
+        "llm"
+      ],
+      "installs": [],
+      "path": "apps/lyra"
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "about": "Mail, read and sorted",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/hermes",
+      "requires": [
+        "google",
+        "llm"
+      ],
+      "optional": [],
+      "installs": []
+    },
+    {
+      "id": "chronos",
+      "name": "Chronos",
+      "about": "The calendar",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/chronos",
+      "requires": [
+        "google"
+      ],
+      "optional": [],
+      "installs": []
+    }
   ],
   "repoNotes": {
     "fburgerdev/brain": "The brain: Core, threads, files",
-    "fburgerdev/app-dot": "Hestia's code",
-    "fburgerdev/app-ai-data": "Hestia's app data",
-    "fburgerdev/lib-ui": "The shared look of all apps",
-    "fburgerdev/app-atlas": "Atlas's code",
+    "fburgerdev/project-atlas": "All apps of Project Atlas and lib-ui",
+    "fburgerdev/data-project-atlas": "All apps’ data, one folder per app",
     "TheOater/brain-company": "The Oater's company brain",
     "TheOater/app-dot": "The Oater's dot"
   },
   "places": [
-    { "name": "Gmail", "kind": "service", "where": "Google", "truth": "Mail, sent and received" },
-    { "name": "Google Calendar", "kind": "service", "where": "Google", "truth": "Dates and events" },
-    { "name": "Spotify", "kind": "service", "where": "Spotify", "truth": "Music library and playlists" },
-    { "name": "pi.tail6ecf60.ts.net", "kind": "device", "where": "Tailscale", "truth": "Running apps, Dot's live data" },
-    { "name": "Secrets (age)", "kind": "store", "where": "brain, encrypted", "truth": "Keys, IDs and codes" }
+    {
+      "name": "Gmail",
+      "kind": "service",
+      "where": "Google",
+      "truth": "Mail, sent and received"
+    },
+    {
+      "name": "Google Calendar",
+      "kind": "service",
+      "where": "Google",
+      "truth": "Dates and events"
+    },
+    {
+      "name": "Spotify",
+      "kind": "service",
+      "where": "Spotify",
+      "truth": "Music library and playlists"
+    },
+    {
+      "name": "pi.tail6ecf60.ts.net",
+      "kind": "device",
+      "where": "Tailscale",
+      "truth": "Running apps, Dot's live data"
+    },
+    {
+      "name": "Secrets (age)",
+      "kind": "store",
+      "where": "brain, encrypted",
+      "truth": "Keys, IDs and codes"
+    }
   ]
 }

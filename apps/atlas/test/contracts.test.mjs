@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { manifestProblem, validContracts, allContracts, evaluate, buildGraph, neighbours, contractsOf, summary } from '../public/contracts.js';
+import { manifestProblem, validContracts, allContracts, evaluate, buildGraph, neighbours, contractsOf, summary, manifestKey } from '../public/contracts.js';
 import { validManifest } from '../deploy-script.mjs';
 
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -91,4 +91,13 @@ test('the graph: one edge per provider, the manifest as a mark, the blast radius
   assert.deepEqual([...brain.nodes].sort(), ['app:dot', 'path:fburgerdev/brain:Threads']);
   assert.ok(contractsOf(g, 'app:dot').includes('manifest-dot'));
   assert.deepEqual(summary(results), { holds: contracts.length - 1, broken: 1, unknown: 0, idle: 0 });
+});
+
+test('an app in a folder of its repo: the manifest is read from that folder', () => {
+  const reg = { apps: [{ id: 'chronos', name: 'Chronos', repo: 'fburgerdev/project-atlas', path: 'apps/chronos', requires: [], installs: [] }, { id: 'atlas', name: 'Atlas', repo: 'fburgerdev/project-atlas', path: 'apps/atlas', requires: [], installs: [] }] };
+  const c = allContracts(reg).find((x) => x.id === 'manifest-chronos');
+  assert.equal(c.path, 'apps/chronos');
+  assert.equal(manifestKey(c.repo, c.path), 'fburgerdev/project-atlas/apps/chronos');
+  const facts = { manifests: { 'fburgerdev/project-atlas/apps/chronos': { manifest: { atlas: 1, name: 'Chronos' }, error: null } } };
+  assert.equal(evaluate(c, reg, facts).state, 'holds');
 });
