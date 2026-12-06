@@ -1,6 +1,8 @@
 // Settings: Spotify, the daily Discovery playlist, mood, artists, and what ran lately.
 import { $, esc, icon, api, toast, getStatus, prefs, savePrefs } from './util.js';
 
+const head = '<div class="topbar"><button class="back" data-act="settings-back" aria-label="Back">' + icon('back') + '</button><h2>Settings</h2><img src="/icon.svg" alt="" style="width:32px;height:32px;border-radius:9px"></div>';
+
 function runLine(r) {
   const s = r.summary, when = new Date(r.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
   if (r.kind === 'daily') { const f = s.feedback || {}; return `${when}: ${s.songs} songs · ${f.like || 0} saved, ${f.played || 0} played, ${f.removed || 0} deleted${s.claude ? ` · Claude +${s.claude.length}` : ''}`; }
@@ -12,9 +14,9 @@ function runLine(r) {
 export async function render() {
   const s = await getStatus(true).catch(e => ({ error: e.message }));
   const el = $('screen-settings');
-  if (s.error) { el.innerHTML = `<div class="topbar"><h1>Settings</h1></div><div class="page"><p class="err">${esc(s.error)}</p></div>`; return; }
+  if (s.error) { el.innerHTML = `${head}<div class="page"><p class="err">${esc(s.error)}</p></div>`; return; }
   const sp = s.spotify;
-  el.innerHTML = `<div class="topbar"><h1>Settings</h1></div><div class="page">
+  el.innerHTML = `${head}<div class="page">
     <div class="panel"><h4>Spotify</h4>
       <p class="small muted">${sp.connected ? `Connected as ${esc(sp.user?.name || '…')}.` : 'Not connected.'}${sp.missingScopes?.length ? ' Needs a new permission.' : ''}</p>
       ${sp.connected ? '' : `<p class="small muted">Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> with the redirect URI <code>${esc(sp.redirectUri)}</code> (Web API), and paste its Client ID:</p>

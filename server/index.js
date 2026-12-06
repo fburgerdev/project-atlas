@@ -17,6 +17,7 @@ import * as lib from './library.js';
 import * as queue from './queue.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
+import * as pi from './pi.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.PORT || 4800);
@@ -44,6 +45,7 @@ function refreshLibrary(only = null, delay = 0) {
   clearTimeout(libTimer);
   libTimer = setTimeout(() => {
     lib.refresh(db, spApi, { log, only })
+      .then(() => (!only && hs.needsSync(db) && !hs.isSyncing() ? hs.sync(db, spApi, log) : null))
       .then(() => hs.prefetchTracks(db, spApi, log))
       .catch(e => log(`library: ${e.message}`));
   }, delay);
@@ -118,6 +120,7 @@ function status() {
       left: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'skip'"),
     },
     claude: { enabled: Boolean(claude.apiKey()), everyDays: claude.EVERY_DAYS },
+    piDevice: pi.deviceName(),
   };
 }
 
@@ -251,7 +254,7 @@ async function handle(req, res) {
     for (const l of lists) tracks[l.id] = lib.tracks(db, l.id).map(t => [t.uri, t.name, t.artists, t.album, t.image, t.ms]);
     return send(res, 200, {
       version: v, refreshing: lib.isRefreshing(), lists, tracks,
-      hs: { series: hs.SERIES.map(s => ({ key: s.key, name: s.name })), albums: hs.library(db), parts: hs.allTracks(db) },
+      hs: { series: hs.seriesInfo(), albums: hs.library(db), parts: hs.allTracks(db) },
     });
   }
   if (p === '/api/lib/refresh' && m === 'POST') {
@@ -267,15 +270,30 @@ async function handle(req, res) {
   }
   if (p === '/api/hs/library' && m === 'GET') {
     if (hs.needsSync(db)) syncHoerspiele();
-    return send(res, 200, { series: hs.SERIES.map(s => ({ key: s.key, name: s.name })), albums: hs.library(db), syncing: hs.isSyncing() });
+    return send(res, 200, { series: hs.seriesInfo(), albums: hs.library(db), syncing: hs.isSyncing() });
   }
   if (p === '/api/hs/sync' && m === 'POST') { syncHoerspiele(); return send(res, 202, { syncing: true }); }
   const hm = p.match(/^\/api\/hs\/album\/([A-Za-z0-9]+)\/tracks$/);
   if (hm && m === 'GET') return send(res, 200, { tracks: await hs.tracks(db, spApi, hm[1]) });
+  const hpm = p.match(/^\/api\/hs\/progress\/([A-Za-z0-9]+)$/);
+  if (hpm && m === 'DELETE') return send(res, 200, { cleared: hs.clearProgress(db, hpm[1]) });
   if (p === '/api/hs/progress' && m === 'POST') {
     const b = await readJson(req);
     return send(res, 200, { ok: hs.saveProgress(db, { albumId: String(b.albumId), trackUri: String(b.trackUri), positionMs: Number(b.positionMs) || 0 }) });
   }
+
+  // Liked Songs: the heart in the player.
+  if (p === '/api/like' && m === 'POST') {
+    const { uri, liked, meta } = await readJson(req);
+    if (!/^spotify:(track|episode):[A-Za-z0-9]+$/.test(String(uri))) return send(res, 400, { error: 'not a song' });
+    if (liked) await spotify.saveToLibrary(db, [uri]); else await spotify.removeFromLibrary(db, [uri]);
+    lib.setLiked(db, uri, Boolean(liked), meta || {});
+    refreshLibrary('liked', 4e3);
+    return send(res, 200, { liked: Boolean(liked), version: lib.version(db) });
+  }
+
+  // One tap to the Pi: connect its Bluetooth speaker first, then the page moves playback.
+  if (p === '/api/pi/speaker' && m === 'POST') return send(res, 200, { ...(await pi.ensureSpeaker()), device: pi.deviceName() });
 
   if (p === '/api/pause' && m === 'POST') {
     const { paused } = await readJson(req);

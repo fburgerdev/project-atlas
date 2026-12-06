@@ -14,6 +14,7 @@ let pollTimer = null, tickTimer = null;
 let ready = false;
 const listeners = [];
 const deviceKey = 'echo.device';
+let piName = 'Florians Pi';         // the Pi's Spotify Connect name (from /api/status)
 
 export const onState = fn => listeners.push(fn);
 export const current = () => now;
@@ -123,6 +124,48 @@ async function pickDevice(name, offline) {
     else await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(now?.is_playing) });
     setTimeout(poll, 600);
   } catch (e) { toast(e.message); }
+}
+
+// One tap to the Pi: the Pi connects its Bluetooth speaker first (it would take the song and
+// fail without it), then playback moves there and keeps going where it was.
+export async function toPi() {
+  activate();
+  if (now?.device?.name === piName) { toast(`Already playing on ${piName}`); return; }
+  toast('Connecting the Pi\'s speaker…', 16000);
+  let r;
+  try { r = await api('/api/pi/speaker', {}); } catch (e) { toast(e.message); return; }
+  if (r.device) piName = r.device;
+  if (!r.ok) { toast(`${r.speaker || 'The speaker'} doesn't answer. Switch it on (or off your phone's Bluetooth), then tap Pi again.`, 5000); return; }
+  try {
+    const d = (await onlineDevices()).find(x => x.name === piName);
+    if (!d) { toast(`${piName} isn't in Spotify's list right now`, 4000); return; }
+    store.set(deviceKey, piName);
+    if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(d.id, p.body); }
+    else if (now?.item) await sp('PUT', '/me/player', { device_ids: [d.id], play: Boolean(now.is_playing) });
+    else { toast(`Plays on ${piName} from now on`); return; }
+    toast(`Playing on ${piName}`);
+    setTimeout(poll, 600); setTimeout(poll, 2000);
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------- Liked Songs: the heart ---------- */
+let likedTest = () => false, onLikedChange = () => {};
+const likedNow = new Map();          // what was tapped here, until the library has it
+export const setLikedSource = (test, cb) => { likedTest = test; onLikedChange = cb; };
+const isLiked = uri => likedNow.has(uri) ? likedNow.get(uri) : likedTest(uri);
+const canLike = () => !pending && now?.item?.type === 'track' && !isSpoken();
+async function toggleLike() {
+  const it = now?.item;
+  if (!canLike()) return;
+  const on = !isLiked(it.uri);
+  likedNow.set(it.uri, on);
+  render();
+  const meta = { name: it.name, artists: (it.artists || []).map(a => a.name).join(', '), album: it.album?.name, image: it.album?.images?.at(-1)?.url, ms: it.duration_ms };
+  try {
+    await api('/api/like', { uri: it.uri, liked: on, meta });
+    toast(on ? 'Added to Liked Songs' : 'Removed from Liked Songs');
+    onLikedChange(it.uri, on, meta);
+  } catch (e) { likedNow.delete(it.uri); render(); toast(e.message); }
 }
 
 /* ---------- Echo's queue (kept on the Pi) ---------- */
@@ -265,6 +308,14 @@ export function render() {
   $('sheet-shuffle').classList.toggle('on', Boolean(now?.shuffle_state));
   $('sheet-shuffle').style.color = now?.shuffle_state ? 'var(--teal)' : '';
   if (now?.device && document.activeElement !== $('sheet-vol')) $('sheet-vol').value = now.device.volume_percent ?? 60;
+  // No volume bar when this phone or browser plays: its own buttons do that.
+  $('sheet-vol').classList.toggle('hidden', !now?.device || now.device.id === localId || now.device.supports_volume === false);
+  const likeable = canLike(), liked = likeable && isLiked(now.item.uri);
+  for (const b of [$('sheet-like'), mini.querySelector('.lk')]) {
+    b.classList.toggle('hidden', !likeable);
+    b.classList.toggle('on', liked);
+    b.setAttribute('aria-label', liked ? 'Remove from Liked Songs' : 'Add to Liked Songs');
+  }
   renderDevice();
 }
 
@@ -329,6 +380,7 @@ export function renderDevice() {
     el.innerHTML = `${icon('speaker', false, 16)}<span>${esc(label || 'Speaker')}</span>`;
     el.classList.toggle('live', Boolean(now?.is_playing));
   }
+  for (const el of document.querySelectorAll('[data-pi]')) el.classList.toggle('on', now?.device?.name === piName);
 }
 
 function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
@@ -341,7 +393,9 @@ export function closeSheet(fromHistory) {
 
 /* ---------- start ---------- */
 export async function init() {
-  $('mini').addEventListener('click', e => { if (e.target.closest('.pp')) control('toggle'); else openSheet(); });
+  $('mini').addEventListener('click', e => { if (e.target.closest('.pp')) control('toggle'); else if (e.target.closest('.lk')) toggleLike(); else openSheet(); });
+  $('sheet-like').onclick = toggleLike;
+  document.addEventListener('click', e => { if (e.target.closest('[data-pi]')) toPi(); });
   $('sheet-close').onclick = () => closeSheet();
   $('sheet-list').onclick = () => { const uri = now?.context?.uri; closeSheet(); if (uri && contextOpener) contextOpener(uri); };
   $('sheet-play').onclick = () => control('toggle');
@@ -374,6 +428,7 @@ export async function init() {
   $('sheet-vol').oninput = () => { clearTimeout(volTimer); volTimer = setTimeout(() => sp('PUT', `/me/player/volume?volume_percent=${$('sheet-vol').value}`).catch(e => toast(e.message)), 200); };
 
   const s = await getStatus().catch(() => null);
+  if (s?.piDevice) piName = s.piDevice;
   const missing = s?.spotify?.missingScopes || [];
   if (!s?.spotify?.connected || missing.some(x => PLAYBACK_SCOPES.includes(x))) return { needsLogin: true };
   ready = true;
