@@ -49,7 +49,8 @@ let sync; // the data folder on GitHub
 let logins; // saving and filling logins
 let state;
 let history;
-let sidebarHidden = false;
+// Whether the sidebar is hidden (shown only from the left edge) is a saved setting.
+const sidebarHidden = () => !!(state && state.settings.sidebarHidden);
 let fullscreenTabId = null;
 const views = new Map(); // tabId -> WebContentsView
 const attached = new Set();
@@ -171,7 +172,7 @@ function viewModel() {
     },
     archive: state.archive.slice(0, 200),
     settings: state.settings,
-    sidebarHidden,
+    sidebarHidden: sidebarHidden(),
     downloads: downloads.slice(0, 5),
     maximized: !!(win && win.isMaximized()),
     colors: S.COLORS,
@@ -229,7 +230,7 @@ function layout() {
   }
 
   const full = !!fullscreenTabId && visible[0] === fullscreenTabId;
-  const left = full ? 0 : sidebarHidden ? GAP : state.settings.sidebarWidth;
+  const left = full ? 0 : sidebarHidden() ? GAP : state.settings.sidebarWidth;
   const top = full ? 0 : TOP;
   const width = Math.max(100, w - left - (full ? 0 : GAP));
   const height = Math.max(100, h - top - (full ? 0 : GAP));
@@ -245,7 +246,7 @@ function layout() {
     }
   });
 
-  if (peeking && sidebarHidden && !full) {
+  if (peeking && sidebarHidden() && !full) {
     ensurePeek().setBounds({ x: 0, y: 0, width: state.settings.sidebarWidth, height: h });
     win.contentView.addChildView(peekView); // on top of the tabs
   } else if (peekView && peeking) {
@@ -436,7 +437,7 @@ function runCommand(name) {
       return changed();
     }
     case 'toggleSidebar':
-      sidebarHidden = !sidebarHidden;
+      state.settings.sidebarHidden = !sidebarHidden();
       setPeek(false);
       return changed();
     case 'toggleSplit': return toggleSplit();
@@ -496,7 +497,7 @@ function ensurePeek() {
 }
 
 function setPeek(open) {
-  if (open && !sidebarHidden) return;
+  if (open && !sidebarHidden()) return;
   if (open === peeking) return;
   peeking = open;
   if (open) {
@@ -942,7 +943,7 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
           if (what === 'switchFirst') return switchSpace(S.spaceForNumber(state, 1).id);
           if (what === 'activeSpace') return S.activeSpace(state).name;
-          if (what === 'peekState') return { peeking, hidden: sidebarHidden, onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
+          if (what === 'peekState') return { peeking, hidden: sidebarHidden(), onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
           if (what === 'state') return S.serialize(state);
           if (what === 'logins') return store.status();
           if (what === 'contents') return views.get(arg).webContents;

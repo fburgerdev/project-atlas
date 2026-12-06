@@ -47,6 +47,7 @@ const ICON = {
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   audio: '<svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10H4z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg>',
   split: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M12 5v14"/></svg>',
+  restore: '<svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5V9h4.5"/></svg>',
 };
 
 function icon(cls, svg) {
@@ -172,6 +173,24 @@ function ago(ts) {
   return `${Math.round(h / 24)} d`;
 }
 
+function dayGroup(ts) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const day = 86400000;
+  if (ts >= start.getTime()) return 'Today';
+  if (ts >= start.getTime() - day) return 'Yesterday';
+  if (ts >= start.getTime() - 6 * day) return 'This week';
+  return 'Earlier';
+}
+
+// replaceChildren would write a left-out (null) part as the text "null".
+const fill = (box, ...nodes) => box.replaceChildren(...nodes.filter(Boolean));
+
+function closePanel() {
+  if (!panel) return;
+  panel = null;
+  render();
+}
+
 function renderPanel() {
   const box = $('panel');
   $('lists').hidden = !!panel;
@@ -182,14 +201,26 @@ function renderPanel() {
 
   if (panel === 'archive') {
     const entries = model.archive;
-    box.replaceChildren(
-      el('h3', {}, el('span', { text: 'Archive' }), entries.length ? el('button', { text: 'Clear', onclick: () => send('clearArchive') }) : null),
-      entries.length ? null : el('div', { class: 'note', text: 'Closed tabs, and tabs not opened for a while, land here.' }),
-      ...entries.map((a, index) => el('div', {
-        class: 'row',
-        title: a.url,
-        onclick: () => { send('restoreArchived', { index }); panel = null; render(); },
-      }, favicon(a), el('span', { class: 'title', text: a.title || displayUrl(a.url) }), el('span', { class: 'when', text: ago(a.closedAt) }))),
+    const rows = [];
+    let group = '';
+    entries.forEach((a, index) => {
+      const g = dayGroup(a.closedAt);
+      if (g !== group) { group = g; rows.push(el('div', { class: 'group', text: g })); }
+      const restore = el('span', { class: 'restore', title: 'Open again' });
+      restore.innerHTML = ICON.restore;
+      rows.push(el('div', {
+        class: 'row arch',
+        title: `${a.title || ''}\n${a.url}`,
+        onclick: () => { send('restoreArchived', { index }); closePanel(); },
+      }, favicon(a),
+      el('span', { class: 'lines' }, el('span', { class: 'title', text: a.title || displayUrl(a.url) }), el('span', { class: 'host', text: displayUrl(a.url) })),
+      el('span', { class: 'when', text: ago(a.closedAt) }),
+      restore));
+    });
+    fill(box,
+      el('h3', {}, el('span', { text: entries.length ? `Archive · ${entries.length}` : 'Archive' }), entries.length ? el('button', { text: 'Clear', onclick: () => send('clearArchive') }) : null),
+      entries.length ? null : el('div', { class: 'empty-arch' }, el('div', { class: 'big', text: 'Nothing archived' }), el('div', { text: 'Closed tabs, and tabs not opened for a while, land here.' })),
+      ...rows,
     );
     return;
   }
@@ -211,7 +242,7 @@ function renderPanel() {
   const syncLine = !sync ? '' : sync.error ? `Not saved to GitHub: ${sync.error}` : sync.lastPush ? `Saved to GitHub at ${time(sync.lastPush)}` : sync.enabled ? 'Up to date with GitHub' : 'Not saved to GitHub (test profile)';
   const lg = model.logins;
   const loginLine = !lg ? '' : lg.state === 'ready' ? `${lg.count} saved login${lg.count === 1 ? '' : 's'}, encrypted with your age key` : lg.reason;
-  box.replaceChildren(
+  fill(box,
     el('h3', {}, el('span', { text: 'Your data' })),
     el('div', { class: 'note' + (lg && lg.state !== 'ready' ? ' bad' : ''), text: loginLine }),
     el('div', { class: 'buttons' },
@@ -240,6 +271,8 @@ function render() {
   if (dragging) { pendingRender = true; return; }
   if (document.activeElement && document.activeElement.matches('#panel input, #space-head input')) { pendingRender = true; return; }
   pendingRender = false;
+  if (panel === 'archive' && panelSpaceId && panelSpaceId !== model.space.id) panel = null;
+  panelSpaceId = model.space.id;
   const key = JSON.stringify(model) + panel;
   if (key === lastKey) return;
   lastKey = key;
@@ -276,6 +309,16 @@ $('newtab').onclick = () => send('command', { name: 'newTab' });
 $('add-space').onclick = () => send('command', { name: 'newSpace' });
 $('toggle-sidebar').onclick = () => send('command', { name: 'toggleSidebar' });
 $('archive-btn').onclick = () => { panel = panel === 'archive' ? null : 'archive'; render(); };
+
+// The archive folds away by itself: once the pointer has left the sidebar for a moment,
+// or the space changes, the tabs come back. No button to press to get out of it.
+let archiveTimer = 0;
+$('sidebar').addEventListener('mouseleave', () => {
+  clearTimeout(archiveTimer);
+  if (panel === 'archive') archiveTimer = setTimeout(() => { if (panel === 'archive') closePanel(); }, 450);
+});
+$('sidebar').addEventListener('mouseenter', () => clearTimeout(archiveTimer));
+let panelSpaceId = null;
 $('settings-btn').onclick = () => { panel = panel === 'settings' ? null : 'settings'; render(); };
 $('space-head').oncontextmenu = (e) => { e.preventDefault(); send('spaceMenu', { spaceId: model.space.id }); };
 $('space-head').ondblclick = () => startRename(model.space.id);

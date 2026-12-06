@@ -196,3 +196,12 @@ test('number keys: the areas 1 to 8 in order, Home always 9', () => {
   assert.equal(S.spaceForNumber(state, 2).id, b.id);
   assert.equal(S.spaceForNumber(state, 5), null);
 });
+
+test('whether the sidebar is hidden is saved and survives a restart', () => {
+  const state = S.createState();
+  assert.equal(state.settings.sidebarHidden, false);
+  state.settings.sidebarHidden = true;
+  const loaded = S.loadState(JSON.parse(JSON.stringify(S.serialize(state))));
+  assert.equal(loaded.settings.sidebarHidden, true);
+  assert.equal(S.loadState({ spaces: [] }).settings.sidebarHidden, false);
+});
