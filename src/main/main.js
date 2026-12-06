@@ -36,7 +36,20 @@ const permissionAnswers = new Map(); // "origin|permission" -> boolean
 
 // ---------- saving ----------
 
-const dataFile = (name) => path.join(app.getPath('userData'), name);
+// Everything about Florian lives in one folder, saved to GitHub (see datasync.js);
+// Chromium's own profile (cookies, cache) stays beside it, on this laptop only.
+const dataDir = () => path.join(app.getPath('userData'), 'data');
+const dataFile = (name) => path.join(dataDir(), name);
+const DATA_REPO = 'https://github.com/fburgerdev/app-browser-data.git';
+
+// The first version kept its files in the profile folder itself.
+function moveOldFiles() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  for (const name of ['state.json', 'history.json']) {
+    const old = path.join(app.getPath('userData'), name);
+    if (fs.existsSync(old) && !fs.existsSync(dataFile(name))) fs.renameSync(old, dataFile(name));
+  }
+}
 
 function readJson(name) {
   try {
