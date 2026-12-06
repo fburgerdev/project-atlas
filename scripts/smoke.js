@@ -42,11 +42,11 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
 
   // Draws one of the browser's own pages off screen, so it can be checked even
   // when the display is locked. Page views are not part of it.
-  const offscreen = async (name, file, open) => {
+  const offscreen = async (name, file, open, query) => {
     const { BrowserWindow } = require('electron');
     const [w, h] = getWindow().getContentSize();
     const off = new BrowserWindow({ show: false, width: w, height: h, webPreferences: { offscreen: true, preload: paths.preload, sandbox: true, contextIsolation: true } });
-    await off.loadFile(path.join(paths.renderer, file));
+    await off.loadFile(path.join(paths.renderer, file), query ? { query } : undefined);
     if (open) off.webContents.send('open', open);
     await wait(900);
     const img = await off.webContents.capturePage();
@@ -73,6 +73,14 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await wait(600);
       await shoot('find');
       await offscreen('sidebar', 'index.html', null);
+      run('command', 'toggleSidebar');
+      run('peek', true);
+      await wait(600);
+      note('peek after edge: ' + JSON.stringify(run('peekState')));
+      await offscreen('peek', 'index.html', null, { peek: '1' });
+      run('peek', false);
+      note('peek after leaving: ' + JSON.stringify(run('peekState')));
+      run('command', 'toggleSidebar');
       await offscreen('commandbar', 'overlay.html', { mode: 'command', target: 'new', text: 'wiki', color: '#7aa8ff' });
       await offscreen('savebar', 'overlay.html', { mode: 'save-password', host: 'github.com', username: 'florian', update: false, color: '#7aa8ff' });
       await offscreen('passwords', 'overlay.html', { mode: 'passwords', color: '#7aa8ff' });

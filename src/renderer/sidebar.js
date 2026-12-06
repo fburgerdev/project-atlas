@@ -341,7 +341,26 @@ fitControls();
 
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) render(); }, 0));
 
+// ---- the left edge, as in Dot: with the sidebar hidden, resting the pointer at the
+// window's left edge brings the sidebar in over the page; leaving it lets it go. ----
+
+const PEEK = new URLSearchParams(location.search).has('peek');
+let peekTimer = 0;
+if (PEEK) {
+  document.body.classList.add('peek');
+  // A short grace, so the pointer can cross a gap without it closing.
+  document.body.addEventListener('mouseleave', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => send('peek', { open: false }), 320); });
+  document.body.addEventListener('mouseenter', () => clearTimeout(peekTimer));
+} else {
+  // A short dwell, so a pointer passing over the edge does not open it.
+  $('edge').addEventListener('mouseenter', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => send('peek', { open: true }), 90); });
+  $('edge').addEventListener('mouseleave', () => clearTimeout(peekTimer));
+  $('edge').addEventListener('click', () => send('peek', { open: true }));
+}
+
 window.browser.on('state', (m) => { model = m; render(); });
 window.browser.on('toast', toast);
+// Each time the peeking sidebar comes in, it slides in again.
+window.browser.on('peek-open', () => { const s = $('sidebar'); s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
 window.browser.on('rename-space', (spaceId) => setTimeout(() => startRename(spaceId), 30));
 window.browser.initial().then((m) => { if (!model) { model = m; render(); } });
