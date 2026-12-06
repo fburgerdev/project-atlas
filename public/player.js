@@ -50,9 +50,17 @@ function loadSdk() {
   window.onSpotifyWebPlaybackSDKReady = () => {
     sdk = new window.Spotify.Player({ name: 'Echo', getOAuthToken: cb => getToken().then(cb).catch(() => {}), volume: 0.8 });
     sdk.addListener('ready', ({ device_id }) => { localId = device_id; sdkWaiters.splice(0).forEach(f => f()); renderDevice(); });
-    sdk.addListener('not_ready', () => { localId = null; renderDevice(); });
+    sdk.addListener('not_ready', ({ device_id }) => {
+      // Spotify dropped this phone's player (sleep, network change). Reconnect it, and if it
+      // was playing, carry on where it was.
+      const was = now?.device?.id === device_id && Boolean(now?.is_playing);
+      if (localId === device_id) localId = null;
+      renderDevice();
+      if (out() === 'local') heal(was || recentlyLocal());
+    });
+    sdk.addListener('autoplay_failed', () => toast('Tap play once: the browser held the sound back'));
     sdk.addListener('player_state_changed', () => setTimeout(poll, 200));
-    for (const ev of ['initialization_error', 'authentication_error', 'account_error']) sdk.addListener(ev, ({ message }) => console.warn(ev, message));
+    for (const ev of ['initialization_error', 'authentication_error', 'account_error', 'playback_error']) sdk.addListener(ev, ({ message }) => console.warn(ev, message));
     sdk.connect();
   };
   const s = document.createElement('script');
@@ -62,90 +70,109 @@ function loadSdk() {
 const waitLocal = ms => localId ? Promise.resolve(localId) : new Promise(res => { const t = setTimeout(() => res(null), ms); sdkWaiters.push(() => { clearTimeout(t); res(localId); }); });
 const activate = () => { try { sdk?.activateElement?.(); } catch { /* not needed everywhere */ } media.arm(); };
 
-/* ---------- speakers ---------- */
-// Spotify lists only speakers that are online right now; the page remembers the ones it has
-// seen, so they stay in the list (marked offline) instead of vanishing.
-function remembered() { return store.get('echo.devices', {}); }
-async function onlineDevices() {
+/* ---------- where it plays: this phone or the Pi, nothing else ----------
+   One button switches between the two. "This phone" is Spotify's player inside the page
+   (Web Playback SDK). Spotify forgets that player when the phone sleeps or changes network,
+   and the page used to keep the old id, so Spotify answered "Device not found" and the music
+   stopped. Now the page checks the id against Spotify's list before using it, reconnects the
+   player when it is gone, and if it was playing, moves the song back onto it where it was. */
+const outKey = 'echo.out';
+const out = () => store.get(outKey) || (store.get(deviceKey) && store.get(deviceKey) !== 'local' ? 'pi' : 'local');
+let lastLocalPlay = 0, userPaused = false, healing = null, lastHeal = 0;
+const recentlyLocal = () => !userPaused && Date.now() - lastLocalPlay < 120e3;
+
+async function devicesNow() {
   const { devices = [] } = await sp('GET', '/me/player/devices') || {};
-  const mem = remembered();
-  for (const d of devices) if (d.id && d.id !== localId && d.name !== 'Echo') mem[d.name] = { id: d.id, name: d.name, type: d.type, seen: Date.now() };
-  store.set('echo.devices', mem);
-  return devices.filter(d => d.name !== 'Echo' || d.id === localId);
+  return devices;
+}
+
+// This phone's player, known to Spotify right now. force: reconnect even if it looks fine.
+async function ensureLocal(force = false) {
+  if (!sdk) { loadSdk(); const id = await waitLocal(10000); if (id && !force) return id; }
+  if (!sdk) return null;
+  if (!force && localId) {
+    try { if ((await devicesNow()).some(d => d.id === localId)) return localId; } catch (e) { if (e.status === 401) throw e; return localId; }
+  }
+  localId = null;
+  try { await sdk.disconnect(); } catch { /* already gone */ }
+  await new Promise(r => setTimeout(r, 300));
+  try { await sdk.connect(); } catch { /* reported by its events */ }
+  return waitLocal(10000);
+}
+
+// Reconnect this phone's player; resume: move the song back onto it and play.
+function heal(resume) {
+  if (healing) return healing;
+  if (Date.now() - lastHeal < 15000) return Promise.resolve(null);
+  lastHeal = Date.now();
+  healing = (async () => {
+    try {
+      const id = await ensureLocal(true);
+      if (id && resume) { await sp('PUT', '/me/player', { device_ids: [id], play: true }); setTimeout(poll, 800); setTimeout(poll, 2500); }
+      return id;
+    } catch { return null; } finally { healing = null; }
+  })();
+  return healing;
+}
+
+async function piDevice({ connect = true } = {}) {
+  let d = (await devicesNow()).find(x => x.name === piName);
+  if (d || !connect) return d || null;
+  const r = await api('/api/pi/speaker', {});
+  if (r.device) piName = r.device;
+  if (!r.ok) throw new Error(`${r.speaker || 'The Pi\'s speaker'} doesn't answer. Switch it on (or off your phone's Bluetooth), then try again.`);
+  for (let i = 0; i < 4 && !d; i++) { d = (await devicesNow()).find(x => x.name === piName); if (!d) await new Promise(res => setTimeout(res, 1000)); }
+  if (!d) throw new Error(`${piName} isn't in Spotify's list right now`);
+  return d;
 }
 
 async function chooseDevice() {
-  const chosen = store.get(deviceKey);
-  let online = [];
-  try { online = await onlineDevices(); } catch (e) { if (e.status === 401) throw e; }
-  if (chosen === 'local') { const id = localId || await waitLocal(4000); if (id) return id; }
-  const byName = chosen && online.find(d => d.name === chosen);
-  if (byName) return byName.id;
-  const active = online.find(d => d.is_active);
-  if (active) return active.id;
-  const id = localId || await waitLocal(2500);
-  if (id) return id;
-  if (online[0]) return online[0].id;
-  return null;
+  if (out() === 'pi') return (await piDevice()).id;
+  const id = await ensureLocal();
+  if (!id) throw new Error('This phone\'s player didn\'t start. Reload Echo and try again.');
+  return id;
 }
 
-export async function openDevices() {
-  $('devices').classList.remove('hidden');
-  const list = $('device-list');
-  const draw = (online, note = '') => {
-    const cur = now?.device;
-    const rows = [];
-    rows.push(`<button class="dev${cur && cur.id === localId ? ' cur' : ''}${localId ? '' : ' off'}" data-dev="local">${icon('phone')}<span>This device<small>${localId ? 'this phone or browser' : 'starting…'}</small></span></button>`);
-    const shown = new Set();
-    for (const d of online) {
-      if (d.id === localId) continue;
-      shown.add(d.name);
-      rows.push(`<button class="dev${cur && cur.id === d.id ? ' cur' : ''}" data-dev="${esc(d.name)}">${icon(d.type === 'Smartphone' ? 'phone' : d.type === 'TV' ? 'tv' : d.type === 'Computer' ? 'computer' : 'speaker')}<span>${esc(d.name)}<small>${cur && cur.id === d.id ? 'playing' : 'online'}</small></span></button>`);
-    }
-    for (const d of Object.values(remembered()).sort((a, b) => b.seen - a.seen)) {
-      if (shown.has(d.name) || Date.now() - d.seen > 60 * 864e5) continue;
-      rows.push(`<button class="dev off" data-dev="${esc(d.name)}" data-off="1">${icon(d.type === 'Smartphone' ? 'phone' : d.type === 'Computer' ? 'computer' : 'speaker')}<span>${esc(d.name)}<small>offline · open Spotify on it once to wake it</small></span></button>`);
-    }
-    list.innerHTML = rows.join('') + (note ? `<p class="small muted">${note}</p>` : '');
-  };
-  draw([], 'Looking for speakers…');
-  try { draw(await onlineDevices()); } catch (e) { draw([], esc(e.message)); }
+const playingOn = () => !now?.device ? null : now.device.id === localId || now.device.name === 'Echo' ? 'local' : now.device.name === piName ? 'pi' : 'other';
+
+// The one button: switch to the other one.
+export async function toggleOut() {
+  const cur = playingOn() === 'pi' || (playingOn() !== 'local' && out() === 'pi') ? 'pi' : 'local';
+  return cur === 'pi' ? toLocal() : toPi();
 }
 
-async function pickDevice(name, offline) {
+async function toLocal() {
   activate();
-  store.set(deviceKey, name);
-  $('devices').classList.add('hidden');
-  if (offline) { toast(`${name} is offline. Open Spotify on it once, then pick it again.`); return; }
+  store.set(outKey, 'local'); store.set(deviceKey, 'local');
+  renderDevice();
+  if (!now?.item && !pendingPlay) { toast('Plays on this phone from now on'); return; }
+  toast('Moving to this phone…', 10000);
   try {
-    const id = name === 'local' ? (localId || await waitLocal(4000)) : (await onlineDevices()).find(d => d.name === name)?.id;
-    if (!id) throw new Error('That speaker is not reachable right now');
+    const id = await ensureLocal();
+    if (!id) throw new Error('This phone\'s player didn\'t start. Reload Echo and try again.');
     if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(id, p.body); }
     else await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(now?.is_playing) });
-    setTimeout(poll, 600);
-  } catch (e) { toast(e.message); }
+    toast('Playing on this phone');
+    setTimeout(poll, 600); setTimeout(poll, 2000);
+  } catch (e) { toast(e.message, 4000); }
 }
 
 // One tap to the Pi: the Pi connects its Bluetooth speaker first (it would take the song and
 // fail without it), then playback moves there and keeps going where it was.
 export async function toPi() {
   activate();
+  store.set(outKey, 'pi'); store.set(deviceKey, piName);
+  renderDevice();
   if (now?.device?.name === piName) { toast(`Already playing on ${piName}`); return; }
   toast('Connecting the Pi\'s speaker…', 16000);
-  let r;
-  try { r = await api('/api/pi/speaker', {}); } catch (e) { toast(e.message); return; }
-  if (r.device) piName = r.device;
-  if (!r.ok) { toast(`${r.speaker || 'The speaker'} doesn't answer. Switch it on (or off your phone's Bluetooth), then tap Pi again.`, 5000); return; }
   try {
-    const d = (await onlineDevices()).find(x => x.name === piName);
-    if (!d) { toast(`${piName} isn't in Spotify's list right now`, 4000); return; }
-    store.set(deviceKey, piName);
+    const d = await piDevice();
     if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(d.id, p.body); }
     else if (now?.item) await sp('PUT', '/me/player', { device_ids: [d.id], play: Boolean(now.is_playing) });
     else { toast(`Plays on ${piName} from now on`); return; }
     toast(`Playing on ${piName}`);
     setTimeout(poll, 600); setTimeout(poll, 2000);
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message, 5000); }
 }
 
 /* ---------- Liked Songs: the heart ---------- */
@@ -205,8 +232,8 @@ export async function play(body, meta = {}, { shuffle = false, fallback = null }
   render();
   openMini();
   try {
+    userPaused = false;
     const id = await chooseDevice();
-    if (!id) { pendingPlay = { body }; openDevices(); toast('Pick where to play'); return; }
     await sp('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${id}`).catch(() => {});
     try { await send(id, body); }
     catch (e) { if (fallback && (e.status === 400 || e.status === 404 || e.status === 403)) await send(id, fallback); else throw e; }
@@ -217,6 +244,14 @@ async function send(id, body) {
   try { await sp('PUT', `/me/player/play?device_id=${id}`, body); }
   catch (e) {
     if (e.status !== 404) throw e;
+    if (id === localId || out() === 'local') {
+      const fresh = await ensureLocal(true);
+      if (!fresh) throw new Error('This phone\'s player didn\'t come back. Reload Echo and try again.');
+      await sp('PUT', `/me/player/play?device_id=${fresh}`, body);
+      store.set(deviceKey, 'local');
+      setTimeout(poll, 400); setTimeout(poll, 1500);
+      return;
+    }
     await sp('PUT', '/me/player', { device_ids: [id], play: false });
     await new Promise(r => setTimeout(r, 700));
     await sp('PUT', `/me/player/play?device_id=${id}`, body);
@@ -236,8 +271,19 @@ export async function control(action) {
     const pos = livePos();
     if (action === 'play' || action === 'pause') action = (action === 'play') === Boolean(now?.is_playing) ? 'none' : 'toggle';
     if (action === 'toggle') {
-      if (now?.is_playing) { now.is_playing = false; render(); await sp('PUT', '/me/player/pause'); }
-      else { if (now) { now.is_playing = true; nowAt = Date.now(); render(); } await sp('PUT', '/me/player/play'); }
+      if (now?.is_playing) { userPaused = true; now.is_playing = false; render(); await sp('PUT', '/me/player/pause'); }
+      else {
+        userPaused = false;
+        if (now) { now.is_playing = true; nowAt = Date.now(); render(); }
+        try { await sp('PUT', '/me/player/play'); }
+        catch (e) {
+          // Nothing active any more (this phone's player was dropped): bring it back here.
+          if (e.status !== 404 || out() !== 'local') throw e;
+          const id = await ensureLocal(true);
+          if (!id) throw e;
+          await sp('PUT', '/me/player', { device_ids: [id], play: true });
+        }
+      }
     }
     if (action === 'next') { if (queueItems.length) { await api('/api/queue/next', {}); loadQueue(); } else await sp('POST', '/me/player/next'); }
     if (action === 'prev') await sp(pos > 5000 ? 'PUT' : 'POST', pos > 5000 ? '/me/player/seek?position_ms=0' : '/me/player/previous');
@@ -261,6 +307,9 @@ export async function poll() {
   try {
     const s = await sp('GET', '/me/player?additional_types=episode');
     now = s; nowAt = Date.now();
+    if (s?.device && s.device.id === localId && s.is_playing) lastLocalPlay = Date.now();
+    // This phone was playing, nobody paused, and now nothing plays anywhere: it was dropped.
+    if (out() === 'local' && recentlyLocal() && !pending && (!s?.device || (s.device.name === 'Echo' && s.device.id !== localId))) heal(true);
     if (pending && s?.item && (Date.now() - pending.at > 1200 || s.item.name === pending.title)) pending = null;
     if (pending && Date.now() - pending.at > 15000) pending = null;
     vol.check();
@@ -568,13 +617,14 @@ function deviceLabel() {
   return d.id === localId ? 'This device' : d.name;
 }
 export function renderDevice() {
-  const label = deviceLabel();
-  $('sheet-device').querySelector('span').textContent = label || 'Choose a speaker';
-  for (const el of document.querySelectorAll('[data-device-chip]')) {
-    el.innerHTML = `${icon('speaker', false, 16)}<span>${esc(label || 'Speaker')}</span>`;
-    el.classList.toggle('live', Boolean(now?.is_playing));
+  // The button shows where it plays (or will play); a tap moves it to the other one.
+  const on = playingOn();
+  const pi = on === 'pi' || (on !== 'local' && out() === 'pi');
+  for (const el of document.querySelectorAll('[data-out]')) {
+    el.innerHTML = `${icon(pi ? 'pi' : 'phone', false, 16)}<span>${pi ? 'Pi' : 'This phone'}</span>`;
+    el.classList.toggle('on', pi);
+    el.setAttribute('aria-label', pi ? 'Playing on the Pi. Tap to play on this phone' : 'Playing on this phone. Tap to play on the Pi');
   }
-  for (const el of document.querySelectorAll('[data-pi]')) el.classList.toggle('on', now?.device?.name === piName);
 }
 
 export function openSheet() { setTimeout(() => wave.kick(), 50); $('sheet').classList.add('open'); $('sheet').setAttribute('aria-hidden', 'false'); history.pushState({ sheet: true }, ''); }
@@ -589,7 +639,7 @@ export function closeSheet(fromHistory) {
 export async function init() {
   $('mini').addEventListener('click', e => { if (e.target.closest('.pp')) control('toggle'); else if (e.target.closest('.lk')) toggleLike(); else openSheet(); });
   $('sheet-like').onclick = toggleLike;
-  document.addEventListener('click', e => { if (e.target.closest('[data-pi]')) toPi(); });
+  document.addEventListener('click', e => { if (e.target.closest('[data-out]')) toggleOut(); });
   $('sheet-close').onclick = () => closeSheet();
   $('sheet-list').onclick = () => { const uri = now?.context?.uri; closeSheet(); if (uri && contextOpener) contextOpener(uri); };
   $('sheet-play').onclick = () => control('toggle');
@@ -598,14 +648,6 @@ export async function init() {
   $('sheet-back').onclick = () => control('back');
   $('sheet-fwd').onclick = () => control('fwd');
   $('sheet-shuffle').onclick = () => control('shuffle');
-  $('sheet-device').onclick = openDevices;
-  $('devices-close').onclick = () => $('devices').classList.add('hidden');
-  $('devices').addEventListener('click', e => {
-    if (e.target === $('devices')) $('devices').classList.add('hidden');
-    const b = e.target.closest('[data-dev]');
-    if (b) pickDevice(b.dataset.dev, b.dataset.off === '1');
-  });
-  document.addEventListener('click', e => { if (e.target.closest('[data-device-chip]')) openDevices(); });
   wave.bind();
   $('sheet-queue').onclick = openQueue;
   $('queue-close').onclick = () => $('queue').classList.add('hidden');
@@ -635,8 +677,11 @@ export async function init() {
   // While the phone is locked, keep polling only when its media controls are showing
   // (every 5 s), so the lock screen shows the right song.
   let hiddenTick = 0;
-  pollTimer = setInterval(() => { if (!document.hidden) poll(); else if (media.active() && ++hiddenTick % 2 === 0) poll(); }, 2500);
+  // Also while this phone itself plays with the screen off, so a dropped player is noticed.
+  pollTimer = setInterval(() => { if (!document.hidden) poll(); else if ((media.active() || (out() === 'local' && recentlyLocal())) && ++hiddenTick % 2 === 0) poll(); }, 2500);
   tickTimer = setInterval(() => { if (now?.is_playing && !document.hidden) render(); }, 500);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (sdk && !localId) sdk.connect(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (sdk && out() === 'local') ensureLocal().catch(() => {}); } });
+  window.addEventListener('online', () => { if (sdk && out() === 'local') heal(recentlyLocal()); });
+  renderDevice();
   return { needsLogin: false };
 }

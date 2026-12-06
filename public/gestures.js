@@ -162,7 +162,6 @@ function tabs({ current, show, step }) {
 export function init(nav) {
   mini();
   sheet();
-  panel('devices');
   panel('queue');
   tabs(nav);
 }

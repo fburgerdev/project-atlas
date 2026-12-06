@@ -88,7 +88,7 @@ export function render(tab) {
   markNow();
 }
 
-const top = (title, withBack, extra = '') => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `${logo()}<h1>${esc(title)}</h1>`}<div class="tools">${extra}<button class="chip pi" data-pi aria-label="Play on the Pi">${icon('pi', false, 16)}<span>Pi</span></button><button class="chip" data-device-chip>${icon('speaker', false, 16)}<span>Speaker</span></button></div></div>`;
+const top = (title, withBack, extra = '') => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `${logo()}<h1>${esc(title)}</h1>`}<div class="tools">${extra}<button class="chip pi" data-out aria-label="Where it plays">${icon('phone', false, 16)}<span>This phone</span></button></div></div>`;
 const banner = () => needsLogin ? `<div id="banner">To play here, Spotify needs one more permission. <a href="/api/spotify/login">Reconnect Spotify</a></div>` : '';
 
 function listTile(l, big) {

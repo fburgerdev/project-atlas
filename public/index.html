@@ -89,8 +89,7 @@
     <button id="sheet-queue" aria-label="Queue"><svg class="i"><use href="#i-queue"/></svg><b></b></button>
   </div>
   <div class="foot">
-    <button id="sheet-device" class="chip"><svg class="i" style="width:18px;height:18px"><use href="#i-speaker"/></svg><span>Choose a speaker</span></button>
-    <button class="chip pi" data-pi aria-label="Play on the Pi"><svg class="i" style="width:18px;height:18px"><use href="#i-pi"/></svg><span>Pi</span></button>
+    <button class="chip pi" data-out aria-label="Where it plays"><svg class="i" style="width:18px;height:18px"><use href="#i-phone"/></svg><span>This phone</span></button>
     <input id="sheet-vol" class="hidden" type="range" min="0" max="100" value="60" aria-label="Volume">
     <span id="sheet-volpct" class="volpct hidden"></span>
   </div>
@@ -106,15 +105,6 @@
   </div>
 </div>
 
-<div id="devices" class="hidden">
-  <div class="panel">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <h3 class="sec" style="margin:0">Play on</h3>
-      <button id="devices-close" class="btn">Close</button>
-    </div>
-    <div id="device-list"></div>
-  </div>
-</div>
 
 <nav class="tabs">
   <button data-tab="music" class="active"><svg class="i"><use href="#i-music"/></svg>Music</button>
