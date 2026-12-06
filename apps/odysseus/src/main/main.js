@@ -1,0 +1,974 @@
+'use strict';
+// The Electron main process: one window whose base page is the sidebar,
+// one WebContentsView per loaded tab placed right of it, and an overlay view
+// for the command bar and the find bar.
+
+const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, clipboard, shell, dialog, screen } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const S = require('./state');
+const H = require('./history');
+const { resolveInput, searchUrl } = require('./url');
+const { suggest } = require('./suggest');
+const { shortcutFor } = require('./shortcuts');
+const { PasswordStore } = require('./passwords');
+const { DataSync } = require('./datasync');
+const { createLogins } = require('./logins');
+const { importDia } = require('./dia');
+
+const GAP = 8;
+const TOP = 40; // the top bar, as tall as Windows' own window buttons
+const RADIUS = 10;
+const RAIL = '#171924';
+const FRAME_TINT = 0.3; // how much of the space's colour the frame takes, as in sidebar.css
+
+// The frame colour, as Arc does: the space's colour laid over the rail. Matches
+// sidebar.css's color-mix, so Windows' own buttons sit on the same colour.
+function frameColor(space) {
+  const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [a, b] = [hex(space), hex(RAIL)];
+  return '#' + a.map((v, i) => Math.round(v * FRAME_TINT + b[i] * (1 - FRAME_TINT)).toString(16).padStart(2, '0')).join('');
+}
+const RENDERER = path.join(__dirname, '..', 'renderer');
+const PRELOAD = path.join(__dirname, '..', 'preload.js');
+const TAB_PRELOAD = path.join(__dirname, '..', 'tab-preload.js');
+const SYNC_MS = 5 * 60 * 1000;
+const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
+// Test runs (scripts/smoke.js, scripts/sitecheck.js) keep the window hidden, so they do
+// not pop up on Florian's screen while he works.
+const HEADLESS = !!(process.env.APP_BROWSER_SMOKE || process.env.APP_BROWSER_SITECHECK);
+
+let win = null;
+let overlay = null; // WebContentsView for the command bar and find bar
+let overlayMode = null; // null | 'command' | 'find' | 'save-password' | 'passwords'
+let peekView = null; // the sidebar brought in over the page from the left edge
+let peeking = false;
+let frame = '';
+let store; // saved logins
+let sync; // the data folder on GitHub
+let logins; // saving and filling logins
+let state;
+let history;
+// Whether the sidebar is hidden (shown only from the left edge) is a saved setting.
+const sidebarHidden = () => !!(state && state.settings.sidebarHidden);
+let fullscreenTabId = null;
+const views = new Map(); // tabId -> WebContentsView
+const attached = new Set();
+const loading = new Set();
+const audible = new Set();
+const downloads = [];
+const permissionAnswers = new Map(); // "origin|permission" -> boolean
+
+// ---------- saving ----------
+
+// Everything about Florian lives in one folder, saved to GitHub (see datasync.js);
+// Chromium's own profile (cookies, cache) stays beside it, on this laptop only.
+const dataDir = () => path.join(app.getPath('userData'), 'data');
+const dataFile = (name) => path.join(dataDir(), name);
+const DATA_REPO = 'https://github.com/fburgerdev/app-browser-data.git';
+
+// The first version kept its files in the profile folder itself.
+function moveOldFiles() {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  for (const name of ['state.json', 'history.json']) {
+    const old = path.join(app.getPath('userData'), name);
+    if (fs.existsSync(old) && !fs.existsSync(dataFile(name))) fs.renameSync(old, dataFile(name));
+  }
+}
+
+function readJson(name) {
+  try {
+    return JSON.parse(fs.readFileSync(dataFile(name), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(name, data) {
+  const file = dataFile(name);
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 1)); // one value a line: small diffs on GitHub
+  fs.renameSync(file + '.tmp', file);
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 500);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!state) return;
+  try {
+    if (win && !win.isDestroyed()) {
+      state.window = { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+    }
+    writeJson('state.json', S.serialize(state));
+    writeJson('history.json', history);
+  } catch (err) {
+    console.error('save failed', err);
+  }
+}
+
+// ---------- pushing changes to the sidebar ----------
+
+let pushPending = false;
+function changed() {
+  scheduleSave();
+  if (pushPending) return;
+  pushPending = true;
+  setImmediate(() => {
+    pushPending = false;
+    if (!win || win.isDestroyed()) return;
+    layout();
+    const model = viewModel();
+    win.webContents.send('state', model);
+    if (peekView) peekView.webContents.send('state', model);
+    const color = frameColor(S.activeSpace(state).color);
+    if (color !== frame) {
+      frame = color;
+      win.setBackgroundColor(color);
+      if (win.setTitleBarOverlay) win.setTitleBarOverlay({ color, symbolColor: '#dfe1ee', height: TOP });
+    }
+  });
+}
+
+function tabModel(id) {
+  const tab = state.tabs[id];
+  return {
+    id,
+    title: tab.title || tab.url,
+    url: tab.url,
+    favicon: tab.favicon || null,
+    pinned: !!tab.pinnedUrl,
+    loaded: views.has(id),
+    loading: loading.has(id),
+    audible: audible.has(id),
+  };
+}
+
+function viewModel() {
+  const space = S.activeSpace(state);
+  const wc = activeContents();
+  const activeTab = state.tabs[space.activeTabId];
+  return {
+    spaces: (() => { const numbers = S.spaceNumbers(state); return state.spaces.map((s) => ({ id: s.id, name: s.name, color: s.color, number: numbers.get(s.id) || null })); })(),
+    space: {
+      id: space.id,
+      name: space.name,
+      color: space.color,
+      pinned: space.pinned.map(tabModel),
+      tabs: space.tabs.map(tabModel),
+      activeTabId: space.activeTabId,
+      split: space.split,
+    },
+    nav: {
+      url: activeTab ? activeTab.url : '',
+      title: activeTab ? activeTab.title : '',
+      loading: !!(activeTab && loading.has(activeTab.id)),
+      canGoBack: !!(wc && wc.navigationHistory.canGoBack()),
+      canGoForward: !!(wc && wc.navigationHistory.canGoForward()),
+    },
+    archive: state.archive.slice(0, 200),
+    settings: state.settings,
+    sidebarHidden: sidebarHidden(),
+    downloads: downloads.slice(0, 5),
+    maximized: !!(win && win.isMaximized()),
+    colors: S.COLORS,
+    sync: sync ? { ...sync.status } : null,
+    logins: store ? store.status() : null,
+  };
+}
+
+// ---------- tab views ----------
+
+function activeContents() {
+  const space = S.activeSpace(state);
+  const view = space.activeTabId && views.get(space.activeTabId);
+  return view ? view.webContents : null;
+}
+
+function ensureView(tabId) {
+  let view = views.get(tabId);
+  if (view) return view;
+  const tab = state.tabs[tabId];
+  view = new WebContentsView({
+    webPreferences: { preload: TAB_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: !HEADLESS },
+  });
+  view.setBackgroundColor('#ffffff');
+  view.setBorderRadius(RADIUS);
+  views.set(tabId, view);
+  wireContents(tabId, view.webContents);
+  view.webContents.loadURL(tab.url).catch(() => {});
+  return view;
+}
+
+function destroyView(tabId) {
+  const view = views.get(tabId);
+  if (!view) return;
+  if (attached.has(tabId)) win.contentView.removeChildView(view);
+  attached.delete(tabId);
+  views.delete(tabId);
+  loading.delete(tabId);
+  audible.delete(tabId);
+  if (fullscreenTabId === tabId) fullscreenTabId = null;
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+
+function layout() {
+  if (!win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  let visible = S.visibleTabs(state);
+  if (fullscreenTabId && visible.includes(fullscreenTabId)) visible = [fullscreenTabId];
+
+  for (const id of [...attached]) {
+    if (!visible.includes(id)) {
+      win.contentView.removeChildView(views.get(id));
+      attached.delete(id);
+    }
+  }
+
+  const full = !!fullscreenTabId && visible[0] === fullscreenTabId;
+  const left = full ? 0 : sidebarHidden() ? GAP : state.settings.sidebarWidth;
+  const top = full ? 0 : TOP;
+  const width = Math.max(100, w - left - (full ? 0 : GAP));
+  const height = Math.max(100, h - top - (full ? 0 : GAP));
+  const colWidth = visible.length === 2 ? Math.floor((width - GAP) / 2) : width;
+
+  visible.forEach((id, i) => {
+    const view = ensureView(id);
+    view.setBorderRadius(full ? 0 : RADIUS);
+    view.setBounds({ x: left + i * (colWidth + GAP), y: top, width: i === 1 ? width - colWidth - GAP : colWidth, height });
+    if (!attached.has(id)) {
+      win.contentView.addChildView(view);
+      attached.add(id);
+    }
+  });
+
+  if (peeking && sidebarHidden() && !full) {
+    ensurePeek().setBounds({ x: 0, y: 0, width: state.settings.sidebarWidth, height: h });
+    win.contentView.addChildView(peekView); // on top of the tabs
+  } else if (peekView && peeking) {
+    peeking = false;
+    win.contentView.removeChildView(peekView);
+  }
+
+  if (overlay && overlayMode) {
+    if (overlayMode === 'find') {
+      const fw = 360;
+      overlay.setBounds({ x: left + width - fw - 12, y: top + 10, width: fw, height: 48 });
+    } else if (overlayMode === 'save-password') {
+      const fw = 380;
+      overlay.setBounds({ x: left + width - fw - 12, y: top + 10, width: fw, height: 132 });
+    } else {
+      overlay.setBounds({ x: 0, y: 0, width: w, height: h });
+    }
+    win.contentView.addChildView(overlay); // re-adding puts it on top
+  }
+}
+
+function focusActive() {
+  const wc = activeContents();
+  if (wc && !overlayMode) wc.focus();
+}
+
+function wireContents(tabId, wc) {
+  const isCurrent = () => views.get(tabId) && views.get(tabId).webContents === wc;
+
+  wc.on('page-title-updated', (_e, title) => {
+    if (!isCurrent()) return;
+    S.updateTab(state, tabId, { title });
+    H.setTitle(history, wc.getURL(), title);
+    changed();
+  });
+  wc.on('page-favicon-updated', (_e, favicons) => {
+    const icon = favicons.find((f) => f && f !== 'data:,');
+    if (!isCurrent() || !icon) return;
+    S.updateTab(state, tabId, { favicon: icon });
+    changed();
+  });
+  const navigated = (url) => {
+    if (!isCurrent() || url.startsWith('data:')) return;
+    S.updateTab(state, tabId, { url });
+    H.addVisit(history, url, wc.getTitle());
+    changed();
+  };
+  wc.on('did-navigate', (_e, url) => navigated(url));
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && navigated(url));
+  wc.on('did-start-loading', () => {
+    loading.add(tabId);
+    changed();
+  });
+  wc.on('did-stop-loading', () => {
+    loading.delete(tabId);
+    changed();
+  });
+  wc.on('audio-state-changed', (e) => {
+    if (e.audible) audible.add(tabId);
+    else audible.delete(tabId);
+    changed();
+  });
+  wc.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return; // -3: aborted, e.g. a download
+    wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorPage(url, description))).catch(() => {});
+  });
+  wc.on('enter-html-full-screen', () => {
+    fullscreenTabId = tabId;
+    win.setFullScreen(true);
+    changed();
+  });
+  wc.on('leave-html-full-screen', () => {
+    fullscreenTabId = null;
+    win.setFullScreen(false);
+    changed();
+  });
+  wc.on('found-in-page', (_e, result) => {
+    if (overlay && overlayMode === 'find') overlay.webContents.send('found', result);
+  });
+  wc.on('before-input-event', (event, input) => onInput(event, input));
+  wc.on('context-menu', (_e, params) => pageMenu(tabId, wc, params).popup({ window: win }));
+  wc.setWindowOpenHandler(({ url, disposition }) => {
+    if (disposition === 'new-window') {
+      // a real popup (sign-in windows and the like) keeps its opener
+      return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true } };
+    }
+    openTab(url, { background: disposition === 'background-tab', afterTabId: tabId });
+    return { action: 'deny' };
+  });
+}
+
+function errorPage(url, description) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  return `<!doctype html><title>Could not load</title><body style="font:15px system-ui;padding:48px;color:#333">
+<h2 style="font-weight:600">This page did not load</h2><p>${esc(url)}</p><p style="color:#888">${esc(description)}</p>
+<p style="color:#888">Ctrl+R tries again.</p></body>`;
+}
+
+// ---------- commands ----------
+
+function openTab(url, opts = {}) {
+  const tab = S.openTab(state, url, opts);
+  if (!opts.background) {
+    ensureView(tab.id);
+    afterSwitch();
+  }
+  changed();
+  return tab;
+}
+
+function activateTab(tabId) {
+  if (!state.tabs[tabId]) return;
+  S.activateTab(state, tabId);
+  afterSwitch();
+}
+
+function afterSwitch() {
+  changed();
+  setImmediate(focusActive);
+}
+
+function closeTab(tabId) {
+  if (!tabId || !state.tabs[tabId]) return;
+  S.closeTab(state, tabId);
+  destroyView(tabId);
+  afterSwitch();
+}
+
+function cycleTab(step) {
+  const space = S.activeSpace(state);
+  const list = S.orderedTabs(space);
+  if (!list.length) return;
+  const i = list.indexOf(space.activeTabId);
+  activateTab(list[(i + step + list.length) % list.length]);
+}
+
+function toggleSplit() {
+  const space = S.activeSpace(state);
+  if (space.split) {
+    S.clearSplit(state, space.id);
+  } else {
+    const list = S.orderedTabs(space);
+    const other = list.includes(space.previousTabId) ? space.previousTabId : list.find((id) => id !== space.activeTabId);
+    if (space.activeTabId && other) S.setSplit(state, space.activeTabId, other);
+  }
+  afterSwitch();
+}
+
+function switchSpace(id) {
+  S.switchSpace(state, id);
+  afterSwitch();
+}
+
+function zoom(step) {
+  const wc = activeContents();
+  if (!wc) return;
+  wc.setZoomLevel(step === 0 ? 0 : wc.getZoomLevel() + step * 0.5);
+}
+
+function reload() {
+  const space = S.activeSpace(state);
+  const wc = activeContents();
+  const tab = state.tabs[space.activeTabId];
+  if (!wc || !tab) return;
+  if (wc.getURL().startsWith('data:')) wc.loadURL(tab.url).catch(() => {});
+  else wc.reload();
+}
+
+function runCommand(name) {
+  const space = S.activeSpace(state);
+  const wc = activeContents();
+  switch (name) {
+    case 'newTab': return openOverlay('command', { target: 'new', text: '' });
+    case 'editUrl': {
+      const tab = state.tabs[space.activeTabId];
+      return openOverlay('command', { target: tab ? 'current' : 'new', text: tab ? tab.url : '' });
+    }
+    case 'closeTab': return closeTab(space.activeTabId);
+    case 'reopenClosed': {
+      if (S.reopenLastClosed(state)) afterSwitch();
+      return;
+    }
+    case 'togglePin': {
+      const id = space.activeTabId;
+      if (!id) return;
+      if (S.isPinned(state, id)) S.unpinTab(state, id);
+      else S.pinTab(state, id);
+      return changed();
+    }
+    case 'toggleSidebar':
+      state.settings.sidebarHidden = !sidebarHidden();
+      setPeek(false);
+      return changed();
+    case 'toggleSplit': return toggleSplit();
+    case 'nextTab': return cycleTab(1);
+    case 'prevTab': return cycleTab(-1);
+    case 'newSpace': {
+      S.addSpace(state);
+      changed();
+      return win.webContents.send('rename-space', S.activeSpace(state).id);
+    }
+    case 'copyUrl': {
+      const tab = state.tabs[space.activeTabId];
+      if (tab) {
+        clipboard.writeText(tab.url);
+        win.webContents.send('toast', 'Link copied');
+      }
+      return;
+    }
+    case 'reload': return reload();
+    case 'back': return wc && wc.navigationHistory.canGoBack() && wc.navigationHistory.goBack();
+    case 'forward': return wc && wc.navigationHistory.canGoForward() && wc.navigationHistory.goForward();
+    case 'find': return wc && openOverlay('find', {});
+    case 'zoomIn': return zoom(1);
+    case 'zoomOut': return zoom(-1);
+    case 'zoomReset': return zoom(0);
+    case 'devTools': return wc && wc.toggleDevTools();
+    case 'passwords': return openOverlay('passwords', {});
+    case 'fullscreen': return win.setFullScreen(!win.isFullScreen());
+    case 'lastSpace':
+      S.toggleLastSpace(state);
+      return afterSwitch();
+    default:
+      if (/^space[1-9]$/.test(name)) {
+        const target = S.spaceForNumber(state, Number(name.slice(5)));
+        if (target) switchSpace(target.id);
+      }
+  }
+}
+
+function onInput(event, input) {
+  const name = shortcutFor(input);
+  if (!name) return;
+  event.preventDefault();
+  runCommand(name);
+}
+
+// ---------- the peeking sidebar ----------
+
+function ensurePeek() {
+  if (peekView) return peekView;
+  peekView = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS } });
+  peekView.setBackgroundColor('#00000000');
+  peekView.webContents.on('before-input-event', (e, input) => onInput(e, input));
+  peekView.webContents.loadFile(path.join(RENDERER, 'index.html'), { query: { peek: '1' } });
+  peekView.webContents.once('did-finish-load', () => peekView.webContents.send('state', viewModel()));
+  return peekView;
+}
+
+function setPeek(open) {
+  if (open && !sidebarHidden()) return;
+  if (open === peeking) return;
+  peeking = open;
+  if (open) {
+    layout();
+    const wc = peekView.webContents;
+    if (wc.isLoading()) wc.once('did-finish-load', () => wc.send('peek-open'));
+    else wc.send('peek-open');
+  } else if (peekView) {
+    win.contentView.removeChildView(peekView);
+    focusActive();
+  }
+}
+
+// ---------- the overlay: command bar and find bar ----------
+
+function ensureOverlay() {
+  if (overlay) return overlay;
+  overlay = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS } });
+  overlay.setBackgroundColor('#00000000');
+  overlay.webContents.on('before-input-event', (e, input) => onInput(e, input));
+  overlay.webContents.loadFile(path.join(RENDERER, 'overlay.html'));
+  return overlay;
+}
+
+function openOverlay(mode, data) {
+  ensureOverlay();
+  overlayMode = mode;
+  layout();
+  const send = () => {
+    overlay.webContents.send('open', { mode, color: S.activeSpace(state).color, ...data });
+    overlay.webContents.focus();
+  };
+  if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function closeOverlay() {
+  if (!overlay || !overlayMode) return;
+  if (overlayMode === 'find') {
+    const wc = activeContents();
+    if (wc) wc.stopFindInPage('keepSelection');
+  }
+  overlayMode = null;
+  win.contentView.removeChildView(overlay);
+  focusActive();
+}
+
+function suggestionsFor(text) {
+  const tabs = Object.values(state.tabs).filter((t) => S.spaceOfTab(state, t.id));
+  const spaces = state.spaces.filter((s) => s.id !== state.activeSpaceId);
+  return suggest(text, { tabs, history, archive: state.archive, spaces, engine: state.settings.searchEngine });
+}
+
+function chooseSuggestion(item, target) {
+  closeOverlay();
+  if (!item) return;
+  if (item.kind === 'tab' && item.tabId && state.tabs[item.tabId]) return activateTab(item.tabId);
+  if (item.kind === 'space' && item.spaceId) return switchSpace(item.spaceId);
+  const wc = activeContents();
+  if (target === 'current' && wc) {
+    wc.loadURL(item.url).catch(() => {});
+    return;
+  }
+  openTab(item.url);
+}
+
+// ---------- menus ----------
+
+function pageMenu(tabId, wc, p) {
+  const items = [];
+  const sep = () => items.length && items[items.length - 1].type !== 'separator' && items.push({ type: 'separator' });
+  if (p.linkURL) {
+    items.push({ label: 'Open link in new tab', click: () => openTab(p.linkURL, { background: true, afterTabId: tabId }) });
+    items.push({ label: 'Open link in split view', click: () => {
+      const tab = openTab(p.linkURL, { background: true, afterTabId: tabId });
+      S.setSplit(state, tabId, tab.id);
+      afterSwitch();
+    } });
+    items.push({ label: 'Copy link', click: () => clipboard.writeText(p.linkURL) });
+    sep();
+  }
+  if (p.mediaType === 'image' && p.srcURL) {
+    items.push({ label: 'Open image in new tab', click: () => openTab(p.srcURL, { background: true, afterTabId: tabId }) });
+    items.push({ label: 'Copy image', click: () => wc.copyImageAt(p.x, p.y) });
+    items.push({ label: 'Save image', click: () => wc.downloadURL(p.srcURL) });
+    sep();
+  }
+  if (p.isEditable) {
+    for (const item of logins.menuItems(wc, p.frameURL || wc.getURL())) items.push(item);
+    if (items.length) items.push({ type: 'separator' });
+    for (const s of (p.dictionarySuggestions || []).slice(0, 4)) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
+    sep();
+    items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'selectAll' });
+    sep();
+  } else if (p.selectionText && p.selectionText.trim()) {
+    const text = p.selectionText.trim();
+    const short = text.length > 30 ? text.slice(0, 30) + '…' : text;
+    items.push({ role: 'copy' });
+    items.push({ label: `Search for "${short}"`, click: () => openTab(searchUrl(text, state.settings.searchEngine), { afterTabId: tabId }) });
+    sep();
+  }
+  if (!p.linkURL && !p.isEditable && !p.selectionText) {
+    items.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() });
+    items.push({ label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() });
+    items.push({ label: 'Reload', click: () => wc.reload() });
+    items.push({ label: 'Copy page link', click: () => clipboard.writeText(wc.getURL()) });
+    items.push({ label: 'Open in Edge', click: () => openInEdge(wc.getURL()) });
+    sep();
+  }
+  items.push({ label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+  return Menu.buildFromTemplate(items);
+}
+
+// For the odd site that refuses this browser: the same page in Microsoft Edge.
+function openInEdge(url) {
+  if (/^https?:/i.test(url)) shell.openExternal('microsoft-edge:' + url).catch(() => {});
+}
+
+function tabMenu(tabId) {
+  const space = S.spaceOfTab(state, tabId);
+  const tab = state.tabs[tabId];
+  if (!space || !tab) return;
+  const pinned = !!tab.pinnedUrl;
+  const inSplit = space.split && (space.split.left === tabId || space.split.right === tabId);
+  const items = [
+    { label: pinned ? 'Unpin' : 'Pin', click: () => { pinned ? S.unpinTab(state, tabId) : S.pinTab(state, tabId); changed(); } },
+  ];
+  if (inSplit) items.push({ label: 'Leave split view', click: () => { S.clearSplit(state, space.id); afterSwitch(); } });
+  else if (space.activeTabId && space.activeTabId !== tabId) {
+    items.push({ label: 'Split with current tab', click: () => { S.setSplit(state, space.activeTabId, tabId); afterSwitch(); } });
+  }
+  if (pinned) {
+    items.push({ label: 'Keep this page as the pinned page', click: () => { S.repinHere(state, tabId); changed(); } });
+    items.push({ label: 'Go back to the pinned page', click: () => { closeTab(tabId); } });
+  }
+  items.push({ label: 'Duplicate', click: () => openTab(tab.url, { afterTabId: tabId, spaceId: space.id }) });
+  items.push({ label: 'Copy link', click: () => clipboard.writeText(tab.url) });
+  items.push({ label: 'Open in Edge', click: () => openInEdge(tab.url) });
+  const others = state.spaces.filter((s) => s.id !== space.id);
+  if (others.length) {
+    items.push({
+      label: 'Move to space',
+      submenu: others.map((s) => ({ label: s.name, click: () => { S.moveTab(state, tabId, { spaceId: s.id, list: pinned ? 'pinned' : 'tabs', index: 0 }); changed(); } })),
+    });
+  }
+  items.push({ type: 'separator' });
+  if (views.has(tabId) && pinned) items.push({ label: 'Unload', click: () => { destroyView(tabId); changed(); } });
+  items.push({ label: pinned ? 'Close (back to pinned page)' : 'Close', click: () => closeTab(tabId) });
+  if (!pinned) {
+    const below = space.tabs.slice(space.tabs.indexOf(tabId) + 1);
+    if (below.length) items.push({ label: `Close ${below.length} tab${below.length > 1 ? 's' : ''} below`, click: () => below.forEach(closeTab) });
+  }
+  Menu.buildFromTemplate(items).popup({ window: win });
+}
+
+function spaceMenu(spaceId) {
+  const space = S.getSpace(state, spaceId);
+  if (!space) return;
+  const items = [
+    { label: 'Rename', click: () => win.webContents.send('rename-space', spaceId) },
+    { label: 'Colour', submenu: S.COLORS.map((c, i) => ({ label: S.COLOR_NAMES[i], type: 'radio', checked: space.color === c, click: () => { S.setSpaceColor(state, spaceId, c); changed(); } })) },
+    { label: 'New space', click: () => runCommand('newSpace') },
+  ];
+  if (state.spaces.length > 1) {
+    items.push({ type: 'separator' });
+    items.push({ label: 'Delete space…', click: async () => {
+      const count = S.orderedTabs(space).length;
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1,
+        message: `Delete the space "${space.name}"?`,
+        detail: count ? `Its ${count} tab${count > 1 ? 's go' : ' goes'} to the archive.` : undefined,
+      });
+      if (response !== 0) return;
+      S.removeSpace(state, spaceId).forEach(destroyView);
+      afterSwitch();
+    } });
+  }
+  Menu.buildFromTemplate(items).popup({ window: win });
+}
+
+// ---------- messages from the sidebar and the overlay ----------
+
+const actions = {
+  activateTab: ({ tabId }) => activateTab(tabId),
+  closeTab: ({ tabId }) => closeTab(tabId),
+  tabMenu: ({ tabId }) => tabMenu(tabId),
+  spaceMenu: ({ spaceId }) => spaceMenu(spaceId),
+  moveTab: ({ tabId, spaceId, list, index }) => { S.moveTab(state, tabId, { spaceId, list, index }); afterSwitch(); },
+  switchSpace: ({ spaceId }) => switchSpace(spaceId),
+  moveSpace: ({ spaceId, index }) => { S.moveSpace(state, spaceId, index); changed(); },
+  renameSpace: ({ spaceId, name }) => { S.renameSpace(state, spaceId, name); changed(); },
+  command: ({ name }) => runCommand(name),
+  restoreArchived: ({ index }) => { if (S.restoreArchived(state, index)) afterSwitch(); },
+  clearArchive: () => { state.archive = []; changed(); },
+  setSetting: ({ key, value }) => {
+    if (!(key in S.DEFAULT_SETTINGS)) return;
+    if (key === 'sidebarWidth') value = Math.max(180, Math.min(480, Math.round(Number(value) || 260)));
+    if (key === 'archiveAfterHours') value = Math.max(0, Number(value) || 0);
+    if (key === 'searchEngine' && !String(value).includes('%s')) return;
+    state.settings[key] = value;
+    changed();
+  },
+  openDownload: ({ index }) => { const d = downloads[index]; if (d && d.path) shell.showItemInFolder(d.path); },
+  window: ({ op }) => {
+    if (op === 'minimize') win.minimize();
+    else if (op === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize();
+    else if (op === 'close') win.close();
+  },
+  overlayClose: () => closeOverlay(),
+  peek: ({ open }) => setPeek(!!open),
+  syncNow: async () => { saveNow(); await sync.sync(); changed(); },
+  importDia: async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Import spaces from a Dia export (Markdown)',
+      filters: [{ name: 'Markdown', extensions: ['md', 'txt'] }],
+      properties: ['openFile'],
+    });
+    if (canceled || !filePaths[0]) return;
+    const c = importDia(state, fs.readFileSync(filePaths[0], 'utf8'));
+    changed();
+    win.webContents.send('toast', `Imported ${c.spaces} spaces, ${c.pinned} pinned and ${c.tabs} tabs`);
+  },
+  overlayChoose: ({ item, target }) => chooseSuggestion(item, target),
+  find: ({ text, forward, findNext }) => {
+    const wc = activeContents();
+    if (!wc) return;
+    if (!text) return wc.stopFindInPage('clearSelection');
+    wc.findInPage(text, { forward: forward !== false, findNext: !!findNext });
+  },
+};
+
+ipcMain.on('action', (_e, type, payload = {}) => {
+  const fn = actions[type];
+  if (fn) fn(payload);
+});
+ipcMain.handle('suggest', (_e, text) => suggestionsFor(text));
+ipcMain.handle('initial', () => viewModel());
+
+// ---------- session: user agent, downloads, permissions ----------
+
+function setUpSession() {
+  const ses = session.defaultSession;
+  // Present as plain Chrome; some sites (Google sign-in above all) refuse "Electron".
+  const ua = ses.getUserAgent().replace(/\s(app-browser|Electron)\/\S+/g, '');
+  // German first, as a browser set up in Germany would send it.
+  ses.setUserAgent(ua, 'de-DE,de,en-US,en');
+  ses.setSpellCheckerLanguages(['de-DE', 'en-US']);
+  app.userAgentFallback = ua;
+
+  ses.on('will-download', (_e, item) => {
+    const dir = app.getPath('downloads');
+    const name = item.getFilename();
+    const ext = path.extname(name);
+    let target = path.join(dir, name);
+    for (let n = 1; fs.existsSync(target); n++) target = path.join(dir, `${path.basename(name, ext)} (${n})${ext}`);
+    item.setSavePath(target);
+    const entry = { name: path.basename(target), path: target, state: 'progressing', received: 0, total: item.getTotalBytes() };
+    downloads.unshift(entry);
+    if (downloads.length > 20) downloads.length = 20;
+    item.on('updated', () => { entry.received = item.getReceivedBytes(); changed(); });
+    item.once('done', (_ev, st) => {
+      entry.state = st;
+      changed();
+      if (st === 'completed') win.webContents.send('toast', `Downloaded ${entry.name}`);
+    });
+    changed();
+  });
+
+  const silentlyAllowed = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'window-management']);
+  const asked = { media: 'use your camera or microphone', geolocation: 'know your location', notifications: 'show notifications', 'clipboard-read': 'read your clipboard', midi: 'use MIDI devices', midiSysex: 'use MIDI devices' };
+  ses.setPermissionRequestHandler(async (wc, permission, callback, details) => {
+    if (silentlyAllowed.has(permission)) return callback(true);
+    if (!asked[permission] || !win) return callback(false);
+    let origin = '';
+    try { origin = new URL(details.requestingUrl || wc.getURL()).origin; } catch {}
+    const key = origin + '|' + permission;
+    if (permissionAnswers.has(key)) return callback(permissionAnswers.get(key));
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['Allow', 'Block'], defaultId: 1, cancelId: 1,
+      message: `${origin || 'This site'} wants to ${asked[permission]}.`,
+      detail: 'The answer holds until the browser restarts.',
+    });
+    permissionAnswers.set(key, response === 0);
+    callback(response === 0);
+  });
+}
+
+// ---------- the window ----------
+
+function windowBounds() {
+  const saved = state.window && state.window.bounds;
+  if (saved) {
+    const area = screen.getDisplayMatching(saved).workArea;
+    const visible = saved.x < area.x + area.width - 100 && saved.x + saved.width > area.x + 100 && saved.y >= area.y - 20 && saved.y < area.y + area.height - 100;
+    if (visible) return saved;
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1400, area.width - 80);
+  const height = Math.min(900, area.height - 80);
+  return { x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2), width, height };
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    ...windowBounds(),
+    minWidth: 600,
+    show: !HEADLESS,
+    minHeight: 400,
+    // No title bar of its own; Windows draws minimise, maximise and close at the top right.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: RAIL, symbolColor: '#dfe1ee', height: TOP },
+    backgroundColor: RAIL,
+    title: 'Odysseus',
+    icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
+    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS },
+  });
+  if (state.window && state.window.maximized) win.maximize();
+  win.loadFile(path.join(RENDERER, 'index.html'));
+  win.webContents.on('before-input-event', (e, input) => onInput(e, input));
+  win.on('resize', () => { layout(); scheduleSave(); });
+  win.on('move', scheduleSave);
+  win.on('maximize', changed);
+  win.on('unmaximize', changed);
+  win.on('leave-full-screen', () => {
+    if (fullscreenTabId) {
+      const view = views.get(fullscreenTabId);
+      fullscreenTabId = null;
+      if (view) view.webContents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {});
+    }
+    changed();
+  });
+  win.on('focus', () => setImmediate(focusActive));
+  win.on('close', saveNow);
+  win.on('closed', () => { win = null; });
+  win.webContents.once('did-finish-load', () => {
+    changed();
+    focusActive();
+  });
+}
+
+// URLs given on the command line, e.g. when set as the default browser.
+function urlsFromArgs(argv) {
+  return argv.slice(1).filter((a) => /^(https?|file):/i.test(a));
+}
+
+// ---------- start ----------
+
+app.setName('app-browser');
+// The interface language Chromium reports to pages (navigator.language).
+app.commandLine.appendSwitch('lang', 'de-DE');
+// A separate profile for trying things out: APP_BROWSER_DATA=<folder>
+if (process.env.APP_BROWSER_DATA) app.setPath('userData', path.resolve(process.env.APP_BROWSER_DATA));
+const APP_ID = 'fburgerdev.app-browser';
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+// The taskbar joins a window to a pinned icon by the app id. Shortcuts made without one
+// (the installer's, or a pin made by the user) do not match the running window, which
+// then gets an icon of its own next to the pinned one. Writing the id into them, on every
+// start, makes the window open over its pin.
+function tieShortcutsToApp() {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const roaming = app.getPath('appData');
+  const paths = [
+    path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Odysseus.lnk'),
+    path.join(roaming, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'Odysseus.lnk'),
+  ];
+  for (const lnk of paths) {
+    try {
+      if (!fs.existsSync(lnk)) continue;
+      if (shell.readShortcutLink(lnk).appUserModelId === APP_ID) continue;
+      shell.writeShortcutLink(lnk, 'update', { appUserModelId: APP_ID });
+    } catch (err) {
+      console.error('shortcut', lnk, err.message);
+    }
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    for (const url of urlsFromArgs(argv)) openTab(url);
+  });
+
+  app.whenReady().then(() => {
+    tieShortcutsToApp();
+    moveOldFiles();
+    state = S.loadState(readJson('state.json'));
+    history = H.loadHistory(readJson('history.json'));
+    store = new PasswordStore({ file: dataFile('logins.age'), keyFile: state.settings.ageKey || undefined });
+    logins = createLogins({
+      store, ipcMain, clipboard, dialog,
+      getWin: () => win,
+      getState: () => state,
+      changed,
+      openOverlay, closeOverlay,
+      isOverlay: (wc) => !!overlay && wc === overlay.webContents,
+      toast: (text) => win && win.webContents.send('toast', text),
+    });
+    Object.assign(actions, logins.actions);
+    store.load().then(changed);
+    sync = new DataSync({ dir: dataDir(), remote: process.env.APP_BROWSER_DATA ? '' : DATA_REPO, log: (m) => console.error('sync:', m) });
+    sync.init().then(async (fromGitHub) => {
+      if (fromGitHub) {
+        // A new computer: take spaces, tabs and logins from GitHub.
+        state = S.loadState(readJson('state.json'));
+        history = H.loadHistory(readJson('history.json'));
+        await store.load();
+      }
+      await sync.sync();
+      changed();
+    });
+    setInterval(() => { saveNow(); sync.sync().then(changed); }, SYNC_MS);
+    S.archiveStale(state);
+    setUpSession();
+    Menu.setApplicationMenu(null);
+    createWindow();
+    ensurePeek(); // loaded ahead, so the first slide-in is as quick as the rest
+    for (const url of urlsFromArgs(process.argv)) openTab(url);
+    if (process.env.APP_BROWSER_SITECHECK) {
+      require('../../scripts/sitecheck.js')({
+        app,
+        run: (what, arg) => (what === 'open' ? openTab(arg) : views.get(arg).webContents),
+      });
+    }
+    if (process.env.APP_BROWSER_SMOKE) {
+      require('../../scripts/smoke.js')({
+        app,
+        paths: { preload: PRELOAD, renderer: RENDERER },
+        getWindow: () => win,
+        run: (what, arg) => {
+          const space = S.activeSpace(state);
+          if (what === 'open') return openTab(arg);
+          if (what === 'pinFirst') { S.pinTab(state, space.tabs[space.tabs.length - 1]); return changed(); }
+          if (what === 'splitTwo') { const ids = S.orderedTabs(space); S.setSplit(state, ids[1], ids[0]); return afterSwitch(); }
+          if (what === 'command') return runCommand(arg);
+          if (what === 'closeOverlay') return closeOverlay();
+          if (what === 'peek') return setPeek(arg);
+          if (what === 'peekContents') return peekView.webContents;
+          if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
+          if (what === 'switchFirst') return switchSpace(S.spaceForNumber(state, 1).id);
+          if (what === 'activeSpace') return S.activeSpace(state).name;
+          if (what === 'peekState') return { peeking, hidden: sidebarHidden(), onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
+          if (what === 'state') return S.serialize(state);
+          if (what === 'logins') return store.status();
+          if (what === 'contents') return views.get(arg).webContents;
+          if (what === 'overlayMode') return overlayMode;
+          if (what === 'answer') return actions.pwAnswer({ choice: arg });
+        },
+      });
+    }
+    setInterval(() => {
+      const gone = S.archiveStale(state);
+      if (gone.length) {
+        gone.forEach(destroyView);
+        changed();
+      }
+    }, ARCHIVE_CHECK_MS);
+  });
+
+  let pushedOnQuit = false;
+  app.on('before-quit', (e) => {
+    saveNow();
+    if (pushedOnQuit || !sync) return;
+    e.preventDefault();
+    pushedOnQuit = true;
+    const done = () => app.quit();
+    Promise.race([sync.sync(), new Promise((r) => setTimeout(r, 15000))]).then(done, done);
+  });
+  app.on('window-all-closed', () => app.quit());
+}

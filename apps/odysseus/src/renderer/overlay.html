@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; font-src 'self'">
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="shade" hidden></div>
+  <div id="command" hidden>
+    <div class="qline">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>
+      <input id="q" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+    </div>
+    <div id="results"></div>
+  </div>
+
+  <div id="find" hidden>
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>
+    <input id="fq" spellcheck="false" autocomplete="off" placeholder="Find in page">
+    <span id="count"></span>
+    <button id="fprev" title="Previous (Shift+Enter)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button id="fnext" title="Next (Enter)"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button id="fclose" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+
+  <div id="save-password" hidden>
+    <div class="sp-head">
+      <span class="sp-icon"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M18 12v3M15 12v2"/></svg></span>
+      <span id="sp-title"></span>
+      <button id="sp-close" title="Not now"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="sp-user"></div>
+    <div class="sp-buttons">
+      <button id="sp-never" class="quiet">Never for this site</button>
+      <button id="sp-save" class="strong">Save</button>
+    </div>
+  </div>
+
+  <div id="pshade" hidden></div>
+  <div id="passwords" hidden>
+    <div class="p-head">
+      <h2>Passwords</h2>
+      <span id="pcount"></span>
+      <span class="grow"></span>
+      <button id="pimport" class="quiet">Import CSV…</button>
+      <button id="pclose" class="icon" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="qline small">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>
+      <input id="pq" spellcheck="false" autocomplete="off" placeholder="Search sites and usernames">
+    </div>
+    <div id="plocked" hidden></div>
+    <div id="plist"></div>
+    <div id="pempty" hidden></div>
+    <div class="p-foot">Encrypted with your age key and saved to GitHub (app-browser-data). Copied passwords leave the clipboard after 30 seconds.</div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>
