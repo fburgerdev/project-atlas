@@ -1,5 +1,5 @@
 // Atlas UI: four views over the registry (what Florian records) and live state (what the machine reports).
-import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, kindOf } from './model.js';
+import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,14 +83,18 @@ const views = {
   apps() {
     const tiles = sortedApps(reg.apps).map((app, n) => {
       const unmet = unmetRequired(app, reg, checks());
+      const me = isSelfApp(app);
+      const here = live.devices.find((d) => d.self)?.id;
       const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
-        `<button class="ghost small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
+        me && i.device === here
+          ? '<span class="label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
+          : `<button class="ghost small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
         || '<div class="card-about">Not on any device yet.</div>';
       return `
-        <article class="card ${unmet.length ? 'alert' : ''}">
+        <article class="card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
           <div class="card-head">
             <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
-            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}</div><div class="card-about">${esc(app.about)}</div></div>
+            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}${me ? ' <span class="label">this workspace</span>' : ''}</div><div class="card-about">${esc(app.about)}</div></div>
             <button class="ghost small" data-edit-app="${esc(app.id)}">Edit</button>
           </div>
           <div><div class="label">Needs</div><div class="row">
@@ -291,7 +295,7 @@ function editApp(app) {
       if (isNew) { app.id = uniqueId(v.name, reg.apps.map((a) => a.id)); reg.apps.push(app); }
       save(isNew ? `${app.name} added` : 'Saved');
     },
-    onDelete: isNew ? null : () => {
+    onDelete: isNew || isSelfApp(app) ? null : () => {
       if (!confirm(`Remove ${app.name} from Atlas? The repo is not touched.`)) return;
       reg.apps = reg.apps.filter((a) => a !== app); save(`${app.name} removed`);
     },

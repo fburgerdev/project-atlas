@@ -43,3 +43,10 @@ test('the seed registry has the right shape', () => {
   assert.equal(validRegistry(seed), true);
   assert.equal(validRegistry({ apps: [] }), false);
 });
+
+test('apps keep the registry order, Atlas first', async () => {
+  const { sortedApps, isSelfApp } = await import('../public/model.js');
+  const apps = [{ id: 'browser', name: 'Odysseus' }, { id: 'dot', name: 'Hestia' }, { id: 'atlas', name: 'Atlas' }, { id: 'echo', name: 'Lyra' }];
+  assert.deepEqual(sortedApps(apps).map((a) => a.name), ['Atlas', 'Odysseus', 'Hestia', 'Lyra']);
+  assert.ok(isSelfApp(apps[2]) && !isSelfApp(apps[0]));
+});

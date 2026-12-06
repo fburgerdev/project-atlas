@@ -15,32 +15,24 @@
     { "id": "github", "name": "GitHub", "provides": "git", "check": "github", "note": "fburgerdev, TheOater" }
   ],
   "apps": [
-    { "id": "dot", "name": "Dot", "about": "Threads, inbox and the brain", "repo": "fburgerdev/app-dot",
+    { "id": "atlas", "name": "Atlas", "about": "This workspace", "repo": "fburgerdev/app-atlas",
+      "requires": ["network", "git"], "optional": [],
+      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4700/" } ] },
+    { "id": "browser", "name": "Odysseus", "about": "The browser", "repo": "fburgerdev/app-browser",
+      "requires": [], "optional": ["llm"], "installs": [] },
+    { "id": "dot", "name": "Hestia", "about": "Threads, inbox and the brain", "repo": "fburgerdev/app-dot",
       "requires": ["llm", "git"], "optional": ["google", "network"],
       "installs": [
         { "device": "flo-lenovo", "url": "http://127.0.0.1:4317/" },
         { "device": "pi", "url": "https://pi.tail6ecf60.ts.net/" }
       ] },
-    { "id": "video-kit", "name": "Video Kit", "about": "Scripts, cuts and renders", "repo": "fburgerdev/app-ytvideo-kit",
-      "requires": ["git"], "optional": ["llm"],
-      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4400/" } ] },
-    { "id": "code-kit", "name": "Code Kit", "about": "Repos and their architecture", "repo": "fburgerdev/app-code-kit",
-      "requires": ["git"], "optional": [],
-      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4600/" } ] },
-    { "id": "echo", "name": "Echo", "about": "Music", "repo": "fburgerdev/app-music-ai",
-      "requires": ["music"], "optional": ["llm"], "installs": [] },
-    { "id": "piano", "name": "Piano", "about": "Practice and pieces", "repo": "fburgerdev/app-piano",
-      "requires": [], "optional": [], "installs": [] },
-    { "id": "browser", "name": "Browser", "about": "The web, his way", "repo": "fburgerdev/app-browser",
-      "requires": [], "optional": ["llm"], "installs": [] },
-    { "id": "atlas", "name": "Atlas", "about": "This workspace", "repo": "fburgerdev/app-atlas",
-      "requires": ["network", "git"], "optional": [],
-      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4700/" } ] }
+    { "id": "echo", "name": "Lyra", "about": "Music", "repo": "fburgerdev/app-music-ai",
+      "requires": ["music"], "optional": ["llm"], "installs": [] }
   ],
   "repoNotes": {
     "fburgerdev/brain": "The brain: Core, threads, files",
-    "fburgerdev/app-dot": "Dot's code",
-    "fburgerdev/app-ai-data": "Dot's app data",
+    "fburgerdev/app-dot": "Hestia's code",
+    "fburgerdev/app-ai-data": "Hestia's app data",
     "fburgerdev/lib-ui": "The shared look of all apps",
     "fburgerdev/app-atlas": "Atlas's code",
     "TheOater/brain-company": "The Oater's company brain",

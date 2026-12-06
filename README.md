@@ -89,5 +89,6 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state re
 ## The model
 
 - Apps declare **capabilities, not providers**: Dot requires `llm` and `git`, optionally `google`; Echo requires `music`. A capability is met when any connection that provides it is up, so Claude or ChatGPT both meet `llm`.
+- Apps are shown in the registry's order, **Atlas first** and outlined in amber; Atlas can't be removed from Atlas, nor from the device it runs on.
 - An app is **installed onto devices**. An app whose required capability has no working connection is shown as blocked.
 - Colours (meaning layer in `app.css`): amber for the one thing that matters most on a screen, sea for met and up, lilac for optional, soft red only for danger (blocked, down), moon for headings.
