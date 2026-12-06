@@ -565,6 +565,15 @@ async function dataRoute(p, url, req, res) {
         return send(res, 200, { ok: true, sha, restarted: ours || app === 'atlas' });
       } finally { if (ours) await runner.restart(app); }
     }
+    if (p === '/api/data/merge' && req.method === 'POST') {
+      // Only a local repo on this machine (scripts/mnemo-sync.mjs hands over its rewritten copy of brain).
+      if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
+      const { from, ref, message } = await body();
+      if (!from || !path.isAbsolute(String(from)) || !existsSync(path.join(String(from), '.git'))) return send(res, 400, { error: 'from must be a local git repo' });
+      if (!/^[A-Za-z0-9._/-]{1,100}$/.test(String(ref || ''))) return send(res, 400, { error: 'bad ref' });
+      const sha = await home.mergeFrom(String(from), String(ref), String(message || ''));
+      return send(res, 200, { ok: true, sha, same: !sha });
+    }
     const rm = /^\/api\/run\/([a-z0-9-]+)\/restart$/.exec(p);
     if (rm && req.method === 'POST') {
       if (!runner?.has(rm[1])) return send(res, 404, { error: 'not run by Atlas here' });

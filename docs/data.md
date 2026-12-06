@@ -22,7 +22,8 @@ data-project-atlas/
     atlas/      registry.json, contracts/, secrets/*.age
     chronos/    entries.json
     hermes/     items.json
-    lyra/       music.db.snapshot (the live music.db is ignored)
+    lyra/       music.db.snapshot (the live music.db and spotify.local.json are ignored)
+    mnemo/      the brain, with its full history; a mirror of fburgerdev/brain for now
     hestia/     (step 3)
     odysseus/   (step 5)
   devices/<device>/odysseus/   (step 5: open tabs, window layout)
@@ -59,6 +60,18 @@ data-project-atlas/
 ```
 
 Without that file, Atlas works as before.
+
+## Mnemo: the brain
+
+`apps/mnemo/` holds the brain with its full history: the 544 commits of `brain`'s main, rewritten into that folder with git-filter-repo and merged on 07-12-2026. Florian's decisions, 07-12-2026: the brain belongs in the data repo, each app stores its data its own way, the memory app is called Mnemo for now, and `fburgerdev/brain` must never be touched.
+
+- Until Hestia moves onto `apps/mnemo`, `brain` stays the live copy and this folder is a mirror.
+- `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
+- Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
+
+## Secrets beside data
+
+An app may keep a credential beside its data in a `*.local.json` file. Git ignores these, so they stay on the server. Lyra keeps its Spotify login in `spotify.local.json`: it moved out of `music.db` on 07-12-2026, so the database can be saved.
 
 ## Restoring
 

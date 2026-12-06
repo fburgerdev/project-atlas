@@ -44,15 +44,40 @@ export function openDb(file) {
     CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
   `);
+  if (file !== ':memory:') {
+    // The Spotify login stays out of the database, which Atlas saves to the data repo: it lives in
+    // spotify.local.json beside it, which git ignores (*.local.json). A login still in the database
+    // moves there once.
+    const secretFile = path.join(path.dirname(file), 'spotify.local.json');
+    SECRET_FILES.set(db, secretFile);
+    for (const key of SECRET_KEYS) {
+      const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(key);
+      if (row) { writeSecret(secretFile, key, JSON.parse(row.value)); db.prepare('DELETE FROM kv WHERE key = ?').run(key); }
+    }
+  }
   return db;
 }
 
+const SECRET_KEYS = new Set(['spotify_tokens', 'spotify_pkce']);
+const SECRET_FILES = new WeakMap(); // db -> its spotify.local.json
+const readSecrets = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+function writeSecret(f, key, value) {
+  const all = readSecrets(f);
+  if (value === null || value === undefined) delete all[key]; else all[key] = value;
+  fs.writeFileSync(f + '.tmp', JSON.stringify(all, null, 2), { mode: 0o600 });
+  fs.renameSync(f + '.tmp', f);
+}
+
 export function getKv(db, key, fallback = null) {
+  const sf = SECRET_KEYS.has(key) && SECRET_FILES.get(db);
+  if (sf) return readSecrets(sf)[key] ?? fallback;
   const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(key);
   return row ? JSON.parse(row.value) : fallback;
 }
 
 export function setKv(db, key, value) {
+  const sf = SECRET_KEYS.has(key) && SECRET_FILES.get(db);
+  if (sf) return writeSecret(sf, key, value);
   if (value === null || value === undefined) db.prepare('DELETE FROM kv WHERE key = ?').run(key);
   else db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
 }

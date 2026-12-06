@@ -169,3 +169,34 @@ test("with a data home, Atlas's files are copied from the old clone once and wri
   assert.equal(readFileSync(path.join(old, 'registry.json'), 'utf8').includes('Old Pi'), true); // the old clone is untouched
   assert.equal(existsSync(path.join(folder, '.git')), false);
 });
+
+test('a fresh clone: a database committed before is untracked, a snapshot becomes the live file; mergeFrom adds another history', async () => {
+  const { root, bare } = remote();
+  const w = path.join(root, 'w');
+  mkdirSync(path.join(w, 'apps', 'lyra'), { recursive: true });
+  mkdirSync(path.join(w, 'apps', 'chronos'), { recursive: true });
+  writeFileSync(path.join(w, 'apps', 'lyra', 'music.db'), 'old db');
+  writeFileSync(path.join(w, 'apps', 'chronos', 'entries.json.snapshot'), 'snap');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'data');
+  g(w, 'push', '-q', 'origin', 'HEAD:main');
+  const now = clock('2026-12-07T10:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now });
+  await home.init();
+  assert.equal(readFileSync(path.join(home.dir, 'apps', 'lyra', 'music.db'), 'utf8'), 'old db');
+  assert.equal(readFileSync(path.join(home.dir, 'apps', 'chronos', 'entries.json'), 'utf8'), 'snap');
+  await home.save('settled');
+  const files = g(bare, 'ls-tree', '-r', '--name-only', 'main').split('\n');
+  assert.ok(!files.includes('apps/lyra/music.db'));
+  assert.ok(files.includes('.gitignore'));
+
+  // Another repo's history (brain, rewritten into apps/mnemo) merged in by Atlas.
+  const other = path.join(root, 'other');
+  execFileSync('git', ['init', '-q', '-b', 'main', other]);
+  mkdirSync(path.join(other, 'apps', 'mnemo'), { recursive: true });
+  writeFileSync(path.join(other, 'apps', 'mnemo', 'AGENTS.md'), '# brain');
+  g(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.');
+  g(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'brain 1');
+  await assert.rejects(home.mergeFrom(other, 'main', 'mnemo')); // unrelated histories: refused, nothing changed
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'settled');
+});

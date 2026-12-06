@@ -27,6 +27,8 @@ export const IGNORE = [
   '# Written by Atlas. What an app can rebuild stays out of git.',
   '*.db', '*.db-wal', '*.db-shm', '*.sqlite', '*.sqlite-wal', '*.sqlite-shm',
   '*.tmp', '*.log', 'logs/', 'cache/', '.cache/', 'node_modules/',
+  '# Secrets an app keeps beside its data (the Spotify login of Lyra) stay on this machine.',
+  '*.local.json',
   '',
 ].join('\n');
 
@@ -81,10 +83,11 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   async function init() {
     if (!existsSync(path.join(dir, '.git'))) {
       await fs.mkdir(path.dirname(dir), { recursive: true });
-      const r = isGhName(repo) ? await cmd('gh', ['repo', 'clone', repo, dir]) : await cmd('git', ['clone', '-q', repo, dir]);
+      const r = isGhName(repo) ? await cmd('gh', ['repo', 'clone', repo, dir, '--', '-c', 'core.longpaths=true']) : await cmd('git', ['-c', 'core.longpaths=true', 'clone', '-q', repo, dir]);
       if (!r.ok) { status.error = `could not clone ${repo}: ${r.err.split('\n')[0]}`; log('data:', status.error); return false; }
       log('data: cloned', repo, 'into', dir);
     }
+    await g(['config', 'core.longpaths', 'true']);
     // Only this machine writes, so GitHub can only be ahead if someone pushed by hand: take that
     // only when nothing here is waiting, never merge.
     const f = await g(['fetch', '-q', 'origin']);
@@ -100,9 +103,46 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     } else log('data: GitHub not reachable at start; working locally');
     if (!existsSync(path.join(dir, '.gitignore'))) await fs.writeFile(path.join(dir, '.gitignore'), IGNORE);
     await fs.mkdir(path.join(dir, 'apps'), { recursive: true });
+    await settle();
     status.ready = true;
     status.apps = await listApps();
     return true;
+  }
+
+  // Files git tracks although .gitignore now leaves them out (a database committed before the
+  // snapshots existed) stop being tracked; they stay on disk. A tracked snapshot whose live file is
+  // missing (a fresh clone) becomes the live file.
+  async function settle() {
+    const tracked = await g(['ls-files', '-ci', '--exclude-standard', '-z']);
+    const files = tracked.ok ? tracked.out.split('\0').filter(Boolean) : [];
+    if (files.length) {
+      await g(['rm', '--cached', '-q', '--', ...files]);
+      log(`data: ${files.length} file(s) no longer tracked, as .gitignore says (kept on disk)`);
+    }
+    const snaps = await g(['ls-files', '-z', '--', '*.snapshot']);
+    for (const rel of snaps.ok ? snaps.out.split('\0').filter(Boolean) : []) {
+      const live = path.join(dir, rel.slice(0, -'.snapshot'.length));
+      if (!existsSync(live)) { await fs.copyFile(path.join(dir, rel), live); log('data:', rel, 'restored as the live file'); }
+    }
+  }
+
+  // Merges a branch from another local repo into main (the Mnemo mirror: brain, rewritten into
+  // apps/mnemo). Inside the queue, so it never runs into a checkpoint. What is here is saved first.
+  function mergeFrom(source, ref, message) {
+    return serial(async () => {
+      if (!status.ready) throw new Error('the data home is not ready');
+      const tree = await stage();
+      await commitMain(tree, `${dayName(now())}: before merging ${path.basename(source)}`);
+      const f = await g(['fetch', '-q', '--no-tags', source, ref], { timeout: 600000 });
+      if (!f.ok) throw new Error('git fetch: ' + f.err.split('\n')[0]);
+      const before = await rev('HEAD');
+      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, 'FETCH_HEAD'], { timeout: 600000 });
+      if (!m.ok) { await g(['merge', '--abort']); throw new Error('the merge did not go cleanly, nothing changed: ' + m.err.split('\n')[0]); }
+      const after = await rev('HEAD');
+      if (after !== before && await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
+      state.lastTree = await treeOf('HEAD'); saveState();
+      return after === before ? null : after;
+    });
   }
 
   async function listApps() {
@@ -307,7 +347,7 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     return rows.filter((r) => !seen.has(r.sha) && seen.add(r.sha)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit + 200);
   }
 
-  return { status, dir, init, folderFor, tick, save, restore, history };
+  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom };
 }
 
 function clean(message) { return String(message || '').replace(/[\r\n]+/g, ' ').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').trim().slice(0, 120); }
