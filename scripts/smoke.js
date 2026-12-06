@@ -91,6 +91,20 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       run('peek', true);
       await wait(600);
       note('peek after edge: ' + JSON.stringify(run('peekState')));
+      const drawer = run('peekContents');
+      note('drawer slid in: ' + await drawer.executeJavaScript("document.body.classList.contains('drawer-open')"));
+      // Leaving, then coming back within Dot's 320 ms: it stays.
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseleave'))");
+      await wait(150);
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseenter'))");
+      await wait(600);
+      note('back within the grace, still open: ' + JSON.stringify(run('peekState').peeking));
+      // Leaving for good: it slides out and the view leaves the window.
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseleave'))");
+      await wait(800);
+      note('left for good, closed: ' + JSON.stringify(!run('peekState').peeking));
+      run('peek', true);
+      await wait(400);
       await offscreen('peek', 'index.html', null, { peek: '1' });
       run('peek', false);
       note('peek after leaving: ' + JSON.stringify(run('peekState')));

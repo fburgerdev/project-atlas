@@ -345,27 +345,25 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender
 // ---- the left edge, as in Dot: with the sidebar hidden, resting the pointer at the
 // window's left edge brings the sidebar in over the page; leaving it lets it go. ----
 
+// Dot's drawer, copied: the same timings and the same transition (sidebar.css).
 const PEEK = new URLSearchParams(location.search).has('peek');
-const PEEK_GRACE = 650; // how long it waits after the pointer leaves, before sliding out
-const PEEK_OUT = 260; // the slide-out, as in sidebar.css
+const CLOSE_AFTER = 320; // Dot's closeRailSoon
+const SLIDE = 220; // the transition in sidebar.css
 let peekTimer = 0;
 if (PEEK) {
   document.body.classList.add('peek');
-  const stay = () => {
+  const body = document.body;
+  const setDrawer = (open) => {
     clearTimeout(peekTimer);
-    document.body.classList.remove('peek-closing');
+    body.classList.toggle('drawer-open', open);
+    // Once it has slid out, the view leaves the window so the page gets its clicks back.
+    if (!open) peekTimer = setTimeout(() => send('peek', { open: false }), SLIDE + 30);
   };
-  // Forgiving: leaving for a moment and coming back keeps it, even mid slide-out.
-  document.body.addEventListener('mouseleave', () => {
-    clearTimeout(peekTimer);
-    peekTimer = setTimeout(() => {
-      document.body.classList.add('peek-closing');
-      peekTimer = setTimeout(() => send('peek', { open: false }), PEEK_OUT);
-    }, PEEK_GRACE);
-  });
-  document.body.addEventListener('mouseenter', stay);
-  document.body.addEventListener('mousemove', () => { if (document.body.classList.contains('peek-closing')) stay(); });
-  window.browser.on('peek-open', stay);
+  // A moment after the view is in the window, so the slide starts from off-screen.
+  window.browser.on('peek-open', () => setTimeout(() => setDrawer(true), 20));
+  body.addEventListener('mouseleave', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => setDrawer(false), CLOSE_AFTER); });
+  // Back in before it is gone: it stays, or turns round mid-slide.
+  body.addEventListener('mouseenter', () => setDrawer(true));
 } else {
   // A short dwell, so a pointer passing over the edge does not open it.
   $('edge').addEventListener('mouseenter', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => send('peek', { open: true }), 90); });
@@ -421,7 +419,5 @@ $('sidebar').addEventListener('wheel', (e) => {
 
 window.browser.on('state', (m) => { model = m; render(); });
 window.browser.on('toast', toast);
-// Each time the peeking sidebar comes in, it slides in again.
-window.browser.on('peek-open', () => { const s = $('sidebar'); s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
 window.browser.on('rename-space', (spaceId) => setTimeout(() => startRename(spaceId), 30));
 window.browser.initial().then((m) => { if (!model) { model = m; render(); } });
