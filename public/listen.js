@@ -45,7 +45,7 @@ let likedSet = null, likedFrom = null;
 player.setLikedSource(uri => {
   const t = tracksOf('liked');
   if (t !== likedFrom) { likedFrom = t; likedSet = new Set((t || []).map(x => x[0])); }
-  return likedSet.has(uri);
+  return Boolean(likedSet?.has(uri));
 }, (uri, on, meta) => {
   const t = tracksOf('liked');
   const l = (lib?.lists || []).find(x => x.id === 'liked');

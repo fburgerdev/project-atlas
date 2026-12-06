@@ -265,6 +265,7 @@ export async function poll() {
     now = s; nowAt = Date.now();
     if (pending && s?.item && (Date.now() - pending.at > 1200 || s.item.name === pending.title)) pending = null;
     if (pending && Date.now() - pending.at > 15000) pending = null;
+    vol.check();
   } catch (e) { if (e.status === 401) ready = false; }
   render();
   listeners.forEach(fn => { try { fn(now); } catch { /* a listener's problem */ } });
@@ -289,7 +290,7 @@ function openMini() { $('mini').classList.remove('hidden'); document.querySelect
 
 export function render() {
   const v = shown();
-  if (!v) { $('mini').classList.add('hidden'); document.querySelectorAll('.screen').forEach(s => s.classList.remove('with-mini')); return; }
+  if (!v) { $('mini').classList.add('hidden'); document.querySelectorAll('.screen').forEach(s => s.classList.remove('with-mini')); vol.draw(); return; }
   openMini();
   const mini = $('mini');
   mini.querySelector('.art').style.backgroundImage = v.image ? `url("${v.image}")` : '';
@@ -310,9 +311,7 @@ export function render() {
   $('sheet-shuffle').classList.toggle('hidden', !prefs().shuffleButton);
   $('sheet-shuffle').classList.toggle('on', Boolean(now?.shuffle_state));
   $('sheet-shuffle').style.color = now?.shuffle_state ? 'var(--teal)' : '';
-  if (now?.device && document.activeElement !== $('sheet-vol')) $('sheet-vol').value = now.device.volume_percent ?? 60;
-  // No volume bar when this phone or browser plays: its own buttons do that.
-  $('sheet-vol').classList.toggle('hidden', !now?.device || now.device.id === localId || now.device.supports_volume === false);
+  vol.draw();
   const likeable = canLike(), liked = likeable && isLiked(now.item.uri);
   for (const b of [$('sheet-like'), mini.querySelector('.lk')]) {
     b.classList.toggle('hidden', !likeable);
@@ -383,6 +382,121 @@ const media = (() => {
     active: () => Boolean(el && !el.paused),
   };
 })();
+
+/* ---------- volume of a remote speaker (the Pi, a Connect speaker) ----------
+   Spotify takes a volume command at once but reports the new value only seconds later, so
+   the bar used to jump back to the old value. Now the value you set is the one shown until
+   Spotify reports it back: while it waits, the bar pulses and shows "setting…"; if Spotify
+   hasn't taken it after a few seconds the command goes out again (up to 4 times). Only if
+   all of that fails does the bar go back to what the speaker really has, with a message.
+   Two controls share it: the bar in the full player and a slim rail on the left edge of
+   every screen (drag up or down). Hidden when this device plays: its own buttons do that. */
+const vol = (() => {
+  const TOL = 3, MAX = 4, WAIT = 2500;
+  let target = null, state = 'idle', attempts = 0, sentAt = 0, devId = null, timer = 0, failTimer = 0;
+  let railDrag = null, rangeDrag = false;
+  const remoteVol = () => Boolean(now?.device && now.device.id !== localId && now.device.supports_volume !== false);
+  const value = () => target ?? now?.device?.volume_percent ?? 60;
+
+  function set(v) {
+    if (!remoteVol()) return;
+    v = Math.max(0, Math.min(100, Math.round(v)));
+    if (target === v && state !== 'failed') return;
+    target = v; devId = now.device.id; attempts = 0; state = 'sending';
+    clearTimeout(timer); clearTimeout(failTimer);
+    timer = setTimeout(send, 160);
+    draw();
+  }
+  async function send() {
+    if (target == null) return;
+    const v = target;
+    state = 'sending'; attempts++; draw();
+    try {
+      await sp('PUT', `/me/player/volume?volume_percent=${v}${devId ? `&device_id=${devId}` : ''}`);
+      if (target !== v) return;              // a newer value took over
+      state = 'confirming'; sentAt = Date.now(); draw();
+      setTimeout(poll, 800); setTimeout(poll, WAIT + 200);
+    } catch (e) {
+      if (target !== v) return;
+      if (attempts < MAX) timer = setTimeout(send, 700 * attempts);
+      else fail(e.message);
+    }
+  }
+  function fail(why) {
+    state = 'failed'; draw();
+    toast(`Volume didn't reach ${now?.device?.name || 'the speaker'}${why ? ` (${why})` : ''}`, 3500);
+    failTimer = setTimeout(() => { target = null; state = 'idle'; draw(); }, 2500);
+  }
+  // After every poll: is the value there yet? If not, and it's been a while, send it again.
+  function check() {
+    if (target == null || state === 'failed') return;
+    if (!now?.device || now.device.id !== devId) { target = null; state = 'idle'; clearTimeout(timer); return; }
+    if (state !== 'confirming') return;
+    const a = now.device.volume_percent;
+    if (a != null && Math.abs(a - target) <= TOL) { target = null; state = 'idle'; return; }
+    if (Date.now() - sentAt > WAIT) { if (attempts < MAX) { clearTimeout(timer); send(); } else fail(''); }
+  }
+
+  function draw() {
+    const on = remoteVol();
+    const v = value(), busy = target != null && state !== 'failed';
+    const range = $('sheet-vol'), pct = $('sheet-volpct');
+    range.classList.toggle('hidden', !on);
+    pct.classList.toggle('hidden', !on);
+    if (on && !rangeDrag) range.value = v;
+    range.style.setProperty('--v', `${v}%`);
+    range.classList.toggle('pending', busy);
+    range.classList.toggle('failed', state === 'failed');
+    pct.textContent = busy ? `${v}% · setting…` : state === 'failed' ? 'not set' : `${v}%`;
+    pct.classList.toggle('pending', busy);
+    // The rail: on every screen but Swipe, whenever the mini player shows.
+    const rail = $('vol-rail'), mini = $('mini');
+    const railOn = on && !mini.classList.contains('hidden') && mini.style.display !== 'none';
+    rail.classList.toggle('hidden', !railOn);
+    document.body.classList.toggle('vol-rail', railOn);
+    if (!railOn) return;
+    rail.querySelector('.fill').style.height = `${railDrag ? railDrag.v : v}%`;
+    rail.classList.toggle('pending', busy && !railDrag);
+    rail.classList.toggle('failed', state === 'failed');
+    rail.querySelector('.bub').textContent = `${railDrag ? railDrag.v : v}%${busy && !railDrag ? ' …' : ''}`;
+  }
+
+  function bind() {
+    const range = $('sheet-vol');
+    range.addEventListener('pointerdown', () => { rangeDrag = true; });
+    const rangeUp = () => { rangeDrag = false; };
+    range.addEventListener('pointerup', rangeUp); range.addEventListener('pointercancel', rangeUp); range.addEventListener('change', rangeUp);
+    range.addEventListener('input', () => { range.style.setProperty('--v', `${range.value}%`); set(Number(range.value)); });
+    // The rail follows the finger relative to where it started, so touching it doesn't jump.
+    const rail = $('vol-rail'), track = rail.querySelector('.track');
+    rail.addEventListener('pointerdown', e => {
+      activate();
+      rail.setPointerCapture(e.pointerId);
+      railDrag = { y0: e.clientY, v0: value(), v: value(), h: track.getBoundingClientRect().height || 200, moved: false };
+      rail.classList.add('active');
+      draw();
+    });
+    rail.addEventListener('pointermove', e => {
+      if (!railDrag) return;
+      const dy = e.clientY - railDrag.y0;
+      if (Math.abs(dy) > 3) railDrag.moved = true;
+      railDrag.v = Math.max(0, Math.min(100, Math.round(railDrag.v0 - (dy / railDrag.h) * 100)));
+      draw();
+      set(railDrag.v);
+    });
+    const up = () => {
+      if (!railDrag) return;
+      const d = railDrag; railDrag = null;
+      if (d.moved) set(d.v);
+      setTimeout(() => { if (!railDrag) rail.classList.remove('active'); draw(); }, d.moved ? 900 : 1400);
+      draw();
+    };
+    rail.addEventListener('pointerup', up);
+    rail.addEventListener('pointercancel', up);
+  }
+  return { draw, check, bind };
+})();
+export const refreshVolume = () => vol.draw();
 
 async function seek(to) {
   try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); }
@@ -507,8 +621,8 @@ export async function init() {
       if (cl) queueItems = (await api('/api/queue/clear', {})).items;
     } catch (err) { toast(err.message); }
     drawQueue();
-  });  let volTimer;
-  $('sheet-vol').oninput = () => { clearTimeout(volTimer); volTimer = setTimeout(() => sp('PUT', `/me/player/volume?volume_percent=${$('sheet-vol').value}`).catch(e => toast(e.message)), 200); };
+  });
+  vol.bind();
 
   const s = await getStatus().catch(() => null);
   if (s?.piDevice) piName = s.piDevice;

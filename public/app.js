@@ -14,6 +14,7 @@ function show(name) {
   for (const b of document.querySelectorAll('nav.tabs button')) b.classList.toggle('active', b.dataset.tab === name);
   for (const [k, id] of Object.entries(screens)) $(id).classList.toggle('hidden', k !== name);
   $('mini').style.display = name === 'swipe' ? 'none' : '';
+  player.refreshVolume();
   swipe.show(name === 'swipe');
   if (name === 'music' || name === 'audio') listen.setActive(name);
   if (name === 'settings') settings.render();
