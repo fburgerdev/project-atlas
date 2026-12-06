@@ -73,10 +73,38 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await wait(600);
       await shoot('find');
       await offscreen('sidebar', 'index.html', null);
+      // Spaces on a slide: a sideways swipe over the sidebar goes to the next space.
+      run('newSpace');
+      run('switchFirst');
+      await wait(500);
+      const base = getWindow().webContents;
+      // Synthetic OS input does not reach a window on a locked screen; dispatch the
+      // touchpad's wheel events in the page instead, which tests the sidebar's handling.
+      await base.executeJavaScript("(async () => { for (let i = 0; i < 6; i++) { document.getElementById('sidebar').dispatchEvent(new WheelEvent('wheel', { deltaX: 25, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 20)); } })()");
+      await wait(600);
+      note('swipe in page, fingers left: -> ' + run('activeSpace'));
+      await wait(300);
+      await base.executeJavaScript("(async () => { for (let i = 0; i < 6; i++) { document.getElementById('sidebar').dispatchEvent(new WheelEvent('wheel', { deltaX: -25, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 20)); } })()");
+      await wait(600);
+      note('swipe in page, fingers right: -> ' + run('activeSpace'));
       run('command', 'toggleSidebar');
       run('peek', true);
       await wait(600);
       note('peek after edge: ' + JSON.stringify(run('peekState')));
+      const drawer = run('peekContents');
+      note('drawer slid in: ' + await drawer.executeJavaScript("document.body.classList.contains('drawer-open')"));
+      // Leaving, then coming back within Dot's 320 ms: it stays.
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseleave'))");
+      await wait(150);
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseenter'))");
+      await wait(600);
+      note('back within the grace, still open: ' + JSON.stringify(run('peekState').peeking));
+      // Leaving for good: it slides out and the view leaves the window.
+      await drawer.executeJavaScript("document.body.dispatchEvent(new MouseEvent('mouseleave'))");
+      await wait(800);
+      note('left for good, closed: ' + JSON.stringify(!run('peekState').peeking));
+      run('peek', true);
+      await wait(400);
       await offscreen('peek', 'index.html', null, { peek: '1' });
       run('peek', false);
       note('peek after leaving: ' + JSON.stringify(run('peekState')));

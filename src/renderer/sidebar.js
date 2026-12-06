@@ -256,6 +256,7 @@ function render() {
   $('url-title').textContent = nav.url && nav.title && nav.title !== nav.url ? nav.title : '';
   const name = $('space-name');
   if (name) name.textContent = space.name;
+  slideToSpace(space.id);
   $('pinned').replaceChildren(...space.pinned.map((t) => tabRow(t, space)));
   $('tabs').replaceChildren(...space.tabs.map((t) => tabRow(t, space)));
   renderSpaces();
@@ -344,13 +345,25 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender
 // ---- the left edge, as in Dot: with the sidebar hidden, resting the pointer at the
 // window's left edge brings the sidebar in over the page; leaving it lets it go. ----
 
+// Dot's drawer, copied: the same timings and the same transition (sidebar.css).
 const PEEK = new URLSearchParams(location.search).has('peek');
+const CLOSE_AFTER = 320; // Dot's closeRailSoon
+const SLIDE = 220; // the transition in sidebar.css
 let peekTimer = 0;
 if (PEEK) {
   document.body.classList.add('peek');
-  // A short grace, so the pointer can cross a gap without it closing.
-  document.body.addEventListener('mouseleave', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => send('peek', { open: false }), 320); });
-  document.body.addEventListener('mouseenter', () => clearTimeout(peekTimer));
+  const body = document.body;
+  const setDrawer = (open) => {
+    clearTimeout(peekTimer);
+    body.classList.toggle('drawer-open', open);
+    // Once it has slid out, the view leaves the window so the page gets its clicks back.
+    if (!open) peekTimer = setTimeout(() => send('peek', { open: false }), SLIDE + 30);
+  };
+  // A moment after the view is in the window, so the slide starts from off-screen.
+  window.browser.on('peek-open', () => setTimeout(() => setDrawer(true), 20));
+  body.addEventListener('mouseleave', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => setDrawer(false), CLOSE_AFTER); });
+  // Back in before it is gone: it stays, or turns round mid-slide.
+  body.addEventListener('mouseenter', () => setDrawer(true));
 } else {
   // A short dwell, so a pointer passing over the edge does not open it.
   $('edge').addEventListener('mouseenter', () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => send('peek', { open: true }), 90); });
@@ -358,9 +371,53 @@ if (PEEK) {
   $('edge').addEventListener('click', () => send('peek', { open: true }));
 }
 
+// ---- spaces on a slide, as in Arc: a sideways swipe on the sidebar (two fingers on
+// the touchpad) goes to the next or previous space, and the tabs slide with it ----
+
+let shownSpaceId = null;
+function slideToSpace(spaceId) {
+  const before = shownSpaceId;
+  shownSpaceId = spaceId;
+  if (!before || before === spaceId) return;
+  const ids = model.spaces.map((s) => s.id);
+  const forward = ids.indexOf(spaceId) > ids.indexOf(before);
+  const lists = $('lists');
+  lists.classList.remove('slide-from-right', 'slide-from-left');
+  lists.style.transform = '';
+  void lists.offsetWidth;
+  lists.classList.add(forward ? 'slide-from-right' : 'slide-from-left');
+}
+
+const SWIPE = 70; // sideways travel that switches the space
+let swipe = 0;
+let swipeQuiet = 0;
+let swipeLocked = false; // one switch per swipe, however long the touchpad keeps coaxing
+$('sidebar').addEventListener('wheel', (e) => {
+  if (!model || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  clearTimeout(swipeQuiet);
+  swipeQuiet = setTimeout(() => {
+    swipe = 0;
+    swipeLocked = false;
+    const lists = $('lists');
+    lists.style.transition = 'transform 200ms ease';
+    lists.style.transform = '';
+    setTimeout(() => { lists.style.transition = ''; }, 220);
+  }, 180);
+  if (swipeLocked) return;
+  swipe += e.deltaX;
+  const ids = model.spaces.map((s) => s.id);
+  const i = ids.indexOf(model.space.id);
+  const next = swipe > 0 ? ids[i + 1] : ids[i - 1];
+  // Follows the fingers a little, and resists where there is no space to go to.
+  $('lists').style.transform = `translateX(${(-swipe * (next ? 0.35 : 0.1)).toFixed(1)}px)`;
+  if (next && Math.abs(swipe) >= SWIPE) {
+    swipeLocked = true;
+    send('switchSpace', { spaceId: next });
+  }
+}, { passive: false });
+
 window.browser.on('state', (m) => { model = m; render(); });
 window.browser.on('toast', toast);
-// Each time the peeking sidebar comes in, it slides in again.
-window.browser.on('peek-open', () => { const s = $('sidebar'); s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
 window.browser.on('rename-space', (spaceId) => setTimeout(() => startRename(spaceId), 30));
 window.browser.initial().then((m) => { if (!model) { model = m; render(); } });

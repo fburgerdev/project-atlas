@@ -34,6 +34,9 @@ const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const TAB_PRELOAD = path.join(__dirname, '..', 'tab-preload.js');
 const SYNC_MS = 5 * 60 * 1000;
 const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
+// Test runs (scripts/smoke.js, scripts/sitecheck.js) keep the window hidden, so they do
+// not pop up on Florian's screen while he works.
+const HEADLESS = !!(process.env.APP_BROWSER_SMOKE || process.env.APP_BROWSER_SITECHECK);
 
 let win = null;
 let overlay = null; // WebContentsView for the command bar and find bar
@@ -190,7 +193,7 @@ function ensureView(tabId) {
   if (view) return view;
   const tab = state.tabs[tabId];
   view = new WebContentsView({
-    webPreferences: { preload: TAB_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
+    webPreferences: { preload: TAB_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: !HEADLESS },
   });
   view.setBackgroundColor('#ffffff');
   view.setBorderRadius(RADIUS);
@@ -481,7 +484,7 @@ function onInput(event, input) {
 
 function ensurePeek() {
   if (peekView) return peekView;
-  peekView = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true } });
+  peekView = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS } });
   peekView.setBackgroundColor('#00000000');
   peekView.webContents.on('before-input-event', (e, input) => onInput(e, input));
   peekView.webContents.loadFile(path.join(RENDERER, 'index.html'), { query: { peek: '1' } });
@@ -495,7 +498,9 @@ function setPeek(open) {
   peeking = open;
   if (open) {
     layout();
-    peekView.webContents.send('peek-open');
+    const wc = peekView.webContents;
+    if (wc.isLoading()) wc.once('did-finish-load', () => wc.send('peek-open'));
+    else wc.send('peek-open');
   } else if (peekView) {
     win.contentView.removeChildView(peekView);
     focusActive();
@@ -506,7 +511,7 @@ function setPeek(open) {
 
 function ensureOverlay() {
   if (overlay) return overlay;
-  overlay = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true } });
+  overlay = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS } });
   overlay.setBackgroundColor('#00000000');
   overlay.webContents.on('before-input-event', (e, input) => onInput(e, input));
   overlay.webContents.loadFile(path.join(RENDERER, 'overlay.html'));
@@ -793,6 +798,7 @@ function createWindow() {
   win = new BrowserWindow({
     ...windowBounds(),
     minWidth: 600,
+    show: !HEADLESS,
     minHeight: 400,
     // No title bar of its own; Windows draws minimise, maximise and close at the top right.
     titleBarStyle: 'hidden',
@@ -800,7 +806,7 @@ function createWindow() {
     backgroundColor: RAIL,
     title: 'Browser',
     icon: path.join(__dirname, '..', '..', 'assets', 'icon.png'),
-    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true },
+    webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, backgroundThrottling: !HEADLESS },
   });
   if (state.window && state.window.maximized) win.maximize();
   win.loadFile(path.join(RENDERER, 'index.html'));
@@ -838,7 +844,30 @@ app.setName('app-browser');
 app.commandLine.appendSwitch('lang', 'de-DE');
 // A separate profile for trying things out: APP_BROWSER_DATA=<folder>
 if (process.env.APP_BROWSER_DATA) app.setPath('userData', path.resolve(process.env.APP_BROWSER_DATA));
-if (process.platform === 'win32') app.setAppUserModelId('fburgerdev.app-browser');
+const APP_ID = 'fburgerdev.app-browser';
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+// The taskbar joins a window to a pinned icon by the app id. Shortcuts made without one
+// (the installer's, or a pin made by the user) do not match the running window, which
+// then gets an icon of its own next to the pinned one. Writing the id into them, on every
+// start, makes the window open over its pin.
+function tieShortcutsToApp() {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const roaming = app.getPath('appData');
+  const paths = [
+    path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Browser.lnk'),
+    path.join(roaming, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'Browser.lnk'),
+  ];
+  for (const lnk of paths) {
+    try {
+      if (!fs.existsSync(lnk)) continue;
+      if (shell.readShortcutLink(lnk).appUserModelId === APP_ID) continue;
+      shell.writeShortcutLink(lnk, 'update', { appUserModelId: APP_ID });
+    } catch (err) {
+      console.error('shortcut', lnk, err.message);
+    }
+  }
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -851,6 +880,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    tieShortcutsToApp();
     moveOldFiles();
     state = S.loadState(readJson('state.json'));
     history = H.loadHistory(readJson('history.json'));
@@ -882,6 +912,7 @@ if (!app.requestSingleInstanceLock()) {
     setUpSession();
     Menu.setApplicationMenu(null);
     createWindow();
+    ensurePeek(); // loaded ahead, so the first slide-in is as quick as the rest
     for (const url of urlsFromArgs(process.argv)) openTab(url);
     if (process.env.APP_BROWSER_SITECHECK) {
       require('../../scripts/sitecheck.js')({
@@ -902,6 +933,10 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'command') return runCommand(arg);
           if (what === 'closeOverlay') return closeOverlay();
           if (what === 'peek') return setPeek(arg);
+          if (what === 'peekContents') return peekView.webContents;
+          if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
+          if (what === 'switchFirst') return switchSpace(state.spaces[0].id);
+          if (what === 'activeSpace') return S.activeSpace(state).name;
           if (what === 'peekState') return { peeking, hidden: sidebarHidden, onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
           if (what === 'state') return S.serialize(state);
           if (what === 'logins') return store.status();
