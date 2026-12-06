@@ -838,7 +838,30 @@ app.setName('app-browser');
 app.commandLine.appendSwitch('lang', 'de-DE');
 // A separate profile for trying things out: APP_BROWSER_DATA=<folder>
 if (process.env.APP_BROWSER_DATA) app.setPath('userData', path.resolve(process.env.APP_BROWSER_DATA));
-if (process.platform === 'win32') app.setAppUserModelId('fburgerdev.app-browser');
+const APP_ID = 'fburgerdev.app-browser';
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+
+// The taskbar joins a window to a pinned icon by the app id. Shortcuts made without one
+// (the installer's, or a pin made by the user) do not match the running window, which
+// then gets an icon of its own next to the pinned one. Writing the id into them, on every
+// start, makes the window open over its pin.
+function tieShortcutsToApp() {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const roaming = app.getPath('appData');
+  const paths = [
+    path.join(roaming, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Browser.lnk'),
+    path.join(roaming, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar', 'Browser.lnk'),
+  ];
+  for (const lnk of paths) {
+    try {
+      if (!fs.existsSync(lnk)) continue;
+      if (shell.readShortcutLink(lnk).appUserModelId === APP_ID) continue;
+      shell.writeShortcutLink(lnk, 'update', { appUserModelId: APP_ID });
+    } catch (err) {
+      console.error('shortcut', lnk, err.message);
+    }
+  }
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -851,6 +874,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    tieShortcutsToApp();
     moveOldFiles();
     state = S.loadState(readJson('state.json'));
     history = H.loadHistory(readJson('history.json'));
