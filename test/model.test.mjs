@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { connectionUp, isMet, unmetRequired, installState, uniqueId, validRegistry } from '../public/model.js';
+
+const reg = {
+  apps: [], places: [],
+  connections: [
+    { id: 'claude', provides: 'llm', status: 'connected' },
+    { id: 'chatgpt', provides: 'llm', status: 'off' },
+    { id: 'spotify', provides: 'music', status: 'off' },
+    { id: 'github', provides: 'git', check: 'github' },
+  ],
+};
+
+test('a capability is met by any working provider', () => {
+  assert.equal(isMet('llm', reg, {}), true);
+  assert.equal(isMet('music', reg, {}), false);
+});
+
+test('a live check wins over what is recorded', () => {
+  assert.equal(connectionUp({ check: 'github', status: 'connected' }, { github: false }), false);
+  assert.equal(isMet('git', reg, { github: true }), true);
+  assert.equal(isMet('git', reg, { github: false }), false);
+});
+
+test('blocked beats the probe, no url means recorded', () => {
+  const echo = { id: 'echo', requires: ['music'] };
+  const dot = { id: 'dot', requires: ['llm'] };
+  assert.deepEqual(unmetRequired(echo, reg, {}), ['music']);
+  assert.equal(installState(echo, { device: 'pi', url: 'x' }, reg, {}, { 'echo@pi': 'up' }), 'blocked');
+  assert.equal(installState(dot, { device: 'pi', url: 'x' }, reg, {}, { 'dot@pi': 'down' }), 'down');
+  assert.equal(installState(dot, { device: 'pi', url: '' }, reg, {}, {}), 'recorded');
+});
+
+test('ids are unique slugs', () => {
+  assert.equal(uniqueId('Video Kit', []), 'video-kit');
+  assert.equal(uniqueId('Dot', ['dot']), 'dot-2');
+});
+
+test('the seed registry has the right shape', () => {
+  const seed = JSON.parse(readFileSync(new URL('../seed/registry.json', import.meta.url), 'utf8'));
+  assert.equal(validRegistry(seed), true);
+  assert.equal(validRegistry({ apps: [] }), false);
+});

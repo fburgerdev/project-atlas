@@ -1,0 +1,55 @@
+{
+  "deviceNames": {
+    "flo-lenovo": "Laptop",
+    "pi": "Raspberry Pi",
+    "a15-von-florian": "Phone",
+    "ipad-pro-10-5": "iPad"
+  },
+  "connections": [
+    { "id": "claude", "name": "Claude", "provides": "llm", "status": "connected", "note": "API key in the brain's secrets" },
+    { "id": "chatgpt", "name": "ChatGPT", "provides": "llm", "status": "connected", "note": "Through Codex" },
+    { "id": "google", "name": "Google", "provides": "google", "status": "connected", "note": "Gmail and Calendar" },
+    { "id": "spotify", "name": "Spotify", "provides": "music", "status": "connected", "note": "" },
+    { "id": "tailscale", "name": "Tailscale", "provides": "network", "check": "tailscale", "note": "tail6ecf60.ts.net" },
+    { "id": "github", "name": "GitHub", "provides": "git", "check": "github", "note": "fburgerdev, TheOater" }
+  ],
+  "apps": [
+    { "id": "dot", "name": "Dot", "about": "Threads, inbox and the brain", "repo": "fburgerdev/app-dot",
+      "requires": ["llm", "git"], "optional": ["google", "network"],
+      "installs": [
+        { "device": "flo-lenovo", "url": "http://127.0.0.1:4317/" },
+        { "device": "pi", "url": "https://pi.tail6ecf60.ts.net/" }
+      ] },
+    { "id": "video-kit", "name": "Video Kit", "about": "Scripts, cuts and renders", "repo": "fburgerdev/app-ytvideo-kit",
+      "requires": ["git"], "optional": ["llm"],
+      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4400/" } ] },
+    { "id": "code-kit", "name": "Code Kit", "about": "Repos and their architecture", "repo": "fburgerdev/app-code-kit",
+      "requires": ["git"], "optional": [],
+      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4600/" } ] },
+    { "id": "echo", "name": "Echo", "about": "Music", "repo": "fburgerdev/app-music-ai",
+      "requires": ["music"], "optional": ["llm"], "installs": [] },
+    { "id": "piano", "name": "Piano", "about": "Practice and pieces", "repo": "fburgerdev/app-piano",
+      "requires": [], "optional": [], "installs": [] },
+    { "id": "browser", "name": "Browser", "about": "The web, his way", "repo": "fburgerdev/app-browser",
+      "requires": [], "optional": ["llm"], "installs": [] },
+    { "id": "atlas", "name": "Atlas", "about": "This workspace", "repo": "fburgerdev/app-atlas",
+      "requires": ["network", "git"], "optional": [],
+      "installs": [ { "device": "flo-lenovo", "url": "http://127.0.0.1:4700/" } ] }
+  ],
+  "repoNotes": {
+    "fburgerdev/brain": "The brain: Core, threads, files",
+    "fburgerdev/app-dot": "Dot's code",
+    "fburgerdev/app-ai-data": "Dot's app data",
+    "fburgerdev/lib-ui": "The shared look of all apps",
+    "fburgerdev/app-atlas": "Atlas's code",
+    "TheOater/brain-company": "The Oater's company brain",
+    "TheOater/app-dot": "The Oater's dot"
+  },
+  "places": [
+    { "name": "Gmail", "kind": "service", "where": "Google", "truth": "Mail, sent and received" },
+    { "name": "Google Calendar", "kind": "service", "where": "Google", "truth": "Dates and events" },
+    { "name": "Spotify", "kind": "service", "where": "Spotify", "truth": "Music library and playlists" },
+    { "name": "pi.tail6ecf60.ts.net", "kind": "device", "where": "Tailscale", "truth": "Running apps, Dot's live data" },
+    { "name": "Secrets (age)", "kind": "store", "where": "brain, encrypted", "truth": "Keys, IDs and codes" }
+  ]
+}
