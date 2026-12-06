@@ -14,6 +14,8 @@ set "RESTARTS=0"
 node "%CD%\server.mjs" >> "%OUT%" 2>&1
 set "CODE=%errorlevel%"
 echo %date% %time% stopped with code %CODE% >> "%OUT%"
+rem 75: Atlas took a new version of itself (runner.mjs) and starts again at once.
+if "%CODE%"=="75" goto run
 rem 0 is a stop on purpose (or Atlas already running). Anything else starts it again, up to 20 times.
 if "%CODE%"=="0" goto :eof
 set /a RESTARTS+=1

@@ -6,6 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getKv, setKv, logRun } from './db.js';
 import { addArtist } from './picker.js';
 import { artistStats } from './learn.js';
+import { connection } from './atlas-connect.mjs';
 
 export const EVERY_DAYS = 3;
 const MODEL = 'claude-opus-5-5';
@@ -14,7 +15,9 @@ export function apiKey(env = process.env) {
   if (env.ANTHROPIC_API_KEY) return env.ANTHROPIC_API_KEY;
   const file = env.MUSIC_ANTHROPIC_KEY_FILE;
   if (file && fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
-  return null;
+  // Where Atlas runs Lyra, the key comes from the connection Atlas handed to this device.
+  const c = connection('claude') || connection('llm');
+  return c && c.type === 'key' && c.key ? c.key : null;
 }
 
 export const EVERY_SWIPES = 40;

@@ -100,6 +100,7 @@ async function check({ force = false } = {}) {
     status.error = '';
     // Someone pulled by hand while the app ran: the code on disk is newer than what runs.
     startedAt ||= head;
+    if (head !== startedAt && !(await changesHere(startedAt, head))) startedAt = head;
     if (head !== startedAt) {
       setAvailable(head, await subjectOf(head));
       if (isBusy() && !force) return 'waiting';
@@ -110,6 +111,13 @@ async function check({ force = false } = {}) {
     const next = (await git(ROOT, ['rev-parse', `origin/${branch}`])).trim();
     if (head === next || !(await gitOk(ROOT, ['merge-base', '--is-ancestor', 'HEAD', `origin/${branch}`]))) { setAvailable(''); return 'current'; }
     if (readFirstLine(BAD) === next && !force) { setAvailable(''); return 'skipped'; }
+    if (!(await changesHere(head, next))) {
+      // Another app changed: take the code (Atlas runs those apps), keep running.
+      await git(ROOT, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
+      startedAt = next;
+      setAvailable('');
+      return 'current';
+    }
     setAvailable(next, await subjectOf(next));
     if (isBusy() && !force) return 'waiting';
     const lockBefore = await git(ROOT, ['rev-parse', 'HEAD:package-lock.json']).catch(() => '');
@@ -134,6 +142,15 @@ function offline() {
   if (status.error !== 'GitHub is not reachable.') log('update: GitHub is not reachable; trying again later');
   status.error = 'GitHub is not reachable.';
   return 'offline';
+}
+
+// In project-atlas the clone holds every app: a new commit that changes nothing under apps/hestia
+// (ROOT) is taken without restarting. Outside a monorepo every change counts, as before.
+async function changesHere(from, to) {
+  const top = (await git(ROOT, ['rev-parse', '--show-toplevel']).catch(() => '')).trim();
+  if (!top || path.resolve(top) === path.resolve(ROOT)) return true;
+  const out = await git(ROOT, ['diff', '--name-only', from, to, '--', '.']).catch(() => 'x');
+  return out.trim() !== '';
 }
 
 const subjectOf = (sha) => git(ROOT, ['log', '-1', '--format=%s', sha]).then((s) => s.trim()).catch(() => '');

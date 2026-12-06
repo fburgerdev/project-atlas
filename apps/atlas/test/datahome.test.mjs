@@ -1,0 +1,171 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createDataHome, appsIn, dayName } from '../datahome.mjs';
+import { createStore } from '../datarepo.mjs';
+
+const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const sqlite = await import('node:sqlite').catch(() => null);
+
+function remote() {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-home-'));
+  const bare = path.join(root, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  const w = path.join(root, 'w');
+  execFileSync('git', ['clone', '-q', bare, w]);
+  writeFileSync(path.join(w, 'README.md'), '# data-project-atlas\n');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+  g(w, 'push', '-q', 'origin', 'HEAD:main');
+  return { root, bare };
+}
+const count = (bare, ref = 'main') => Number(g(bare, 'rev-list', '--count', ref));
+
+function clock(start) {
+  let t = new Date(start).getTime();
+  const now = () => new Date(t);
+  now.add = (min) => { t += min * 60_000; };
+  return now;
+}
+
+test('which apps a list of paths touches', () => {
+  assert.deepEqual(appsIn(['apps/hestia/state.json', 'apps/lyra/a/b', 'README.md', 'devices/laptop/odysseus/tabs.json', 'apps/x']), ['hestia', 'lyra', 'odysseus']);
+  assert.equal(dayName(new Date(2026, 11, 7, 9)), '07-12-2026');
+});
+
+test('checkpoints replace each other on GitHub; main gets one commit a day', async () => {
+  const { root, bare } = remote();
+  const now = clock('2026-12-07T09:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now });
+  assert.equal(await home.init(), true);
+  const chronos = home.folderFor('chronos');
+  assert.ok(existsSync(chronos));
+
+  // The first tick of a fresh home: a checkpoint, nothing on main yet.
+  writeFileSync(path.join(chronos, 'entries.json'), '[1]');
+  assert.equal(await home.tick(), 'checkpoint');
+  assert.equal(count(bare), 1);
+  assert.equal(g(bare, 'show', 'checkpoint:apps/chronos/entries.json'), '[1]');
+  assert.equal(count(bare, 'checkpoint'), 2); // main + one checkpoint on top
+
+  // Many ticks in a day: still one checkpoint commit on top of main, never a chain.
+  for (let i = 2; i <= 6; i++) {
+    now.add(15);
+    writeFileSync(path.join(chronos, 'entries.json'), `[${i}]`);
+    assert.equal(await home.tick(), 'checkpoint');
+  }
+  now.add(15);
+  assert.equal(await home.tick(), 'same');
+  assert.equal(count(bare), 1);
+  assert.equal(count(bare, 'checkpoint'), 2);
+  assert.equal(g(bare, 'show', 'checkpoint:apps/chronos/entries.json'), '[6]');
+
+  // The first tick after midnight: one commit on main, named after the day the data is from.
+  now.add(15 * 60);
+  const did = await home.tick();
+  assert.equal(did, 'day');
+  assert.equal(count(bare), 2);
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), '07-12-2026: chronos');
+  assert.equal(g(bare, 'rev-parse', 'main'), g(bare, 'rev-parse', 'checkpoint'));
+  assert.equal(home.status.pending, false);
+  // A quiet next day adds nothing.
+  now.add(24 * 60);
+  assert.equal(await home.tick(), 'same');
+  assert.equal(count(bare), 2);
+  // The quarter hours of the 7th are still here, locally, and never pushed.
+  const hist = await home.history('chronos');
+  assert.ok(hist.filter((r) => r.kind === 'quarter').length >= 5);
+  assert.ok(!g(bare, 'for-each-ref', '--format=%(refname)').includes('refs/atlas'));
+});
+
+test('save names a commit; a restore puts one app back and leaves the others', async () => {
+  const { root, bare } = remote();
+  const now = clock('2026-12-07T10:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now });
+  await home.init();
+  const lyra = home.folderFor('lyra'), hermes = home.folderFor('hermes');
+  writeFileSync(path.join(lyra, 'a.json'), 'old');
+  writeFileSync(path.join(hermes, 'items.json'), 'h1');
+  const first = await home.save('first state');
+  assert.match(first, /^[0-9a-f]{40}$/);
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'first state');
+  assert.equal(await home.save('again'), null); // nothing new: no commit
+
+  writeFileSync(path.join(lyra, 'a.json'), 'new');
+  writeFileSync(path.join(lyra, 'extra.json'), 'x');
+  writeFileSync(path.join(hermes, 'items.json'), 'h2');
+  now.add(15);
+  await home.tick();
+  await home.restore('lyra', first);
+  assert.equal(readFileSync(path.join(lyra, 'a.json'), 'utf8'), 'old');
+  assert.equal(existsSync(path.join(lyra, 'extra.json')), false);
+  assert.equal(readFileSync(path.join(hermes, 'items.json'), 'utf8'), 'h2');
+  const subjects = g(bare, 'log', '--format=%s', 'main').split('\n');
+  assert.match(subjects[0], /lyra restored to/);
+  assert.match(subjects[1], /before restoring lyra/);
+  await assert.rejects(home.restore('../x', first));
+  await assert.rejects(home.restore('lyra', 'nope'));
+});
+
+test('SQLite files are kept as a consistent snapshot and come back on restore', { skip: !sqlite }, async () => {
+  const { root, bare } = remote();
+  const now = clock('2026-12-07T10:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now, sqlite });
+  await home.init();
+  const file = path.join(home.folderFor('lyra'), 'music.db');
+  const db = new sqlite.DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES (\'one\')');
+  const first = await home.save('one');
+  assert.equal(g(bare, 'ls-tree', '--name-only', '-r', 'main').split('\n').filter((f) => f.startsWith('apps/lyra/')).join(','), 'apps/lyra/music.db.snapshot');
+  db.exec('INSERT INTO t VALUES (\'two\')');
+  db.close();
+  now.add(1);
+  await home.tick();
+  await home.restore('lyra', first);
+  const back = new sqlite.DatabaseSync(file);
+  assert.deepEqual(back.prepare('SELECT v FROM t').all().map((r) => r.v), ['one']);
+  back.close();
+});
+
+test('a push GitHub refuses shows as an error and nothing is merged', async () => {
+  const { root, bare } = remote();
+  const now = clock('2026-12-07T10:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now });
+  await home.init();
+  // Someone pushes to main by hand.
+  const w = path.join(root, 'w');
+  writeFileSync(path.join(w, 'hand.txt'), 'by hand');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'by hand');
+  g(w, 'push', '-q', 'origin', 'HEAD:main');
+  writeFileSync(path.join(home.folderFor('chronos'), 'e.json'), '1');
+  await home.save('mine');
+  assert.match(home.status.error, /push refused/);
+  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'by hand');
+});
+
+test("with a data home, Atlas's files are copied from the old clone once and written without git", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-store-'));
+  const seed = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'seed', 'registry.json');
+  const old = path.join(root, 'data-atlas');
+  mkdirSync(path.join(old, 'secrets'), { recursive: true });
+  const reg = JSON.parse(readFileSync(seed, 'utf8'));
+  reg.deviceNames.pi = 'Old Pi';
+  writeFileSync(path.join(old, 'registry.json'), JSON.stringify(reg));
+  writeFileSync(path.join(old, 'secrets', 'claude.age'), 'AGE');
+  const folder = path.join(root, 'home', 'apps', 'atlas');
+  const store = createStore({ dataDir: root, repo: '', seedFile: seed, folder });
+  await store.init();
+  assert.equal(store.status.mode, 'home');
+  assert.equal((await store.read()).deviceNames.pi, 'Old Pi');
+  assert.equal(await store.readText('secrets/claude.age'), 'AGE');
+  reg.deviceNames.pi = 'New Pi';
+  await store.write(reg, 'x');
+  await store.writeText('contracts/contracts.json', '{"contracts":[]}', 'y');
+  assert.equal(JSON.parse(readFileSync(path.join(folder, 'registry.json'), 'utf8')).deviceNames.pi, 'New Pi');
+  assert.equal(readFileSync(path.join(old, 'registry.json'), 'utf8').includes('Old Pi'), true); // the old clone is untouched
+  assert.equal(existsSync(path.join(folder, '.git')), false);
+});

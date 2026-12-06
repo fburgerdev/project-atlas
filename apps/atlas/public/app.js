@@ -1,4 +1,4 @@
-// Atlas UI: four views over the registry (what Florian records) and live state (what the machine reports).
+// Atlas UI: views over the registry (what Florian records) and live state (what the machine reports).
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
 import { buildGraph, neighbours, contractsOf, summary, cleanPath } from './contracts.js';
 
@@ -8,7 +8,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let reg = null;   // registry
 let live = { devices: [], repos: [], checks: {}, probes: {} };
 let con = null;   // contracts: { written, contracts, results, checkedAt }
-const ui = { repoFilter: '', sel: null };
+const ui = { repoFilter: '', sel: null, histApp: '' };
+let data = null;  // the data home and the apps run here: { home, apps, deploy, repo }
+let hist = null;  // { app, rows } once asked for
+
+async function loadData() {
+  const res = await fetch('/api/data');
+  if (!res.ok) throw new Error('data ' + res.status);
+  data = await res.json();
+  render();
+}
 
 async function loadContracts(refresh = false) {
   const res = await fetch('/api/contracts' + (refresh ? '?refresh=1' : ''));
@@ -25,7 +34,10 @@ async function load(refresh = false) {
   ({ registry: reg, live } = await res.json());
   const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const s = live.sync || {};
-  const sync = s.mode === 'git'
+  const h = live.home;
+  const sync = s.mode === 'home'
+    ? (h?.error ? `<span class="danger-text" title="${esc(h.error)}">data: ${esc(h.error.split(':')[0])}</span>` : `data-project-atlas${h?.lastPush ? ' · saved ' + hm(h.lastPush) : ''}`)
+    : s.mode === 'git'
     ? (s.error ? `<span class="danger-text" title="${esc(s.error)}">data-atlas: not synced</span>` : `data-atlas${s.synced ? ' · synced ' + hm(s.synced) : ''}`)
     : `<span class="danger-text" title="${esc(s.error || '')}">local only</span>`;
   $('#checked').innerHTML = `checked ${hm(live.at)}<br>${sync}`;
@@ -225,6 +237,55 @@ const views = {
       </div>
       <div class="section-head"><h2>All contracts <span class="ui-label">${con.contracts.length}</span></h2></div>
       <table><thead><tr><th>State</th><th>Contract</th><th>Kind</th><th>Last check</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  },
+
+  data() {
+    const head = `
+      <header class="view">
+        <div><h1>Data</h1><p class="sub">Every app's data in one repo, a folder per app. Atlas is the only thing that commits: a checkpoint every 15 minutes that replaces the last one, and one commit a day.</p></div>
+        ${data?.home?.ready ? '<button class="ui-primary" data-save-data>Save now</button>' : ''}
+      </header>`;
+    if (!data) return head + '<p class="sub">Loading…</p>';
+    const hm = (iso) => (iso ? `${new Date(iso).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${ago(iso)}` : '—');
+    const h = data.home;
+    const homeCard = !h
+      ? '<p class="sub">No data home on this machine. The server keeps it.</p>'
+      : `<article class="ui-card card">
+          <div class="card-head"><div class="grow"><div class="card-title">${esc(h.repo)}</div><div class="card-about">${esc(h.dir)}</div></div>
+            <span class="status ${h.ready && !h.error ? 'connected' : 'broken'}">${h.ready ? (h.error ? 'needs a look' : 'syncing') : 'not set up'}</span></div>
+          ${h.error ? `<div class="card-about danger-text">${esc(h.error)}</div>` : ''}
+          <table class="kv"><tbody>
+            <tr><td>Last checkpoint</td><td>${hm(h.lastCheckpoint)}</td></tr>
+            <tr><td>Last push to GitHub</td><td>${hm(h.lastPush)}</td></tr>
+            <tr><td>Last commit on main</td><td>${hm(h.lastDayCommit)}${h.pending ? ' <span class="ui-label">newer data waits for tonight</span>' : ''}</td></tr>
+            <tr><td>Folders</td><td>${(h.apps || []).map((a) => `<span class="ui-chip">${esc(a)}</span>`).join(' ') || '—'}</td></tr>
+          </tbody></table>
+        </article>`;
+    const STATE = { up: 'ok', starting: 'optional', 'not answering': 'danger', crashed: 'danger', broken: 'danger', stopped: 'off' };
+    const appRows = (data.apps || []).map((a) => `<tr>
+        <td><strong>${esc(appById(a.name)?.name || a.name)}</strong><div class="card-about">apps/${esc(a.name)}</div></td>
+        <td><span class="ui-chip ${TONE[STATE[a.state] || 'off']}">${esc(a.state)}</span>${a.error ? `<div class="card-about">${esc(a.error)}</div>` : ''}</td>
+        <td>${a.port ? `<a href="http://127.0.0.1:${a.port}/" target="_blank" rel="noopener">127.0.0.1:${a.port}</a>` : ''}</td>
+        <td>${a.since ? esc(ago(a.since)) : ''}</td>
+        <td class="right"><button class="ui-quiet ui-small" data-restart-app="${esc(a.name)}">Restart</button></td></tr>`).join('');
+    const d = data.deploy;
+    const runPart = data.apps?.length ? `
+      <div class="section-head"><h2>Run here <span class="ui-label">from ${esc(data.repo || '')}</span></h2><button class="ui-quiet ui-small" data-deploy-now>Check for a new version</button></div>
+      <table><thead><tr><th>App</th><th>State</th><th>Address</th><th>Since</th><th></th></tr></thead><tbody>${appRows}</tbody></table>
+      <p class="card-about">Version ${esc(d?.head || '?')}${d?.at ? ', checked ' + esc(ago(d.at)) : ''}${d?.last ? `; last deploy ${esc(d.last.from)} → ${esc(d.last.to)}${d.last.restarted.length ? ', restarted ' + esc(d.last.restarted.join(', ')) : ''}` : ''}${d?.error ? ` · <span class="danger-text">${esc(d.error)}</span>` : ''}</p>` : '';
+    const folders = h?.apps || [];
+    const histRows = hist ? hist.rows.map((r) => `<tr>
+        <td>${esc(new Date(r.date).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</td>
+        <td><span class="ui-chip ${r.kind === 'commit' ? 'ui-sea' : ''}">${r.kind === 'quarter' ? 'quarter hour' : r.kind}</span></td>
+        <td>${esc(r.subject)}</td>
+        <td class="right"><button class="ui-quiet ui-small" data-restore="${esc(r.sha)}">Restore ${esc(hist.app)} to this</button></td></tr>`).join('') : '';
+    const restorePart = h?.ready ? `
+      <div class="section-head"><h2>Restore one app</h2>
+        <div class="row"><select id="hist-app">${folders.map((a) => `<option value="${esc(a)}" ${a === ui.histApp ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+        <button class="ui-quiet ui-small" data-show-history>Show versions</button></div></div>
+      <p class="card-about">Commits on main go back as far as the repo does; quarter hours are kept on this machine for the last day or two. Restoring saves the current state first, so it can be undone the same way.</p>
+      ${hist ? `<table><thead><tr><th>When</th><th>Kind</th><th>What</th><th></th></tr></thead><tbody>${histRows || '<tr><td colspan="4" class="muted">No versions of this folder yet.</td></tr>'}</tbody></table>` : ''}` : '';
+    return head + homeCard + runPart + restorePart;
   },
 
   registry() {
@@ -760,6 +821,26 @@ document.addEventListener('click', (e) => {
       title: d.noteRepo, fields: [{ name: 'note', label: 'Ground truth for', value: reg.repoNotes?.[d.noteRepo] || '' }],
       onSave(v) { reg.repoNotes ||= {}; if (v.note) reg.repoNotes[d.noteRepo] = v.note; else delete reg.repoNotes[d.noteRepo]; save('Saved'); },
     });
+  } else if (d.saveData !== undefined) {
+    b.disabled = true;
+    post('/api/data/save', {}).then((j) => toast(j.same ? 'Nothing new to save' : 'Saved to GitHub')).catch((e) => toast(e.message, true))
+      .finally(() => { b.disabled = false; loadData().catch(() => {}); });
+  } else if (d.restartApp) {
+    b.disabled = true;
+    post(`/api/run/${d.restartApp}/restart`).then(() => toast(`${d.restartApp} restarted`)).catch((e) => toast(e.message, true))
+      .finally(() => setTimeout(() => loadData().catch(() => {}), 2000));
+  } else if (d.deployNow !== undefined) {
+    b.disabled = true;
+    post('/api/run/deploy').then((j) => toast(j.result === 'current' ? 'Already the newest version' : `Deploy: ${j.result}`)).catch((e) => toast(e.message, true))
+      .finally(() => loadData().catch(() => {}));
+  } else if (d.showHistory !== undefined) {
+    ui.histApp = $('#hist-app')?.value || '';
+    fetch('/api/data/history?app=' + encodeURIComponent(ui.histApp)).then((r) => r.json()).then((j) => { hist = { app: ui.histApp, rows: j.history || [] }; render(); });
+  } else if (d.restore) {
+    if (!confirm(`Take ${hist.app}'s data back to ${d.restore.slice(0, 7)}? Atlas saves what is there now first, stops the app if it runs it, and starts it again after.`)) return;
+    b.disabled = true;
+    post('/api/data/restore', { app: hist.app, commit: d.restore }).then(() => { toast(`${hist.app} restored`); hist = null; }).catch((e) => toast(e.message, true))
+      .finally(() => loadData().catch(() => {}));
   } else if (b.id === 'refresh') {
     b.disabled = true;
     load(true).then(() => toast('Checked again')).finally(() => { b.disabled = false; });
@@ -783,5 +864,5 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'repo-filter') { ui.repoFilter = e.target.value; render(); }
 });
 
-load().then(() => loadContracts()).catch((e) => { $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
-setInterval(() => { if (!dlg.open) load().then(() => loadContracts()).catch(() => {}); }, 30_000);
+load().then(() => Promise.all([loadContracts(), loadData()])).catch((e) => { $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);
