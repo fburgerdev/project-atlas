@@ -5,6 +5,23 @@
   "port": 4950,
   "health": "/api/health",
   "serve": true,
-  "env": { "HERMES_PORT": "{port}" },
-  "linux": { "install": ["npm ci --omit=dev"], "start": "node server.mjs" }
+  "env": {
+    "HERMES_PORT": "{port}"
+  },
+  "linux": {
+    "install": [
+      "npm ci --omit=dev"
+    ],
+    "start": "node server.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server.mjs"
+    ],
+    "dataEnv": "HERMES_DATA",
+    "env": {
+      "HERMES_BRAIN": "{brain}"
+    }
+  }
 }

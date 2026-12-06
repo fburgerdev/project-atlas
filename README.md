@@ -13,7 +13,7 @@ Project Atlas centralises it. You stop collecting apps and run one system of sof
 - **Atlas holds up the sky.** In Greek myth Atlas carries the heavens. Here Atlas carries everything else: every device, every connection and every app, and the places where the ground truth lives.
 - **One login.** Credentials (Claude or ChatGPT, Google, Spotify, Tailscale, GitHub) go into Atlas once, encrypted. Atlas hands them to the devices that need them. You never connect through a specific app, always through Atlas.
 - **One look.** `lib-ui` holds the palette, the components and the icon grid. Change lib-ui, and every app changes with it.
-- **One home for data.** Every app's data sits in `data-atlas`, one folder per app. Atlas is the only thing that commits to it.
+- **One home for data.** Every app's data sits in `data-project-atlas`, one folder per app. Atlas is the only thing that commits to it, about once a day.
 - **Software that is yours.** Apps are small and made for one person, and AI agents write most of the code while you steer and give feedback. It is not a product or a business.
 - **Not tied to one AI provider.** The apps work with Claude, and with ChatGPT through Codex.
 
@@ -60,7 +60,7 @@ flowchart LR
   subgraph Atlas["Atlas · the control centre"]
     REG["Registry<br/>devices · apps · places"]
     BROKER["Connection broker<br/>encrypted credentials"]
-    SYNC["Data sync<br/>one writer for data-atlas"]
+    SYNC["Data sync<br/>one writer for data-project-atlas"]
   end
 
   CONN(["Claude / ChatGPT · Google · Spotify · Tailscale · GitHub"]) --> BROKER
@@ -77,7 +77,7 @@ flowchart LR
   HESTIA -->|Update brain| BRAIN[("The brain<br/>vault")]
 
   HESTIA & HERMES & CHRONOS & LYRA & ODY -.->|data| SYNC
-  SYNC --> DATA[("data-atlas")]
+  SYNC --> DATA[("data-project-atlas")]
 
   LIBUI["lib-ui<br/>one look"] -.->|palette · components · icons| HESTIA & HERMES & CHRONOS & LYRA & ODY
 ```
@@ -104,7 +104,7 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 - All your apps, in one repo: one change across several apps is one commit, one merge and one revert.
 - One design for all of them, through lib-ui and the star icons.
 - One place for credentials: Atlas, encrypted, handed out to devices.
-- One data repo, `data-atlas`, synced by Atlas on one server, with one folder per app that can be restored on its own ([concept](docs/data.md)).
+- One data repo, `data-project-atlas`, written only by Atlas on one server, with one folder per app that can be restored on its own ([concept](docs/data.md)).
 - An overview of all your ground-truth software and places: devices, repos and connections.
 - Freedom to choose the AI provider: Claude, or ChatGPT through Codex.
 
@@ -112,7 +112,7 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 
 - A product, a business, or an operating system of its own. This is a toolkit for one person.
 - Apps that log in by themselves, or that keep credentials only on one laptop.
-- App data in this repo. Data lives in `data-atlas`, never here.
+- App data in this repo. Data lives in `data-project-atlas`, never here.
 - An agent on every device from the start. SSH comes first.
 
 ## Where it is going
@@ -120,8 +120,11 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 - [x] Hestia, Atlas, Odysseus, Lyra, Hermes, Chronos and lib-ui gathered here, each with its full history
 - [x] The palette, the icon grid and a star icon for every app
 - [x] The Atlas connection broker, with credentials encrypted in `data-atlas`
-- [ ] Switch over: make this repo the one that runs and gets changed, and archive the original repos
-- [ ] All app data in `data-atlas`, synced by Atlas on the new server
+- [x] Switch over: this repo is the one that runs and gets changed (the original repos are archived by hand once everything works)
+- [x] Atlas as the data home on the laptop, running Chronos, Hermes and Lyra from this repo and deploying what is merged
+- [ ] Hestia's data in `data-project-atlas`, Hestia only on the server
+- [ ] Atlas manages the repos: leases, worktrees, merges
+- [ ] Odysseus syncs through Atlas
 - [ ] Hermes phase 2: Hestia and the brain update read from Hermes instead of Gmail
 - [ ] Chronos takes over from Google Calendar, and Hestia reads and writes through it
 - [ ] Every app on lib-ui
@@ -145,7 +148,7 @@ Each folder was imported with its full history (`git subtree add`, 06-12-2026). 
 
 ### Status
 
-The original repos are still the ones that run and get changed. This repo is the copy that takes over once the switch is made. Until then, a change made in an original repo does not reach this one.
+This repo is the one that runs and gets changed. On the laptop, Hestia runs from its clone, and Atlas runs Chronos, Hermes and Lyra from it and deploys every merge into main ([data and running](docs/data.md)). The original repos are only read now, and nothing writes to them any more. They get archived by hand once everything works.
 
 ### Trying it next to the live apps
 

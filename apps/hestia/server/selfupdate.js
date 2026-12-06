@@ -113,6 +113,8 @@ async function check({ force = false } = {}) {
     status.error = '';
     // Someone pulled by hand while the app ran: the code on disk is newer than what runs.
     startedAt ||= head;
+    // Atlas pulls the same clone: new code there that only changes other apps needs no restart.
+    if (head !== startedAt && !(await touchesApp(startedAt, head))) startedAt = head;
     if (head !== startedAt) {
       setAvailable(head, await subjectOf(head));
       if (isBusy() && !force) return 'waiting';

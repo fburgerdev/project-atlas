@@ -1,0 +1,353 @@
+// The data home: one clone of data-project-atlas on the server, a folder per app, and Atlas as the only
+// thing that runs git on it. Apps write plain files into apps/<app>/ and never run git.
+//
+// Commits (Florian, 07-12-2026: "i dont want the data repo to have 25,000 commits like last time"):
+//   checkpoint  every 15 minutes, only if something changed: ONE commit on the branch `checkpoint`,
+//               on top of main, replaced each time (force-push). GitHub is at most 15 minutes behind,
+//               and the history does not grow.
+//   day commit  main takes the checkpoint's content once a day: at the first tick of a new day (the
+//               first start after midnight), and when Atlas is stopped by a shutdown or logoff.
+//   named       before a restore, after a restore, on "Save now".
+//   local       every checkpoint is also kept on the local ref refs/atlas/today (and the day before
+//               on refs/atlas/yesterday), never pushed: a restore to any quarter hour of the last day or two.
+//
+// SQLite files (Lyra's music.db) are ignored by git; a consistent copy, <file>.snapshot, is made with
+// VACUUM INTO before each checkpoint and is what git keeps. A restore copies it back.
+//
+// If GitHub refuses a push (someone else wrote to the repo), the error shows in Atlas and nothing is
+// ever merged by Atlas; the push is tried again at the next tick.
+
+import { execFile } from 'node:child_process';
+import { promises as fs, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+
+export const APP_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const SHA = /^[0-9a-f]{7,40}$/;
+export const IGNORE = [
+  '# Written by Atlas. What an app can rebuild stays out of git.',
+  '*.db', '*.db-wal', '*.db-shm', '*.sqlite', '*.sqlite-wal', '*.sqlite-shm',
+  '*.tmp', '*.log', 'logs/', 'cache/', '.cache/', 'node_modules/',
+  '# Secrets an app keeps beside its data (the Spotify login of Lyra) stay on this machine.',
+  '*.local.json',
+  '',
+].join('\n');
+
+function git(cwd, args, { timeout = 120000, input } = {}) {
+  return new Promise((resolve) => {
+    const child = execFile('git', args, { cwd, timeout, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: (stdout || '').trim(), err: (stderr || '').trim() || String(err?.message || '') }));
+    if (input !== undefined) child.stdin.end(input);
+  });
+}
+function cmd(bin, args, timeout = 600000) {
+  return new Promise((resolve) => {
+    execFile(bin, args, { timeout, windowsHide: true }, (err, stdout, stderr) =>
+      resolve({ ok: !err, err: (stderr || '').trim() || String(err?.message || '') }));
+  });
+}
+const isGhName = (repo) => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && !existsSync(repo);
+
+// "07-12-2026" for a Date (local time), the form the vault and the commits use.
+export const dayName = (d) => `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Which apps a list of changed paths touches: apps/<app>/… and devices/<device>/<app>/….
+export function appsIn(paths) {
+  const out = new Set();
+  for (const p of paths) {
+    const parts = p.split('/');
+    if (parts[0] === 'apps' && parts.length > 2) out.add(parts[1]);
+    else if (parts[0] === 'devices' && parts.length > 3) out.add(parts[2]);
+  }
+  return [...out].sort();
+}
+
+export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () => new Date(), sqlite = null }) {
+  const status = {
+    on: true, repo, dir, ready: false, error: null,
+    lastCheckpoint: null, lastPush: null, lastDayCommit: null, pending: false, apps: [],
+  };
+  let state = { day: null, lastTree: null };
+  try { state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) }; } catch {}
+  const saveState = () => { try { writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch (e) { log('data: state', e.message); } };
+  Object.assign(status, { lastCheckpoint: state.lastCheckpoint || null, lastPush: state.lastPush || null, lastDayCommit: state.lastDayCommit || null });
+
+  let queue = Promise.resolve();
+  const serial = (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+  const ident = ['-c', 'user.name=Atlas', '-c', 'user.email=atlas@localhost', '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false'];
+  const g = (args, opts) => git(dir, args, opts);
+
+  async function rev(ref) { const r = await g(['rev-parse', '-q', '--verify', ref + '^{commit}']); return r.ok ? r.out : null; }
+  async function treeOf(ref) { const r = await g(['rev-parse', '-q', '--verify', ref + '^{tree}']); return r.ok ? r.out : null; }
+
+  async function init() {
+    if (!existsSync(path.join(dir, '.git'))) {
+      await fs.mkdir(path.dirname(dir), { recursive: true });
+      const r = isGhName(repo) ? await cmd('gh', ['repo', 'clone', repo, dir, '--', '-c', 'core.longpaths=true']) : await cmd('git', ['-c', 'core.longpaths=true', 'clone', '-q', repo, dir]);
+      if (!r.ok) { status.error = `could not clone ${repo}: ${r.err.split('\n')[0]}`; log('data:', status.error); return false; }
+      log('data: cloned', repo, 'into', dir);
+    }
+    await g(['config', 'core.longpaths', 'true']);
+    // Only this machine writes, so GitHub can only be ahead if someone pushed by hand: take that
+    // only when nothing here is waiting, never merge.
+    const f = await g(['fetch', '-q', 'origin']);
+    if (f.ok) {
+      const head = await rev('HEAD'), remote = await rev('origin/main');
+      if (remote && head !== remote) {
+        const behind = (await g(['merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok;
+        const ahead = (await g(['merge-base', '--is-ancestor', 'origin/main', 'HEAD'])).ok;
+        const dirty = (await g(['status', '--porcelain'])).out !== '';
+        if (behind && !dirty) await g(['merge', '--ff-only', '-q', 'origin/main']);
+        else if (!ahead) { status.error = 'GitHub has commits this machine does not: nothing is pushed until that is sorted out by hand'; log('data:', status.error); }
+      }
+    } else log('data: GitHub not reachable at start; working locally');
+    if (!existsSync(path.join(dir, '.gitignore'))) await fs.writeFile(path.join(dir, '.gitignore'), IGNORE);
+    await fs.mkdir(path.join(dir, 'apps'), { recursive: true });
+    await settle();
+    status.ready = true;
+    status.apps = await listApps();
+    return true;
+  }
+
+  // Files git tracks although .gitignore now leaves them out (a database committed before the
+  // snapshots existed) stop being tracked; they stay on disk. A tracked snapshot whose live file is
+  // missing (a fresh clone) becomes the live file.
+  async function settle() {
+    const tracked = await g(['ls-files', '-ci', '--exclude-standard', '-z']);
+    const files = tracked.ok ? tracked.out.split('\0').filter(Boolean) : [];
+    if (files.length) {
+      await g(['rm', '--cached', '-q', '--', ...files]);
+      log(`data: ${files.length} file(s) no longer tracked, as .gitignore says (kept on disk)`);
+    }
+    const snaps = await g(['ls-files', '-z', '--', '*.snapshot']);
+    for (const rel of snaps.ok ? snaps.out.split('\0').filter(Boolean) : []) {
+      const live = path.join(dir, rel.slice(0, -'.snapshot'.length));
+      if (!existsSync(live)) { await fs.copyFile(path.join(dir, rel), live); log('data:', rel, 'restored as the live file'); }
+    }
+  }
+
+  // Merges a branch from another local repo into main (the Mnemo mirror: brain, rewritten into
+  // apps/mnemo). Inside the queue, so it never runs into a checkpoint. What is here is saved first.
+  function mergeFrom(source, ref, message) {
+    return serial(async () => {
+      if (!status.ready) throw new Error('the data home is not ready');
+      const tree = await stage();
+      await commitMain(tree, `${dayName(now())}: before merging ${path.basename(source)}`);
+      const f = await g(['fetch', '-q', '--no-tags', source, ref], { timeout: 600000 });
+      if (!f.ok) throw new Error('git fetch: ' + f.err.split('\n')[0]);
+      const before = await rev('HEAD');
+      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, 'FETCH_HEAD'], { timeout: 600000 });
+      if (!m.ok) { await g(['merge', '--abort']); throw new Error('the merge did not go cleanly, nothing changed: ' + m.err.split('\n')[0]); }
+      const after = await rev('HEAD');
+      if (after !== before && await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
+      state.lastTree = await treeOf('HEAD'); saveState();
+      return after === before ? null : after;
+    });
+  }
+
+  async function listApps() {
+    try { return (await fs.readdir(path.join(dir, 'apps'), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort(); }
+    catch { return []; }
+  }
+
+  // The folder an app writes into; made on first use.
+  function folderFor(app) {
+    if (!APP_NAME.test(app)) throw new Error('bad app name');
+    const f = path.join(dir, 'apps', app);
+    mkdirSync(f, { recursive: true });
+    return f;
+  }
+
+  // Consistent copies of SQLite files, made only when the file changed since its last copy.
+  async function snapshotDbs() {
+    if (!sqlite) return;
+    const found = [];
+    const walk = async (d) => {
+      let entries = [];
+      try { entries = await fs.readdir(d, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (e.name === '.git' || e.name === 'node_modules') continue;
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) await walk(p);
+        else if (/\.(db|sqlite)$/.test(e.name)) found.push(p);
+      }
+    };
+    await walk(path.join(dir, 'apps'));
+    await walk(path.join(dir, 'devices'));
+    for (const db of found) {
+      const snap = db + '.snapshot';
+      const mtime = async (f) => { try { return (await fs.stat(f)).mtimeMs; } catch { return 0; } };
+      const changed = Math.max(await mtime(db), await mtime(db + '-wal'));
+      if (changed && changed <= await mtime(snap)) continue;
+      const tmp = snap + '.tmp';
+      try {
+        await fs.rm(tmp, { force: true });
+        const conn = new sqlite.DatabaseSync(db);
+        try { conn.exec('PRAGMA busy_timeout = 5000'); conn.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); } finally { conn.close(); }
+        await fs.rename(tmp, snap);
+      } catch (e) { log('data: snapshot of', path.relative(dir, db), 'failed:', e.message); await fs.rm(tmp, { force: true }).catch(() => {}); }
+    }
+  }
+
+  // Stages everything and returns the tree it makes.
+  async function stage() {
+    await snapshotDbs();
+    const a = await g([...ident, 'add', '-A']);
+    if (!a.ok) throw new Error('git add: ' + a.err.split('\n')[0]);
+    const t = await g(['write-tree']);
+    if (!t.ok) throw new Error('git write-tree: ' + t.err.split('\n')[0]);
+    return t.out;
+  }
+
+  async function changedApps(fromTree, toTree) {
+    if (!fromTree) return [];
+    const d = await g(['diff', '--name-only', fromTree, toTree]);
+    return appsIn(d.out ? d.out.split('\n') : []);
+  }
+
+  async function commitTree(tree, parent, message) {
+    const r = await g([...ident, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
+    if (!r.ok) throw new Error('git commit-tree: ' + r.err.split('\n')[0]);
+    return r.out;
+  }
+
+  async function push(args) {
+    const r = await g(['push', '-q', 'origin', ...args], { timeout: 300000 });
+    if (r.ok) { status.lastPush = state.lastPush = now().toISOString(); if (/push|GitHub/.test(status.error || '')) status.error = null; }
+    else { status.error = 'push refused: ' + r.err.split('\n').filter(Boolean).pop(); log('data:', status.error); }
+    return r.ok;
+  }
+
+  // Main moves to `tree` as one commit; the checkpoint branch follows it.
+  async function commitMain(tree, message) {
+    const main = await rev('HEAD');
+    if (main && (await treeOf('HEAD')) === tree) return null;
+    const sha = await commitTree(tree, main, message);
+    const u = await g(['update-ref', 'HEAD', sha]);
+    if (!u.ok) throw new Error('git update-ref: ' + u.err);
+    log('data: commit', sha.slice(0, 7), message);
+    if (await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
+    return sha;
+  }
+
+  // The day commit, named after the day the data is from, listing the apps that changed.
+  async function dayCommit(tree, reason) {
+    const main = await treeOf('HEAD');
+    const apps = await changedApps(main, tree);
+    const from = state.lastCheckpoint ? new Date(state.lastCheckpoint) : now();
+    const sha = await commitMain(tree, `${dayName(from)}: ${apps.join(', ') || 'data'}${reason ? ` (${reason})` : ''}`);
+    if (sha) {
+      status.lastDayCommit = state.lastDayCommit = now().toISOString();
+      // The quarter hours of the day just committed become "yesterday".
+      const today = await rev('refs/atlas/today');
+      if (today) { await g(['update-ref', 'refs/atlas/yesterday', today]); await g(['update-ref', '-d', 'refs/atlas/today']); }
+    }
+    return sha;
+  }
+
+  // Every 15 minutes. Returns what it did: 'off' | 'same' | 'checkpoint' | 'day'.
+  function tick({ reason = '' } = {}) {
+    return serial(async () => {
+      if (!status.ready) return 'off';
+      try {
+        const tree = await stage();
+        const today = dayKey(now());
+        let did = 'same';
+        if (tree !== state.lastTree) {
+          const parent = (await rev('refs/atlas/today')) || (await rev('HEAD'));
+          const local = await commitTree(tree, parent, `checkpoint ${now().toISOString()}`);
+          await g(['update-ref', 'refs/atlas/today', local]);
+          const main = await rev('HEAD');
+          const cp = await commitTree(tree, main, `checkpoint: ${(await changedApps(await treeOf('HEAD'), tree)).join(', ') || 'data'}`);
+          state.lastTree = tree;
+          status.lastCheckpoint = state.lastCheckpoint = now().toISOString();
+          did = 'checkpoint';
+          await push(['--force', `${cp}:refs/heads/checkpoint`]);
+        } else if (status.error?.startsWith('push refused')) {
+          await push(['--force', 'refs/atlas/today:refs/heads/checkpoint']).catch(() => {});
+        }
+        if (state.day && state.day !== today) { if (await dayCommit(tree, reason)) did = 'day'; }
+        state.day = today;
+        saveState();
+        status.pending = (await treeOf('HEAD')) !== tree;
+        status.apps = await listApps();
+        return did;
+      } catch (e) {
+        status.error = String(e.message || e);
+        log('data:', status.error);
+        return 'error';
+      }
+    });
+  }
+
+  // Main takes what is there now, under a name: "Save now", before and after a restore, at shutdown.
+  function save(message) {
+    return serial(async () => {
+      if (!status.ready) throw new Error('the data home is not ready');
+      const tree = await stage();
+      const sha = message === 'shutdown' ? await dayCommit(tree, 'shutdown') : await commitMain(tree, clean(message) || `${dayName(now())}: saved by hand`);
+      state.lastTree = tree; state.day = dayKey(now()); saveState();
+      status.pending = false;
+      return sha;
+    });
+  }
+
+  // Takes one app's folder back to a commit (main's history, or a local quarter hour). The caller
+  // stops the app first and starts it again after.
+  function restore(app, commit) {
+    if (!APP_NAME.test(app)) return Promise.reject(new Error('bad app name'));
+    if (!SHA.test(String(commit))) return Promise.reject(new Error('bad commit'));
+    return serial(async () => {
+      const at = await rev(commit);
+      if (!at) throw new Error('no such commit here');
+      const tree = await stage();
+      await commitMain(tree, `${dayName(now())}: before restoring ${app}`);
+      const rel = `apps/${app}`;
+      await g(['rm', '-r', '-q', '--ignore-unmatch', '--', rel]);
+      const had = (await g(['cat-file', '-e', `${at}:${rel}`])).ok;
+      if (had) { const c = await g(['checkout', at, '--', rel]); if (!c.ok) throw new Error('git checkout: ' + c.err); }
+      await fs.mkdir(path.join(dir, rel), { recursive: true });
+      // SQLite: the snapshot becomes the live file again.
+      const walk = async (d) => {
+        for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) await walk(p);
+          else if (e.name.endsWith('.snapshot')) {
+            const live = p.slice(0, -'.snapshot'.length);
+            await fs.rm(live + '-wal', { force: true }); await fs.rm(live + '-shm', { force: true });
+            await fs.copyFile(p, live);
+          }
+        }
+      };
+      await walk(path.join(dir, rel));
+      const after = await stage();
+      const sha = await commitMain(after, `${dayName(now())}: ${app} restored to ${at.slice(0, 7)}`);
+      state.lastTree = after; saveState();
+      return sha || at;
+    });
+  }
+
+  // What can be restored: main's commits, and the local quarter hours of today and yesterday.
+  async function history(app, limit = 80) {
+    const fmt = ['--format=%H%x09%cI%x09%s'];
+    const rows = [];
+    const read = async (args, kind) => {
+      const r = await g(['log', ...fmt, ...args]);
+      for (const line of r.ok && r.out ? r.out.split('\n') : []) {
+        const [sha, date, subject] = line.split('\t');
+        rows.push({ sha, date, subject, kind: kind === 'main' ? (/checkpoint/.test(subject) ? 'checkpoint' : 'commit') : 'quarter' });
+      }
+    };
+    const scope = app && APP_NAME.test(app) ? ['--', `apps/${app}`] : [];
+    await read(['-n', String(limit), 'HEAD', ...scope], 'main');
+    for (const ref of ['refs/atlas/today', 'refs/atlas/yesterday']) {
+      if (await rev(ref)) await read(['-n', '200', ref, '--not', 'HEAD', ...scope], 'local');
+    }
+    const seen = new Set();
+    return rows.filter((r) => !seen.has(r.sha) && seen.add(r.sha)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit + 200);
+  }
+
+  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom };
+}
+
+function clean(message) { return String(message || '').replace(/[\r\n]+/g, ' ').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').trim().slice(0, 120); }

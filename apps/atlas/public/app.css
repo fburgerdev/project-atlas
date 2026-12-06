@@ -126,3 +126,9 @@ tr[data-sel-contract]:hover td { background: var(--raised); }
 
 /* Install and removal logs */
 pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunken); border: var(--hairline); border-radius: var(--radius); padding: 12px 14px; max-height: 320px; min-width: 460px; overflow: auto; white-space: pre-wrap; margin-bottom: 12px; }
+
+/* Data view */
+.card + .section-head, .card + table { margin-top: 24px; }
+table.kv { margin-top: 12px; }
+table.kv td:first-child { color: var(--muted); width: 180px; }
+#hist-app { min-width: 140px; }

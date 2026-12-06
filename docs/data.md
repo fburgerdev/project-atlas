@@ -1,77 +1,91 @@
-# Data: one repo, synced by Atlas
+# Data: one repo, written only by Atlas
 
-**Abstract.** Every app's data lives in one repo, `fburgerdev/data-atlas`, one folder per app (`apps/<app>/`). The server is the only machine that runs git on it, so git never sees a conflict. Most apps run on the server alone. A client app that runs on several devices, like the browser, keeps a local copy on each device and syncs with the server over Tailscale; the server writes what it receives into the repo. Atlas commits everything in one batch every few minutes and pushes. Restoring is per app folder. Nothing here is built yet: this is the concept for review.
+**Abstract.** Every app's data lives in one repo, `fburgerdev/data-project-atlas`, one folder per app (`apps/<app>/`). One machine is the server (the laptop until the mini PC arrives). On it, Atlas holds the only clone and is the only thing that runs git on it. Apps write plain files into their folder. The repo gets about one commit a day instead of one every two minutes. In between, a single checkpoint commit on the branch `checkpoint` is replaced every 15 minutes, so GitHub is at most 15 minutes behind while the history doesn't grow. One app's folder can be restored on its own. Odysseus, the one app that runs on several devices, will sync through Atlas later. Built: the data home and the runner, for Atlas, Chronos, Hermes and Lyra (07-12-2026).
 
-Florian's decisions, 06-12-2026: one data repo, Atlas does the pushing, a subfolder per app, a devices list in Atlas, most apps run alone on the server, and the browser runs on several devices (laptop, later phone) and so needs a sync.
+Florian's decisions:
+- 06-12-2026: one data repo, Atlas does the pushing, a folder per app, server apps on one server, Odysseus syncing.
+- 07-12-2026: `data-project-atlas` as the repo, the laptop as the server for now, a checkpoint every 15 minutes and one commit a day, Atlas's repo service for all repos.
+- 07-12-2026: the old repos (`app-ai-data`, `app-browser-data`, `data-atlas` and the old app repos) are only read and are never changed or archived by Atlas. Florian archives them himself once everything works.
 
 ## Two kinds of apps
 
 | Kind | Apps | Data |
 | --- | --- | --- |
-| Server app, one instance | Hestia, Atlas, Hermes, Chronos, Lyra | A folder in `data-atlas`, written by the server. Devices reach the app in a browser over Tailscale. |
-| Client app, one instance per device | Odysseus (laptop; a phone browser would be its own app) | A local copy on each device, synced with the server. |
-
-Atlas's registry already lists the devices (laptop, server, phone). Each app's manifest says which kind it is and where it runs.
+| Server app, one instance | Atlas, Chronos, Hermes, Lyra; Hestia from step 3 | `apps/<app>/` in the server's clone. Other devices reach the app over Tailscale. |
+| Client app, one per device | Odysseus | A local copy on each device, synced through Atlas (step 5). Until then it keeps `app-browser-data`. |
 
 ## Layout
 
 ```
-data-atlas/
+data-project-atlas/
   apps/
-    atlas/       registry, contracts, secrets/*.age (what data-atlas holds today)
-    hestia/      threads, queue, settings (today app-ai-data)
-    lyra/
-    hermes/      what it extracted from mails (today only on the device)
-    chronos/     entries (no data repo today)
-    odysseus/    shared data: spaces, bookmarks, logins encrypted (after the sync exists)
-  devices/
-    <device>/odysseus/   what belongs to one device only: open tabs, window layout
-  .gitignore     caches, logs, anything an app can rebuild
+    atlas/      registry.json, contracts/, secrets/*.age
+    chronos/    entries.json
+    hermes/     items.json
+    lyra/       music.db.snapshot (the live music.db and spotify.local.json are ignored)
+    mnemo/      the brain, with its full history; a mirror of fburgerdev/brain for now
+    hestia/     (step 3)
+    odysseus/   (step 5)
+  devices/<device>/odysseus/   (step 5: open tabs, window layout)
+  .gitignore    *.db, *.db-wal, *.log, logs/, cache/ …: what an app can rebuild
 ```
 
-`data-atlas` is reused rather than a new repo: it is already Atlas's data repo, and Atlas's own files move into `apps/atlas/`.
+## Commits
 
-## How server apps work
+| What | When | Kept |
+| --- | --- | --- |
+| Checkpoint | every 15 min, only if something changed | **one** commit on `checkpoint`, on top of main, replaced each time (force-push) |
+| Day commit | the first tick of a new day (also the first start after midnight), and when Atlas is stopped by a shutdown or logoff | on main, named `07-12-2026: chronos, lyra` |
+| Named commit | "Save now" in Atlas, before and after a restore | on main |
+| Quarter hours | every checkpoint, also on the local refs `refs/atlas/today` and `refs/atlas/yesterday` | on the server only, never pushed |
 
-1. **Atlas holds the one clone** of `data-atlas` on the server and gives each app its folder at start (`APP_DATA=<clone>/apps/<app>`).
-2. **Apps write plain files** into their folder and never run git. Each write goes to a temporary file first and is then renamed into place, so a commit never catches half a file.
-3. **Atlas commits every few minutes** if anything changed: one commit, named after the apps that changed (`hestia, lyra`), then one push.
-4. **Pull only at start.** Only the server writes, so nothing else changes the repo in between.
-5. **If a push is refused**, Atlas stops syncing and shows it in its view. It never merges by itself.
+- About 400 to 500 commits a year. `app-ai-data` got about 900 a day.
+- If the server dies, at most 15 minutes are lost. One app can be restored to any commit on main, or to any quarter hour of the last day or two.
+- SQLite files are ignored. Before each checkpoint, Atlas makes a consistent copy with `VACUUM INTO` (`music.db.snapshot`), and a restore copies it back.
+- If GitHub refuses a push (someone wrote to the repo by hand), Atlas shows the error in its Data view and never merges. Checkpoints keep being made locally.
+- Shutdown on Windows: Atlas commits on the logoff and shutdown signal where it gets one. Where it doesn't, the last checkpoint is on GitHub anyway, and the day commit follows at the next start.
 
-## How a client app syncs (Odysseus)
+## How it runs (`apps/atlas`)
 
-- Each device keeps its data locally, so the browser starts fast and works offline.
-- Each device syncs with the server over Tailscale through a small HTTP endpoint in Atlas, not through git. A phone can't run git and `gh`. Changes made offline are sent when the device is back.
-- The server writes what it receives into `apps/odysseus/` and commits it with everything else, so it stays the only git writer.
-- **Shared data** (spaces, bookmarks, logins) is one file per item. Two devices editing different items never clash. If both edit the same item, the newer edit wins and the older version stays in git.
-- **Device-local data** (open tabs, window layout) lives under `devices/<device>/odysseus/` and is never merged.
-- A phone can't run the Electron Odysseus. A phone browser is a later project of its own; only this principle is fixed now.
+- `datahome.mjs`: the clone, the ticks, save, restore, history.
+- `runner.mjs`: starts the apps in config `run` from the project-atlas clone. It gives each one its folder (the env variable its `atlas.json` names under `local.dataEnv`), restarts crashed ones, runs `local.timers` (Lyra's 06:00 playlist, caught up if the laptop was off at 06:00), and deploys:
+  - Every 5 minutes it fast-forwards the clone to main and restarts only the apps whose folder changed.
+  - A change to `apps/atlas` restarts Atlas (exit code 75, `run.cmd` starts it again).
+  - Hestia notices new code itself and restarts only when `apps/hestia` changed.
+- The machine's role is `config.json` in Atlas's data folder (`%LOCALAPPDATA%\atlas`):
+
+```json
+{ "dataHome": "fburgerdev/data-project-atlas", "repo": "C:/Users/Florian/project-atlas",
+  "run": ["chronos", "hermes", "lyra"], "brain": "C:/Users/Florian/AppData/Local/app-ai/brain" }
+```
+
+Without that file, Atlas works as before.
+
+## Mnemo: the brain
+
+`apps/mnemo/` holds the brain with its full history: the 544 commits of `brain`'s main, rewritten into that folder with git-filter-repo and merged on 07-12-2026. Florian's decisions, 07-12-2026: the brain belongs in the data repo, each app stores its data its own way, the memory app is called Mnemo for now, and `fburgerdev/brain` must never be touched.
+
+- Until Hestia moves onto `apps/mnemo`, `brain` stays the live copy and this folder is a mirror.
+- `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
+- Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
+
+## Secrets beside data
+
+An app may keep a credential beside its data in a `*.local.json` file. Git ignores these, so they stay on the server. Lyra keeps its Spotify login in `spotify.local.json`: it moved out of `music.db` on 07-12-2026, so the database can be saved.
 
 ## Restoring
 
-- One app: Atlas stops the app, takes its folder back to a chosen commit (`git checkout <commit> -- apps/<app>`), commits that as a new commit, and starts the app again. The other apps are not touched.
-- Everything: the same for all folders. A new server starts by cloning `data-atlas` through Atlas's bootstrapper.
-
-## Secrets and size
-
-- Logins and credentials stay encrypted with age, as today; the key is on the server, never in the repo.
-- Hestia writes the most. Caches and anything rebuildable stay out through `.gitignore`. If the repo grows too big, its history can be shortened once; the last state is what matters.
-
-## What changes in the apps
-
-| App | Today | After |
-| --- | --- | --- |
-| Atlas | `datarepo.mjs` syncs `data-atlas` for its own files | syncs the whole repo for all apps, hands out folders, offers restore, serves the sync endpoint |
-| Hestia | pushes `app-ai-data` every 2 minutes; handover with the Pi | writes into its folder, `dataRepo` empty; no handover |
-| Odysseus | pushes `app-browser-data` every 5 minutes | keeps this until the sync exists, then syncs with the server |
-| Lyra | (to check) | writes into its folder |
-| Hermes, Chronos | data on the device only | write into their folders |
+- One app: Atlas → Data → Restore one app. Atlas saves what is there now, stops the app if it runs it, puts the folder back, commits that, and starts the app again. The other apps are not touched.
+- A new server: clone `data-project-atlas` (`checkpoint` is the newest state, `main` the last day), then start Atlas there with the same `config.json`.
 
 ## Moving over
 
-One app at a time, Atlas first: stop the app, copy its current data into `apps/<app>/`, start it on the new folder, check it, then archive the old data repo on GitHub. The history of the old data repos is not imported; the archived repos keep it. Odysseus moves last, once the sync endpoint works.
+| Step | What | State |
+| --- | --- | --- |
+| 1 | Data home; Atlas, Chronos, Hermes and Lyra on it; their old services on the Pi stopped | built 07-12-2026 |
+| 2 | Atlas runs and deploys the apps from project-atlas | built 07-12-2026 |
+| 3 | Hestia's data moves in (slimmed down), Hestia only on the laptop, handover off | next |
+| 4 | Repo service in Atlas: leases, worktrees, merge queue | |
+| 5 | Odysseus sync through Atlas | |
 
-## Left out on purpose
-
-A writer per app, handovers between devices for server apps, sparse checkout and merging conflicts by Atlas. They come back only if a server app has to run on a second device again.
+The old data repos keep their history and are never imported.

@@ -3,15 +3,20 @@
 // HTTP probes of each install's URL. lib-ui is served from its copy in lib-ui/; once Atlas has started, lib-ui/sync.mjs takes a newer one from GitHub.
 // The registry (what Florian records: apps, installs, connections, places) lives in the data-atlas repo (datarepo.mjs).
 // Installing an app on a Linux device runs a script there over SSH (deploy-script.mjs).
+// On the server (config.json in the data folder: dataHome, run, repo), Atlas is also the data home
+// (datahome.mjs: one clone of data-project-atlas, a checkpoint every 15 minutes, one commit a day) and runs
+// the Project Atlas apps from the project-atlas clone, deploying what is merged into main (runner.mjs).
 
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { promises as fs, existsSync, mkdirSync } from 'node:fs';
+import { promises as fs, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
+import { createDataHome } from './datahome.mjs';
+import { createRunner, RESTART_CODE } from './runner.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
@@ -31,7 +36,34 @@ const MANIFEST_REF = process.env.ATLAS_MANIFEST_REF || '';
 mkdirSync(DATA, { recursive: true });
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-const store = createStore({ dataDir: DATA, repo: DATA_REPO, seedFile: path.join(ROOT, 'seed', 'registry.json'), log });
+
+// This machine's role, from <data>/config.json (no file: Atlas as before, nothing run, no data home).
+//   { "dataHome": "fburgerdev/data-project-atlas", "repo": "C:/Users/…/project-atlas",
+//     "run": ["chronos", "hermes", "lyra"], "brain": "C:/Users/…/app-ai/brain" }
+// ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma list) and ATLAS_BRAIN override it.
+const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch { return {}; } })();
+const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
+const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
+const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
+const BRAIN = process.env.ATLAS_BRAIN || CONFIG.brain || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain');
+
+const sqlite = await import('node:sqlite').catch(() => null);
+const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite }) : null;
+if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
+const homeReady = !!home?.status.ready;
+// With a data home Atlas's own files live in its folder there; if the home could not be set up, a
+// local file (never the old data-atlas repo, which stays untouched once a data home is configured).
+const store = createStore({
+  dataDir: DATA, repo: home ? '' : DATA_REPO, seedFile: path.join(ROOT, 'seed', 'registry.json'), log,
+  folder: homeReady ? home.folderFor('atlas') : null,
+});
+
+const runner = PROJECT_REPO && RUN.length ? createRunner({
+  repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
+  dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
+  logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
+  onSelfChanged: () => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE); },
+}) : null;
 
 function run(cmd, args, timeout = 15000) {
   return new Promise((resolve) => {
@@ -280,6 +312,7 @@ async function liveState(force = false) {
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
     sync: store.status,
+    home: home ? home.status : null,
     secrets: { available: secrets.state.available, reason: secrets.state.reason },
     at: new Date().toISOString(),
   };
@@ -505,9 +538,80 @@ async function googleRoute(p, url, res) {
   return res.end();
 }
 
+/* ---------- Data home and the apps run here ---------- */
+
+async function dataRoute(p, url, req, res) {
+  const body = async () => { const t = await readBody(req); return t ? JSON.parse(t) : {}; };
+  try {
+    if (p === '/api/data' && req.method === 'GET') {
+      if (runner) await Promise.all(runner.list().map((a) => runner.health(a.name)));
+      return send(res, 200, { home: home ? home.status : null, apps: runner ? runner.list() : [], deploy: runner ? runner.status.deploy : null, repo: PROJECT_REPO || null });
+    }
+    if (p === '/api/data/history' && req.method === 'GET') {
+      if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
+      return send(res, 200, { history: await home.history(url.searchParams.get('app') || '') });
+    }
+    if (p === '/api/data/save' && req.method === 'POST') {
+      if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
+      const sha = await home.save((await body()).message || '');
+      return send(res, 200, { ok: true, sha, same: !sha });
+    }
+    if (p === '/api/data/restore' && req.method === 'POST') {
+      if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
+      const { app, commit } = await body();
+      const ours = runner?.has(app);
+      if (ours) await runner.stop(app);
+      try {
+        const sha = await home.restore(String(app || ''), String(commit || ''));
+        if (app === 'atlas') setTimeout(() => shutdown(RESTART_CODE), 500);
+        return send(res, 200, { ok: true, sha, restarted: ours || app === 'atlas' });
+      } finally { if (ours) await runner.restart(app); }
+    }
+    if (p === '/api/data/merge' && req.method === 'POST') {
+      // Only a local repo on this machine (scripts/mnemo-sync.mjs hands over its rewritten copy of brain).
+      if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
+      const { from, ref, message } = await body();
+      if (!from || !path.isAbsolute(String(from)) || !existsSync(path.join(String(from), '.git'))) return send(res, 400, { error: 'from must be a local git repo' });
+      if (!/^[A-Za-z0-9._/-]{1,100}$/.test(String(ref || ''))) return send(res, 400, { error: 'bad ref' });
+      const sha = await home.mergeFrom(String(from), String(ref), String(message || ''));
+      return send(res, 200, { ok: true, sha, same: !sha });
+    }
+    const rm = /^\/api\/run\/([a-z0-9-]+)\/restart$/.exec(p);
+    if (rm && req.method === 'POST') {
+      if (!runner?.has(rm[1])) return send(res, 404, { error: 'not run by Atlas here' });
+      await runner.restart(rm[1]);
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/run/deploy' && req.method === 'POST') {
+      if (!runner) return send(res, 404, { error: 'nothing is run by Atlas here' });
+      return send(res, 200, { result: await runner.deploy(), deploy: runner.status.deploy });
+    }
+    return send(res, 404, { error: 'not found' });
+  } catch (e) {
+    return send(res, 400, { error: String(e.message || e) });
+  }
+}
+
+let shuttingDown = false;
+// Stops the apps Atlas runs, saves the data, and exits: code 75 = start again (run.cmd), 0 = stopped.
+async function shutdown(code = 0, reason = '') {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`stopping${reason ? ' (' + reason + ')' : ''}`);
+  const force = setTimeout(() => process.exit(code), 25_000);
+  try {
+    if (runner) await runner.stopAll();
+    if (homeReady) await (code === RESTART_CODE ? home.tick() : home.save('shutdown'));
+  } catch (e) { log('stopping:', e.message); }
+  clearTimeout(force);
+  process.exit(code);
+}
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+
+  if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
 
   const cm = /^\/api\/conn\/([a-z0-9-]+)\/(key|import|handover|takeback|forget)$/.exec(p);
   if (cm && req.method === 'POST') return connRoute(cm[1], cm[2], req, res);
@@ -639,19 +743,38 @@ server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') { log(`port ${PORT} in use: Atlas is already running`); process.exit(0); }
   throw e;
 });
+// A shutdown or logoff (SIGHUP on Windows), Ctrl+C or a stop from systemd: the data goes to GitHub first.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
 await store.init().catch((e) => log('data-atlas:', e.message));
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
-setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
+if (store.status.mode === 'git') setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
+
 // The contracts in data-atlas are the ground truth: the seed goes in once, at the first start with the repo.
-if (store.status.mode === 'git' && !(await store.readText(CONTRACTS_FILE))) {
+if ((store.status.mode === 'git' || store.status.mode === 'home') && !(await store.readText(CONTRACTS_FILE))) {
   await store.writeText(CONTRACTS_FILE, await fs.readFile(CONTRACTS_SEED, 'utf8'), 'atlas: first contracts, from the seed').catch((e) => log('contracts:', e.message));
 }
 // The sweep: every 10 minutes, so drift nobody commits (a token, a service down) shows too; a push is seen at the next one.
 setInterval(() => checkContracts().catch((e) => log('contracts:', e.message)), 10 * 60_000).unref();
 
+// The apps start once Atlas has its port, so a second Atlas never starts them twice.
+async function startRunner() {
+  if (homeReady) {
+    // The first tick right away: after a night off it makes the day commit for the day before.
+    home.tick().then((did) => log('data: start,', did));
+    setInterval(() => home.tick().catch(() => {}), 15 * 60_000).unref();
+  }
+  if (!runner) return;
+  if (home && !homeReady) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
+  await runner.init();
+  setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
+  setInterval(() => runner.deploy().catch((e) => log('deploy:', e.message)), 5 * 60_000).unref();
+  setTimeout(() => runner.deploy().catch(() => {}), 60_000).unref();
+}
+
 server.listen(PORT, '127.0.0.1', () => {
-  log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}`);
+  log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
+  startRunner().catch((e) => log('run:', e.message));
   liveState().then(() => checkContracts()).catch(() => {});
   libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });

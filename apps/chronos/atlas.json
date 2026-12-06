@@ -6,5 +6,18 @@
   "health": "/api/health",
   "serve": true,
   "env": {},
-  "linux": { "install": [], "start": "node server.mjs" }
+  "linux": {
+    "install": [],
+    "start": "node server.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server.mjs"
+    ],
+    "dataEnv": "CHRONOS_DATA",
+    "env": {
+      "CHRONOS_PROJECTS_INDEX": "{brain}/Core/Projects/Projects Index.md"
+    }
+  }
 }

@@ -1,5 +1,37 @@
 {
   "atlas": 1,
   "name": "Lyra",
-  "about": "Music: a Discovery playlist every morning, and swiping"
+  "about": "Music: a Discovery playlist every morning, and swiping",
+  "port": 4800,
+  "health": "/",
+  "serve": true,
+  "env": {},
+  "linux": {
+    "install": [
+      "npm ci --omit=dev"
+    ],
+    "start": "node server/index.js"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server/index.js"
+    ],
+    "dataEnv": "MUSIC_DATA",
+    "env": {
+      "MUSIC_PUBLIC_URL": "http://127.0.0.1:{port}"
+    },
+    "timers": [
+      {
+        "at": "06:00",
+        "post": "/api/daily?wait=1",
+        "timeoutMin": 20
+      },
+      {
+        "everyMin": 60,
+        "post": "/api/plays",
+        "timeoutMin": 2
+      }
+    ]
+  }
 }

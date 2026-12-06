@@ -15,6 +15,20 @@ Atlas is the workspace: one place for every **device**, every **connection** (an
 
 If data-atlas can't be reached at the first start, Atlas works on a local `registry.json` and shows "local only" under the clock. `ATLAS_DATA_REPO` points it at another repo (`owner/name`, a URL or a path); `ATLAS_DATA_REPO=""` keeps it local.
 
+## On the server: the data home, and the apps it runs
+
+With a `config.json` in its data folder (`dataHome`, `repo`, `run`, `brain`), Atlas also does two more jobs:
+- **The data home.** It is the only writer of `fburgerdev/data-project-atlas`: a folder per app, a checkpoint every 15 minutes that replaces the previous one, and one commit a day (`datahome.mjs`). Its own registry, contracts and credentials live in `apps/atlas/` there, and no longer in `data-atlas`, which is then only read once, to copy them over.
+- **The runner.** It runs the apps named in `run` from the project-atlas clone and deploys what is merged into main (`runner.mjs`).
+
+The **Data** view shows both: when the last save went out, which apps run and their state, Save now, and Restore one app. The full concept is in [`docs/data.md`](../../docs/data.md) at the repo root. An app takes part through a `local` section in its `atlas.json`:
+
+```json
+"local": { "start": ["node", "server.mjs"], "dataEnv": "CHRONOS_DATA",
+           "env": { "CHRONOS_PROJECTS_INDEX": "{brain}/Core/Projects/Projects Index.md" },
+           "timers": [{ "at": "06:00", "post": "/api/daily" }, { "everyMin": 60, "post": "/api/plays" }] }
+```
+
 ## Connections: credentials in one place
 
 Apps don't log in themselves: Atlas holds the credentials and hands them to the devices that need them.

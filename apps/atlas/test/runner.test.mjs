@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { envFor, touched, dueTimers, fill, createRunner } from '../runner.mjs';
+
+const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
+
+test('an app gets its port, its data folder and its own lines', () => {
+  const env = envFor({ port: 4720, env: { HERMES_PORT: '{port}' }, local: { dataEnv: 'CHRONOS_DATA', env: { IDX: '{brain}/Core/x.md' } } },
+    { port: 4720, data: '/d/chronos', brain: '/b', repo: '/r' });
+  assert.equal(env.PORT, '4720');
+  assert.equal(env.HOST, '127.0.0.1');
+  assert.equal(env.CHRONOS_DATA, '/d/chronos');
+  assert.equal(env.ATLAS_APP_DATA, '/d/chronos');
+  assert.equal(env.HERMES_PORT, '4720');
+  assert.equal(env.IDX, '/b/Core/x.md');
+  assert.equal(fill('{repo}/{nope}', { repo: 'R' }), 'R/{nope}');
+});
+
+test('only the apps whose folder changed are restarted', () => {
+  assert.deepEqual(touched(['apps/lyra/server/index.js', 'apps/atlas/x', 'README.md', 'apps/chronosx/y'], ['chronos', 'lyra', 'hermes']), ['lyra']);
+});
+
+test('a daily timer runs once a day, also when the machine was off at its hour', () => {
+  const t = [{ id: 'lyra:/api/daily', at: '06:00' }, { id: 'lyra:/api/plays', everyMin: 60 }];
+  const at = (h, m = 0) => new Date(2026, 11, 7, h, m);
+  assert.deepEqual(dueTimers(t, {}, at(5, 59)).map((x) => x.id), ['lyra:/api/plays']);
+  assert.deepEqual(dueTimers(t, { 'lyra:/api/plays': at(8, 30).toISOString() }, at(9, 12)).map((x) => x.id), ['lyra:/api/daily']);
+  assert.deepEqual(dueTimers(t, { 'lyra:/api/daily': '2026-12-07', 'lyra:/api/plays': at(9).toISOString() }, at(9, 30)), []);
+  assert.deepEqual(dueTimers(t, { 'lyra:/api/daily': '2026-12-06', 'lyra:/api/plays': at(9).toISOString() }, at(10, 1)).map((x) => x.id), ['lyra:/api/daily', 'lyra:/api/plays']);
+});
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const waitFor = async (fn, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 150)); } return false; };
+
+test('runs an app from the repo, restarts it after a crash, and deploys only what changed', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-run-'));
+  const bare = path.join(root, 'remote.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  const work = path.join(root, 'work');
+  execFileSync('git', ['clone', '-q', bare, work]);
+  const port = await freePort();
+  const app = (dir, text) => {
+    mkdirSync(path.join(dir, 'apps', 'demo'), { recursive: true });
+    writeFileSync(path.join(dir, 'apps', 'demo', 'package.json'), '{"name":"demo","type":"module"}');
+    writeFileSync(path.join(dir, 'apps', 'demo', 'atlas.json'), JSON.stringify({ atlas: 1, name: 'Demo', port, health: '/h', local: { start: ['node', 'server.mjs'], dataEnv: 'DEMO_DATA' } }));
+    writeFileSync(path.join(dir, 'apps', 'demo', 'server.mjs'), `import http from 'node:http'; import fs from 'node:fs';
+      fs.writeFileSync(process.env.DEMO_DATA + '/started', ${JSON.stringify(text)});
+      http.createServer((q, s) => { if (q.url === '/crash') process.exit(3); s.end(${JSON.stringify(text)}); }).listen(Number(process.env.PORT), process.env.HOST);`);
+  };
+  app(work, 'v1');
+  mkdirSync(path.join(work, 'apps', 'other'), { recursive: true });
+  writeFileSync(path.join(work, 'apps', 'other', 'x.txt'), '1');
+  g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v1'); g(work, 'push', '-q', 'origin', 'HEAD:main');
+  const repo = path.join(root, 'clone');
+  execFileSync('git', ['clone', '-q', bare, repo]);
+  const data = path.join(root, 'data');
+  let selfChanged = 0;
+  const runner = createRunner({ repo, names: ['demo'], brain: '/b', dataFor: (n) => { mkdirSync(path.join(data, n), { recursive: true }); return path.join(data, n); },
+    logDir: path.join(root, 'logs'), stateFile: path.join(root, 'timers.json'), onSelfChanged: () => selfChanged++ });
+  await runner.init();
+  const get = (p) => fetch(`http://127.0.0.1:${port}${p}`).then((r) => r.text(), () => null);
+  try {
+    assert.ok(await waitFor(async () => (await get('/')) === 'v1'));
+    assert.equal(readFileSync(path.join(data, 'demo', 'started'), 'utf8'), 'v1');
+    assert.equal(await runner.health('demo'), true);
+
+    // A crash: started again by itself.
+    await get('/crash');
+    assert.ok(await waitFor(async () => (await get('/')) === 'v1', 15000));
+
+    // A change to another folder: nothing restarts.
+    assert.equal(await runner.deploy(), 'current');
+    writeFileSync(path.join(work, 'apps', 'other', 'x.txt'), '2');
+    g(work, 'commit', '-qam', 'other'); g(work, 'push', '-q', 'origin', 'HEAD:main');
+    const pid = runner.list()[0].pid;
+    assert.equal(await runner.deploy(), 'deployed');
+    assert.equal(runner.list()[0].pid, pid);
+
+    // A change to the app: it restarts on the new code. One to apps/atlas: Atlas is told.
+    app(work, 'v2');
+    mkdirSync(path.join(work, 'apps', 'atlas'), { recursive: true });
+    writeFileSync(path.join(work, 'apps', 'atlas', 'y.txt'), '1');
+    g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v2'); g(work, 'push', '-q', 'origin', 'HEAD:main');
+    assert.equal(await runner.deploy(), 'deployed');
+    assert.ok(await waitFor(async () => (await get('/')) === 'v2'));
+    assert.equal(selfChanged, 1);
+    assert.ok(existsSync(path.join(root, 'timers.json.pids')));
+  } finally {
+    await runner.stopAll();
+  }
+  assert.equal(await get('/'), null);
+});

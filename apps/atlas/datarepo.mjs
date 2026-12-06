@@ -2,6 +2,9 @@
 // so any Atlas, on any device, starts from the same state, and a lost machine loses nothing.
 // Atlas keeps a clone in its data folder, pulls at start and every few minutes, and commits and pushes each change.
 // Without the repo (no network at the first start, or ATLAS_DATA_REPO=""), it works on a local file and says so.
+// With a data home (`folder`: apps/atlas in the data-project-atlas clone), Atlas's files are plain files
+// there and this runs no git at all: the data home commits them with every other app's data. At the
+// first start there, what the old data-atlas clone holds is copied in (read only; the old repo is not touched).
 
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync } from 'node:fs';
@@ -23,11 +26,12 @@ function cmd(bin, args, timeout = 120000) {
 // "owner/name" clones through gh (uses its login); anything else (a URL or a path) through git.
 const isGhName = (repo) => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) && !existsSync(repo);
 
-export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
+export function createStore({ dataDir, repo, seedFile, folder = null, log = () => {} }) {
   const localFile = path.join(dataDir, 'registry.json');
-  const dir = path.join(dataDir, 'data-atlas');
+  const oldClone = path.join(dataDir, 'data-atlas');
+  const dir = folder || oldClone;
   const file = path.join(dir, 'registry.json');
-  const status = { mode: repo ? 'git' : 'local', repo: repo || null, synced: null, error: null };
+  const status = { mode: folder ? 'home' : repo ? 'git' : 'local', repo: folder ? null : repo || null, synced: null, error: null };
   let queue = Promise.resolve();
   const serial = (fn) => (queue = queue.then(fn, fn));
 
@@ -65,7 +69,25 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
     else status.error = 'could not pull: ' + r.err.split('\n')[0];
   }
 
+  async function initHome() {
+    await fs.mkdir(dir, { recursive: true });
+    if (existsSync(file)) return;
+    const copy = async (from, rel) => {
+      const src = path.join(from, rel);
+      if (!existsSync(src)) return;
+      await fs.cp(src, path.join(dir, rel), { recursive: true, force: false, errorOnExist: false });
+    };
+    if (existsSync(path.join(oldClone, 'registry.json'))) {
+      for (const rel of ['registry.json', 'secrets', 'contracts']) await copy(oldClone, rel);
+      log('data home: the files of Atlas copied from the data-atlas clone');
+    } else {
+      await fs.copyFile(existsSync(localFile) ? localFile : seedFile, file);
+      log('data home: registry.json from', existsSync(localFile) ? 'this device' : 'the seed');
+    }
+  }
+
   async function init() {
+    if (status.mode === 'home') { await initHome(); return; }
     if (!repo) { await ensureLocal(); return; }
     if (!existsSync(path.join(dir, '.git'))) {
       const r = isGhName(repo) ? await cmd('gh', ['repo', 'clone', repo, dir]) : await cmd('git', ['clone', '-q', repo, dir]);
@@ -91,9 +113,10 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
     if (!existsSync(localFile)) await fs.copyFile(seedFile, localFile);
   }
 
-  const current = () => (status.mode === 'git' ? file : localFile);
+  const inRepo = () => status.mode === 'git' || status.mode === 'home';
+  const current = () => (inRepo() ? file : localFile);
   // Other files in the repo (encrypted credentials under secrets/); in local mode under the data folder.
-  const base = () => (status.mode === 'git' ? dir : path.join(dataDir, 'local'));
+  const base = () => (inRepo() ? dir : path.join(dataDir, 'local'));
   const safeRel = (rel) => { if (!/^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(rel)) throw new Error('bad path'); return rel; };
 
   return {
@@ -110,7 +133,8 @@ export function createStore({ dataDir, repo, seedFile, log = () => {} }) {
         if (status.mode === 'git') await pull();
         const f = path.join(base(), safeRel(rel));
         await fs.mkdir(path.dirname(f), { recursive: true });
-        await fs.writeFile(f, text);
+        await fs.writeFile(f + '.tmp', text);
+        await fs.rename(f + '.tmp', f);
         if (status.mode === 'git') await commit(message, [rel]);
       });
     },
