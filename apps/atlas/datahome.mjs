@@ -20,6 +20,7 @@
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { createMirror } from './mirror.mjs';
 
 export const APP_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const SHA = /^[0-9a-f]{7,40}$/;
@@ -62,10 +63,16 @@ export function appsIn(paths) {
   return [...out].sort();
 }
 
-export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () => new Date(), sqlite = null }) {
+// `mirrors`: { <app>: { from, exclude?, maxBytes? } }, folders of apps that keep their data elsewhere
+// (Hestia), copied into apps/<app>/ before each stage (mirror.mjs). Such an app is not restored by
+// Atlas, which cannot stop it.
+export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {} }) {
+  const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
+    .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, log }));
   const status = {
     on: true, repo, dir, ready: false, error: null,
     lastCheckpoint: null, lastPush: null, lastDayCommit: null, pending: false, apps: [],
+    mirrors: Object.fromEntries(mirrorList.map((m) => [m.app, m.status])),
   };
   let state = { day: null, lastTree: null };
   try { state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) }; } catch {}
@@ -189,8 +196,10 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     }
   }
 
-  // Stages everything and returns the tree it makes.
+  // Stages everything and returns the tree it makes. Mirrored folders are copied in first; one that
+  // fails keeps its last copy (the error shows in status.mirrors) and the rest goes on.
   async function stage() {
+    for (const m of mirrorList) await m.pass().catch(() => {});
     await snapshotDbs();
     const a = await g([...ident, 'add', '-A']);
     if (!a.ok) throw new Error('git add: ' + a.err.split('\n')[0]);
@@ -296,6 +305,8 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   // stops the app first and starts it again after.
   function restore(app, commit) {
     if (!APP_NAME.test(app)) return Promise.reject(new Error('bad app name'));
+    const m = mirrorList.find((x) => x.app === app);
+    if (m) return Promise.reject(new Error(mirrorRestoreRefusal(app, m.from)));
     if (!SHA.test(String(commit))) return Promise.reject(new Error('bad commit'));
     return serial(async () => {
       const at = await rev(commit);
@@ -348,6 +359,10 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   }
 
   return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom };
+}
+
+export function mirrorRestoreRefusal(app, from) {
+  return `${app} is not restored by Atlas: its folder is a copy of ${from}, taken before every checkpoint, and Atlas does not run ${app}, so it cannot stop it. Restore it by hand (Atlas → Data shows how); its history stays here.`;
 }
 
 function clean(message) { return String(message || '').replace(/[\r\n]+/g, ' ').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').trim().slice(0, 120); }
