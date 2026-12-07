@@ -114,6 +114,18 @@ Florian's decisions, 07-12-2026: all app data goes to `data-project-atlas`, writ
 - Odysseus keeps its data folder as the working copy (fast start, offline), stamps each changed item with the time and its device, and syncs every 3 minutes and when it closes; what changed offline waits in its `sync.json`. Details: `apps/odysseus/docs/architecture/overview.md`, Saved data.
 - The three files imported from `app-browser-data` on 06-12-2026 (`apps/odysseus/state.json`, `history.json`, `logins.age`) are taken away by Atlas once the first item lands; git keeps them.
 
+## The guard: nothing sensitive reaches the repo
+
+Florian, 07-12-2026, after two Chrome password exports and signed documents from Hestia's uploads were pushed to GitHub for about 20 minutes: "there shall be a proper mechanism in the future so this doesnt lead to huge problems in the late game". Excluding folders by hand (the mirror's list) only works for what someone thought of, so the data home checks content as well.
+
+- `apps/atlas/guard.mjs` runs inside the data home between `git add -A` and every commit, on every file that is new or changed since main. Checkpoints, day commits, "Save now" and restores all pass through it, for every app, every mirror and every app added later. It is the one place nothing gets around.
+- It stops, by **name**: password and login exports, key and certificate files, `.env`, SSH keys. By **type**: documents and media (PDF, images, office files, CSV, archives, audio, video) in any app folder except `mnemo`, whose own rules decide what the brain keeps. By **content**, in text files up to 2 MB: private keys, age keys, Anthropic, GitHub, AWS, Slack and Google tokens, German IBANs. By **size**: over 95 MB.
+- Encrypted `.age` files always pass.
+- A file it stops leaves the index and goes on the clone's local `.git/info/exclude` (never pushed), so it is not tried again; it stays on disk. The rest of the commit goes on. The file is listed in the Data view with its reason and remembered in `datahome.json`.
+- To save a flagged file anyway, add its path (gitignore-like) to `guardAllow` in Atlas's `config.json`.
+- The guard looks at what goes in. A commit already made is not rewritten: what an earlier run committed before the guard existed stays in history.
+- It is the last of three layers: the app (Hestia redacts secret values and keeps uploads in `threads/*/uploads/`), the mirror's exclude list (so they are not even copied), and the guard.
+
 ## Secrets beside data
 
 An app may keep a credential beside its data in a `*.local.json` file. Git ignores these, so they stay on the server. Lyra keeps its Spotify login in `spotify.local.json`: it moved out of `music.db` on 07-12-2026, so the database can be saved.

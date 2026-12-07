@@ -260,6 +260,7 @@ const views = {
             <tr><td>Last push to GitHub</td><td>${hm(h.lastPush)}</td></tr>
             <tr><td>Last commit on main</td><td>${hm(h.lastDayCommit)}${h.pending ? ' <span class="ui-label">newer data waits for tonight</span>' : ''}</td></tr>
             <tr><td>Folders</td><td>${(h.apps || []).map((a) => `<span class="ui-chip">${esc(a)}</span>`).join(' ') || '—'}</td></tr>
+            ${h.guard?.blocked?.length ? `<tr><td>Kept out of git</td><td><span class="danger-text">${h.guard.blocked.length} file${h.guard.blocked.length === 1 ? '' : 's'}</span>: ${h.guard.blocked.slice(-6).map((b) => `<div class="card-about"><span class="mono">${esc(b.path)}</span> · ${esc(b.reason)}</div>`).join('')}${h.guard.blocked.length > 6 ? `<div class="card-about">and ${h.guard.blocked.length - 6} more (see datahome.json)</div>` : ''}<div class="card-about">They stay on disk and are not saved. To save one anyway, add its path to "guardAllow" in Atlas's config.json.</div></td></tr>` : ''}
             ${Object.values(h.mirrors || {}).map((m) => `<tr><td>Copied in: ${esc(m.app)}</td><td>from ${esc(m.from)} · ${m.lastPass ? `${m.files} files, ${(m.bytes / 1e6).toFixed(0)} MB, ${esc(ago(m.lastPass))}` : 'not yet'}${m.skipped?.length ? ` · <span class="ui-label" title="${esc(m.skipped.join('\n'))}">${m.skipped.length} over GitHub's size limit, not saved</span>` : ''}${m.error ? ` · <span class="danger-text">${esc(m.error)}</span>` : ''}</td></tr>`).join('')}
           </tbody></table>
         </article>`;
