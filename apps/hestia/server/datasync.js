@@ -19,7 +19,7 @@ import { isNetworkError, report } from './repair.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DATA_DIR, THREADS_DIR, log } from './config.js';
+import { CONFIG_FILE, DATA_DIR, THREADS_DIR, log } from './config.js';
 import { redact, refreshSecrets, secretNames, secretsVersion } from './secrets.js';
 import { git, gitOk } from './git.js';
 import { adoptRewritten, forgetOld, moveBranch, rewriteWithout, wasRewritten } from './purge.js';
@@ -136,8 +136,28 @@ export function startDataSync() {
     return;
   }
   // Both ways: what the other computer saved comes in, what changed here goes out.
-  timer = setInterval(() => pullNow().catch(() => {}).then(() => saveNow()).catch(() => {}), every);
+  // dataRepo set to '' in config.json while the app runs turns the pushing off at the next
+  // tick, without a restart (07-12-2026: the switch to Atlas's mirror was made in the live
+  // config, and the running app kept pushing app-ai-data until it was restarted).
+  timer = setInterval(() => {
+    if (status.enabled && dataRepoTurnedOff()) {
+      status.enabled = false;
+      config.dataRepo = '';
+      log('app data: dataRepo is empty in config.json now; no longer saved to GitHub');
+    }
+    const tick = status.enabled ? pullNow().catch(() => {}).then(() => saveNow()) : saveNow();
+    tick.catch(() => {});
+  }, every);
   timer.unref?.();
+}
+
+// True when config.json now says dataRepo: '' (and no APP_AI_DATA_REPO overrides it).
+export function dataRepoTurnedOff(file = CONFIG_FILE, env = process.env) {
+  if (env.APP_AI_DATA_REPO !== undefined) return env.APP_AI_DATA_REPO === '';
+  try {
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Object.hasOwn(stored, 'dataRepo') && !stored.dataRepo;
+  } catch { return false; }
 }
 
 // Git lets one process at a time write a repository's index and refuses the second
