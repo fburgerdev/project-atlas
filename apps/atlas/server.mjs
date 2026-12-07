@@ -688,6 +688,11 @@ async function handle(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
+  if (p === '/api/brain/areas' && req.method === 'GET') {
+    if (!homeReady) return send(res, 503, { error: 'no data home on this machine' });
+    const areas = await (await import('./brainareas.mjs')).readAreas(home.dir);
+    return areas ? send(res, 200, { areas }) : send(res, 404, { error: 'no brain in the data home (apps/mnemo)' });
+  }
 
   if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
   if (p === '/api/leases' || p.startsWith('/api/leases/')) return leasesRoute(p, req, res);

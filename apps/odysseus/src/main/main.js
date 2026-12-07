@@ -12,6 +12,7 @@ const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
 const { PasswordStore } = require('./passwords');
+const { fetchAreas } = require('./areas');
 const { AtlasSync, DEFAULT_URL: ATLAS_URL } = require('./datasync');
 const { createLogins } = require('./logins');
 const { importDia } = require('./dia');
@@ -141,6 +142,14 @@ function sharedItems() {
   const lg = loginsItem();
   if (lg) items['logins/main'] = lg;
   return items;
+}
+
+// Spaces follow the brain's areas: after every sync (and at start) the areas are fetched from Atlas
+// and the spaces made to match; a new space is an ordinary change, so it syncs like any other.
+async function alignWithBrain() {
+  const areas = await fetchAreas(atlasUrl());
+  if (!areas || !S.alignAreas(state, areas)) return;
+  changed();
 }
 
 function deviceFiles() {
@@ -970,8 +979,8 @@ if (!app.requestSingleInstanceLock()) {
     // state and goes to Atlas as it is.
     sync = new AtlasSync({ dir: dataDir(), url: atlasUrl, items: sharedItems, files: deviceFiles, apply: applyTaken, fresh, log: (m) => console.error('sync:', m) });
     sync.notice();
-    sync.sync().then(changed);
-    setInterval(() => { saveNow(); sync.sync().then(changed); }, SYNC_MS);
+    sync.sync().then(alignWithBrain).then(changed);
+    setInterval(() => { saveNow(); sync.sync().then(alignWithBrain).then(changed); }, SYNC_MS);
     S.archiveStale(state);
     setUpSession();
     Menu.setApplicationMenu(null);
