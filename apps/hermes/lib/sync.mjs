@@ -131,7 +131,9 @@ export async function syncOnce(store, deps, log = () => {}) {
           if (out.answers?.length) answered(store, brain, item, out.answers, now);
         }
       } catch (e) { log('ai: ' + e.message); }
-    } else if (rules.category === 'reply') item.important = true;
+    }
+    // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
+    if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
     item.grey = isGrey(item);
     items[id] = item;
     added++;
