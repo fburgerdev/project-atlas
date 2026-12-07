@@ -93,10 +93,14 @@ const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', 
 
 function installRow(app, i, label, extra = '') {
   const st = installState(app, i, reg, checks(), live.probes);
+  // A desktop app with new code: rebuilt by Atlas (at once, or once it is closed).
+  const d = i.desktop && live.desktop?.[String(app.path || '').split('/')[1]];
+  const NOTE = { waiting: 'update once closed', building: 'updating…', failed: 'update failed, tries again' };
+  const note = d && NOTE[d.state] ? `<span class="ui-chip ${d.state === 'failed' ? TONE.danger : TONE.off}" title="${esc(d.error || '')}">${NOTE[d.state]}</span>` : '';
   return `<div class="install">
     <span>${esc(label)}</span>
     <span class="row">
-      <span class="ui-chip ${TONE[STATE_CHIP[st]]}">${st}</span>
+      <span class="ui-chip ${TONE[STATE_CHIP[st]]}">${st}</span>${note}
       ${i.url && st === 'up' ? `<a class="open" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>` : ''}${extra}
     </span></div>`;
 }
