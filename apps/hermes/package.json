@@ -11,6 +11,8 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0"
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@whiskeysockets/baileys": "^7.1.1",
+    "qrcode": "^1.5.4"
   }
 }
