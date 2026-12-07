@@ -30,7 +30,7 @@ The **Data** view shows both: when the last save went out, which apps run and th
            "timers": [{ "at": "06:00", "post": "/api/daily" }, { "everyMin": 60, "post": "/api/plays" }] }
 ```
 
-A desktop app (Odysseus) has `"local": { "install": [...], "installed": "%LOCALAPPDATA%\\...\\App.exe" }` instead: Install runs a full `npm ci` first when its dev dependencies (the packager) are missing, then the install command; at start Atlas records the app as installed here when the `installed` path exists.
+A desktop app (Odysseus) has `"local": { "install": [...], "installed": "%LOCALAPPDATA%\\...\\App.exe" }` instead: Install runs a full `npm ci` first when its dev dependencies (the packager) are missing, then the install command; at start Atlas records the app as installed here when the `installed` path exists, and shows it up while that program is there. After every deploy check (5 minutes) Atlas compares the app's folder in the clone with the version it was last built from (`desktop.json` in its data folder) and builds and installs it again when it changed: at once if the program is closed, else the first time it finds it closed ("update once closed" on its card).
 
 ## Repo leases: who works in which repo
 

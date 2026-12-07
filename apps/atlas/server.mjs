@@ -24,7 +24,7 @@ import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
 import { createLeases, leaseRoute } from './leases.mjs';
-import { missingDevDeps, expandEnv } from './desktop.mjs';
+import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -201,6 +201,65 @@ async function recordLocalInstalls() {
     changed = true;
   }
   if (changed) { await writeRegistry(reg, `atlas: apps run on ${here} recorded`); probes.clear(); }
+}
+
+/* ---------- Desktop apps (Odysseus): rebuilt here when their folder in the repo changed ---------- */
+
+// desktop.json in Atlas's data folder: { <folder>: <git tree id of apps/<folder> it was built from> }.
+const DESKTOP_FILE = path.join(DATA, 'desktop.json');
+const desktopBuilt = () => { try { return JSON.parse(readFileSync(DESKTOP_FILE, 'utf8')); } catch { return {}; } };
+function markBuilt(name, version) {
+  const all = desktopBuilt();
+  all[name] = version;
+  writeFileSync(DESKTOP_FILE + '.tmp', JSON.stringify(all, null, 2));
+  renameSync(DESKTOP_FILE + '.tmp', DESKTOP_FILE);
+}
+async function desktopVersion(name) {
+  const r = await run('git', ['-C', PROJECT_REPO, 'rev-parse', `HEAD:apps/${name}`], 15000);
+  return r.ok ? r.out.trim() : '';
+}
+// What the Apps view shows per desktop app: { state: current | waiting | building | failed, at, error }.
+const desktopStatus = {};
+let desktopBusy = false;
+// After every deploy check: a desktop app installed here whose folder changed is built again, at once
+// if it is closed, else the first time it is found closed (every 5 minutes).
+async function updateDesktopApps() {
+  if (desktopBusy || !PROJECT_REPO) return;
+  desktopBusy = true;
+  try {
+    const reg = await readRegistry();
+    const here = await selfDevice();
+    const built = desktopBuilt();
+    for (const app of reg.apps) {
+      if (!(app.installs || []).some((i) => i.desktop && i.device === here)) continue;
+      const m = localManifest(app), name = folderOf(app);
+      if (!m?.local?.install || !name) continue;
+      const exe = m.local.installed ? expandEnv(m.local.installed) : '';
+      const version = await desktopVersion(name);
+      const plan = desktopPlan({ version, built: built[name], running: await isRunning(exe) });
+      if (plan === 'record') { markBuilt(name, version); continue; }
+      if (plan === 'current') { desktopStatus[name] = { state: 'current', at: new Date().toISOString() }; continue; }
+      if (plan === 'wait') {
+        if (desktopStatus[name]?.state !== 'waiting') log(`desktop: ${app.name} has new code; built once it is closed`);
+        desktopStatus[name] = { state: 'waiting', at: new Date().toISOString() };
+        continue;
+      }
+      desktopStatus[name] = { state: 'building', at: new Date().toISOString() };
+      log(`desktop: building ${app.name} (${String(built[name]).slice(0, 7)} → ${version.slice(0, 7)})`);
+      const lines = [];
+      try {
+        await buildDesktop({ cwd: path.join(PROJECT_REPO, 'apps', name), install: m.local.install, line: (l) => lines.push(l) });
+        markBuilt(name, version);
+        desktopStatus[name] = { state: 'current', at: new Date().toISOString() };
+        log(`desktop: ${app.name} installed`);
+        probes.clear();
+      } catch (e) {
+        // Tried again at the next check; a build opened mid-way fails here and goes through later.
+        desktopStatus[name] = { state: 'failed', at: new Date().toISOString(), error: e.message };
+        log(`desktop: ${app.name} failed: ${e.message} | ${lines.slice(-3).join(' | ')}`);
+      }
+    }
+  } finally { desktopBusy = false; }
 }
 
 // Checks what an install needs: the app's repo and atlas.json, the device's SSH target, Linux.
@@ -393,6 +452,7 @@ async function liveState(force = false) {
     repos: gh.repos,
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
+    desktop: desktopStatus,
     sync: store.status,
     home: home ? home.status : null,
     secrets: { available: secrets.state.available, reason: secrets.state.reason },
@@ -679,7 +739,9 @@ async function dataRoute(p, url, req, res) {
     }
     if (p === '/api/run/deploy' && req.method === 'POST') {
       if (!runner) return send(res, 404, { error: 'nothing is run by Atlas here' });
-      return send(res, 200, { result: await runner.deploy(), deploy: runner.status.deploy });
+      const result = await runner.deploy();
+      updateDesktopApps().catch((e) => log('desktop:', e.message)); // a build takes minutes: not awaited
+      return send(res, 200, { result, deploy: runner.status.deploy, desktop: desktopStatus });
     }
     return send(res, 404, { error: 'not found' });
   } catch (e) {
@@ -785,25 +847,12 @@ async function handle(req, res) {
           await runner.add(name);
           saveRunList();
         } else {
-          // A desktop app is built here, so it needs its dev dependencies (electron, the packager),
-          // which the runner's npm ci --omit=dev leaves out.
-          const cwd = path.join(PROJECT_REPO, 'apps', name);
-          if (missingDevDeps(cwd).length) {
-            line(`npm ci in apps/${name} (its build tools are missing)`);
-            await new Promise((resolve, reject) => {
-              const child = spawn('npm', ['ci', '--no-audit', '--no-fund'], { cwd, shell: process.platform === 'win32', windowsHide: true });
-              child.on('error', reject);
-              child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`npm ci stopped with code ${code}`))));
-            });
-          }
-          line(`installing with ${m.local.install.join(' ')} in apps/${name}`);
-          await new Promise((resolve, reject) => {
-            const child = spawn(m.local.install[0], m.local.install.slice(1), { cwd: path.join(PROJECT_REPO, 'apps', name), shell: process.platform === 'win32', windowsHide: true });
-            const out = (b) => String(b).split(/\r?\n/).filter((x) => x.trim()).slice(-3).forEach((x) => line(x.slice(0, 200)));
-            child.stdout.on('data', out); child.stderr.on('data', out);
-            child.on('error', reject);
-            child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`the install stopped with code ${code}${name === 'odysseus' ? ' (is the browser still open? close it and try again)' : ''}`))));
-          });
+          // A desktop app is built here (desktop.mjs); the version it was built from is noted, so the
+          // deploy check rebuilds it when its folder changes.
+          const version = await desktopVersion(name);
+          try { await buildDesktop({ cwd: path.join(PROJECT_REPO, 'apps', name), install: m.local.install, line }); }
+          catch (e) { throw new Error(`${e.message}${name === 'odysseus' ? ' (is the browser still open? close it and try again)' : ''}`); }
+          if (version) markBuilt(name, version);
         }
         const reg = await readRegistry();
         const app = reg.apps.find((a) => a.id === body.app);
@@ -941,8 +990,11 @@ async function startRunner() {
   await runner.init();
   await recordLocalInstalls().catch((e) => log('run: recording installs:', e.message));
   setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
-  setInterval(() => runner.deploy().catch((e) => log('deploy:', e.message)), 5 * 60_000).unref();
-  setTimeout(() => runner.deploy().catch(() => {}), 60_000).unref();
+  // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
+  const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
+    .then(() => updateDesktopApps()).catch((e) => log('desktop:', e.message));
+  setInterval(deployAll, 5 * 60_000).unref();
+  setTimeout(deployAll, 60_000).unref();
 }
 
 server.listen(PORT, '127.0.0.1', () => {
