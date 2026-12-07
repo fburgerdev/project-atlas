@@ -56,7 +56,7 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
-const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS }) : null;
+const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a

@@ -21,6 +21,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createMirror } from './mirror.mjs';
+import { makeCheck } from './guard.mjs';
 
 export const APP_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const SHA = /^[0-9a-f]{7,40}$/;
@@ -66,17 +67,19 @@ export function appsIn(paths) {
 // `mirrors`: { <app>: { from, exclude?, maxBytes? } }, folders of apps that keep their data elsewhere
 // (Hestia), copied into apps/<app>/ before each stage (mirror.mjs). Such an app is not restored by
 // Atlas, which cannot stop it.
-export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {} }) {
+export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [] }) {
   const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
     .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, log }));
   const status = {
     on: true, repo, dir, ready: false, error: null,
     lastCheckpoint: null, lastPush: null, lastDayCommit: null, pending: false, apps: [],
     mirrors: Object.fromEntries(mirrorList.map((m) => [m.app, m.status])),
+    guard: { blocked: [], checkedAt: null },
   };
   let state = { day: null, lastTree: null };
   try { state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) }; } catch {}
   const saveState = () => { try { writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch (e) { log('data: state', e.message); } };
+  status.guard.blocked = state.blocked || [];
   Object.assign(status, { lastCheckpoint: state.lastCheckpoint || null, lastPush: state.lastPush || null, lastDayCommit: state.lastDayCommit || null });
 
   let queue = Promise.resolve();
@@ -203,9 +206,40 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     await snapshotDbs();
     const a = await g([...ident, 'add', '-A']);
     if (!a.ok) throw new Error('git add: ' + a.err.split('\n')[0]);
+    await guardIndex();
     const t = await g(['write-tree']);
     if (!t.ok) throw new Error('git write-tree: ' + t.err.split('\n')[0]);
     return t.out;
+  }
+
+  // The guard (guard.mjs): files new or changed since main are checked before any commit is made. One it
+  // stops leaves the index and goes on the clone's local exclude list, and shows in status.guard.
+  const check = makeCheck({ allow: guardAllow });
+  async function guardIndex() {
+    const head = (await rev('HEAD')) ? 'HEAD' : null;
+    const d = await g(['diff', '--cached', '--name-only', '--diff-filter=AM', '-z', ...(head ? [head] : [])], { timeout: 300000 });
+    const files = d.ok ? d.out.split(String.fromCharCode(0)).filter(Boolean) : [];
+    const found = [];
+    for (const rel of files) {
+      const file = path.join(dir, rel);
+      let size = 0;
+      try { size = (await fs.stat(file)).size; } catch { continue; }
+      const reason = check(rel, size, (max) => { try { const b = readFileSync(file); return b.length > max ? null : b; } catch { return null; } });
+      if (reason) found.push({ path: rel, reason, at: now().toISOString() });
+    }
+    if (found.length) {
+      for (let i = 0; i < found.length; i += 100) await g(['rm', '--cached', '-q', '--ignore-unmatch', '-r', '--', ...found.slice(i, i + 100).map((f) => f.path)]);
+      const ex = path.join(dir, '.git', 'info', 'exclude');
+      let cur = ''; try { cur = readFileSync(ex, 'utf8'); } catch {}
+      const have = new Set(cur.split(String.fromCharCode(10)));
+      const lines = found.map((f) => '/' + f.path).filter((l) => !have.has(l));
+      if (lines.length) { mkdirSync(path.dirname(ex), { recursive: true }); writeFileSync(ex, cur + (cur && !cur.endsWith(String.fromCharCode(10)) ? String.fromCharCode(10) : '') + lines.join(String.fromCharCode(10)) + String.fromCharCode(10)); }
+      for (const f of found) log('data: guard kept ' + f.path + ' out of git: ' + f.reason);
+      const known = new Set((state.blocked || []).map((b) => b.path));
+      state.blocked = [...(state.blocked || []), ...found.filter((f) => !known.has(f.path))];
+      saveState();
+    }
+    status.guard = { blocked: state.blocked || [], checkedAt: now().toISOString() };
   }
 
   async function changedApps(fromTree, toTree) {
