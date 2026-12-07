@@ -14,6 +14,7 @@ import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, acknowledge, view } from './lib/sync.mjs';
 import { extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
+import * as mail from './lib/mailread.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -23,6 +24,7 @@ const DATA = process.env.HERMES_DATA || path.join(os.homedir(), '.local', 'share
 const BRAIN = process.env.HERMES_BRAIN || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain');
 const EVERY_MIN = Number(process.env.HERMES_EVERY_MIN || 5);
 const TOKENS_CACHE = path.join(DATA, 'tokens.css');
+const KEY = process.env.HERMES_KEY || '';
 
 const store = openStore(DATA);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -76,6 +78,26 @@ const server = http.createServer(async (req, res) => {
       for (const id of done) { try { await gmail.markRead(id); } catch (e) { failed.push(id); log('mark read failed:', e.message); } }
       return send(res, 200, { done, failed });
     }
+    // Mail for the other apps (Hestia): read live from Gmail, never stored. With HERMES_KEY
+    // set, only a caller that sends it in x-hermes-key gets an answer.
+    if (p.startsWith('/api/mail/')) {
+      if (KEY && req.headers['x-hermes-key'] !== KEY) return send(res, 401, { error: 'Hermes wants its key (x-hermes-key).' });
+      const q = url.searchParams;
+      if (p === '/api/mail/since') {
+        const t = Number(q.get('t'));
+        if (!Number.isFinite(t) || t <= 0) return send(res, 400, { error: 't (a moment in ms) missing' });
+        return send(res, 200, await mail.since(t));
+      }
+      if (p === '/api/mail/search') {
+        if (!q.get('q')) return send(res, 400, { error: 'q missing' });
+        return send(res, 200, await mail.search({ query: q.get('q'), max: q.get('max') }));
+      }
+      let mm = /^\/api\/mail\/thread\/([\w-]+)$/.exec(p);
+      if (mm) return send(res, 200, await mail.readThread({ threadId: mm[1] }));
+      mm = /^\/api\/mail\/attachment\/([\w-]+)\/([\w.-]+)$/.exec(p);
+      if (mm) return send(res, 200, await mail.attachment({ messageId: mm[1], part: mm[2] }));
+      return send(res, 404, { error: 'no such mail route' });
+    }
     let m = /^\/api\/code\/([\w-]+)$/.exec(p);
     if (m) {
       // Read live from Gmail, never stored.
@@ -106,7 +128,7 @@ const server = http.createServer(async (req, res) => {
     res.end(await readFile(file));
   } catch (e) {
     log('error', p, e.message);
-    send(res, 500, { error: e.message });
+    send(res, e.status || 500, { error: e.message });
   }
 });
 
