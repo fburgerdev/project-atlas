@@ -102,6 +102,7 @@
 :root[data-theme="light"] .mail-body:focus, :root[data-theme="light"] .card-text:focus { background: rgba(255, 255, 255, 0.5); }
 :root[data-theme="light"] .out-list { --guide: #c4b393; }
 :root[data-theme="light"] .brain-go { --mark-ground: var(--sunken); }
+:root[data-theme="light"] .mark { --mark-moon: #8a8fa8; }
 :root[data-theme="light"] .window::backdrop, :root[data-theme="light"] .rail-backdrop { background: rgba(70, 55, 30, 0.3); }
 :root[data-theme="light"] #defer.is-armed { color: #fff; }
 :root[data-theme="light"] .statusbar { background: rgba(80, 60, 20, 0.03); }
