@@ -1,6 +1,6 @@
 # Hermes
 
-The communication layer of Project Atlas: reads Gmail (later WhatsApp Business) on a timer, sorts every message, and shows what it read. Florian only acknowledges. Concept in [docs/concept.md](docs/concept.md); this is phase 1 (read and sort).
+The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only) on a timer, sorts every message, and shows what it read. Florian only acknowledges. Concept in [docs/concept.md](docs/concept.md); this is phase 1 (read and sort).
 
 ## What it does
 
@@ -9,6 +9,12 @@ The communication layer of Project Atlas: reads Gmail (later WhatsApp Business) 
 - **Then Claude Haiku** (`lib/ai.mjs`, `claude-haiku-5-5`, low effort), for every mail but a login code: category, the project or area it belongs to, important, reply needed, a one-line summary, a deadline. Without a Claude connection it runs on the rules alone.
 - **The brain** (`lib/brain.mjs`): project and area names from `Core/Projects` and `Core/Areas`, and which Core file mentions a sender's address or domain. Read from a vault clone kept current by Dot (`HERMES_BRAIN`, default `~/.local/share/app-ai/brain`); never written.
 - **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail for him, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists what he finished, or what was read elsewhere, for 30 days.
+
+## WhatsApp (receive only)
+
+- Press "Link WhatsApp" in the rail, scan the QR code on the phone (Settings, Linked devices). Hermes then listens as a linked device (`lib/whatsapp.mjs`, Baileys) and starts again by itself at every launch. It never sends, never marks chats read and never shows him online.
+- A one-to-one message is an item like a mail; a group message is greyed like a newsletter. WhatsApp cannot be fetched again, so the first 300 characters of the text are stored with the item. Acknowledging touches nothing on WhatsApp. Not sorted by Claude yet.
+- The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
 
 ## What it stores
 
