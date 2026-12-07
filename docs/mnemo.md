@@ -1,66 +1,65 @@
 # Mnemo: pitch
 
-**Abstract.** Mnemo becomes an Atlas app, `apps/mnemo` in `project-atlas`, and the only thing that writes the brain. Its first job is taken over from Hestia: the brain update. Hestia keeps the button, the update's thread and the Gmail read, packs what happened since the last update into a bundle, and hands it to Mnemo. Mnemo writes `Threads/` and `Work/`, runs the model, commits, and sends back the sentence, the questions and any problem. Hestia shows them in the update's thread as it does today. The improvement loop ("improve on mails" and the others) becomes Mnemo's second job, run from a button. Reading the brain, the move to `data-project-atlas/apps/mnemo` and mail through Hermes come later, each a step of its own. Three decisions are open (end of file).
+**Abstract.** Mnemo becomes an Atlas app, `apps/mnemo` in `project-atlas`, and it runs no model (Florian, 07-12-2026: agentic work is only Hestia's, so nothing is duplicated). It is the brain's service layer: the only writer of the vault, the one place that reads it for other apps, and the keeper of its rules, checked by code. Hestia's agent does the thinking, for the brain update and the improvement loop alike. It works in a working copy Mnemo hands out, and Mnemo checks the result and commits it. First step: the vault service (clone, lock, commit, read and search). The brain update's agent run moves nowhere. Three decisions are open (end of file).
 
 ## Where things stand (07-12-2026)
 
-- The name Mnemo already exists. The data concept (`docs/data.md`, 07-12-2026) has `apps/mnemo/` in `data-project-atlas` as a mirror of `fburgerdev/brain`, with its full history, and `scripts/mnemo-sync.mjs` keeps that mirror up to date. `brain` stays the live copy until Hestia moves onto it.
-- There is no Mnemo app yet. The brain update lives in Hestia:
-  - `extract.js`: the water levels, the bundle, the run, the report
-  - `brain.js`: the clone, the writer lock, commit and push
-  - `threadexport.js`, `workfiles.js`, `notelimits.js`, and the prompts `extract.md`, `shorten.md` and `prune.md`
-- Hermes is planned to feed mail to the brain update instead of Gmail (`apps/hermes/docs/concept.md`).
+- `apps/mnemo/` in `data-project-atlas` already holds the brain with its full history, as a mirror of `fburgerdev/brain`, kept up to date by `scripts/mnemo-sync.mjs` (`docs/data.md`). There is no Mnemo app yet.
+- The brain update lives in Hestia: `extract.js` (the run), `brain.js` (clone, lock, commit, push, reading), `threadexport.js`, `workfiles.js`, `notelimits.js`. Mixed together there are the agent part, which stays in Hestia, and the vault part, which is Mnemo's.
 
-## What Mnemo is
+## What Mnemo does
 
-- A server app like Chronos, run by Atlas's runner, with an `atlas.json`, a port and a health check.
-- The brain's only writer. It holds its own clone of `brain`. Hestia keeps a clone for reading only.
-- A small page in lib-ui:
-  - the last runs and their questions
-  - the writer lock (who holds it)
-  - one "Improve" button per format, with the number of new captures since the last run
+1. **Owns the vault.** The one clone, the one writer lock, commit and push, one commit per brain update (history stays commit by commit, as the brain's rules need). Today's `brain.js`, minus the reading helpers.
+2. **Writes what needs no model.** The `Threads/` and `Work/` exports from Hestia's data (scripts, as today), secrets (age encryption, placeholders, redaction before every commit), `Files/`.
+3. **Checks a change before it goes in.** The agent proposes edits in a scratch working copy; Mnemo then runs the vault's rules as code, commits if they hold, and sends back the reasons if not:
+   - word limits per note (`notelimits.js`)
+   - DD-MM-YYYY dates
+   - wikilinks that resolve
+   - indexes that match the files
+   - no secret value in plain text
+   - nothing written into `Threads/` or `Archive/` by hand
+4. **Reads for everyone.**
+   - Context for a thread: Core, the project's `Left off:` line, the last thread on it.
+   - Full-text search over `Core/`, `Threads/` and `Archive/`.
+   - Wikilinks, backlinks, a note graph.
+   - History and diffs: what each update changed, restore one note to an earlier version.
+   - Hestia's inbox, Odysseus, Chronos and Hermes ask Mnemo instead of each reading files.
+5. **Answers questions that need no model.** Which records look stale (`Last contacted:` older than a month, passed deadlines), which notes are over their limit, how many new captures wait per format.
 
-## The contract with Hestia
+## How it fits with Hestia
 
-| Call | From → to | What |
-| --- | --- | --- |
-| `POST /api/update` | Hestia → Mnemo | The bundle: when the button was pressed, the changed threads (messages and notes), the cards, the notes pad, mail since the mail level, threads he woke or deferred. Returns a run id. |
-| `GET /api/update/:id` | Hestia → Mnemo | Its steps while it runs (shown in the update's thread), then the report: one sentence, the questions, the problems, the commit. |
-| `POST /api/file` | Hestia → Mnemo | His answers in the update's thread, filed straight away (today the thread's next turn writes the vault itself). |
-| `POST /api/lock` / `DELETE` | Hestia → Mnemo | The writer lock, for a thread that changes the vault's structure through `open_repo brain`. Replaces `brain.withWriter`. |
+```
+Hestia (agent) ──ask: context, search──────────> Mnemo ──> vault (brain)
+      │                                            ^
+      └─ update / improve: asks for a working copy ┘  checks + commits
+         edits it, then asks Mnemo to check and commit
+```
 
-The water levels stay in Hestia, since they are about Hestia's threads. They are raised only once Mnemo reports a commit.
+| Call | What |
+| --- | --- |
+| `GET /api/context?thread=…`, `GET /api/search?q=…`, `GET /api/note/…` | Reading |
+| `POST /api/session` | A working copy for one run, and the writer lock |
+| `POST /api/session/:id/commit` | Mnemo checks it and commits, or returns what failed |
+| `DELETE /api/session/:id` | Drop it without committing |
 
-## What moves, what stays
+Hestia keeps the button, the update's thread, the Gmail read (until Hermes), the water levels and the model run.
 
-- **Moves to Mnemo:**
-  - the run in `extract.js`
-  - commit, push and the lock from `brain.js`
-  - `threadexport.js`, the export part of `workfiles.js`, `notelimits.js`
-  - the prompts `extract.md`, `shorten.md` and `prune.md`
-- **Stays in Hestia:**
-  - the button and the update's thread
-  - making the bundle (it reads Hestia's own store)
-  - the Gmail read, until Hermes takes it over
-  - reading the brain for threads (`readPreload`, wikilinks, `readVaultFile`)
-- **Shared:** Mnemo has to run a model too. Hestia's agent runtime (`agent.js` and `providers/`, with Claude and Codex) moves into `packages/lib-agent`, which both apps use. This is the largest part of the work.
+## The improvement loop
 
-## The improvement loop in Mnemo
-
-- One job per format: mails, presentations, documents, stories, icons, opportunities, thinking. It reads the captures and the pool against the `Agent/` file, promotes, cuts, prunes the pool and commits, as `Learning From Feedback.md` describes.
-- It runs from a button. The brain changes only when you press something, and nothing runs on a schedule (10-11 and 13-11-2026). That rules out my earlier idea of running it after N captures. The count beside the button shows when a run is worth it.
-- Captures still come in through the brain update, as today.
+- Hestia runs it as its own thread per format (mails, presentations, documents, stories, icons, opportunities, thinking), started by a button. Nothing runs on a schedule.
+- Mnemo supplies the input (new captures since the last run, the pool, the rule file) and the count beside the button, and checks and commits the result.
+- So the loop is not "inside Mnemo" as an agent job, as I pitched first. It lives where the agent lives, and Mnemo is its storage and its checker.
 
 ## Steps
 
-1. `packages/lib-agent`: Hestia's agent runtime moved out, Hestia using it, no behaviour change.
-2. Mnemo skeleton: the app, its clone of `brain`, the lock, the page. Hestia's lock goes through it.
-3. The brain update moves: the contract above, Hestia's button calls Mnemo. There is no local fallback in Hestia, so two writers can never run at once. If Mnemo is down, the button says so.
-4. The improvement loop as Mnemo's jobs.
-5. Later, each its own step: Mnemo writes `data-project-atlas/apps/mnemo` instead of `brain`, Hestia reads through Mnemo, and Hermes delivers the mail.
+1. Mnemo skeleton: the app, its clone of `brain`, the lock, commit and push. Hestia's `brain.js` calls it.
+2. Reading: context, search, wikilinks and history through Mnemo. Hestia's threads use it.
+3. The checks (point 3) as code, between the agent's edit and the commit.
+4. The page: runs, the lock, the history of one note, the capture counts.
+5. Later: Mnemo writes `data-project-atlas/apps/mnemo` instead of `brain`; Hermes delivers mail.
 
 ## Open decisions
 
-1. **Where Mnemo runs while Hestia hands over to the Pi.** Atlas runs apps on the laptop. When the laptop is off and Hestia is on the Pi, the button finds no Mnemo. Options: Mnemo follows Hestia to the Pi in the same handover (recommended until the mini PC arrives), or the update waits until the laptop is on.
-2. **Which brain step 3 writes.** Still `fburgerdev/brain`, with the move to `apps/mnemo` as step 5 (recommended, since threads and `open_repo brain` hang on it), or `apps/mnemo` right away.
-3. **Build order.** Steps 1 to 3 as one stack, step 4 after (recommended), or the loop first.
+1. **Where Mnemo runs while Hestia is on the Pi.** It follows Hestia to the Pi in the same handover (recommended until the mini PC arrives), or the update waits for the laptop.
+2. **How strict the checks are.** Rejecting a commit that breaks a rule (recommended for word limits, dates, links and secrets), or only warning.
+3. **Build order.** Steps 1 to 3 in one stack, the page after (recommended), or reading and search first, since other apps benefit from it at once.
