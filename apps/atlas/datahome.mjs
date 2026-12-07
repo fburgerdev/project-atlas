@@ -31,6 +31,8 @@ export const IGNORE = [
   '*.tmp', '*.log', 'logs/', 'cache/', '.cache/', 'node_modules/',
   '# Secrets an app keeps beside its data (the Spotify login of Lyra) stay on this machine.',
   '*.local.json',
+  '# Linked-device logins (Hermes keeps its WhatsApp keys in whatsapp-auth/).',
+  '*-auth/',
   '',
 ].join('\n');
 
