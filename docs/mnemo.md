@@ -63,3 +63,4 @@ Hestia keeps the button, the update's thread, the Gmail read (until Hermes), the
 1. **Mnemo waits for the laptop.** It runs where Atlas runs it; while Hestia is on the Pi, Mnemo is not there.
 2. **The checks only warn.** A broken rule is reported to the agent and shown; Atlas does not refuse the commit.
 3. **Reading and search first.** Built 07-12-2026: steps 1 and 2's Mnemo side (`apps/mnemo`, see its README). Hestia's threads do not use it yet.
+4. **The brain moves into `data-project-atlas/apps/mnemo`, written only through Atlas, and the brain update then runs only when the laptop is on.** After Atlas's step 4 (worktrees, merge queue); until then `apps/mnemo` stays a copy of `fburgerdev/brain`. `AGENTS.md` and the vault's rules name the new ground truth then, and `fburgerdev/brain` is frozen (Florian archives it).
