@@ -1,5 +1,12 @@
 {
   "atlas": 1,
   "name": "Odysseus",
-  "about": "The browser"
+  "about": "The browser",
+  "local": {
+    "install": [
+      "npm",
+      "run",
+      "install-local"
+    ]
+  }
 }

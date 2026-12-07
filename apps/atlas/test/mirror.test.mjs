@@ -97,11 +97,11 @@ test('files gone from the source, or excluded later, leave the copy; empty folde
 
 test('a file over the size limit is skipped and named; a missing source deletes nothing', async () => {
   const { root, src, to } = source();
-  put(src, 'threads/t1/uploads/big.mp4', 'x'.repeat(2000));
+  put(src, 'threads/t1/big.mp4', 'x'.repeat(2000));
   const m = createMirror({ app: 'hestia', from: src, to, maxBytes: 1000 });
   await m.pass();
-  assert.deepEqual(m.status.skipped, ['threads/t1/uploads/big.mp4']);
-  assert.ok(!existsSync(path.join(to, 'threads', 't1', 'uploads', 'big.mp4')));
+  assert.deepEqual(m.status.skipped, ['threads/t1/big.mp4']);
+  assert.ok(!existsSync(path.join(to, 'threads', 't1', 'big.mp4')));
 
   const gone = createMirror({ app: 'hestia', from: path.join(root, 'nowhere'), to });
   await assert.rejects(gone.pass(), /not there/);
@@ -122,4 +122,19 @@ test('a folder that is not a git repo is copied whole, minus the excludes', asyn
   await createMirror({ app: 'plain', from: src, to, exclude: ['*.log'] }).pass();
   assert.deepEqual(files(to), ['a.json', 'b/c.json']);
   assert.equal(statSync(path.join(to, 'b', 'c.json')).mtimeMs, statSync(f).mtimeMs, 'the copy keeps the source\'s time');
+});
+
+test("Hestia's personal documents are never mirrored: uploads, PDFs, images, password exports", async () => {
+  const { src, to } = source();
+  put(src, 'threads/t1/uploads/Lebenslauf.pdf', 'x');
+  put(src, 'threads/t1/uploads/Chrome Passwords.csv', 'x');
+  put(src, 'threads/t1/versions/v1__Formblatt.pdf', 'x');
+  put(src, 'threads/t1/artifacts/Scan.jpeg', 'x');
+  put(src, 'threads/t1/artifacts/Mail an X.md', 'text');
+  put(src, 'threads/t1/messages.jsonl', '{}');
+  const m = createMirror({ app: 'hestia', from: src, to });
+  await m.pass();
+  assert.ok(existsSync(path.join(to, 'threads', 't1', 'artifacts', 'Mail an X.md')));
+  assert.ok(existsSync(path.join(to, 'threads', 't1', 'messages.jsonl')));
+  for (const f of ['uploads/Lebenslauf.pdf', 'uploads/Chrome Passwords.csv', 'versions/v1__Formblatt.pdf', 'artifacts/Scan.jpeg']) assert.ok(!existsSync(path.join(to, 'threads', 't1', f)), f);
 });

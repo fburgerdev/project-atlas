@@ -599,13 +599,17 @@ function install(appId, deviceId) {
       const showPlan = (p) => {
         if (dlgForm.elements.app?.value !== v.app || dlgForm.elements.device?.value !== v.device) return;
         plan = p;
-        const how = p.installable
+        const how = p.installable && p.kind === 'local'
+          ? '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in data-project-atlas.</div>'
+          : p.installable && p.kind === 'desktop'
+          ? '<div class="card-about">Atlas installs this desktop app on this machine from project-atlas (it builds it first, which takes a few minutes).</div>'
+          : p.installable
           ? `<div class="card-about">Atlas installs it over SSH (<span class="mono">${esc(p.target)}</span>): clone, set up, start as a service, publish on the tailnet, check it answers.</div>`
           : `<div class="card-about">Atlas can't install it there itself (${esc(p.reason)}), so it records where the app runs.</div>`;
         $('#plan-line').innerHTML = how;
         form.elements.url.closest('label').hidden = !!p.installable;
-        form.elements.port.closest('label').hidden = !p.installable;
-        if (p.installable && !form.elements.port.value) form.elements.port.value = p.manifest.port;
+        form.elements.port.closest('label').hidden = !p.installable || p.kind !== 'ssh';
+        if (p.installable && p.manifest?.port && !form.elements.port.value) form.elements.port.value = p.manifest.port;
         $('#dlg-ok').textContent = p.installable ? 'Install' : 'Record';
       };
       form.elements.port.closest('label').hidden = true;

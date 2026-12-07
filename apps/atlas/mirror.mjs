@@ -27,6 +27,13 @@ export const DEFAULT_EXCLUDES = {
     'codekit-data/logs/', // Code Kit's run logs
     'startup.txt', // the start log run.cmd writes
     '*.log',
+    // Personal documents: what was uploaded into a thread, and documents and images anywhere
+    // (signed forms, certificates, ID scans, password exports). They were left out of the data repo
+    // on purpose at its merge (07-12-2026) and belong only encrypted in the vault's Files/. The
+    // conversations and Markdown artifacts stay.
+    'threads/*/uploads/',
+    '*.pdf', '*.png', '*.jpg', '*.jpeg', '*.heic', '*.webp', '*.gif',
+    '*.csv', '*.xls', '*.xlsx', '*.doc', '*.docx', '*.pfx', '*.p12', '*.zip',
   ],
 };
 
