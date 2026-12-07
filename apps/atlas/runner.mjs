@@ -6,8 +6,9 @@
 //   timers    `local.timers` in atlas.json: { at: "06:00", post: "/api/daily" } once a day, caught up
 //             at the first chance if the machine was off; { everyMin: 60, post: "/api/plays" }
 //   deploy    every 5 minutes: fetch main, fast-forward the clone, restart only the apps whose folder
-//             changed (npm ci first if their lock file changed). A change to apps/atlas restarts Atlas
-//             itself (exit code 75; run.cmd starts it again). Hestia is not run here: it notices the
+//             in the clone differs from what they started on (npm ci first if their package files
+//             changed), whoever moved the clone. Atlas on older code than apps/atlas restarts itself
+//             (exit code 75; run.cmd starts it again). Hestia is not run here: it notices the
 //             new code itself and restarts when it is idle.
 // Pure parts (env, timers, which apps a change touches) are exported for the tests.
 
@@ -157,6 +158,9 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const child = spawn(bin === 'node' ? process.execPath : bin, args, { cwd: path.join(repo, 'apps', name), env, windowsHide: true, stdio: ['ignore', out, out] });
     fs.closeSync(out);
     a.child = child; a.state = 'starting'; a.since = Date.now(); a.error = null;
+    a.version = undefined;
+    Promise.all([versionOf(`apps/${name}`), versionOf(`apps/${name}/package-lock.json`), versionOf(`apps/${name}/package.json`)])
+      .then(([v, lock, pkg]) => { if (a.child === child) Object.assign(a, { version: v, lock, pkg }); });
     savePids();
     log(`run: ${name} started on ${a.port} (pid ${child.pid})`);
     child.on('error', (e) => { a.error = e.message; });
@@ -222,7 +226,29 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     }
   }
 
-  // Takes main from GitHub into the clone and restarts what changed.
+  // The git object id of a path at the clone's HEAD: '' when the path is not there, null when the
+  // clone cannot be read (not a git repo). What runs is compared by it, not by what this runner
+  // pulled, so a version another program pulled into the clone (Hestia) is deployed too.
+  async function versionOf(rel) {
+    const r = await git(repo, ['rev-parse', `HEAD:${rel}`]);
+    if (r.ok) return r.out;
+    return (await git(repo, ['rev-parse', 'HEAD'])).ok ? '' : null;
+  }
+  const selfVersion = versionOf('apps/atlas');
+
+  // Apps running on code older than the clone's, and whether their dependencies changed.
+  async function stale() {
+    const out = [];
+    for (const a of apps.values()) {
+      if (!a.child || a.version == null) continue;
+      const v = await versionOf(`apps/${a.name}`);
+      if (v == null || v === a.version) continue;
+      out.push({ name: a.name, reinstall: (await versionOf(`apps/${a.name}/package-lock.json`)) !== a.lock || (await versionOf(`apps/${a.name}/package.json`)) !== a.pkg });
+    }
+    return out;
+  }
+
+  // Takes main from GitHub into the clone and restarts what runs on older code, Atlas included.
   async function deploy() {
     const d = status.deploy;
     d.at = new Date().toISOString();
@@ -233,19 +259,21 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const head = (await git(repo, ['rev-parse', 'HEAD'])).out;
     const next = (await git(repo, ['rev-parse', 'origin/main'])).out;
     d.head = head.slice(0, 7);
-    if (head === next) { d.error = null; return 'current'; }
-    if (!(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok) { d.error = 'the clone has commits GitHub does not; not touched'; return 'diverged'; }
-    const m = await git(repo, ['merge', '--ff-only', '-q', 'origin/main']);
-    if (!m.ok) { d.error = 'could not fast-forward: ' + m.err.split('\n')[0]; return 'error'; }
-    const diff = await git(repo, ['diff', '--name-only', head, next]);
-    const paths = diff.out ? diff.out.split('\n') : [];
-    d.head = next.slice(0, 7); d.error = null;
-    const names = [...apps.keys()];
-    const hit = touched(paths, names);
-    d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit, at: d.at };
-    log(`deploy: ${head.slice(0, 7)} → ${next.slice(0, 7)}${hit.length ? '; restarting ' + hit.join(', ') : ''}`);
-    for (const name of hit) await restart(name, { reinstall: paths.includes(`apps/${name}/package-lock.json`) || paths.includes(`apps/${name}/package.json`) });
-    if (paths.some((p) => p.startsWith('apps/atlas/'))) onSelfChanged();
+    if (head !== next) {
+      if (!(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok) { d.error = 'the clone has commits GitHub does not; not touched'; return 'diverged'; }
+      const m = await git(repo, ['merge', '--ff-only', '-q', 'origin/main']);
+      if (!m.ok) { d.error = 'could not fast-forward: ' + m.err.split('\n')[0]; return 'error'; }
+      d.head = next.slice(0, 7);
+    }
+    d.error = null;
+    const hit = await stale();
+    const self = await selfVersion, selfNow = await versionOf('apps/atlas');
+    const selfOld = self != null && selfNow != null && self !== selfNow;
+    if (head === next && !hit.length && !selfOld) return 'current';
+    d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit.map((h) => h.name), at: d.at };
+    log(`deploy: ${head.slice(0, 7)} → ${next.slice(0, 7)}${hit.length ? '; restarting ' + hit.map((h) => h.name).join(', ') : ''}`);
+    for (const h of hit) await restart(h.name, { reinstall: h.reinstall });
+    if (selfOld) onSelfChanged();
     return 'deployed';
   }
 
