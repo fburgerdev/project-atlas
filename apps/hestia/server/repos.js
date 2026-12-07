@@ -33,6 +33,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { DATA_DIR, log } from './config.js';
 import { git } from './git.js';
 import * as store from './store.js';
+import * as atlas from './atlaslease.js';
 
 let config;
 export function initRepos(cfg) {
@@ -41,6 +42,7 @@ export function initRepos(cfg) {
   if (!config.worktreesDir) config.worktreesDir = path.join(DATA_DIR, 'worktrees');
   if (!config.sharedDir) config.sharedDir = path.join(DATA_DIR, 'shared');
   fs.mkdirSync(config.reposDir, { recursive: true });
+  atlas.start(config);
 }
 
 const busy = new Map(); // repo key -> promise: one git operation at a time per repo
@@ -201,6 +203,12 @@ async function startEmpty(dir, full) {
 // `resolve` is a parked turn: when the repo is free for it, it is given the lock and the app
 // starts its turn (onGranted, runner.js). Locks live in the app's memory, never in the repo;
 // parked turns are kept on their thread (`held`) and join the queue again after a restart.
+//
+// Atlas's lease underneath (atlaslease.js, Florian 07-12-2026: Atlas manages the repos). While
+// Atlas answers, the lock asks it before handing a repo on: the entry at the front of the queue
+// gets an Atlas lease first (`entry.lease`), and waits while Atlas queues it, exactly as when
+// the repo is taken here. While Atlas is down, nothing here waits for it and the lock is what
+// it always was; what is held meanwhile is registered at Atlas once it answers again.
 
 const locks = new Map(); // repo key -> { full, mode: '' | 'shared' | 'exclusive', holders: Set, queue: [], lifted }
 
@@ -223,7 +231,7 @@ const alive = (id) => isJob(id) || Boolean(store.getThread(id));
 
 // Holders that are gone (a deleted thread) let go by themselves.
 function prune(L) {
-  for (const id of [...L.holders]) if (!alive(id)) L.holders.delete(id);
+  for (const id of [...L.holders]) if (!alive(id)) { L.holders.delete(id); atlas.drop(L.full, id); }
   if (!L.holders.size) settle(L);
 }
 
@@ -257,9 +265,65 @@ export function holderName(full, except = null) {
 
 const grantable = (L, mode) => (mode === 'exclusive' ? L.holders.size === 0 : L.mode !== 'exclusive');
 
-function take(L, id, mode) {
+function take(L, id, mode, leaseId = null) {
   L.holders.add(id);
   L.mode = mode;
+  if (atlas.active()) atlas.hold({ repo: L.full, holder: leaseHolder(id), kind: mode, path: leasePath(L.full, id), leaseId });
+}
+
+// ---------- Atlas's lease for an entry at the front of the queue ----------
+
+const leaseHolder = (id) => ({ id: String(id), label: isJob(id) ? `the ${id.slice(4)}` : store.getThread(id)?.title || String(id) });
+const leasePath = (full, id) => { try { return isJob(id) ? dirOf(full) : dirFor(id, full); } catch { return ''; } };
+
+// An entry leaves the queue without being given the repo: its Atlas lease (asked, waiting or
+// granted) is given back.
+function leave(L, entry) {
+  L.queue = L.queue.filter((q) => q !== entry);
+  if (entry.lease?.id) atlas.withdraw(entry.lease.id);
+  entry.lease = null;
+}
+
+// Whether Atlas lets the entry have the repo. Asks it the first time (the answer pumps again);
+// true at once while Atlas is down, or once it granted, or fell silent while the entry waited.
+function atlasReady(L, head) {
+  const a = head.lease;
+  if (a?.state === 'granted' || a?.state === 'local') return true;
+  if (!atlas.engaged()) {
+    if (a?.id) atlas.withdraw(a.id);
+    head.lease = { state: 'local', id: null };
+    return true;
+  }
+  if (a) return false; // asked, or waiting at Atlas: its answer pumps again
+  const lease = { state: 'asking', id: null };
+  head.lease = lease;
+  atlas.ask({ repo: L.full, holder: leaseHolder(head.id), kind: head.mode, path: leasePath(L.full, head.id) }).then((r) => {
+    if (head.lease !== lease) { if (r.id) atlas.withdraw(r.id); return; } // the entry is gone, or went on without Atlas
+    if (r.down) lease.state = 'local';
+    else if (r.granted) { lease.state = 'granted'; lease.id = r.id; }
+    else {
+      lease.state = 'queued';
+      lease.id = r.id;
+      if (head.noWait) { // asked without waiting: Atlas has someone else in it
+        leave(L, head);
+        const done = head.resolve;
+        head.resolve = null;
+        done?.(false);
+        pump(L);
+        return;
+      }
+      atlas.watch(r.id, {
+        onGranted: () => { if (head.lease === lease) { lease.state = 'granted'; pump(L); } },
+        onDown: () => { if (head.lease === lease) { atlas.withdraw(lease.id); lease.state = 'local'; lease.id = null; pump(L); } },
+        onGone: () => { if (head.lease === lease) { head.lease = null; pump(L); } }, // expired at Atlas: asked again
+      });
+    }
+    pump(L);
+  }, (err) => {
+    log(`repos: asking Atlas for ${L.full} failed: ${err.message}`);
+    if (head.lease === lease) { lease.state = 'local'; pump(L); }
+  });
+  return false;
 }
 
 // Hands the lock on, from the front of the queue: one exclusive, or every shared one in a row.
@@ -270,10 +334,13 @@ function pump(L) {
   while (L.queue.length) {
     const head = L.queue[0];
     // A parked turn of a thread that is gone: nobody to start. One waiting right now keeps its place.
-    if (!head.resolve && !alive(head.id)) { L.queue.shift(); continue; }
+    if (!head.resolve && !alive(head.id)) { leave(L, head); continue; }
     if (!grantable(L, head.mode)) break;
+    if (!atlasReady(L, head)) break;
     L.queue.shift();
-    take(L, head.id, head.mode);
+    const leaseId = head.lease?.state === 'granted' ? head.lease.id : null;
+    head.lease = null;
+    take(L, head.id, head.mode, leaseId);
     if (head.resolve) head.resolve(true);
     else {
       // A parked turn: the app starts it now. If it cannot (the thread was stopped, or is
@@ -282,6 +349,7 @@ function pump(L) {
       try { started = Boolean(grantedHook?.(L.full, head.id, head.mode)); } catch (err) { log(`repos: starting a parked turn failed: ${err.message}`); }
       if (!started) {
         L.holders.delete(head.id);
+        atlas.drop(L.full, head.id);
         if (!L.holders.size) settle(L);
         continue;
       }
@@ -308,8 +376,19 @@ export function acquire(full, id, { wait = true, timeoutMs = 0, mode = 'exclusiv
   }
   let entry = L.queue.find((q) => q.id === id);
   if (!entry && !L.queue.length && grantable(L, want)) {
-    take(L, id, want);
-    return Promise.resolve(true);
+    if (!atlas.engaged()) {
+      take(L, id, want);
+      return Promise.resolve(true);
+    }
+    // Free here: Atlas has the last word. Without waiting, the answer is Atlas's at once.
+    if (!wait) {
+      return new Promise((resolve) => {
+        const e = { id, mode: want, at: Date.now(), resolve: null, noWait: true };
+        e.resolve = (v) => { e.resolve = null; resolve(v); };
+        L.queue.push(e);
+        pump(L);
+      });
+    }
   }
   if (!wait) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -321,7 +400,7 @@ export function acquire(full, id, { wait = true, timeoutMs = 0, mode = 'exclusiv
       timer = setTimeout(() => {
         if (!entry.resolve) return;
         entry.resolve = null;
-        if (!park) { L.queue = L.queue.filter((q) => q !== entry); pump(L); }
+        if (!park) { leave(L, entry); pump(L); }
         resolve(false);
       }, timeoutMs);
       timer.unref?.();
@@ -334,6 +413,7 @@ export function release(full, id) {
   const L = locks.get(key(full));
   if (!L || !L.holders.has(id)) return;
   L.holders.delete(id);
+  atlas.drop(L.full, id);
   if (!L.holders.size) settle(L);
   pump(L);
 }
@@ -355,16 +435,18 @@ export function park(full, id, mode = 'exclusive', at = Date.now()) {
   const L = lockOf(full);
   if (L.holders.has(id) || L.queue.some((q) => q.id === id)) return;
   const entry = { id, mode: formFor(full, mode), at, resolve: null };
-  const i = L.queue.findIndex((q) => q.at > at);
+  // Never in front of one that has already asked Atlas: it would wait at Atlas behind it.
+  const asked = L.queue.reduce((n, q, j) => (q.lease ? j + 1 : n), 0);
+  const i = L.queue.findIndex((q, j) => j >= asked && q.at > at);
   if (i < 0) L.queue.push(entry); else L.queue.splice(i, 0, entry);
   pump(L);
 }
 
 export function unpark(id) {
   for (const L of locks.values()) {
-    const before = L.queue.length;
-    L.queue = L.queue.filter((q) => q.id !== id || q.resolve);
-    if (L.queue.length !== before) pump(L);
+    const gone = L.queue.filter((q) => q.id === id && !q.resolve);
+    for (const q of gone) leave(L, q);
+    if (gone.length) pump(L);
   }
 }
 
@@ -1226,7 +1308,13 @@ export async function rename(fromInput, toName) {
       for (const d of [dirOf(to), ...(fs.existsSync(path.join(worktreesDir(), ...to.split('/'))) ? fs.readdirSync(path.join(worktreesDir(), ...to.split('/'))).map((n) => path.join(worktreesDir(), ...to.split('/'), n)) : [])]) unlinkShared(d);
     }
   });
-  if (locks.has(k)) { const L = locks.get(k); L.full = to; locks.set(key(to), L); locks.delete(k); }
+  if (locks.has(k)) {
+    const L = locks.get(k);
+    for (const id of L.holders) atlas.drop(L.full, id);
+    L.full = to; locks.set(key(to), L); locks.delete(k);
+    // Registered at Atlas under the new name by its next heartbeat.
+    for (const id of L.holders) if (atlas.active()) atlas.hold({ repo: to, holder: leaseHolder(id), kind: L.mode || 'exclusive', path: leasePath(to, id) });
+  }
   if (settings.has(k)) { settings.set(key(to), settings.get(k)); settings.delete(k); }
   for (const t of store.listThreads()) {
     const patch = {};

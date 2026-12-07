@@ -1,6 +1,7 @@
 // Atlas UI: views over the registry (what Florian records) and live state (what the machine reports).
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
 import { buildGraph, neighbours, contractsOf, summary, cleanPath } from './contracts.js';
+import { reposView, loadLeases } from './repos-view.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -476,6 +477,14 @@ function render() {
   if (focused === 'repo-filter') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
 window.addEventListener('hashchange', () => { $('#view').scrollTop = 0; render(); });
+
+/* ---------- Repos: the lease table (repos-view.js) ---------- */
+views.repos = reposView;
+const refreshLeases = () => loadLeases().then(() => { if (currentView() === 'repos' && !dlg.open) render(); });
+window.addEventListener('hashchange', () => { if (currentView() === 'repos') refreshLeases(); });
+refreshLeases();
+setInterval(() => { if (currentView() === 'repos') refreshLeases(); }, 5_000);
+/* ---------- end Repos ---------- */
 
 /* ---------- Dialog ---------- */
 
