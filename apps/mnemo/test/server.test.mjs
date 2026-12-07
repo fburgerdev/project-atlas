@@ -78,3 +78,19 @@ test('a vault inside a data repo (apps/mnemo in data-project-atlas) shows its hi
     assert.match(old.text, /first/);
   });
 });
+
+test('serves an install manifest whose icons exist, PNGs as image/png', async () => {
+  const dir = vaultWithGit();
+  await withServer(dir, async (get) => {
+    const r = await get('/manifest.webmanifest');
+    assert.equal(r.headers.get('content-type'), 'application/manifest+json');
+    const m = await r.json();
+    assert.ok(m.icons.some((i) => i.sizes === '512x512' && i.type === 'image/png'));
+    for (const i of m.icons) {
+      const res = await get(i.src);
+      assert.equal(res.status, 200, i.src);
+      assert.equal(res.headers.get('content-type'), i.type);
+    }
+    assert.match(await (await get('/')).text(), /rel="manifest"/);
+  });
+});

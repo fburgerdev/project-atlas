@@ -18,7 +18,7 @@ import { historyOf, versionOf } from './lib/history.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 
 // The vault from Atlas ({brain}: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
 // without Atlas, Hestia's old clone of fburgerdev/brain.
