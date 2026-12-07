@@ -1,18 +1,27 @@
-// One sync: read the unread inbox, sort what is new, and notice what was read elsewhere.
-// The store holds only what Hermes drew from a mail (sender, subject, category, project,
-// summary, state), never the mail's text and never a login code.
+// One sync: read the unread inbox, sort what is new, notice what was read elsewhere, sort the
+// WhatsApp bursts that have settled, and look at what Florian sent for things he now waits on.
+// The store holds what Hermes drew from a mail (sender, subject, category, project, summary,
+// why, state), never the mail's text and never a login code; WhatsApp texts are in chats.mjs.
+//
+// Waiting For (Florian, 07-12-2026: "auto update the brain for waiting for rows", both ways):
+// a message that answers an open row, and a mail or message of his that asks for something,
+// become events in `store.data.waiting`. Hestia takes them, changes Waiting For.md in the
+// brain and commits; Hermes never writes the brain.
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { rulesFor, parseFrom, isGrey } from './classify.mjs';
-import { whoIs } from './brain.mjs';
+import { whoIs, whoIsNamed, notesAbout } from './brain.mjs';
+import { conversationText, dueForSorting, dueAsks, doneAsks } from './chats.mjs';
 
 const KEEP_DAYS = 30;
+const CHASE_DAYS = 10; // Florian, 12-11-2026: ten days, not seven
+const FIRST_SENT_LOOK_BACK_MS = 2 * 3600_000;
 
 export function openStore(dir) {
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'items.json');
-  let data = { items: {}, lastSync: 0, lastError: '', spam: 0 };
+  let data = { items: {}, lastSync: 0, lastError: '', spam: 0, waiting: [], sentAfter: 0, sentSeen: {} };
   try { data = { ...data, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch {}
   return {
     data,
@@ -24,7 +33,43 @@ export function openStore(dir) {
   };
 }
 
-// deps: { gmail: { unreadIds, getMessage, threadHasSent, spamCount }, ai: aiSort|null, brain, now }
+const dmy = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+};
+
+const brainInput = (brain) => ({ projects: brain.projects || [], areas: brain.areas || [], goals: brain.goals || {}, waiting: brain.waiting || [] });
+
+// The rows a message answers, as events, once each (a row already answered is not again).
+function answered(store, brain, item, numbers, now) {
+  const rows = (brain.waiting || []).filter((r) => numbers.includes(r.n));
+  const out = [];
+  for (const r of rows) {
+    if ((store.data.waiting ||= []).some((e) => e.kind === 'answered' && e.line === r.line)) continue;
+    store.data.waiting.push({
+      id: `ans-${item.id}-${r.n}`.replace(/[^\w-]/g, '_'),
+      kind: 'answered', state: 'open', at: now,
+      section: r.section, person: r.person, waitingOn: r.waitingOn, line: r.line,
+      source: item.source || 'mail', ref: item.id, from: item.fromName, date: item.date, summary: item.summary,
+    });
+    out.push({ person: r.person, waitingOn: r.waitingOn });
+  }
+  if (out.length) item.answers = [...(item.answers || []), ...out];
+}
+
+function asked(store, { ref, source, date, out, now }) {
+  if (!out?.asks || out.alreadyListed || !out.section || !out.person || !out.waitingOn) return false;
+  const id = `ask-${ref}`.replace(/[^\w-]/g, '_');
+  if ((store.data.waiting ||= []).some((e) => e.id === id)) return false;
+  store.data.waiting.push({
+    id, kind: 'asked', state: 'open', at: now,
+    section: out.section, person: out.person, waitingOn: out.waitingOn, chaseBy: `${dmy(date + CHASE_DAYS * 864e5)}\\*`,
+    source, ref, date,
+  });
+  return true;
+}
+
+// deps: { gmail, ai: aiSort|null, asks: aiAsks|null, brain, chats, now }
 export async function syncOnce(store, deps, log = () => {}) {
   const { gmail, ai, brain } = deps;
   const now = deps.now || Date.now();
@@ -36,11 +81,13 @@ export async function syncOnce(store, deps, log = () => {}) {
     if (items[id]) continue;
     const m = await gmail.getMessage(id);
     if ((m.labels || []).includes('SENT')) continue;
-    let threadSent = false;
-    try { threadSent = await gmail.threadHasSent(m.threadId, m.id); } catch {}
+    let ctx = { wroteBefore: false, lastSent: '' };
+    try {
+      ctx = gmail.threadContext ? await gmail.threadContext(m.threadId, m.id) : { wroteBefore: await gmail.threadHasSent(m.threadId, m.id), lastSent: '' };
+    } catch {}
     const sender = parseFrom(m.from);
     const knownAs = whoIs(brain, sender.email);
-    const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: threadSent, knownSender: knownAs.length > 0 });
+    const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: ctx.wroteBefore, knownSender: knownAs.length > 0 });
     const item = {
       id: m.id,
       threadId: m.threadId,
@@ -55,30 +102,38 @@ export async function syncOnce(store, deps, log = () => {}) {
       important: false,
       replyNeeded: false,
       summary: rules.category === 'code' ? '' : (m.snippet || '').slice(0, 140),
+      reason: '',
       deadline: '',
       files: m.files || [],
       sortedBy: 'rules',
       state: 'new',
       seenAt: now,
     };
-    // Every mail but a login code goes past the AI when it is there; newsletters too,
-    // so one that matters is not greyed out unseen.
+    // Every mail but a login code goes to the AI when it is there, newsletters too, so one
+    // that matters is not greyed out unseen. The AI decides; the rules were only its hint.
     if (ai && rules.category !== 'code') {
       try {
-        const out = await ai({ from: m.from, subject: m.subject, text: m.text, rules, knownAs, projects: brain.projects, areas: brain.areas });
+        const out = await ai({
+          channel: 'mail', from: m.from, subject: m.subject, text: m.text, rules,
+          notes: notesAbout(brain, knownAs), wroteBefore: ctx.wroteBefore, lastSent: ctx.lastSent,
+          ...brainInput(brain),
+        });
         if (out) {
-          // The rules know best about replies and shipping; the AI about everything a person wrote.
-          if (!['reply', 'shipping', 'invite'].includes(rules.category)) item.category = out.category === 'reply' ? 'personal' : out.category;
-          if (out.project && item.category !== 'newsletter') { item.project = out.project; if (item.category === 'personal') item.category = 'project'; }
+          // A calendar file is a fact; everything else is the AI's call.
+          if (!(rules.category === 'invite' && m.hasCalendar)) item.category = out.category;
+          if (out.project && item.category !== 'newsletter') item.project = out.project;
           item.important = out.important;
           item.replyNeeded = out.replyNeeded;
           item.summary = out.summary || item.summary;
+          item.reason = out.reason || '';
           item.deadline = out.deadline || '';
           item.sortedBy = 'ai';
+          if (out.answers?.length) answered(store, brain, item, out.answers, now);
         }
       } catch (e) { log('ai: ' + e.message); }
     }
-    if (rules.category === 'reply') item.important = true;
+    // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
+    if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
     item.grey = isGrey(item);
     items[id] = item;
     added++;
@@ -89,15 +144,100 @@ export async function syncOnce(store, deps, log = () => {}) {
       if (item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
     }
   }
-  // Forget what was done more than KEEP_DAYS ago.
-  for (const [id, item] of Object.entries(items)) {
-    if (item.state !== 'new' && now - (item.doneAt || item.seenAt) > KEEP_DAYS * 864e5) delete items[id];
+  if (deps.asks && gmail.sentIds) {
+    try { await scanSentMail(store, deps, now, log); } catch (e) { log('sent mail: ' + e.message); }
   }
+  forget(store, now);
   try { store.data.spam = await gmail.spamCount(); } catch {}
   store.data.lastSync = now;
   store.data.lastError = '';
   store.save();
   return { added, unread: ids.length };
+}
+
+// The mail he sent since the last look: does it ask for something he will wait on?
+async function scanSentMail(store, { gmail, asks, brain }, now, log) {
+  const after = store.data.sentAfter || now - FIRST_SENT_LOOK_BACK_MS;
+  const seen = (store.data.sentSeen ||= {});
+  let latest = after;
+  for (const id of await gmail.sentIds({ afterSec: after / 1000 - 60 })) {
+    if (seen[id]) continue;
+    const m = await gmail.getMessage(id);
+    seen[id] = m.date || now;
+    latest = Math.max(latest, m.date || 0);
+    const text = gmail.stripQuoted ? gmail.stripQuoted(m.text) : m.text;
+    if (!text.trim()) continue;
+    const recipients = String(m.to || '').split(',').map(parseFrom);
+    const notesList = [...new Set(recipients.flatMap((r) => whoIs(brain, r.email)))];
+    try {
+      const out = await asks({ channel: 'mail', to: m.to, subject: m.subject, text, date: dmy(m.date), sections: brain.sections || [], notesList, ...brainInput(brain) });
+      if (asked(store, { ref: id, source: 'mail', date: m.date, out, now })) log(`waiting for: his mail "${m.subject}" asks ${out.person}`);
+    } catch (e) { log('asks: ' + e.message); }
+  }
+  store.data.sentAfter = Math.max(latest, after);
+  for (const [id, t] of Object.entries(seen)) if (now - t > 7 * 864e5) delete seen[id];
+}
+
+// The WhatsApp bursts that have settled: sorted by the AI, with the chat around them.
+export async function sortChats(store, chats, { ai, asks, brain, now = Date.now() }, log = () => {}) {
+  let sorted = 0;
+  for (const item of dueForSorting(store, now)) {
+    const msgs = (item.messages || []).map((id) => chats.data.messages[id]).filter(Boolean);
+    const first = Math.min(...msgs.map((m) => m.date), item.date);
+    const own = Object.values(chats.data.messages).filter((m) => m.chat === item.chat && m.fromMe && m.date < first).sort((a, b) => a.date - b.date);
+    const senders = [...new Set(msgs.map((m) => m.from))];
+    const knownAs = [...new Set((item.group ? senders : [item.fromName]).flatMap((n) => whoIsNamed(brain, n)))];
+    item.knownAs = knownAs;
+    if (ai) {
+      try {
+        const out = await ai({
+          channel: 'whatsapp', group: item.group, from: item.group ? `${senders.join(', ')} in the group "${item.subject}"` : item.fromName,
+          text: conversationText(chats, item.chat, { mark: item.messages, until: item.date }),
+          notes: notesAbout(brain, knownAs), wroteBefore: own.length > 0, lastSent: own.at(-1)?.text || '',
+          mentionsMe: item.mentionsMe, ...brainInput(brain),
+        });
+        if (out) {
+          item.project = out.project || '';
+          item.important = out.important || item.mentionsMe;
+          item.replyNeeded = out.replyNeeded;
+          item.summary = out.summary || item.summary;
+          item.reason = out.reason || '';
+          item.deadline = out.deadline || '';
+          item.sortedBy = 'ai';
+          if (out.answers?.length) answered(store, brain, item, out.answers, now);
+        }
+      } catch (e) { log('ai (whatsapp): ' + e.message); continue; }
+    }
+    item.unsorted = false;
+    item.grey = isGrey(item);
+    sorted++;
+  }
+  // What he wrote, once he has stopped writing: does it ask for something?
+  for (const { chat, ids } of dueAsks(chats, now)) {
+    const mine = ids.map((id) => chats.data.messages[id]).filter(Boolean);
+    if (asks && mine.length) {
+      try {
+        const before = conversationText(chats, chat, { until: mine[0].date - 1, limit: 15 });
+        const name = chats.data.names[chat] || chat.split('@')[0];
+        const out = await asks({
+          channel: 'whatsapp', to: mine[0].group ? `the group "${name}"` : name, date: dmy(mine[0].date),
+          text: `${before ? `The chat before:\n${before}\n\n` : ''}What Florian sent now:\n${mine.map((m) => m.text).join('\n')}`,
+          sections: brain.sections || [], notesList: whoIsNamed(brain, name), ...brainInput(brain),
+        });
+        if (asked(store, { ref: `wa:${mine.at(-1).id}`, source: 'whatsapp', date: mine.at(-1).date, out, now })) log(`waiting for: his WhatsApp to ${name} asks ${out.person}`);
+      } catch (e) { log('asks (whatsapp): ' + e.message); continue; }
+    }
+    doneAsks(chats, ids);
+  }
+  if (sorted) store.save();
+  return sorted;
+}
+
+function forget(store, now) {
+  for (const [id, item] of Object.entries(store.data.items)) {
+    if (item.state !== 'new' && now - (item.doneAt || item.seenAt) > KEEP_DAYS * 864e5) delete store.data.items[id];
+  }
+  store.data.waiting = (store.data.waiting || []).filter((e) => e.state === 'open' || now - (e.doneAt || e.at) < KEEP_DAYS * 864e5);
 }
 
 export function acknowledge(store, ids, now = Date.now()) {
@@ -116,22 +256,37 @@ export function view(store) {
   const rank = (i) => (i.category === 'code' ? 0 : i.grey ? 2 : 1);
   const open = all.filter((i) => i.state === 'new').sort((a, b) => rank(a) - rank(b) || b.date - a.date);
   const log = all.filter((i) => i.state !== 'new').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 200);
-  return { open, log, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
+  const waiting = (store.data.waiting || []).slice().sort((a, b) => b.at - a.at).slice(0, 50);
+  return { open, log, waiting, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
 }
 
-// Mail that needs an answer, for Hestia (docs/hestia-via-hermes.md, step 4): every item the
-// sorting marked replyNeeded that Hestia has not taken yet, oldest first. Hestia opens a
-// thread with a drafted reply for each and then marks it taken.
-export function handoffList(store) {
+// What needs an answer, for Hestia (docs/hestia-via-hermes.md, step 4): every item the sorting
+// marked replyNeeded that Hestia has not taken yet, oldest first, mail and WhatsApp. Hestia
+// opens a thread with a drafted reply for each and then marks it taken. A WhatsApp item
+// carries the chat as text, since Hestia cannot read WhatsApp itself.
+export function handoffList(store, chats = null) {
   return Object.values(store.data.items)
-    .filter((i) => i.replyNeeded && !i.handedAt)
+    .filter((i) => i.replyNeeded && !i.handedAt && i.state !== 'answered')
     .sort((a, b) => a.date - b.date)
-    .map(({ id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }) => ({ id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
+    .map(({ id, source, threadId, chat, group, messages, fromName, fromEmail, subject, date, project, summary, deadline, important }) => (source === 'whatsapp'
+      ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, text: chats ? conversationText(chats, chat, { mark: messages, until: date }) : '' }
+      : { id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
 }
 
 export function markHanded(store, id, { thread = '' } = {}, now = Date.now()) {
   const item = store.data.items[id];
   if (!item) return false;
   if (!item.handedAt) { item.handedAt = now; item.hestiaThread = String(thread || ''); store.save(); }
+  return true;
+}
+
+// Waiting For events for Hestia: the open ones, oldest first.
+export const waitingOpen = (store) => (store.data.waiting || []).filter((e) => e.state === 'open').sort((a, b) => a.at - b.at);
+
+// Hestia filed it (result: 'removed', 'added', 'gone', 'exists' …).
+export function waitingDone(store, id, result = 'done', now = Date.now()) {
+  const e = (store.data.waiting || []).find((x) => x.id === id);
+  if (!e) return false;
+  if (e.state === 'open') { e.state = 'done'; e.result = String(result).slice(0, 40); e.doneAt = now; store.save(); }
   return true;
 }

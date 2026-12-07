@@ -29,7 +29,7 @@ Every edge is a contract.
 | --- | --- | --- | --- | --- |
 | 1 | Manifest | Atlas ↔ every app | each app carries `atlas.json` | the file exists and matches the schema |
 | 2 | Brain folder | app ↔ brain | Hermes owns its message folder; Hestia writes opportunities | the folder exists, the files match their format, only the owner writes there |
-| 3 | App to app | app ↔ app | Hermes → Hestia (mails needing an answer); Atlas → Hestia (repair threads) | the endpoint or file exists and the format matches |
+| 3 | App to app | app ↔ app | Hermes → Hestia (mails and WhatsApp needing an answer, WhatsApp for the brain update, Waiting For events); Atlas → Hestia (repair threads) | the endpoint or file exists and the format matches |
 | 4 | Design | lib-ui ↔ every app | palette, rounded corners, star icon | the app uses lib-ui, at a version that isn't too old, with no stray colours |
 | 5 | Connection | app ↔ connection | Lyra ↔ Spotify, Hermes ↔ Google | the credential is valid and has the scopes the app needs |
 | 6 | Device | app ↔ device | Hermes on the Pi, always on | the service runs and comes back after a reboot |

@@ -36,6 +36,30 @@ export function openReplyThread({ threadId, subject, why, from = '', source = 'T
   return thread;
 }
 
+// A WhatsApp chat that needs an answer (Florian, 07-12-2026: WhatsApp pulled by Hestia the
+// same as mail). Hestia cannot read or send WhatsApp, so Hermes hands over the chat as text
+// and Claude drafts the reply for him to copy into WhatsApp.
+export function openWhatsAppThread({ item, why }) {
+  const who = item.group ? `the group "${item.subject}"` : item.fromName;
+  const thread = store.createThread({ title: `Reply: WhatsApp ${item.group ? item.subject : item.fromName}`.slice(0, 100), kind: 'mail-reply' });
+  store.updateThread(thread.id, { waItem: item.id, waChat: item.chat || '' });
+  runner.sendMessage(thread.id, [
+    `A WhatsApp message in ${who} needs an answer from Florian. Hermes noticed it; he has not seen it yet.`,
+    '',
+    `What it is about: ${why}`,
+    '',
+    'The chat (his own messages marked "Florian", the new ones "(new)"):',
+    '',
+    '```',
+    String(item.text || '(Hermes sent no text)').slice(0, 12_000),
+    '```',
+    '',
+    'Read the notes in the vault that it concerns. Then draft his reply as a WhatsApp message, short and in the tone of the chat, in a file named `WhatsApp an <name>.md` holding only the text, since he copies it into WhatsApp himself (nothing here can send WhatsApp). In your message, tell him in two or three sentences who wrote and what they want, say that a draft is ready, and ask the one thing you need from him, if any.',
+    'If the reply has to go out today (a date today or tomorrow, or they have waited too long already), call mark_pressing with a one-line reason. Otherwise do not call it.',
+  ].join('\n'), { auto: true });
+  return thread;
+}
+
 // A mail thread that already has a reply thread here: by its mark, or, for one a brain
 // update opened before the mark existed (last two weeks only), by its first message.
 function hasReplyThread(mailThreadId, now) {
@@ -51,7 +75,16 @@ export async function pollOnce({ now = Date.now(), list = hermes.handoff, taken 
   const opened = [];
   for (const item of await list()) {
     if (opened.length >= AT_MOST) break;
-    if (!item?.threadId || (item.date || 0) < since) continue;
+    if ((item?.date || 0) < since) continue;
+    if (item?.source === 'whatsapp') {
+      if (store.listThreads().some((t) => t.waItem === item.id)) { await taken(item.id, '').catch(() => {}); continue; }
+      const why = [item.summary, item.deadline && `deadline ${item.deadline}`, item.project && `project ${item.project}`].filter(Boolean).join('; ') || 'Hermes marked it as needing a reply';
+      const thread = openWhatsAppThread({ item, why });
+      opened.push(thread.id);
+      await taken(item.id, thread.id).catch((err) => log(`handoff: Hermes was not told about ${item.id}: ${err.message}`));
+      continue;
+    }
+    if (!item?.threadId) continue;
     if (hasReplyThread(item.threadId, now)) {
       await taken(item.id, '').catch(() => {});
       continue;

@@ -71,3 +71,20 @@ test('works on rules alone without the AI', async () => {
   assert.equal(store.data.items.a.sortedBy, 'rules');
   assert.equal(store.data.items.b.category, 'newsletter');
 });
+
+test('a sent mail that asks for something becomes a Waiting For event, once', async () => {
+  const store = openStore(mkdtempSync(path.join(os.tmpdir(), 'hermes-')));
+  const sent = { id: 's1', threadId: 'ts', labels: ['SENT'], headers: [], from: 'Florian <f@x.de>', to: 'Olaf Kroll <olaf@stw-nrw.de>', subject: 'Verkostung', text: 'Hätten Sie Lust auf einen Kaffee in Köln?\n\nAm 01.12.2026 schrieb Olaf:\n> alt', date: NOW - 60_000, files: [] };
+  const gmail = { ...fakeGmail([]), sentIds: async () => ['s1'], getMessage: async (id) => (id === 's1' ? sent : mails[id]), stripQuoted: (t) => t.split('\n\nAm ')[0] };
+  const brain = buildIndex({ projects: ['NRW Taste Testing'], files: { 'Olaf Kroll (ARGE)': 'olaf@stw-nrw.de' }, waitingFor: '# Waiting on a person\n\n## KStW\n\n| Person | Waiting on | Chase by |\n|---|---|---|\n' });
+  const seen = [];
+  const asks = async (input) => { seen.push(input); return { asks: true, alreadyListed: 0, person: '[[Olaf Kroll (ARGE)]]', waitingOn: 'Reply to the 06-12-2026 mail: a coffee in Cologne', section: 'KStW' }; };
+  await syncOnce(store, { gmail, ai: null, asks, brain, now: NOW });
+  assert.equal(seen.length, 1);
+  assert.doesNotMatch(seen[0].text, /alt/, 'the quoted part is not his');
+  assert.deepEqual(seen[0].notesList, ['Olaf Kroll (ARGE)']);
+  assert.equal(store.data.waiting.length, 1);
+  assert.equal(store.data.waiting[0].section, 'KStW');
+  await syncOnce(store, { gmail, ai: null, asks, brain, now: NOW + 1000 });
+  assert.equal(seen.length, 1, 'a sent mail is looked at once');
+});

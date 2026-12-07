@@ -27,16 +27,19 @@ function row(i, { log = false } = {}) {
   const wants = !log && (i.replyNeeded || i.category === 'reply');
   const chips = [
     i.replyNeeded ? (i.handedAt ? '<span class="chip wants" title="Hestia has a thread with a drafted reply">→ Hestia</span>' : '<span class="chip wants">reply needed</span>') : '',
+    i.answers?.length ? `<span class="chip wants" title="${esc(i.answers.map((a) => `${a.person}: ${a.waitingOn}`).join(' · '))}">answers Waiting For</span>` : '',
+    i.mentionsMe ? '<span class="chip">mentions you</span>' : '',
     i.project ? `<span class="chip project">${esc(i.project)}</span>` : '',
     `<span class="chip">${esc(cat)}</span>`,
     i.deadline ? `<span class="chip">due ${esc(i.deadline)}</span>` : '',
     i.knownAs?.length && !i.project ? `<span class="chip" title="In your notes">${esc(i.knownAs[0])}</span>` : '',
     i.files?.length ? `<span class="chip">${plural(i.files.length, 'file', 'files')}</span>` : '',
-    log ? `<span class="chip done">${i.state === 'acknowledged' ? 'acknowledged' : 'read elsewhere'} · ${when(i.doneAt)}</span>` : '',
+    log ? `<span class="chip done">${i.state === 'acknowledged' ? 'acknowledged' : i.state === 'answered' ? 'answered on the phone' : 'read elsewhere'} · ${when(i.doneAt)}</span>` : '',
   ].join('');
   return `<div class="row${wants ? ' wants' : ''}" data-id="${esc(i.id)}">
     <div class="top" data-open><span class="from">${esc(i.fromName)}</span><span class="subject">${esc(i.subject)}</span></div>
     <div class="summary" data-open>${esc(i.summary)}</div>
+    ${i.reason ? `<div class="reason">${esc(i.reason)}</div>` : ''}
     <div class="meta">${chips}</div>
     <div class="side"><span class="when">${when(i.date)}</span>${log ? '' : '<button class="ack" title="Acknowledge">✓</button>'}</div>
     ${openText.has(i.id) ? '<div class="text">Loading…</div>' : ''}
@@ -100,7 +103,10 @@ function render() {
   $('#grey').innerHTML = grey.length
     ? `<div class="section-head"><p class="label">Greyed · ${grey.length}</p><span><button class="ghost small" data-toggle-grey>${showGrey ? 'Hide' : 'Show'}</button> <button class="small" data-ackall="grey">Acknowledge all greyed</button></span></div>${showGrey ? `<div class="list grey">${grey.map((i) => row(i)).join('')}</div>` : ''}`
     : '';
-  $('#log').innerHTML = state.log.length ? `<div class="list">${state.log.map((i) => row(i, { log: true })).join('')}</div>` : '<div class="empty">Nothing finished yet.</div>';
+  const waits = state.waiting || [];
+  const waitLine = (e) => `<div class="wait"><span class="chip${e.state === 'open' ? ' wants' : ' done'}">${e.kind === 'answered' ? 'answered' : 'asked'} · ${e.state === 'open' ? 'Hestia files it' : esc(e.result || 'filed')}</span> <b>${esc(e.person)}</b> ${esc(e.waitingOn)}${e.chaseBy ? ` <span class="when">chase by ${esc(e.chaseBy.replace(/\\\*$/, ''))}</span>` : ''}</div>`;
+  $('#log').innerHTML = (waits.length ? `<div class="section-head"><p class="label">Waiting For, kept by Hermes</p></div><div class="waits">${waits.map(waitLine).join('')}</div>` : '')
+    + (state.log.length ? `<div class="list">${state.log.map((i) => row(i, { log: true })).join('')}</div>` : '<div class="empty">Nothing finished yet.</div>');
   for (const id of openText) fillText(id);
 }
 

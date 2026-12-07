@@ -46,16 +46,26 @@ export const readThread = ({ threadId }) => get(`/api/mail/thread/${encodeURICom
 // The mails Hermes marked "reply needed" that Hestia has not taken yet (handoff.js).
 export const handoff = () => get('/api/mail/handoff');
 
-export async function handoffTaken(id, thread = '') {
+async function post(route, body) {
   const key = cfg.hermes?.key || process.env.HERMES_KEY || '';
-  const res = await fetchFn(`${hermesUrl()}/api/mail/handoff/${encodeURIComponent(id)}/taken`, {
+  const res = await fetchFn(`${hermesUrl()}${route}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(key ? { 'x-hermes-key': key } : {}) },
-    body: JSON.stringify({ thread }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`Hermes answered ${res.status}`);
 }
+
+export const handoffTaken = (id, thread = '') => post(`/api/mail/handoff/${encodeURIComponent(id)}/taken`, { thread });
+
+// WhatsApp since a moment, for the brain update: { chats: [{ chat, name, group, messages:
+// [{ date, from, sent, text }] }], linked }. One-to-one chats in full, groups where it mattered.
+export const whatsappSince = (sinceMs) => get(`/api/mail/whatsapp/since?t=${Math.floor(sinceMs)}`);
+
+// Waiting For events Hermes found (waitingfor.js): rows a message answered, rows to add.
+export const waiting = () => get('/api/mail/waiting');
+export const waitingDone = (id, result) => post(`/api/mail/waiting/${encodeURIComponent(id)}/done`, { result });
 
 export async function attachment({ messageId, part }) {
   const r = await get(`/api/mail/attachment/${encodeURIComponent(messageId)}/${encodeURIComponent(part)}`, 5 * 60_000);

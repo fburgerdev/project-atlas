@@ -1,4 +1,4 @@
-// Hermes: reads and sorts Florian's Gmail on a timer and shows what it read.
+// Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
 // Google and Claude come from Atlas (lib/atlas-connect.mjs); the look from lib-ui.
 
 import http from 'node:http';
@@ -9,10 +9,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import * as gmail from './lib/gmail.mjs';
-import { aiSort, aiAvailable } from './lib/ai.mjs';
+import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
 import { loadBrain } from './lib/brain.mjs';
-import { openStore, syncOnce, acknowledge, view, handoffList, markHanded } from './lib/sync.mjs';
-import { extractCode, CATEGORIES, isGrey } from './lib/classify.mjs';
+import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
+import { openChats, addMessage, conversationText, since as chatsSince, prune as pruneChats } from './lib/chats.mjs';
+import { extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import { createWhatsApp } from './lib/whatsapp.mjs';
 import * as mail from './lib/mailread.mjs';
@@ -30,19 +31,29 @@ const TOKENS_CACHE = path.join(DATA, 'tokens.css');
 const KEY = process.env.HERMES_KEY || '';
 
 const store = openStore(DATA);
+const chats = openChats(DATA);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
-// WhatsApp, receive only; starts once he has linked it (button on the page).
+// WhatsApp, receive only; starts once he has linked it (button on the page). Every message
+// goes to chats.mjs in full; the settled bursts are sorted by sortWhatsApp below.
 const whatsapp = createWhatsApp({
   dir: DATA,
   log,
-  onItem(item) {
-    if (store.data.items[item.id]) return;
-    item.grey = isGrey(item);
-    store.data.items[item.id] = item;
-    store.save();
+  onMessage(rec) {
+    try { addMessage(store, chats, rec); } catch (e) { log('whatsapp store:', e.message); }
   },
 });
+
+let sortingChats = false;
+async function sortWhatsApp() {
+  if (sortingChats) return;
+  sortingChats = true;
+  try {
+    const ai = aiAvailable();
+    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) }, log);
+  } catch (e) { log('whatsapp sorting failed:', e.message); }
+  finally { sortingChats = false; }
+}
 
 let syncing = null;
 let nextSync = 0;
@@ -50,7 +61,9 @@ async function sync(reason) {
   if (syncing) return syncing;
   syncing = (async () => {
     try {
-      const r = await syncOnce(store, { gmail, ai: aiAvailable() ? aiSort : null, brain: loadBrain(BRAIN) }, log);
+      const ai = aiAvailable();
+      const r = await syncOnce(store, { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) }, log);
+      pruneChats(chats);
       log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
     } catch (e) {
       store.data.lastError = e.message;
@@ -109,8 +122,24 @@ const server = http.createServer(async (req, res) => {
         if (!q.get('q')) return send(res, 400, { error: 'q missing' });
         return send(res, 200, await mail.search({ query: q.get('q'), max: q.get('max') }));
       }
-      if (p === '/api/mail/handoff') return send(res, 200, handoffList(store));
-      let mm = /^\/api\/mail\/handoff\/([\w-]+)\/taken$/.exec(p);
+      if (p === '/api/mail/handoff') return send(res, 200, handoffList(store, chats));
+      // WhatsApp since a moment, for the brain update (chats.mjs: one-to-one in full, groups where it mattered).
+      if (p === '/api/mail/whatsapp/since') {
+        const t = Number(q.get('t'));
+        if (!Number.isFinite(t) || t <= 0) return send(res, 400, { error: 't (a moment in ms) missing' });
+        return send(res, 200, { chats: chatsSince(store, chats, t), linked: whatsapp.state().status === 'open' });
+      }
+      // Waiting For events: rows answered, rows to add. Hestia files them and says done.
+      if (p === '/api/mail/waiting') return send(res, 200, waitingOpen(store));
+      let mw = /^\/api\/mail\/waiting\/([\w-]+)\/done$/.exec(p);
+      if (mw && req.method === 'POST') {
+        let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        if (!waitingDone(store, mw[1], body.result)) return send(res, 404, { error: 'no such event' });
+        log(`waiting for: ${mw[1]} filed by Hestia (${body.result || 'done'})`);
+        return send(res, 200, { ok: true });
+      }
+      // A WhatsApp item's id is "wa:<id>", sent encoded.
+      let mm = /^\/api\/mail\/handoff\/((?:wa:)?[\w-]+)\/taken$/.exec(decodeURIComponent(p));
       if (mm && req.method === 'POST') {
         let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
         if (!markHanded(store, mm[1], { thread: body.thread })) return send(res, 404, { error: 'no such item' });
@@ -139,7 +168,9 @@ const server = http.createServer(async (req, res) => {
     m = /^\/api\/text\/(wa:[\w-]+)$/.exec(decodeURIComponent(p));
     if (m) {
       const it = store.data.items[m[1]];
-      return send(res, it ? 200 : 404, it ? { from: it.fromName, to: '', subject: it.subject, text: it.summary, files: [] } : { error: 'gone' });
+      if (!it) return send(res, 404, { error: 'gone' });
+      const text = it.chat ? conversationText(chats, it.chat, { mark: it.messages, until: it.date }) : '';
+      return send(res, 200, { from: it.fromName, to: '', subject: it.subject, text: text || it.summary, files: [] });
     }
     m = /^\/api\/text\/([\w-]+)$/.exec(p);
     if (m) {
@@ -167,6 +198,6 @@ server.listen(PORT, HOST, () => {
   if (process.env.HERMES_NO_SYNC !== '1') {
     whatsapp.autostart();
     sync('start');
-    setInterval(() => { if (Date.now() >= nextSync) sync('timer'); }, 30_000);
+    setInterval(() => { if (Date.now() >= nextSync) sync('timer'); sortWhatsApp(); }, 30_000);
   }
 });
