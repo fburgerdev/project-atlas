@@ -1592,6 +1592,15 @@ a.chip:hover { border-color: var(--muted); }
 .sleep-text { margin: 0; color: var(--muted); line-height: 1.55; }
 .sleep-pass { margin-top: 18px; opacity: 0.55; font-size: 13px; }
 .sleep-pass:hover, .sleep-pass:focus-visible { opacity: 1; }
+/* Sleep time since 07-12-2026: no screen, a quiet band at the bottom; the agent is detached. */
+.night-band {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 900;
+  display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+  border-radius: 999px; background: #161a2c; color: #a9adc4; font-size: 13px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); pointer-events: none;
+}
+.night-band[hidden] { display: none; }
+.night-band-moon { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset -3px 2px 0 0 #e9dcb4; transform: rotate(-20deg); flex: none; }
 /* The pomodoro screen: the sleep screen's frame, warmer. */
 .pomo { background: radial-gradient(ellipse at 50% 35%, #2a1d1a 0%, #120d0c 70%); }
 .pomo-mark { width: 56px; height: 56px; border-radius: 50%; margin-bottom: 10px; background: #d9694f; box-shadow: 0 0 24px rgba(217, 105, 79, 0.35); }

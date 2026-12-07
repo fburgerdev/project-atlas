@@ -309,11 +309,11 @@ It is made from your threads, the mails you sent, the cards you took, what the b
 
 ## Sleep time
 
-From 00:00 to 08:00 the app shows a go-to-sleep screen instead of the queue. There is no way past it until the hours are over. Change the hours or turn it off in Settings → General.
+From 00:00 to 08:00 Claude is away. The app stays open: you can read everything, write, sort, pin, defer and mark threads done, so no idea is lost. What you send waits: the thread shows "Sleep time: sends at 08:00", and the message goes to Claude when the sleep time ends, with everything else you wrote into that thread meanwhile. A turn that was already running finishes as usual, and its reply shows; it does not take in what you write during the night. What the app starts by itself (mail threads, cards, retries) runs as usual. A quiet band at the bottom says the sleep time is on. Change the hours or turn it off in Settings → General.
 
 ## Pomodoro
 
-**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself like at sleep time, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one; the sleep screen comes before it. A soft chime rings when the 25 minutes or a break are up, on every device you have clicked in since it opened (browsers allow sound only after a click). Hide the button in Settings → Layout.
+**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one, at sleep time too. A soft chime rings when the 25 minutes or a break are up, on every device you have clicked in since it opened (browsers allow sound only after a click). Hide the button in Settings → Layout.
 
 ## The laptop and the Pi
 
