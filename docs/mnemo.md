@@ -1,6 +1,6 @@
 # Mnemo: pitch
 
-**Abstract.** Mnemo becomes an Atlas app, `apps/mnemo` in `project-atlas`. It runs no model (Florian, 07-12-2026: agentic work is only Hestia's, so nothing is duplicated) and does no git (Atlas manages all the repos, `docs/data.md`). What is left is the brain's knowledge layer: the one place that reads the vault for other apps, and the keeper of its rules, checked by code. Hestia's agent does the thinking, for the brain update and the improvement loop alike, in a working copy from Atlas. Mnemo checks the result, and Atlas commits it only if the check holds. First step: reading and search. Three decisions are open (end of file).
+**Abstract.** Mnemo becomes an Atlas app, `apps/mnemo` in `project-atlas`. It runs no model (Florian, 07-12-2026: agentic work is only Hestia's, so nothing is duplicated) and does no git (Atlas manages all the repos, `docs/data.md`). What is left is the brain's knowledge layer: the one place that reads the vault for other apps, and the keeper of its rules, checked by code. Hestia's agent does the thinking, for the brain update and the improvement loop alike, in a working copy from Atlas. Mnemo checks the result and warns; Atlas commits it. Reading and search are built (07-12-2026).
 
 ## Where things stand (07-12-2026)
 
@@ -12,7 +12,7 @@
 
 1. **Leaves the git to Atlas.** The clone, the lease on the vault, worktrees, commits and the one-commit-per-brain-update history (which the brain's rules need) are Atlas's repo service. Hestia's `brain.js` moves there, minus its reading helpers, which come to Mnemo.
 2. **Writes what needs no model, as a script on a working copy.** The `Threads/` and `Work/` exports from Hestia's data, secrets (age encryption, placeholders, redaction before every commit), `Files/`.
-3. **Checks a change before it goes in.** The agent edits in a working copy from Atlas. Mnemo runs the vault's rules as code over the changed files, and Atlas commits only if they hold; if not, the reasons go back to the agent:
+3. **Checks a change before it goes in.** The agent edits in a working copy from Atlas. Mnemo runs the vault's rules as code over the changed files and reports what breaks, to the agent and on its page; it warns, the commit goes in regardless:
    - word limits per note (`notelimits.js`)
    - DD-MM-YYYY dates
    - wikilinks that resolve
@@ -34,7 +34,7 @@ Hestia (agent) ── context, search ──> Mnemo (reads the vault)
       │
       ├─ asks Atlas: lease + working copy of the vault
       ├─ edits it, asks Mnemo: check these changes
-      └─ asks Atlas: commit and push (Atlas refuses if the check failed)
+      └─ asks Atlas: commit and push (the warnings travel with it)
 ```
 
 | Call | What |
@@ -54,12 +54,12 @@ Hestia keeps the button, the update's thread, the Gmail read (until Hermes), the
 
 1. Mnemo skeleton: the app, read access to the vault through the path Atlas gives it.
 2. Reading: context, search, wikilinks and history through Mnemo. Hestia's threads use it.
-3. The checks (point 3) as code, and Atlas refusing a commit whose check failed. Needs Atlas's worktrees (step 4 of `docs/data.md`).
+3. The checks (point 3) as code, as warnings. Needs Atlas's worktrees (step 4 of `docs/data.md`).
 4. The page: the checks' last results, the history of one note, the capture counts.
 5. Later: the vault lives in `data-project-atlas/apps/mnemo` instead of `brain` (Atlas's move); Hermes delivers mail.
 
-## Open decisions
+## Decided (Florian, 07-12-2026, his buttons)
 
-1. **Where Mnemo runs while Hestia is on the Pi.** It follows Hestia to the Pi in the same handover (recommended until the mini PC arrives), or the update waits for the laptop. Atlas has the same question for its lease service.
-2. **How strict the checks are.** Atlas rejects a commit that breaks a rule (recommended for word limits, dates, links and secrets), or only warns.
-3. **Build order.** Reading and search first (recommended: other apps benefit at once, and it needs nothing from Atlas's step 4), then the checks once Atlas's worktrees exist.
+1. **Mnemo waits for the laptop.** It runs where Atlas runs it; while Hestia is on the Pi, Mnemo is not there.
+2. **The checks only warn.** A broken rule is reported to the agent and shown; Atlas does not refuse the commit.
+3. **Reading and search first.** Built 07-12-2026: steps 1 and 2's Mnemo side (`apps/mnemo`, see its README). Hestia's threads do not use it yet.
