@@ -47,8 +47,14 @@ const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 const BRAIN = process.env.ATLAS_BRAIN || CONFIG.brain || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain');
 
+// Apps whose data folder stays where it is and is copied into apps/<app> before each checkpoint
+// (mirror.mjs): config "mirror": { "hestia": "C:/…/app-ai" }, "mirrorExclude": { "hestia": [...] }
+// (replaces the default excludes); ATLAS_MIRROR="hestia=C:/…/app-ai;…" overrides "mirror".
+const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== undefined
+  ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
+  : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
-const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite }) : null;
+const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS }) : null;
 if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a

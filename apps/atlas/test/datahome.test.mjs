@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDataHome, appsIn, dayName } from '../datahome.mjs';
@@ -168,6 +168,48 @@ test("with a data home, Atlas's files are copied from the old clone once and wri
   assert.equal(JSON.parse(readFileSync(path.join(folder, 'registry.json'), 'utf8')).deviceNames.pi, 'New Pi');
   assert.equal(readFileSync(path.join(old, 'registry.json'), 'utf8').includes('Old Pi'), true); // the old clone is untouched
   assert.equal(existsSync(path.join(folder, '.git')), false);
+});
+
+test("a mirrored app's folder is copied in before each checkpoint, follows deletions and excludes, and is not restored by Atlas", async () => {
+  const { root, bare } = remote();
+  // The data repo already holds an older copy of hestia, with a bare git mirror in it (06-12-2026).
+  const w = path.join(root, 'w');
+  mkdirSync(path.join(w, 'apps', 'hestia', 'codekit-data', 'mirrors', 'game.git'), { recursive: true });
+  writeFileSync(path.join(w, 'apps', 'hestia', 'codekit-data', 'mirrors', 'game.git', 'HEAD'), 'ref');
+  writeFileSync(path.join(w, 'apps', 'hestia', 'state.json'), 'old');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.');
+  g(w, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'copy of 06-12-2026');
+  g(w, 'push', '-q', 'origin', 'HEAD:main');
+  // Hestia's own data folder: a git clone with its rules.
+  const src = path.join(root, 'app-ai');
+  mkdirSync(path.join(src, 'threads', 't1'), { recursive: true });
+  g(src, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(src, '.gitignore'), 'config.json\n');
+  writeFileSync(path.join(src, 'config.json'), '{"token":"never"}');
+  writeFileSync(path.join(src, 'state.json'), 'new');
+  writeFileSync(path.join(src, 'threads', 't1', 'messages.jsonl'), '{"m":1}\n');
+  mkdirSync(path.join(src, 'codekit-data', 'mirrors', 'game.git'), { recursive: true });
+  writeFileSync(path.join(src, 'codekit-data', 'mirrors', 'game.git', 'HEAD'), 'ref');
+
+  const now = clock('2026-12-07T10:00:00');
+  const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now, mirrors: { hestia: { from: src } } });
+  await home.init();
+  assert.equal(await home.tick(), 'checkpoint');
+  const tree = () => g(bare, 'ls-tree', '-r', '--name-only', 'checkpoint').split('\n').filter((f) => f.startsWith('apps/hestia/')).sort();
+  assert.deepEqual(tree(), ['apps/hestia/.gitignore', 'apps/hestia/state.json', 'apps/hestia/threads/t1/messages.jsonl']);
+  assert.equal(g(bare, 'show', 'checkpoint:apps/hestia/state.json'), 'new');
+  assert.equal(home.status.mirrors.hestia.files, 3);
+
+  // A thread deleted in Hestia leaves the checkpoint.
+  rmSync(path.join(src, 'threads', 't1'), { recursive: true });
+  now.add(15);
+  assert.equal(await home.tick(), 'checkpoint');
+  assert.deepEqual(tree(), ['apps/hestia/.gitignore', 'apps/hestia/state.json']);
+  assert.equal(readFileSync(path.join(src, 'config.json'), 'utf8'), '{"token":"never"}', 'the source is left as it was');
+
+  // Restoring is refused with the reason; the history is there.
+  await assert.rejects(home.restore('hestia', g(bare, 'rev-parse', 'main')), /not restored by Atlas.*by hand/);
+  assert.ok((await home.history('hestia')).length >= 2);
 });
 
 test('a fresh clone: a database committed before is untracked, a snapshot becomes the live file; mergeFrom adds another history', async () => {

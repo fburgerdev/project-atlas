@@ -124,6 +124,18 @@ test('the data sync redacts the conversation files before it commits', async () 
   assert.equal(store.readMessages(t.id).length, 2, 'nothing lost');
 });
 
+test('without a data repo (Atlas copies the folder), a save runs no git but still redacts', async () => {
+  const { initDataSync, saveNow, notOnGithub, dataSyncStatus } = await import('../server/datasync.js');
+  await initDataSync({ ...config, dataRepo: '' });
+  const t = store.createThread({ title: 'Ohne Repo' });
+  store.appendMessage(t.id, { role: 'user', text: `IBAN ${IBAN}` });
+  await saveNow('state');
+  assert.ok(!fs.readFileSync(path.join(THREADS_DIR, t.id, 'messages.jsonl'), 'utf8').includes(IBAN));
+  assert.equal(fs.existsSync(path.join(DATA_DIR, '.git')), false, 'no git in the data folder');
+  assert.equal(dataSyncStatus().enabled, false);
+  assert.match(await notOnGithub(), /no data repo/, 'a handover is refused, not called complete');
+});
+
 test('the brain update commit redacts a staged value as a last check', async () => {
   const brain = await import('../server/brain.js');
   const repo = path.join(dir, 'staged');
