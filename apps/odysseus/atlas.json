@@ -7,6 +7,7 @@
       "npm",
       "run",
       "install-local"
-    ]
+    ],
+    "installed": "%LOCALAPPDATA%\\Programs\\app-browser\\Odysseus.exe"
   }
 }

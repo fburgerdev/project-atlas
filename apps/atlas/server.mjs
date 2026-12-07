@@ -24,6 +24,7 @@ import { allContracts, evaluate, validContracts, manifestKey } from './public/co
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
 import { createLeases, leaseRoute } from './leases.mjs';
+import { missingDevDeps, expandEnv } from './desktop.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -182,6 +183,14 @@ async function recordLocalInstalls() {
     const i = app.installs.findIndex((x) => x.device === here);
     if (i < 0) { app.installs.push(entry); changed = true; }
     else if (!app.installs[i].local) { app.installs[i] = entry; changed = true; }
+  }
+  // A desktop app already installed here (its atlas.json "local.installed" path exists) counts too.
+  for (const app of reg.apps) {
+    const m = localManifest(app);
+    if (!m?.local?.installed || app.installs?.some((x) => x.device === here)) continue;
+    if (!existsSync(expandEnv(m.local.installed))) continue;
+    (app.installs ||= []).push({ device: here, url: '', managed: true, local: true, desktop: true });
+    changed = true;
   }
   if (changed) { await writeRegistry(reg, `atlas: apps run on ${here} recorded`); probes.clear(); }
 }
@@ -754,6 +763,17 @@ async function handle(req, res) {
           await runner.add(name);
           saveRunList();
         } else {
+          // A desktop app is built here, so it needs its dev dependencies (electron, the packager),
+          // which the runner's npm ci --omit=dev leaves out.
+          const cwd = path.join(PROJECT_REPO, 'apps', name);
+          if (missingDevDeps(cwd).length) {
+            line(`npm ci in apps/${name} (its build tools are missing)`);
+            await new Promise((resolve, reject) => {
+              const child = spawn('npm', ['ci', '--no-audit', '--no-fund'], { cwd, shell: process.platform === 'win32', windowsHide: true });
+              child.on('error', reject);
+              child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`npm ci stopped with code ${code}`))));
+            });
+          }
           line(`installing with ${m.local.install.join(' ')} in apps/${name}`);
           await new Promise((resolve, reject) => {
             const child = spawn(m.local.install[0], m.local.install.slice(1), { cwd: path.join(PROJECT_REPO, 'apps', name), shell: process.platform === 'win32', windowsHide: true });
