@@ -130,6 +130,10 @@ Core/Waiting For.md, Core/Someday.md, Core/Horizons/30,000 ft Goals.md
 
 `npm start` then opens http://localhost:4317. To give it its own window, use **Install** in Chrome or Edge.
 
+### The vault on Mnemo (switch, off by default)
+
+With `"vault": { "mode": "atlas" }` in `config.json`, the vault is no longer its own repo but the folder `apps/mnemo` of the data repo `data-project-atlas`, written only by Atlas. The app keeps its own partial clone of that repo in `<data folder>/mnemo`, checked out only in `apps/mnemo`; every reader works on that folder unchanged. Nothing is pushed from the app: the brain update's commit, and the branch of a thread that opens the vault (still as `brain`), go to Atlas (`POST /api/data/merge`), which merges and pushes. If Atlas is not there, the commit waits here as unpushed and goes over on a later try. Taking over, and going back, in [docs/vault-on-mnemo.md](docs/vault-on-mnemo.md).
+
 Be warned that the prompts in `prompts/` are written for one person and use his name. Adapting them is the real work if you want to use this yourself.
 
 ## Docs
@@ -139,6 +143,7 @@ Be warned that the prompts in `prompts/` are written for one person and use his 
 - [docs/pi.md](docs/pi.md): running it on a Raspberry Pi, and reaching it from the phone
 - [docs/google.md](docs/google.md): connecting Gmail and Google Calendar
 - [docs/repos.md](docs/repos.md): threads that work in GitHub repos
+- [docs/vault-on-mnemo.md](docs/vault-on-mnemo.md): moving the vault onto `data-project-atlas/apps/mnemo`, and back
 - [docs/voice.md](docs/voice.md): Whisper and Piper for the Talk page
 - [docs/calling.md](docs/calling.md): calling in through Twilio
 

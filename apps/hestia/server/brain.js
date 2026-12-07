@@ -37,6 +37,23 @@ export function brainStatus() {
 
 export const brainDir = () => config.brainDir;
 
+// Where git runs. With the vault in its own repo (the default) that is the vault folder
+// itself. With the vault on Mnemo (`vault.mode: "atlas"`, config.js) the vault is the folder
+// `vaultPrefix` of a partial, sparse clone of the data repo, and git runs at the clone's root;
+// every step below is then limited to that folder, never another app's, and nothing is pushed
+// from here: a commit goes to Atlas, the data repo's one writer, which merges and pushes it.
+const atlasMode = () => Boolean(config?.vaultAtlas);
+export const vaultRoot = () => config.vaultRoot || config.brainDir;
+export const vaultPrefix = () => (config.vaultAtlas ? config.vaultPrefix : '');
+export const vaultOnAtlas = () => atlasMode();
+// Whether the vault has git history here (days.js, stats.js): its .git may be above it.
+export const hasHistory = () => Boolean(config?.brainDir) && fs.existsSync(path.join(vaultRoot(), '.git'));
+// Pathspec limiting a step to the vault's folder; nothing in the default mode, so every
+// command there is exactly what it was.
+const scope = () => (atlasMode() ? ['--', '.'] : []);
+// A path git reports from the root, as a vault path.
+const fromRoot = (p) => { const pre = vaultPrefix(); return pre && p.startsWith(`${pre}/`) ? p.slice(pre.length + 1) : p; };
+
 // The vault's folders. `Core/` holds the dense, current facts that are read by default
 // (it was called `Brain/` until 17-11-2026; a clone that still has the old folder keeps
 // working). `Threads/` holds every thread as the app exports it, and `Archive/` the
@@ -57,8 +74,23 @@ function serial(fn) {
 }
 
 async function head() {
-  return (await git(config.brainDir, ['rev-parse', '--short', 'HEAD'])).trim();
+  return (await git(vaultRoot(), ['rev-parse', '--short', 'HEAD'])).trim();
 }
+
+// Throws away what is uncommitted in the vault. `run` is git (throws) or gitOk (never does).
+async function discardTree(run) {
+  if (!atlasMode()) {
+    await run(config.brainDir, ['reset', '--hard', 'HEAD']);
+    await run(config.brainDir, ['clean', '-fd']);
+    return;
+  }
+  // Only the vault's folder: index and files back to HEAD, new files gone. Another app's
+  // folder (never checked out here anyway) is not touched.
+  await run(config.brainDir, ['restore', '--source=HEAD', '--staged', '--worktree', '--', '.']);
+  await run(config.brainDir, ['clean', '-fd', '--', '.']);
+}
+
+const strayChanges = async () => (await git(config.brainDir, ['status', '--porcelain', ...scope()])).trim();
 
 // Paths Claude must never read (the Scratchpad) or has no use for are left out of the
 // clone's working folder altogether, with git's sparse checkout. They stay in the
@@ -66,6 +98,13 @@ async function head() {
 // run can read or change them.
 async function applyHiddenPaths() {
   const hidden = config.hiddenPaths || [];
+  if (atlasMode()) {
+    // Only the vault's folder of the data repo is ever checked out, minus the hidden paths.
+    const pre = vaultPrefix();
+    const patterns = [`/${pre}/`, ...hidden.map((p) => `!/${pre}/${p.replace(/^\/+|\/+$/g, '')}`)];
+    await git(vaultRoot(), ['sparse-checkout', 'set', '--no-cone', '--', ...patterns]);
+    return;
+  }
   if (!hidden.length) {
     await gitOk(config.brainDir, ['sparse-checkout', 'disable']);
     return;
@@ -77,14 +116,16 @@ async function applyHiddenPaths() {
 export function ensureClone() {
   return serial(async () => {
     try {
-      if (!fs.existsSync(path.join(config.brainDir, '.git'))) {
-        fs.mkdirSync(path.dirname(config.brainDir), { recursive: true });
-        log(`cloning ${config.brainRepo}`);
-        await git(path.dirname(config.brainDir), [
-          'clone', '--no-checkout', '--branch', config.brainBranch, config.brainRepo, config.brainDir,
+      const root = vaultRoot();
+      if (!fs.existsSync(path.join(root, '.git'))) {
+        fs.mkdirSync(path.dirname(root), { recursive: true });
+        const remote = atlasMode() ? config.vaultRemote : config.brainRepo;
+        log(`cloning ${remote}${atlasMode() ? ` (only ${vaultPrefix()})` : ''}`);
+        await git(path.dirname(root), [
+          'clone', '--no-checkout', ...(atlasMode() ? ['--filter=blob:none'] : []), '--branch', config.brainBranch, remote, root,
         ], { timeout: 600_000 });
         await applyHiddenPaths();
-        await git(config.brainDir, ['checkout', '--quiet', config.brainBranch]);
+        await git(root, ['checkout', '--quiet', config.brainBranch]);
       } else {
         await applyHiddenPaths();
       }
@@ -113,15 +154,14 @@ export function refresh({ force = false } = {}) {
     if (!status.ready || writer) return brainStatus();
     if (!force && Date.now() - lastRefresh < 60_000) return brainStatus();
     lastRefresh = Date.now();
-    const dir = config.brainDir;
+    const dir = vaultRoot();
     const branch = config.brainBranch;
     try {
       // Threads must not write here. Whatever did: discard it.
-      const dirty = (await git(dir, ['status', '--porcelain'])).trim();
+      const dirty = await strayChanges();
       if (dirty) {
         log(`brain clone had stray changes, discarding:\n${dirty}`);
-        await git(dir, ['reset', '--hard', 'HEAD']);
-        await git(dir, ['clean', '-fd']);
+        await discardTree(git);
       }
       await git(dir, ['fetch', '--quiet', 'origin', branch]);
       const [ahead, behind] = (await git(dir, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`]))
@@ -129,9 +169,9 @@ export function refresh({ force = false } = {}) {
       if (behind > 0 && ahead === 0) {
         await git(dir, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
       } else if (ahead > 0) {
-        // A brain update committed but could not push (offline). Try again now.
+        // A brain update committed but could not push (offline, or Atlas was not there). Try again now.
         if (behind > 0) await rebaseOnto(dir, branch);
-        await git(dir, ['push', '--quiet', 'origin', `HEAD:${branch}`]);
+        await publish((await git(dir, ['log', '-1', '--format=%s'])).trim());
       }
       status.unpushed = 0;
       status.head = await head();
@@ -141,6 +181,7 @@ export function refresh({ force = false } = {}) {
       netFails = 0;
     } catch (err) {
       if (isAway(err)) {
+        try { status.unpushed = Number((await git(dir, ['rev-list', '--count', `origin/${branch}..HEAD`])).trim()); } catch { /* leave as is */ }
         // The network is away (the laptop just woke), or the fetch was stopped by its
         // timeout because the laptop slept in the middle of it: try again by itself, with
         // growing pauses, and say nothing unless it lasts.
@@ -151,7 +192,9 @@ export function refresh({ force = false } = {}) {
         retryTimer = setTimeout(() => refresh({ force: true }).then(() => onRetried?.()), wait);
         retryTimer.unref?.();
         if (netFails === 1) log(`brain: GitHub is not reachable; trying again by itself (${err.message.slice(-80)})`);
-        if (Date.now() - netSince > 10 * 60_000) status.error = 'GitHub has not been reachable for more than ten minutes. The app keeps trying; the brain here may be behind.';
+        if (Date.now() - netSince > 10 * 60_000) status.error = err.atlasAway
+          ? 'Atlas has not taken the brain update\'s commit for more than ten minutes, so it waits here. The app keeps trying.'
+          : 'GitHub has not been reachable for more than ten minutes. The app keeps trying; the brain here may be behind.';
         return brainStatus();
       }
       status.error = `The brain could not be brought up to date: ${err.message}`;
@@ -206,13 +249,12 @@ export async function takeWriter(name, { onWait } = {}) {
 // Called by the brain update, inside withWriter: start from GitHub's current state.
 export function pullForWriting() {
   return serial(async () => {
-    const dir = config.brainDir;
+    const dir = vaultRoot();
     const branch = config.brainBranch;
-    const dirty = (await git(dir, ['status', '--porcelain'])).trim();
+    const dirty = await strayChanges();
     if (dirty) {
       log(`brain clone had stray changes before a brain update, discarding:\n${dirty}`);
-      await git(dir, ['reset', '--hard', 'HEAD']);
-      await git(dir, ['clean', '-fd']);
+      await discardTree(git);
     }
     await git(dir, ['fetch', '--quiet', 'origin', branch]);
     const [ahead, behind] = (await git(dir, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`]))
@@ -240,7 +282,7 @@ export function commitAndPush({ subject, body }) {
     }
     if (restored.length) log(`brain update touched protected paths, put back: ${restored.join(', ')}`);
 
-    await git(dir, ['add', '-A']);
+    await git(dir, ['add', '-A', ...scope()]);
     if (await gitOk(dir, ['diff', '--cached', '--quiet'])) return null;
 
     // The last check: a secret value still in a staged text file is replaced by its
@@ -248,10 +290,10 @@ export function commitAndPush({ subject, body }) {
     const redacted = await redactStaged(dir);
     if (redacted.length) {
       log(`brain update: a secret value was in ${redacted.join(', ')}; replaced by its placeholder before committing`);
-      await git(dir, ['add', '-A']);
+      await git(dir, ['add', '-A', ...scope()]);
     }
 
-    const files = (await git(dir, ['diff', '--cached', '--name-status', '--no-renames', '-z']))
+    const files = (await git(dir, ['diff', '--cached', '--name-status', '--no-renames', '--relative', '-z']))
       .split('\0').filter(Boolean);
     const changes = [];
     for (let i = 0; i + 1 < files.length; i += 2) changes.push({ change: files[i], path: files[i + 1] });
@@ -262,15 +304,17 @@ export function commitAndPush({ subject, body }) {
 
     let pushed = false;
     let pushError = '';
+    const root = vaultRoot();
     for (let attempt = 0; attempt < 2 && !pushed; attempt += 1) {
       try {
-        await git(dir, ['push', '--quiet', 'origin', `HEAD:${branch}`]);
+        await publish(subject);
         pushed = true;
       } catch (err) {
         pushError = err.message;
+        if (err.atlasAway) break; // kept here; refresh() hands it over once Atlas takes it
         try {
-          await git(dir, ['fetch', '--quiet', 'origin', branch]);
-          await rebaseOnto(dir, branch);
+          await git(root, ['fetch', '--quiet', 'origin', branch]);
+          await rebaseOnto(root, branch);
         } catch (inner) {
           pushError = inner.message;
           break;
@@ -283,12 +327,79 @@ export function commitAndPush({ subject, body }) {
   });
 }
 
+// The commit at HEAD into the vault's main on GitHub: pushed (the vault's own repo), or handed
+// to Atlas (the vault on Mnemo), which merges it into the data repo's main and pushes it. Either
+// way local main ends up at GitHub's main, with the commit in it.
+async function publish(message) {
+  const root = vaultRoot();
+  const branch = config.brainBranch;
+  if (!atlasMode()) {
+    await git(root, ['push', '--quiet', 'origin', `HEAD:${branch}`]);
+    return;
+  }
+  await handToAtlas(branch, message);
+  await git(root, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
+}
+
+// Asks Atlas to merge `ref` of this clone into the data repo's main (POST /api/data/merge,
+// apps/atlas/server.mjs), then checks that GitHub has it. When Atlas does not answer, or has
+// not got it onto GitHub, the error is `atlasAway`: the commit stays here, counted as
+// unpushed, and goes over on a later try, the way a push that failed offline does.
+async function handToAtlas(ref, message) {
+  const root = vaultRoot();
+  const branch = config.brainBranch;
+  let res;
+  try {
+    res = await fetch(`${config.atlasUrl}/api/data/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: root, ref, message: String(message || '').slice(0, 200) }),
+      signal: AbortSignal.timeout(10 * 60_000),
+    });
+  } catch (err) {
+    const away = new Error(`Atlas is not reachable at ${config.atlasUrl} (${err.cause?.code || err.message}); the commit waits here`);
+    away.atlasAway = true;
+    throw away;
+  }
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const failed = new Error(`Atlas did not merge the vault's commit: ${answer.error || `it answered ${res.status}`}`);
+    // Atlas up but without its data home (starting, or another machine): wait as when it is down.
+    if (res.status === 400 && /no data home/i.test(String(answer.error))) failed.atlasAway = true;
+    throw failed;
+  }
+  await git(root, ['fetch', '--quiet', 'origin', branch]);
+  if (!(await gitOk(root, ['merge-base', '--is-ancestor', ref, `origin/${branch}`]))) {
+    const late = new Error('Atlas merged the vault\'s commit, but GitHub does not have it yet (Atlas sends it with its next push); the commit waits here');
+    late.atlasAway = true;
+    throw late;
+  }
+}
+
+// For repos.js: a vault thread's branch in this clone, merged through Atlas the same way.
+export function publishBranch(ref, message) {
+  return serial(() => handToAtlas(ref, message));
+}
+
+// For repos.js: a git step on the vault's clone, in line with the ones here.
+export const vaultGit = (fn) => serial(fn);
+
+// Whether a commit could leave now (the night prune asks before it starts): a dry run of the
+// push, or an Atlas that answers as the data home.
+export async function checkPublish() {
+  if (!atlasMode()) return git(vaultRoot(), ['push', '--dry-run', '--quiet', 'origin', `HEAD:${config.brainBranch}`]);
+  let st;
+  try { st = await (await fetch(`${config.atlasUrl}/api/data`, { signal: AbortSignal.timeout(15_000) })).json(); } catch (err) { throw new Error(`Atlas is not reachable at ${config.atlasUrl} (${err.cause?.code || err.message})`); }
+  if (!st?.home?.ready) throw new Error(`Atlas at ${config.atlasUrl} is not the data home here`);
+  return '';
+}
+
 // Staged text files (added or changed) that held a secret value, redacted in place.
 const TEXT_PATH = /\.(md|txt|csv|json|jsonl|html?|ya?ml)$/i;
 export async function redactStaged(dir) {
   await refreshSecrets();
   if (!secretNames().length) return [];
-  const staged = (await git(dir, ['diff', '--cached', '--name-only', '--diff-filter=AM', '--no-renames', '-z'])).split('\0').filter(Boolean);
+  const staged = (await git(dir, ['diff', '--cached', '--name-only', '--diff-filter=AM', '--no-renames', '--relative', '-z'])).split('\0').filter(Boolean);
   const out = [];
   for (const rel of staged) {
     if (!TEXT_PATH.test(rel)) continue;
@@ -405,12 +516,12 @@ export function readPreload() {
 // The files a running brain update has changed or added so far, as vault paths.
 export function changedPaths() {
   return serial(async () => {
-    const out = await git(config.brainDir, ['status', '--porcelain', '-z', '--untracked-files=all']);
+    const out = await git(config.brainDir, ['status', '--porcelain', '-z', '--untracked-files=all', ...scope()]);
     const paths = [];
     const parts = out.split('\0');
     for (let i = 0; i < parts.length; i += 1) {
       if (!parts[i]) continue;
-      paths.push(parts[i].slice(3));
+      paths.push(fromRoot(parts[i].slice(3)));
       if (/^[RC]/.test(parts[i])) i += 1; // the old name of a renamed file follows
     }
     return paths;
@@ -419,8 +530,5 @@ export function changedPaths() {
 
 // Throws away whatever is uncommitted in the clone (a brain update that failed midway).
 export function discardChanges() {
-  return serial(async () => {
-    await gitOk(config.brainDir, ['reset', '--hard', 'HEAD']);
-    await gitOk(config.brainDir, ['clean', '-fd']);
-  });
+  return serial(() => discardTree(gitOk));
 }

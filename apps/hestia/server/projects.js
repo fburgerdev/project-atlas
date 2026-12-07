@@ -59,7 +59,7 @@ function noteChanged(name) {
       // Only a note that was added or edited counts: one that was merely moved (the
       // whole folder was renamed once) was not dealt with that day.
       const folders = coreNames().flatMap((c) => [`${c}/Projects`, `${c}/Areas`]);
-      const out = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=AM', '--format=@%ct', '--name-only', '--', ...folders],
+      const out = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=AM', '--format=@%ct', '--name-only', '--relative', '--', ...folders],
         { cwd: brain.brainDir(), encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
       let ts = 0;
       for (const line of out.split('\n')) {
@@ -230,7 +230,7 @@ function noteRenames() {
   if (renameCache.head === head && head) return renameCache.map;
   const map = new Map();
   try {
-    const out = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=R', '--name-status', '--format=', '--', ...coreNames()],
+    const out = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=R', '--name-status', '--relative', '--format=', '--', ...coreNames()],
       { cwd: brain.brainDir(), encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
     for (const line of out.split('\n')) {
       const m = /^R\d*\t([^\t]+)\t([^\t]+)$/.exec(line.trim());

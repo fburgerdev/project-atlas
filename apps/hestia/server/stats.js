@@ -66,10 +66,10 @@ async function vaultChanges() {
   // names. Renaming the folder moved every note (-M sees a move, not an add and a delete).
   const names = [...new Set([brain.coreName(), 'Brain'])];
   const out = Object.fromEntries(FOLDERS.map((f) => [f, { added: [], removed: [] }]));
-  if (!dir || !fs.existsSync(path.join(dir, '.git'))) return out;
+  if (!dir || !brain.hasHistory()) return out;
   let text = '';
   try {
-    text = await git(['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=AD', '--name-status', '--format=@%ct', '--',
+    text = await git(['-c', 'core.quotepath=off', 'log', '-M', '--diff-filter=AD', '--name-status', '--relative', '--format=@%ct', '--',
       ...names.flatMap((c) => FOLDERS.map((f) => `${c}/${f}`))], dir, 32 * 1024 * 1024);
   } catch { return out; }
   let ts = 0;
