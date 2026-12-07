@@ -15,7 +15,7 @@ Decided (06-12-2026):
 ## What is built
 
 - **Entries** with title, time or all-day, project, kind (`action`: he acts on it; `landscape`: it happens anyway), location, notes, guests. Kept in `entries.json` in the data folder (`CHRONOS_DATA`, default `~/.local/share/chronos`).
-- **Projects** come from the brain's `Core/Projects/Projects Index.md` (areas and their projects; `CHRONOS_PROJECTS_INDEX`, default Hestia's brain clone on the device), plus any name already used on an entry. Filtering by an area shows its projects' entries too.
+- **Projects** come from the brain's `Core/Projects/Projects Index.md` (areas and their projects; `CHRONOS_PROJECTS_INDEX`, from Atlas's `{brain}`: `apps/mnemo` in the data home once Atlas has `brain: "mnemo"`; run without Atlas, Hestia's brain clone on the device), plus any name already used on an entry. Filtering by an area shows its projects' entries too.
 - **Week and day view**, the day view on phones; click an empty slot or "+ New" to add, an entry to edit. Keys: ← → to move, `t` today, `n` new.
 - **Import from Google Calendar** (⋯ menu): reads the primary calendar, 6 months back to 18 months ahead, recurring events as single entries. Importing again refreshes what came from Google and keeps the project and kind set in Chronos. Uses the Google connection Atlas hands to the device (`lib/atlas-connect.mjs`); it never writes to Google.
 - **`/calendar.ics`**: every entry as an iCalendar feed.

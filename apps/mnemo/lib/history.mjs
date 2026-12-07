@@ -14,8 +14,13 @@ function git(dir, args) {
 
 const safePath = (rel) => typeof rel === 'string' && rel && !rel.startsWith('/') && !rel.split('/').includes('..') && !rel.split('/').includes('.git');
 
+// The vault is a repo of its own (Hestia's clone of fburgerdev/brain) or a folder inside one
+// (apps/mnemo in data-project-atlas), so the .git may sit in a parent folder.
 export function hasGit(dir) {
-  return fs.existsSync(path.join(dir, '.git'));
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return true;
+    if (path.dirname(d) === d) return false;
+  }
 }
 
 // The commits that changed a note, newest first, following renames.
@@ -28,8 +33,8 @@ export async function historyOf(dir, rel, { limit = 30 } = {}) {
   });
 }
 
-// The note as it was at a commit; null if it did not exist there under that path.
+// The note as it was at a commit (`./` keeps the path relative to the vault, not the repo root); null if it did not exist there under that path.
 export async function versionOf(dir, rel, sha) {
   if (!safePath(rel) || !SHA.test(String(sha)) || !hasGit(dir)) return null;
-  return git(dir, ['show', `${sha}:${rel}`]).catch(() => null);
+  return git(dir, ['show', `${sha}:./${rel}`]).catch(() => null);
 }

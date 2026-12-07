@@ -58,3 +58,23 @@ test('a missing vault answers health, and 503 elsewhere', async () => {
     assert.equal(h.notes, 0);
   });
 });
+
+test('a vault inside a data repo (apps/mnemo in data-project-atlas) shows its history too', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'mnemo-home-'));
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+  g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  const vault = path.join(repo, 'apps', 'mnemo');
+  fs.mkdirSync(path.join(vault, 'Core'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'apps', 'other.md'), '# not the brain\n');
+  fs.writeFileSync(path.join(vault, 'Core', 'Next Actions.md'), '# Next Actions\n- first\n');
+  g('add', '-A'); g('commit', '-qm', 'thinking: one');
+  fs.writeFileSync(path.join(vault, 'Core', 'Next Actions.md'), '# Next Actions\n- second\n');
+  g('commit', '-qam', 'thinking: two');
+  await withServer(vault, async (get) => {
+    assert.equal((await (await get('/api/health')).json()).notes, 1);
+    const hist = await (await get('/api/history?path=Core/Next%20Actions.md')).json();
+    assert.deepEqual(hist.commits.map((c) => c.subject), ['thinking: two', 'thinking: one']);
+    const old = await (await get(`/api/version?path=Core/Next%20Actions.md&sha=${hist.commits[1].sha}`)).json();
+    assert.match(old.text, /first/);
+  });
+});

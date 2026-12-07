@@ -145,7 +145,12 @@
       "optional": [
         "git"
       ],
-      "installs": []
+      "installs": [],
+      "data": {
+        "repo": "fburgerdev/data-project-atlas",
+        "path": "apps/mnemo",
+        "about": "The brain itself (history from fburgerdev/brain), kept in step by scripts/mnemo-sync.mjs until the switch-over"
+      }
     },
     {
       "id": "chronos",
@@ -161,9 +166,9 @@
     }
   ],
   "repoNotes": {
-    "fburgerdev/brain": "The brain: Core, threads, files",
+    "fburgerdev/brain": "The old brain repo: read only, to be archived by Florian; the brain is apps/mnemo in data-project-atlas",
     "fburgerdev/project-atlas": "All apps of Project Atlas and lib-ui",
-    "fburgerdev/data-project-atlas": "All apps’ data, one folder per app",
+    "fburgerdev/data-project-atlas": "All apps’ data, one folder per app; the brain in apps/mnemo",
     "TheOater/brain-company": "The Oater's company brain",
     "TheOater/app-dot": "The Oater's dot"
   },
@@ -193,9 +198,15 @@
       "truth": "Running apps, Dot's live data"
     },
     {
+      "name": "The brain",
+      "kind": "store",
+      "where": "data-project-atlas, apps/mnemo",
+      "truth": "Core, threads, work and files; written by Hestia, read by the other apps"
+    },
+    {
       "name": "Secrets (age)",
       "kind": "store",
-      "where": "brain, encrypted",
+      "where": "brain (data-project-atlas apps/mnemo), encrypted",
       "truth": "Keys, IDs and codes"
     }
   ]

@@ -6,7 +6,8 @@ note, where a project left off, and a note's history. It runs no model and write
 writes, leases and commits are Atlas's, the thinking is Hestia's (`docs/mnemo.md`).
 
 - Port 4730, run by Atlas on the laptop (Florian, 07-12-2026: while Hestia is on the Pi, Mnemo
-  waits for the laptop). The vault is the path Atlas passes as `{brain}` (`MNEMO_VAULT`).
+  waits for the laptop). The vault is the path Atlas passes as `{brain}` (`MNEMO_VAULT`): `apps/mnemo` in
+  the data home once Atlas has `brain: "mnemo"` (history then comes from data-project-atlas's git).
 - Zero dependencies, Node 20+. The whole vault (about 1,300 notes) is held in memory and
   indexed in about a second; a search takes a few milliseconds.
 - Freshness without git: the files are stat-ed again when a request comes more than three
