@@ -30,6 +30,8 @@ The **Data** view shows both: when the last save went out, which apps run and th
            "timers": [{ "at": "06:00", "post": "/api/daily" }, { "everyMin": 60, "post": "/api/plays" }] }
 ```
 
+A desktop app (Odysseus) has `"local": { "install": [...], "installed": "%LOCALAPPDATA%\\...\\App.exe" }` instead: Install runs a full `npm ci` first when its dev dependencies (the packager) are missing, then the install command; at start Atlas records the app as installed here when the `installed` path exists.
+
 ## Repo leases: who works in which repo
 
 Atlas keeps the editing rights for every repo the apps on this machine work in (Florian, 07-12-2026: Atlas manages the repos, all of them, not only project-atlas, data-project-atlas and brain). Step 4 of [`docs/data.md`](../../docs/data.md); this first part moves the **leases** only. Worktrees and the merge queue are still Hestia's (`apps/hestia/server/repos.js`) and move later.
