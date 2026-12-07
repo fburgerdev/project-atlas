@@ -69,6 +69,12 @@ const marked = new Marked({
   renderer: {
     code({ text, lang }) {
       const language = (lang || '').trim().split(/\s+/)[0];
+      // A Mermaid graph shows as its source until it is drawn (drawDiagrams), and stays so
+      // if it cannot be. The source is read back from the code, not kept in an attribute:
+      // DOMPurify drops an attribute holding "-->", which nearly every graph has.
+      if (language.toLowerCase() === 'mermaid') {
+        return `<div class="diagram-block"><div class="code-block"><span class="code-lang">mermaid</span><button class="code-copy" type="button">Copy</button><pre><code class="hljs">${escapeHtml(text)}</code></pre></div></div>`;
+      }
       let body;
       try {
         body = language && hljs.getLanguage(language)
@@ -310,6 +316,130 @@ function decorate(root) {
   // Task list items
   for (const box of root.querySelectorAll('li > input[type="checkbox"]')) {
     box.closest('li').classList.add('task');
+  }
+  drawDiagrams(root);
+}
+
+// Graphs: nodes and connectors, written as ```mermaid blocks (Florian, 07-12-2026: "i need
+// a way for you to draw graphs quite often"). Mermaid is big, so it loads only when a
+// graph first appears, and a failure to load leaves the source showing. A reply is drawn
+// again on every step while Claude works, so each graph is kept once drawn, and a block is
+// drawn only once it has stood on the page for a moment: the half-written ones in between
+// are skipped.
+const diagrams = new Map(); // theme + source → svg
+let mermaidLoad = null;
+let mermaidTheme = '';
+let drawQueue = Promise.resolve();
+let diagramSeq = 0;
+
+const sourceOf = (block) => block.querySelector('code')?.textContent ?? '';
+const themeName = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+
+function mermaidConfig(dark) {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  const font = v('--sans') || 'system-ui, sans-serif';
+  return {
+    startOnLoad: false,
+    suppressErrorRendering: true,
+    securityLevel: 'strict',
+    theme: 'base',
+    fontFamily: font,
+    flowchart: { curve: 'basis', padding: 14 },
+    themeVariables: {
+      darkMode: dark,
+      fontFamily: font,
+      fontSize: '15px',
+      background: v('--ground'),
+      primaryColor: v('--raised'),
+      primaryTextColor: v('--read'),
+      primaryBorderColor: v('--work'),
+      secondaryColor: v('--panel'),
+      secondaryTextColor: v('--read'),
+      secondaryBorderColor: v('--quote'),
+      tertiaryColor: v('--sunken'),
+      tertiaryTextColor: v('--read'),
+      tertiaryBorderColor: v('--line'),
+      lineColor: v('--muted'),
+      textColor: v('--text'),
+      mainBkg: v('--raised'),
+      nodeBorder: v('--work'),
+      clusterBkg: v('--sunken'),
+      clusterBorder: v('--line'),
+      titleColor: v('--head'),
+      edgeLabelBackground: v('--panel'),
+      noteBkgColor: v('--panel'),
+      noteTextColor: v('--text'),
+      noteBorderColor: v('--sand'),
+      actorBkg: v('--raised'),
+      actorBorder: v('--work'),
+      actorTextColor: v('--read'),
+      signalColor: v('--muted'),
+      signalTextColor: v('--text'),
+    },
+  };
+}
+
+async function mermaid() {
+  mermaidLoad ||= import('/vendor/mermaid/mermaid.esm.min.mjs').then((m) => m.default);
+  const lib = await mermaidLoad;
+  const theme = themeName();
+  if (mermaidTheme !== theme) {
+    lib.initialize(mermaidConfig(theme === 'dark'));
+    mermaidTheme = theme;
+  }
+  return lib;
+}
+
+function showDiagram(block, svg) {
+  const code = block.querySelector('.code-block');
+  const pic = document.createElement('div');
+  pic.className = 'diagram';
+  pic.innerHTML = svg;
+  const src = document.createElement('details');
+  src.className = 'diagram-src';
+  const sum = document.createElement('summary');
+  sum.textContent = 'Source';
+  src.append(sum);
+  if (code) src.append(code);
+  block.replaceChildren(pic, src);
+  block.classList.add('is-drawn');
+}
+
+function drawLater(block, tries = 0) {
+  setTimeout(() => {
+    if (!block.isConnected) {
+      if (tries < 8) drawLater(block, tries + 1); // not on the page yet
+      return;
+    }
+    drawQueue = drawQueue.then(async () => {
+      if (!block.isConnected || block.classList.contains('is-drawn')) return;
+      const text = sourceOf(block);
+      const key = `${themeName()}\n${text}`;
+      let svg = diagrams.get(key);
+      if (!svg) {
+        try {
+          const lib = await mermaid();
+          ({ svg } = await lib.render(`diagram-${++diagramSeq}`, text));
+        } catch (err) {
+          document.getElementById(`ddiagram-${diagramSeq}`)?.remove(); // Mermaid's leftover on a parse error
+          block.classList.add('is-broken');
+          block.title = `The graph could not be drawn: ${String(err?.message || err).split('\n')[0]}`;
+          return;
+        }
+        diagrams.set(key, svg);
+        if (diagrams.size > 60) diagrams.delete(diagrams.keys().next().value);
+      }
+      if (block.isConnected) showDiagram(block, svg);
+    });
+  }, tries ? 250 : 300);
+}
+
+function drawDiagrams(root) {
+  for (const block of root.querySelectorAll('.diagram-block')) {
+    const svg = diagrams.get(`${themeName()}\n${sourceOf(block)}`);
+    if (svg) showDiagram(block, svg);
+    else drawLater(block);
   }
 }
 

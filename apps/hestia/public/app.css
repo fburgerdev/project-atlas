@@ -951,6 +951,19 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 .md tbody tr:last-child td { border-bottom: 0; }
 .md tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.022); }
 
+/* Graphs (```mermaid): the picture on the reading ground, its source folded under it. */
+.md .diagram-block { margin: 0.2em 0 1em; }
+.md .diagram { overflow-x: auto; text-align: center; padding: 6px 0 2px; }
+.md .diagram svg { max-width: 100%; height: auto; }
+.md .diagram p, .md .diagram span { margin: 0; font: inherit; color: inherit; }
+.md .diagram-src > summary {
+  width: max-content; margin-left: auto; cursor: pointer; list-style: none;
+  font: 12px var(--sans); color: var(--faint); padding: 2px 6px; border-radius: 5px;
+}
+.md .diagram-src > summary::-webkit-details-marker { display: none; }
+.md .diagram-src > summary:hover { color: var(--text); background: var(--raised); }
+.md .diagram-src[open] > summary { margin-bottom: 6px; }
+
 .md .math-block { margin: 0.4em 0 1em; overflow-x: auto; overflow-y: hidden; padding: 4px 0; text-align: center; }
 .md .katex { font-size: 1.06em; color: var(--bright); }
 .md .math-error { font-family: var(--mono); color: var(--bad); }
