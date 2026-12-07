@@ -98,6 +98,7 @@ const DEFAULTS = {
   askDefault: 'default', // the tier quick select starts on
   quick: [], // his own quick select buttons: [{ id, label, model, effort }]; none = the five tiers
   mailLevel: 0, // mail up to this moment has been through a brain update
+  waLevel: 0, // WhatsApp (through Hermes) up to this moment has been through a brain update
   cardsLevel: 0, // card outcomes up to this moment have been through a brain update
   sleep: { on: true, from: '00:00', to: '08:00' }, // the app shows a go-to-sleep screen in between
   // Off is Catch-up: everything. On, either `deep` (his own threads, until his sleep time)
@@ -292,6 +293,7 @@ export function setState(patch) {
     } else next.askDefault = patch.askDefault;
   }
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
+  if (Number.isFinite(patch.waLevel)) next.waLevel = patch.waLevel;
   if (Number.isFinite(patch.handoffSince)) next.handoffSince = patch.handoffSince; // handoff.js: Hermes's hand-off took mail from here on
   if (Number.isFinite(patch.cardsLevel)) next.cardsLevel = patch.cardsLevel;
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.

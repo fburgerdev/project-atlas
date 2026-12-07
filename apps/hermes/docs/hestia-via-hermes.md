@@ -55,6 +55,10 @@ Gmail ──(Atlas token)──▶ Hermes ──HTTP──▶ Hestia
 2. **Hestia: the switch.** *Built 07-12-2026*: `server/hermes.js`, with `google.js` asking Hermes when `config.mail` is `hermes`, so no separate `mailsource.js` was needed. Default `gmail`.
 3. **Switch over on the laptop.** *Done 07-12-2026*: `"mail": "hermes"` is in the laptop's `config.json`, and takes effect once Hestia has picked up the new version. The Pi stays on `gmail`.
 4. **Hand-off.** Decided 07-12-2026: Hermes decides, live. *Built 07-12-2026*: `GET /api/mail/handoff`, `POST /api/mail/handoff/:id/taken` in Hermes (chip "→ Hestia"); `server/handoff.js` in Hestia asks every 3 minutes, at most 8 per round, on the computer that does the background work; when it first runs it leaves mail older than a day alone, and it never opens a second thread for the same mail thread. With `mail: hermes` the brain update opens no reply threads. Hestia pulls `/api/handoff` every few minutes and opens a `mail-reply` thread for each one it takes. The brain update no longer creates reply threads (`## Mail to answer` is dropped), or creates only those Hermes missed.
-5. *(later)* Draft, send and archive into Hermes; Hestia's Gmail token goes. Calendar through Chronos.
+5. **WhatsApp and Waiting For.** *Built 07-12-2026* (Florian's "Yes, build", with WhatsApp's full text going into the data repo and Waiting For kept both ways):
+   - The brain update reads `GET /api/mail/whatsapp/since` into `WhatsApp.md`, with its own level (`waLevel`), so a failure there holds back neither mail nor messages.
+   - A WhatsApp chat that needs an answer comes through the same hand-off. Its item carries the chat as text, and Hestia opens a `mail-reply` thread (`waItem` set) where Claude drafts the reply for him to copy.
+   - `server/waitingfor.js` takes `GET /api/mail/waiting` every 3 minutes: it deletes the rows a message answered and adds a row for what he asked in a mail or message. Each change is a `thinking:` commit of `Core/Waiting For.md` alone, and Hermes is then told. The content of an answer is still filed by the brain update, which leaves a row alone that is already gone or there.
+6. *(later)* Draft, send and archive into Hermes; Hestia's Gmail token goes. Calendar through Chronos.
 
 The contract "Hermes → Hestia (mails needing an answer)" in `atlas/docs/contracts.md` gets the format from steps 1 and 4.
