@@ -150,7 +150,13 @@ const NO_SETTINGS = Object.freeze({ parallel: true, explicit: false, shared: Obj
 const settings = new Map(); // repo key -> parsed settings
 export const SETTINGS_FILE = '.app/repo.json';
 export const repoSettings = (full) => settings.get(key(full)) || NO_SETTINGS;
-const isVault = (full) => { const v = repoName(config?.brainRepo || ''); return Boolean(v && key(v) === key(full)) || /\/brain$/i.test(String(full)); };
+// The vault is `brainRepo`, or `brain` under the app's own owner (threads open it as `brain`).
+// A repo called `brain` in another org (TheOater/brain) is an ordinary repo: matching any
+// "…/brain" once opened Florian's private vault for The Oater's company brain (07-12-2026).
+export const isVault = (full) => {
+  const v = config?.brainRepo ? vaultRepo(config.brainRepo) : null;
+  return Boolean(v && key(v) === key(full)) || key(String(full)) === key(`${owner()}/brain`);
+};
 export const isParallel = (full) => repoSettings(full).parallel && !isVault(full);
 // For the tests: settings without a clone.
 export const _setSettings = (full, raw) => settings.set(key(full), parseSettings(raw));
