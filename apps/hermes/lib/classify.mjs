@@ -6,6 +6,8 @@ export const CATEGORIES = {
   reply: { label: 'Reply to you', grey: false },
   project: { label: 'Project', grey: false },
   personal: { label: 'Personal', grey: false },
+  whatsapp: { label: 'WhatsApp', grey: false },
+  group: { label: 'WhatsApp group', grey: true },
   invite: { label: 'Invitation', grey: false },
   invoice: { label: 'Invoice', grey: false },
   uni: { label: 'University', grey: true },

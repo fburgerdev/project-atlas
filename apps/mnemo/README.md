@@ -1,0 +1,33 @@
+# Mnemo
+
+The brain, read. Mnemo indexes every Markdown note in the vault and answers what other apps
+and Hestia's threads ask about it: search, a note with its fields and links, what links to a
+note, where a project left off, and a note's history. It runs no model and writes nothing; git
+writes, leases and commits are Atlas's, the thinking is Hestia's (`docs/mnemo.md`).
+
+- Port 4730, run by Atlas on the laptop (Florian, 07-12-2026: while Hestia is on the Pi, Mnemo
+  waits for the laptop). The vault is the path Atlas passes as `{brain}` (`MNEMO_VAULT`).
+- Zero dependencies, Node 20+. The whole vault (about 1,300 notes) is held in memory and
+  indexed in about a second; a search takes a few milliseconds.
+- Freshness without git: the files are stat-ed again when a request comes more than three
+  seconds after the last scan, and only changed files are read again.
+- History reads git with `--no-optional-locks`, so not even the vault's index is touched.
+
+## API (GET only)
+
+| Route | What |
+| --- | --- |
+| `/api/health` | notes per layer |
+| `/api/search?q=…&in=Core,Threads&limit=30` | every term must occur; `"a phrase"`; accents and ß folded; Core ranked first |
+| `/api/note?path=…` or `?link=…` | the note, its field lines, its links resolved like Obsidian (Core wins, `Threads/<id>` by id) |
+| `/api/backlinks?path=…` | the notes linking to it, with the line |
+| `/api/context?project=…&except=<thread id>` | the project's note, `Left off:`, `Status:`, its area from the Projects Index, the last thread on it |
+| `/api/list?prefix=Core/Projects` | the notes under a folder |
+| `/api/history?path=…`, `/api/version?path=…&sha=…` | the commits that changed a note, the note at one of them |
+
+The page (`/`) searches, shows a note with what links to it and its history.
+
+## Tests
+
+`npm test` (`node --test`): the index, link resolution, search, backlinks, context and
+freshness on a made-up vault, and the HTTP routes with history on a throwaway git repo.

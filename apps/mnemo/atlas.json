@@ -1,0 +1,22 @@
+{
+  "atlas": 1,
+  "name": "Mnemo",
+  "about": "The brain, read: search, notes, links, context and history",
+  "port": 4730,
+  "health": "/api/health",
+  "serve": true,
+  "env": {},
+  "linux": {
+    "install": [],
+    "start": "node server.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server.mjs"
+    ],
+    "env": {
+      "MNEMO_VAULT": "{brain}"
+    }
+  }
+}

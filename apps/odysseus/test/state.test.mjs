@@ -205,3 +205,18 @@ test('whether the sidebar is hidden is saved and survives a restart', () => {
   assert.equal(loaded.settings.sidebarHidden, true);
   assert.equal(S.loadState({ spaces: [] }).settings.sidebarHidden, false);
 });
+
+test('alignAreas: areas become spaces in the brain order, own spaces stay, Home is last', () => {
+  const state = S.createState();
+  const mine = S.addSpace(state, 'Reading');
+  const kstw = S.addSpace(state, 'kstw'); // adopted by name, any case
+  const changed = S.alignAreas(state, [{ name: 'KStW' }, { name: 'Social Life' }]);
+  assert.equal(changed, true);
+  assert.deepEqual(state.spaces.map((s) => s.name), ['KStW', 'Social Life', 'Reading', 'Home']);
+  assert.equal(state.spaces[0].id, kstw.id);
+  assert.equal(state.spaces[1].id, 'area-social-life');
+  assert.equal(state.spaces[2].id, mine.id);
+  assert.equal(S.alignAreas(state, [{ name: 'KStW' }, { name: 'Social Life' }]), false);
+  assert.equal(S.alignAreas(state, []), false);
+  assert.equal(S.activeSpace(state) !== null, true);
+});

@@ -45,7 +45,7 @@ WhatsApp┘   sorts, extracts    └─> brain update (reads Hermes, files into 
 
 1. **Read and sort.** Gmail on a timer, the categories, the view, acknowledge (marks read in Gmail too), login codes.
 2. **Connect.** Hestia fetches from Hermes instead of Gmail; the brain update reads Hermes; Waiting For rows marked answered.
-3. **More channels.** WhatsApp Business, then other messenger APIs; groups treated like newsletters, one-to-one chats like mails.
+3. **More channels.** WhatsApp, receive only, as a linked device on the laptop (built 07-12-2026; WhatsApp Business was dropped because its API has no groups and turns the personal account into a business one), then other messengers; groups treated like newsletters, one-to-one chats like mails.
 
 ## Defaults set (object if wrong)
 

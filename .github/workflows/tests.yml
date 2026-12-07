@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        folder: [apps/hestia, apps/atlas, apps/odysseus, apps/lyra, apps/hermes, apps/chronos, packages/lib-ui]
+        folder: [apps/hestia, apps/atlas, apps/odysseus, apps/lyra, apps/hermes, apps/chronos, apps/mnemo, packages/lib-ui]
     defaults:
       run:
         working-directory: ${{ matrix.folder }}

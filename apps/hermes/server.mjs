@@ -12,8 +12,9 @@ import * as gmail from './lib/gmail.mjs';
 import { aiSort, aiAvailable } from './lib/ai.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, acknowledge, view, handoffList, markHanded } from './lib/sync.mjs';
-import { extractCode, CATEGORIES } from './lib/classify.mjs';
+import { extractCode, CATEGORIES, isGrey } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
+import { createWhatsApp } from './lib/whatsapp.mjs';
 import * as mail from './lib/mailread.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,18 @@ const KEY = process.env.HERMES_KEY || '';
 
 const store = openStore(DATA);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+// WhatsApp, receive only; starts once he has linked it (button on the page).
+const whatsapp = createWhatsApp({
+  dir: DATA,
+  log,
+  onItem(item) {
+    if (store.data.items[item.id]) return;
+    item.grey = isGrey(item);
+    store.data.items[item.id] = item;
+    store.save();
+  },
+});
 
 let syncing = null;
 let nextSync = 0;
@@ -66,16 +79,18 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/state') {
       return send(res, 200, {
         ...view(store), nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
+        whatsapp: whatsapp.state(),
         connected: { google: Boolean(connection('google')), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
       });
     }
+    if (p === '/api/whatsapp/link' && req.method === 'POST') { whatsapp.link(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') { await sync('by hand'); return send(res, 200, { ok: true }); }
     if (p === '/api/ack' && req.method === 'POST') {
       let ids; try { ids = JSON.parse(await readBody(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids missing' });
       const done = acknowledge(store, ids.map(String));
       const failed = [];
-      for (const id of done) { try { await gmail.markRead(id); } catch (e) { failed.push(id); log('mark read failed:', e.message); } }
+      for (const id of done.filter((i) => !i.startsWith('wa:'))) { try { await gmail.markRead(id); } catch (e) { failed.push(id); log('mark read failed:', e.message); } }
       return send(res, 200, { done, failed });
     }
     // Mail for the other apps (Hestia): read live from Gmail, never stored. With HERMES_KEY
@@ -119,6 +134,11 @@ const server = http.createServer(async (req, res) => {
       store.save();
       return send(res, 200, { ok: true });
     }
+    m = /^\/api\/text\/(wa:[\w-]+)$/.exec(decodeURIComponent(p));
+    if (m) {
+      const it = store.data.items[m[1]];
+      return send(res, it ? 200 : 404, it ? { from: it.fromName, to: '', subject: it.subject, text: it.summary, files: [] } : { error: 'gone' });
+    }
     m = /^\/api\/text\/([\w-]+)$/.exec(p);
     if (m) {
       const msg = await gmail.getMessage(m[1]);
@@ -143,6 +163,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   log(`Hermes on http://${HOST}:${PORT}/, sorting every ${EVERY_MIN} min, data in ${DATA}`);
   if (process.env.HERMES_NO_SYNC !== '1') {
+    whatsapp.autostart();
     sync('start');
     setInterval(() => { if (Date.now() >= nextSync) sync('timer'); }, 30_000);
   }

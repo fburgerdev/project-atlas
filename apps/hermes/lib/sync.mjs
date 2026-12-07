@@ -86,7 +86,7 @@ export async function syncOnce(store, deps, log = () => {}) {
   // Read in Gmail, Hestia or elsewhere: no longer unread there.
   if (complete) {
     for (const item of Object.values(items)) {
-      if (item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
+      if (item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
     }
   }
   // Forget what was done more than KEEP_DAYS ago.

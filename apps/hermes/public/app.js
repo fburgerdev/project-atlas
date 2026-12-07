@@ -70,6 +70,11 @@ function render() {
   $('#warn').hidden = !warn.length;
   $('#warn').innerHTML = warn.map(esc).join('<br>');
 
+  const wa = state.whatsapp || { status: 'off' };
+  $('#wa-link').hidden = !['off', 'loggedOut'].includes(wa.status);
+  $('#wa-qr').hidden = wa.status !== 'qr';
+  if (wa.status === 'qr') $('#wa-qr').innerHTML = `<p class="label">Link WhatsApp</p><p class="sub">On your phone: WhatsApp, Settings, Linked devices, Link a device, then scan this.</p><img src="${esc(wa.qr)}" alt="QR code" width="260" height="260">`;
+
   for (const s of ['codes', 'open', 'grey']) $('#' + s).hidden = tab !== 'open';
   $('#log').hidden = tab !== 'log';
 
@@ -104,7 +109,7 @@ async function fillText(id) {
   if (!el || el.dataset.done) return;
   el.dataset.done = '1';
   if (textCache.has(id)) { el.textContent = textCache.get(id); return; }
-  try { const t = await api(`/api/text/${id}`); textCache.set(id, `${t.from}\n\n${t.text}${t.files?.length ? `\n\nFiles: ${t.files.join(', ')}` : ''}`); el.textContent = textCache.get(id); }
+  try { const t = await api(`/api/text/${encodeURIComponent(id)}`); textCache.set(id, `${t.from}\n\n${t.text}${t.files?.length ? `\n\nFiles: ${t.files.join(', ')}` : ''}`); el.textContent = textCache.get(id); }
   catch (e) { el.textContent = 'Could not load: ' + e.message; }
 }
 
@@ -125,6 +130,7 @@ window.addEventListener('hashchange', () => { tab = location.hash === '#read' ? 
 document.addEventListener('click', async (e) => {
   const t = e.target;
   if (t.id === 'sync') { t.disabled = true; $('#status').textContent = 'syncing…'; try { await api('/api/sync', {}); } catch (err) { toast(err.message); } t.disabled = false; refresh(); return; }
+  if (t.id === 'wa-link') { t.disabled = true; try { await api('/api/whatsapp/link', {}); } catch (err) { toast(err.message); } t.disabled = false; setTimeout(refresh, 1500); return; }
   if (t.matches('.ack')) return ack([t.closest('.row').dataset.id]);
   if (t.matches('[data-toggle-grey]')) { showGrey = !showGrey; render(); return; }
   if (t.dataset.ackall) {
