@@ -91,7 +91,7 @@ Kept, because a restore of Hestia needs it: `threads/` (848 MB on disk, 572 MB a
 
 `apps/mnemo/` holds the brain with its full history: the 544 commits of `brain`'s main, rewritten into that folder with git-filter-repo and merged on 07-12-2026. Florian's decisions, 07-12-2026: the brain belongs in the data repo, each app stores its data its own way, the memory app is called Mnemo for now, and `fburgerdev/brain` must never be touched.
 
-- Until Hestia moves onto `apps/mnemo`, `brain` stays the live copy and this folder is a mirror.
+- Since the switch-over on 07-12-2026 (14:05) this folder is the live brain: Hestia writes it through Atlas, and `brain` stopped at `b043c13`, the last commit synced in.
 - `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
 - Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
 
@@ -161,6 +161,6 @@ An app may keep a credential beside its data in a `*.local.json` file. Git ignor
 | 3 | Hestia's data moves in (slimmed down), Hestia only on the laptop, handover off | mirror built 07-12-2026; the switch in the live configs is next |
 | 4 | Repo service in Atlas: leases, worktrees, merge queue | |
 | 5 | Odysseus sync through Atlas | built 07-12-2026 |
-| 6 | The brain moves to `apps/mnemo`: every app reads it there, Hestia writes it there, `brain` is archived | prepared 07-12-2026 (Atlas `brain: "mnemo"`, contracts, dev); the switch-over is next (Mnemo: the brain, above) |
+| 6 | The brain moves to `apps/mnemo`: every app reads it there, Hestia writes it there, `brain` is archived | switched 07-12-2026: both live configs on, `brain` untouched since `b043c13`; archiving `brain` and the vault's own texts are next |
 
 The old data repos keep their history and are never imported.
