@@ -23,6 +23,7 @@ import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
+import { createLeases, leaseRoute } from './leases.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -598,6 +599,20 @@ async function dataRoute(p, url, req, res) {
   }
 }
 
+/* ---------- Repo leases: who may work in which repo (leases.mjs) ---------- */
+
+const leases = createLeases({ file: path.join(DATA, 'leases.json'), log });
+setInterval(() => leases.sweep(), 10_000).unref();
+
+async function leasesRoute(p, req, res) {
+  // Editing rights are for the apps on this machine only.
+  if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '')) return send(res, 403, { error: 'leases are local only' });
+  let body = {};
+  if (req.method === 'POST') { try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch { return send(res, 400, { error: 'not JSON' }); } }
+  const r = leaseRoute(leases, req.method, p, body);
+  return send(res, r.code, r.body);
+}
+
 let shuttingDown = false;
 // Stops the apps Atlas runs, saves the data, and exits: code 75 = start again (run.cmd), 0 = stopped.
 async function shutdown(code = 0, reason = '') {
@@ -618,6 +633,7 @@ async function handle(req, res) {
   const p = url.pathname;
 
   if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
+  if (p === '/api/leases' || p.startsWith('/api/leases/')) return leasesRoute(p, req, res);
 
   const cm = /^\/api\/conn\/([a-z0-9-]+)\/(key|import|handover|takeback|forget)$/.exec(p);
   if (cm && req.method === 'POST') return connRoute(cm[1], cm[2], req, res);
