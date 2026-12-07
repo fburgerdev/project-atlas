@@ -90,6 +90,15 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     assert.ok(await waitFor(async () => (await get('/')) === 'v2'));
     assert.equal(selfChanged, 1);
     assert.ok(existsSync(path.join(root, 'timers.json.pids')));
+
+    // Another program (Hestia) pulls the clone first: the app and Atlas still take the new code.
+    app(work, 'v3');
+    writeFileSync(path.join(work, 'apps', 'atlas', 'y.txt'), '2');
+    g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v3'); g(work, 'push', '-q', 'origin', 'HEAD:main');
+    g(repo, 'pull', '-q', '--ff-only');
+    assert.equal(await runner.deploy(), 'deployed');
+    assert.ok(await waitFor(async () => (await get('/')) === 'v3'));
+    assert.equal(selfChanged, 2, 'Atlas runs older code than apps/atlas in the clone, though it did not pull it');
   } finally {
     await runner.stopAll();
   }

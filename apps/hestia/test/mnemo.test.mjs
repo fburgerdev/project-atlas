@@ -29,6 +29,8 @@ fs.mkdirSync(path.dirname(dataRepo), { recursive: true });
 git(dir, 'init', '--bare', '-b', 'main', dataRepo);
 // Every push is written down; one without ATLAS_PUSH=1 (not by Atlas) is refused.
 fs.writeFileSync(path.join(dataRepo, 'hooks', 'pre-receive'), `#!/bin/sh\necho "push by=\${ATLAS_PUSH:-someone-else}" >> "${pushLog.replace(/\\/g, '/')}"\n[ "$ATLAS_PUSH" = "1" ] || { echo "only Atlas pushes to the data repo" >&2; exit 1; }\n`);
+// On Linux git skips a hook that is not executable (Windows runs it regardless).
+fs.chmodSync(path.join(dataRepo, 'hooks', 'pre-receive'), 0o755);
 const seed = path.join(dir, 'seed');
 git(dir, 'clone', dataRepo, seed);
 const files = {
