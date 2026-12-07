@@ -110,6 +110,37 @@ function spaceForNumber(state, number) {
   return null;
 }
 
+// Spaces are the brain's areas (Florian, 06-12-2026). `areas` is [{ name }] in the brain's order.
+// An area gets the space of that name (any case), else a new one with the fixed id `area-<slug>`,
+// so two devices that both create it end up with one. Spaces that are no area stay (Florian's own),
+// after the areas; Home is last. Returns whether anything changed.
+const areaId = (name) => 'area-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+function alignAreas(state, areas) {
+  const list = (Array.isArray(areas) ? areas : []).filter((a) => a && typeof a.name === 'string' && a.name.trim());
+  if (!list.length) return false;
+  const before = state.spaces.map((s) => s.id).join();
+  const used = new Set();
+  const areaSpaces = [];
+  for (const a of list) {
+    const name = a.name.trim();
+    const id = areaId(name);
+    let space = state.spaces.find((s) => s.id === id) || state.spaces.find((s) => !used.has(s.id) && !isHome(s) && s.name.trim().toLowerCase() === name.toLowerCase());
+    if (!space) {
+      space = makeSpace(name, COLORS[(areaSpaces.length + 0) % COLORS.length]);
+      space.id = id;
+      state.spaces.push(space);
+    }
+    space.name = name; // the brain's spelling
+    used.add(space.id);
+    areaSpaces.push(space);
+  }
+  const others = state.spaces.filter((s) => !used.has(s.id) && !isHome(s));
+  const home = state.spaces.filter((s) => !used.has(s.id) && isHome(s));
+  state.spaces = [...areaSpaces, ...others, ...home];
+  return state.spaces.map((s) => s.id).join() !== before;
+}
+
 // Removes a space; its tabs go to the archive. The last space stays.
 // Returns the ids of the tabs that were removed.
 function removeSpace(state, id, now = Date.now()) {
@@ -513,6 +544,8 @@ module.exports = {
   spaceForNumber,
   removeSpace,
   moveSpace,
+  alignAreas,
+  areaId,
   openTab,
   activateTab,
   updateTab,
