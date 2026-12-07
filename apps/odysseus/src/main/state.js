@@ -112,11 +112,12 @@ function spaceForNumber(state, number) {
 
 // Spaces are the brain's areas (Florian, 06-12-2026). `areas` is [{ name }] in the brain's order.
 // An area gets the space of that name (any case), else a new one with the fixed id `area-<slug>`,
-// so two devices that both create it end up with one. Spaces that are no area stay (Florian's own),
-// after the areas; Home is last. Returns whether anything changed.
+// so two devices that both create it end up with one. Spaces that are no area are removed, their tabs
+// to the archive (Florian, 07-12-2026: "only the area spaces remain"); `removed` collects those tab
+// ids. Home stays, last. Returns whether anything changed.
 const areaId = (name) => 'area-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
-function alignAreas(state, areas) {
+function alignAreas(state, areas, removed = [], now = Date.now()) {
   const list = (Array.isArray(areas) ? areas : []).filter((a) => a && typeof a.name === 'string' && a.name.trim());
   if (!list.length) return false;
   const before = state.spaces.map((s) => s.id).join();
@@ -135,9 +136,10 @@ function alignAreas(state, areas) {
     used.add(space.id);
     areaSpaces.push(space);
   }
-  const others = state.spaces.filter((s) => !used.has(s.id) && !isHome(s));
+  for (const s of state.spaces.filter((x) => !used.has(x.id) && !isHome(x))) removed.push(...removeSpace(state, s.id, now));
   const home = state.spaces.filter((s) => !used.has(s.id) && isHome(s));
-  state.spaces = [...areaSpaces, ...others, ...home];
+  state.spaces = [...areaSpaces, ...home];
+  if (!getSpace(state, state.activeSpaceId)) state.activeSpaceId = state.spaces[0].id;
   return state.spaces.map((s) => s.id).join() !== before;
 }
 

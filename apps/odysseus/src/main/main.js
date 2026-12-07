@@ -148,8 +148,11 @@ function sharedItems() {
 // and the spaces made to match; a new space is an ordinary change, so it syncs like any other.
 async function alignWithBrain() {
   const areas = await fetchAreas(atlasUrl());
-  if (!areas || !S.alignAreas(state, areas)) return;
-  changed();
+  const removed = []; // tabs of spaces that are no area: archived, their views closed
+  if (!areas || !S.alignAreas(state, areas, removed)) return;
+  removed.forEach(destroyView);
+  if (removed.length && win) afterSwitch();
+  else changed();
 }
 
 function deviceFiles() {
