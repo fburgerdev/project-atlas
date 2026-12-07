@@ -1,6 +1,6 @@
 # Data: one repo, written only by Atlas
 
-**Abstract.** Every app's data lives in one repo, `fburgerdev/data-project-atlas`, one folder per app (`apps/<app>/`). One machine is the server (the laptop until the mini PC arrives). On it, Atlas holds the only clone and is the only thing that runs git on it. Apps write plain files into their folder. The repo gets about one commit a day instead of one every two minutes. In between, a single checkpoint commit on the branch `checkpoint` is replaced every 15 minutes, so GitHub is at most 15 minutes behind while the history doesn't grow. One app's folder can be restored on its own. Odysseus, the one app that runs on several devices, will sync through Atlas later. Built: the data home and the runner, for Atlas, Chronos, Hermes and Lyra (07-12-2026).
+**Abstract.** Every app's data lives in one repo, `fburgerdev/data-project-atlas`, one folder per app (`apps/<app>/`). One machine is the server (the laptop until the mini PC arrives). On it, Atlas holds the only clone and is the only thing that runs git on it. Apps write plain files into their folder. The repo gets about one commit a day instead of one every two minutes. In between, a single checkpoint commit on the branch `checkpoint` is replaced every 15 minutes, so GitHub is at most 15 minutes behind while the history doesn't grow. One app's folder can be restored on its own. Odysseus, the one app that runs on several devices, syncs with Atlas over HTTP instead. Built: the data home and the runner, for Atlas, Chronos, Hermes and Lyra (07-12-2026); Odysseus's sync through Atlas (07-12-2026).
 
 Florian's decisions:
 - 06-12-2026: one data repo, Atlas does the pushing, a folder per app, server apps on one server, Odysseus syncing.
@@ -12,7 +12,7 @@ Florian's decisions:
 | Kind | Apps | Data |
 | --- | --- | --- |
 | Server app, one instance | Atlas, Chronos, Hermes, Lyra; Hestia from step 3 | `apps/<app>/` in the server's clone. Other devices reach the app over Tailscale. |
-| Client app, one per device | Odysseus | A local copy on each device, synced through Atlas (step 5). Until then it keeps `app-browser-data`. |
+| Client app, one per device | Odysseus | A working copy on each device, synced with Atlas over HTTP (`/api/sync/<app>/…`). Atlas writes the files; the app never runs git. |
 
 ## Layout
 
@@ -25,8 +25,8 @@ data-project-atlas/
     lyra/       music.db.snapshot (the live music.db and spotify.local.json are ignored)
     mnemo/      the brain, with its full history; a mirror of fburgerdev/brain for now
     hestia/     (step 3)
-    odysseus/   (step 5)
-  devices/<device>/odysseus/   (step 5: open tabs, window layout)
+    odysseus/   items/<kind>/<id>.json: space/<id>, settings/main, logins/main (age-encrypted)
+  devices/<device>/odysseus/   session.json (open tabs, split, archive, window), history.json
   .gitignore    *.db, *.db-wal, *.log, logs/, cache/ …: what an app can rebuild
 ```
 
@@ -69,6 +69,25 @@ Without that file, Atlas works as before.
 - `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
 - Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
 
+## Client apps: syncing through Atlas
+
+Florian's decisions, 07-12-2026: all app data goes to `data-project-atlas`, written only by Atlas; Odysseus, the one app on several devices (laptop now, phone later), syncs with Atlas over HTTP (Tailscale), not through git; `app-browser-data` is never written again (Florian archives it by hand).
+
+- `apps/atlas/clientsync.mjs`, served by Atlas under `/api/sync/<app>/`, generic by app name:
+
+| Request | What it does |
+| --- | --- |
+| `GET manifest` | every item's kind, id, `updatedAt`, device, and whether it is deleted |
+| `GET items/<kind>/<id>` | one item |
+| `PUT items/<kind>/<id>` | `{ updatedAt, device, data }`: the newer `updatedAt` wins (a tie goes to the larger device name); an older one is answered with the winner (`accepted: false`), which the client takes |
+| `DELETE items/<kind>/<id>` | a tombstone (`deleted: true`), so a delete wins against an older edit and loses to a newer one |
+| `PUT` / `GET devices/<device>/<file>` | this device's own file, stored as sent, never merged |
+
+- Shared items are one file each, `apps/<app>/items/<kind>/<id>.json`; device files are `devices/<device>/<app>/<file>`. Atlas writes them as plain files and commits them in its normal checkpoints, never per request; older versions stay in git history.
+- Every name (app, kind, id, device, file) is checked against a strict pattern, so nothing reaches outside those folders. Atlas listens on 127.0.0.1; the phone will reach it through `tailscale serve` later.
+- Odysseus keeps its data folder as the working copy (fast start, offline), stamps each changed item with the time and its device, and syncs every 3 minutes and when it closes; what changed offline waits in its `sync.json`. Details: `apps/odysseus/docs/architecture/overview.md`, Saved data.
+- The three files imported from `app-browser-data` on 06-12-2026 (`apps/odysseus/state.json`, `history.json`, `logins.age`) are taken away by Atlas once the first item lands; git keeps them.
+
 ## Secrets beside data
 
 An app may keep a credential beside its data in a `*.local.json` file. Git ignores these, so they stay on the server. Lyra keeps its Spotify login in `spotify.local.json`: it moved out of `music.db` on 07-12-2026, so the database can be saved.
@@ -86,6 +105,6 @@ An app may keep a credential beside its data in a `*.local.json` file. Git ignor
 | 2 | Atlas runs and deploys the apps from project-atlas | built 07-12-2026 |
 | 3 | Hestia's data moves in (slimmed down), Hestia only on the laptop, handover off | next |
 | 4 | Repo service in Atlas: leases, worktrees, merge queue | |
-| 5 | Odysseus sync through Atlas | |
+| 5 | Odysseus sync through Atlas | built 07-12-2026 |
 
 The old data repos keep their history and are never imported.

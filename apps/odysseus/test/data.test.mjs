@@ -4,13 +4,11 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 
 const require = createRequire(import.meta.url);
 const { PasswordStore, hostOf, baseDomain, parseCsv } = require('../src/main/passwords.js');
 const { parseDiaExport, importDia } = require('../src/main/dia.js');
-const { DataSync } = require('../src/main/datasync.js');
 const S = require('../src/main/state.js');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'app-browser-test-'));
@@ -129,35 +127,4 @@ test('importing Dia fills the existing Home space, keeps the order and skips dou
   assert.deepEqual(home.tabs.map((id) => state.tabs[id].url), ['https://klips2.uni-koeln.de', 'https://www.ilias.uni-koeln.de', 'https://calendar.google.com']);
   const again = importDia(state, DIA);
   assert.equal(again.spaces + again.pinned + again.tabs, 0);
-});
-
-test('the data folder is committed and pushed, and a new computer takes it from GitHub', async () => {
-  const root = tmp();
-  const remote = path.join(root, 'remote.git');
-  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', remote]);
-
-  const laptop = new DataSync({ dir: path.join(root, 'laptop'), remote });
-  assert.equal(await laptop.init(), false);
-  fs.writeFileSync(path.join(root, 'laptop', 'state.json'), '{"a":1}');
-  fs.writeFileSync(path.join(root, 'laptop', 'x.tmp'), 'half written');
-  const st = await laptop.sync();
-  assert.equal(st.error, '');
-  assert.ok(st.lastPush > 0);
-  const files = execFileSync('git', ['--git-dir', remote, 'ls-tree', '--name-only', 'main'], { encoding: 'utf8' }).split('\n').filter(Boolean);
-  assert.deepEqual(files.sort(), ['.gitignore', 'state.json']);
-
-  const second = new DataSync({ dir: path.join(root, 'second'), remote });
-  assert.equal(await second.init(), true);
-  assert.equal(fs.readFileSync(path.join(root, 'second', 'state.json'), 'utf8'), '{"a":1}');
-
-  // Both change the same file: the one pushing second keeps its own version.
-  fs.writeFileSync(path.join(root, 'second', 'state.json'), '{"a":2}');
-  await second.sync();
-  fs.writeFileSync(path.join(root, 'laptop', 'state.json'), '{"a":3}');
-  fs.writeFileSync(path.join(root, 'laptop', 'history.json'), '[]');
-  const after = await laptop.sync();
-  assert.equal(after.error, '');
-  assert.equal(fs.readFileSync(path.join(root, 'laptop', 'state.json'), 'utf8'), '{"a":3}');
-  const onGitHub = execFileSync('git', ['--git-dir', remote, 'show', 'main:state.json'], { encoding: 'utf8' });
-  assert.equal(onGitHub, '{"a":3}');
 });
