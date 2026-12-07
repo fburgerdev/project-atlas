@@ -148,7 +148,7 @@ export function extractionStatus() {
     clean: filedDone().length, // closed threads already in the brain, archived by the next update
     notes: Boolean((readPad('notes') || '').trim()),
     cards: readCardLog().filter((e) => e.ts > state.cardsLevel && e.type !== 'prep').length,
-    mail: google.googleConnected(),
+    mail: google.mailConnected(),
     mailLevel: state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
@@ -192,7 +192,7 @@ export async function mailFileLines(thread, filesDir) {
       fs.mkdirSync(filesDir, { recursive: true });
       const src = store.mailFilePath(thread.id, f.name);
       if (src) fs.copyFileSync(src, dest);
-      else if (google.googleConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
+      else if (google.mailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
       else throw new Error('not on this computer, and Gmail is not connected');
       lines.push(`${said}: \`${dest}\``);
     } catch (err) {
@@ -526,8 +526,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     let mailThreads = [];
     let mailError = '';
     let mailRead = false;
-    if (google.googleConnected()) {
-      setStep('Reading new mail');
+    if (google.mailConnected()) {
+      setStep(google.mailViaHermes() ? 'Reading new mail from Hermes' : 'Reading new mail');
       // The first time, look back one day.
       const since = state.mailLevel || pressedAt - 24 * 3600_000;
       try {

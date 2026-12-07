@@ -17,7 +17,7 @@ import * as google from './google.js';
 import { gmailLink, historyFileName, mailThreadIds, writeMailHistory } from './mailhistory.js';
 
 let mayRun = () => true;
-let mailOn = () => { try { return google.googleConnected(); } catch { return false; } };
+let mailOn = () => { try { return google.mailConnected(); } catch { return false; } };
 
 // When the thread opens: a day before, or at 07:00 on the day; never later than an hour
 // before it starts.
@@ -60,7 +60,7 @@ function open(t, now = Date.now()) {
   // 23-11-2026): the app fetches them itself when the calendar run found them.
   const ids = t.event.mailThreads || [];
   let fetchable = false;
-  try { fetchable = ids.length > 0 && google.googleConnected(); } catch { /* Google not set up */ }
+  try { fetchable = ids.length > 0 && google.mailConnected(); } catch { /* Google not set up */ }
   if (fetchable) {
     writeMailHistory(t.id, t.title, ids).then(
       (file) => brief(t, { file }),

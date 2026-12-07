@@ -75,6 +75,12 @@ const DEFAULTS = {
   // every 15 seconds while getting ready to suspend or handing over.
   statusSaveSeconds: 60,
 
+  // Where mail is read from: "gmail" (this app's own Google sign-in) or "hermes" (the Atlas
+  // app Hermes, at hermes.url or http://127.0.0.1:4950; key if Hermes has HERMES_KEY set).
+  // Drafts, Send and the calendar use the Google sign-in either way. See server/hermes.js.
+  mail: 'gmail',
+  hermes: { url: '', key: '' },
+
   // On the laptop: the address of the same app on the Raspberry Pi, for example
   // "https://pi.tail1234.ts.net". The laptop does the work; the app then has a switch
   // to hand everything over to the Pi and take it back. Empty on the Pi. See docs/laptop.md.
@@ -234,7 +240,7 @@ export function loadConfig() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULTS, null, 2) + '\n');
   }
   const config = { ...DEFAULTS, ...stored };
-  for (const key of ['google', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
+  for (const key of ['google', 'hermes', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   const piper = stored.voice?.piper || {};
   config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
