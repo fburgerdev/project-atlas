@@ -18,7 +18,7 @@ const reg = {
   ],
   places: [],
 };
-const written = [{ id: 'hestia-threads', app: 'dot', repo: 'fburgerdev/brain', path: 'Threads/', access: 'writes', intent: 'Threads as files.' }];
+const written = [{ id: 'hestia-threads', app: 'dot', repo: 'fburgerdev/data-project-atlas', path: 'apps/mnemo/Threads/', access: 'writes', intent: 'Threads as files.' }];
 
 test('the manifest contract: format version, and the name Atlas knows the app by', () => {
   assert.equal(manifestProblem({ atlas: 1, name: 'Hestia' }, { name: 'Hestia' }), null);
@@ -43,7 +43,7 @@ test('contracts follow from the registry, plus the written ones', () => {
   const all = allContracts(reg, written);
   const ids = all.map((c) => c.id);
   for (const id of ['manifest-atlas', 'manifest-dot', 'conn-dot-llm', 'conn-dot-music', 'device-dot-pi', 'device-dot-laptop', 'hestia-threads']) assert.ok(ids.includes(id), id);
-  assert.equal(all.find((c) => c.id === 'hestia-threads').path, 'Threads');
+  assert.equal(all.find((c) => c.id === 'hestia-threads').path, 'apps/mnemo/Threads');
 });
 
 test('evaluate: holds, broken, not checked, idle', () => {
@@ -53,7 +53,7 @@ test('evaluate: holds, broken, not checked, idle', () => {
       'fburgerdev/app-atlas': { manifest: { atlas: 1, name: 'Atlas' }, error: null },
       'fburgerdev/app-dot': { manifest: null, error: 'no atlas.json in the repo' },
     },
-    paths: { 'fburgerdev/brain:Threads': true },
+    paths: { 'fburgerdev/data-project-atlas:apps/mnemo/Threads': true },
     checks: { github: true },
     probes: { 'dot@pi': 'down' },
   };
@@ -67,7 +67,7 @@ test('evaluate: holds, broken, not checked, idle', () => {
   assert.equal(st('device-dot-pi'), 'broken');
   assert.equal(st('device-dot-laptop'), 'unknown');
   assert.equal(st('hestia-threads'), 'holds');
-  assert.equal(evaluate(all['hestia-threads'], reg, { paths: { 'fburgerdev/brain:Threads': false } }).state, 'broken');
+  assert.equal(evaluate(all['hestia-threads'], reg, { paths: { 'fburgerdev/data-project-atlas:apps/mnemo/Threads': false } }).state, 'broken');
   // GitHub not reachable: not checked, rather than broken.
   assert.equal(evaluate(all['manifest-dot'], reg, { manifests: { 'fburgerdev/app-dot': { error: 'GitHub did not answer', unreachable: true } } }).state, 'unknown');
   assert.equal(evaluate({ ...all['hestia-threads'], app: 'gone' }, reg, facts).state, 'broken');
@@ -86,9 +86,9 @@ test('the graph: one edge per provider, the manifest as a mark, the blast radius
   assert.equal(dot.broken, true);
   assert.equal(g.nodes.find((n) => n.id === 'app:atlas').broken, false);
   assert.ok(!g.edges.some((e) => e.contract.startsWith('manifest-')));
-  assert.ok(g.nodes.find((n) => n.id === 'path:fburgerdev/brain:Threads'));
-  const brain = neighbours(g, 'path:fburgerdev/brain:Threads');
-  assert.deepEqual([...brain.nodes].sort(), ['app:dot', 'path:fburgerdev/brain:Threads']);
+  assert.ok(g.nodes.find((n) => n.id === 'path:fburgerdev/data-project-atlas:apps/mnemo/Threads'));
+  const brain = neighbours(g, 'path:fburgerdev/data-project-atlas:apps/mnemo/Threads');
+  assert.deepEqual([...brain.nodes].sort(), ['app:dot', 'path:fburgerdev/data-project-atlas:apps/mnemo/Threads']);
   assert.ok(contractsOf(g, 'app:dot').includes('manifest-dot'));
   assert.deepEqual(summary(results), { holds: contracts.length - 1, broken: 1, unknown: 0, idle: 0 });
 });
@@ -100,4 +100,30 @@ test('an app in a folder of its repo: the manifest is read from that folder', ()
   assert.equal(manifestKey(c.repo, c.path), 'fburgerdev/project-atlas/apps/chronos');
   const facts = { manifests: { 'fburgerdev/project-atlas/apps/chronos': { manifest: { atlas: 1, name: 'Chronos' }, error: null } } };
   assert.equal(evaluate(c, reg, facts).state, 'holds');
+});
+
+test('the brain contracts point at apps/mnemo in data-project-atlas, never at the old brain repo', () => {
+  const seed = read('../seed/contracts.json').contracts;
+  const ids = seed.map((c) => c.id);
+  for (const id of ['hestia-core', 'hestia-threads', 'hestia-work', 'hestia-opportunities', 'mnemo-brain', 'hermes-brain', 'chronos-projects']) assert.ok(ids.includes(id), id);
+  for (const c of seed) {
+    assert.equal(c.repo, 'fburgerdev/data-project-atlas', c.id);
+    assert.match(c.path, /^apps\/mnemo(\/|$)/, c.id);
+  }
+  assert.deepEqual(seed.filter((c) => c.access === 'writes').map((c) => c.app), ['dot', 'dot', 'dot', 'dot'], 'only Hestia writes the brain');
+  const registry = read('../seed/registry.json');
+  assert.equal(registry.apps.find((a) => a.id === 'mnemo').data.repo, 'fburgerdev/data-project-atlas');
+  assert.equal(registry.apps.find((a) => a.id === 'mnemo').data.path, 'apps/mnemo');
+  assert.match(registry.repoNotes['fburgerdev/brain'], /old/);
+  const g = buildGraph({ apps: [{ id: 'mnemo', name: 'Mnemo', installs: [] }] }, allContracts({ apps: [{ id: 'mnemo', name: 'Mnemo' }] }, seed.filter((c) => c.app === 'mnemo')));
+  assert.equal(g.nodes.find((n) => n.kind === 'path').sub, 'brain');
+});
+
+test('with brain: "mnemo", contracts stored on the old brain repo are read as apps/mnemo', async () => {
+  const { onMnemo } = await import('../public/contracts.js');
+  const doc = { contracts: [{ id: 'a', app: 'dot', repo: 'fburgerdev/brain', path: 'Threads/', access: 'writes', intent: '' }, { id: 'b', app: 'x', repo: 'o/r', path: 'p', access: 'reads', intent: '' }] };
+  const out = onMnemo(doc);
+  assert.deepEqual(out.contracts.map((c) => `${c.repo}:${c.path}`), ['fburgerdev/data-project-atlas:apps/mnemo/Threads', 'o/r:p']);
+  assert.equal(doc.contracts[0].repo, 'fburgerdev/brain', 'the stored doc is not changed');
+  assert.ok(validContracts(out));
 });

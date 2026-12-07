@@ -15,6 +15,9 @@
 //   mnemo     reads the live brain, never writes it
 //   lyra      own data, no timers (the morning playlist stays the Pi's)
 //   odysseus  own profile, no sync to app-browser-data (opens a window)
+// The live brain is only read. By default Hestia's clone of fburgerdev/brain; --brain=mnemo (or
+// DEV_BRAIN=mnemo) reads apps/mnemo in the live Atlas's data-project-atlas clone, --brain=<folder>
+// any folder, e.g. apps/mnemo in a clone of data-project-atlas of your own.
 // --fresh deletes an app's .dev-data folder before it starts. Ctrl+C stops all of them.
 // Each app's output goes to the console, prefixed, and to .dev-data/<app>/dev.log.
 
@@ -27,8 +30,11 @@ const root = path.resolve(import.meta.dirname, '..');
 const devData = path.join(root, '.dev-data');
 const win = process.platform === 'win32';
 const localData = win ? (process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')) : (process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'));
-const liveBrain = path.join(localData, 'app-ai', 'brain'); // the live Hestia's clone of the vault, only read
 const liveAtlas = path.join(localData, 'atlas');
+const brainArg = (process.argv.find((a) => a.startsWith('--brain=')) || '').slice(8) || process.env.DEV_BRAIN || '';
+const liveBrain = !brainArg ? path.join(localData, 'app-ai', 'brain') // the live Hestia's clone of the vault, only read
+  : brainArg.toLowerCase() === 'mnemo' ? path.join(liveAtlas, 'data-project-atlas', 'apps', 'mnemo')
+    : path.resolve(brainArg);
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=dev', '-c', 'user.email=dev@localhost', ...args], { cwd, stdio: 'ignore' });
 
@@ -121,6 +127,7 @@ const chosen = args.length ? args : DEFAULT;
 
 if (process.argv.includes('--list')) {
   for (const name of Object.keys(APPS)) console.log(`${name.padEnd(9)} ${APPS[name].port ? 'http://127.0.0.1:' + APPS[name].port + '/' : '(window)'}  data .dev-data/${name}`);
+  console.log(`brain     ${liveBrain}${fs.existsSync(path.join(liveBrain, 'Core')) ? '' : '  (not found)'}`);
   process.exit(0);
 }
 

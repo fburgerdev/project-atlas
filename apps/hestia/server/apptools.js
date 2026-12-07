@@ -26,6 +26,9 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
                 ? ` Shared folders, the same for every thread: ${[...r.shared.readonly.map((p) => `${p} (read-only${r.exclusive ? ', open to you while you hold the repo alone' : ''})`), ...r.shared.addonly.map((p) => `${p} (add-only: new files go in, an existing file is never changed or deleted)`)].join(', ')}.`
                 : '';
               const how = r.parallel ? (r.exclusive ? ' You hold this repo alone until the turn ends; other threads wait.' : ' Other threads may work in this repo at the same time, each in a worktree of its own; this one is yours.') : '';
+              // The vault on Mnemo: the folder is the vault inside a copy of the data repo, and the
+              // branch is never pushed; Atlas merges it into main and pushes (repos.js).
+              if (r.viaAtlas) return ok(`Opened ${r.full} (the vault, kept in the data repo) at ${r.dir}, on the branch ${r.branch} (made from ${r.base}). Work only inside that folder: start shell commands with cd "${r.dir}". Commit as you go with clear messages. Do not push, merge or switch branches yourself: when the turn ends the app commits whatever you left uncommitted and hands this branch to Atlas, which merges it into main and pushes it. End the turn only with work that may go live.`);
               return ok(`Opened ${r.full} at ${r.dir}, on the branch ${r.branch} (made from ${r.base}).${how}${shared} Work only inside that folder: start shell commands with cd "${r.dir}". Commit as you go with clear messages. Do not push, merge or switch branches yourself: when the turn ends the app commits whatever you left uncommitted, pushes this branch, runs the repo's tests and, if they pass, merges it into main by itself. End the turn only with work that may go live.`);
             } catch (err) { return fail(err); }
           }),

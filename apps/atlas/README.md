@@ -20,6 +20,7 @@ If data-atlas can't be reached at the first start, Atlas works on a local `regis
 With a `config.json` in its data folder (`dataHome`, `repo`, `run`, `brain`), Atlas also does two more jobs:
 - **The data home.** It is the only writer of `fburgerdev/data-project-atlas`: a folder per app, a checkpoint every 15 minutes that replaces the previous one, and one commit a day (`datahome.mjs`). Its own registry, contracts and credentials live in `apps/atlas/` there, and no longer in `data-atlas`, which is then only read once, to copy them over.
 - **The runner.** It runs the apps named in `run` from the project-atlas clone and deploys what is merged into main (`runner.mjs`).
+- **The brain.** `brain` (or `ATLAS_BRAIN`) says where the apps read it: `"mnemo"` is `apps/mnemo` in the data home, the brain's copy in data-project-atlas; a folder is that folder; without it, Hestia's old clone of `fburgerdev/brain`. It fills `{brain}` in the apps' `local.env` (Hermes, Chronos, Mnemo) and is where Connections → Credential takes a key from the brain's secrets. The apps only read it.
 
 The **Data** view shows both: when the last save went out, which apps run and their state, Save now, and Restore one app. The full concept is in [`docs/data.md`](../../docs/data.md) at the repo root. An app takes part through a `local` section in its `atlas.json`:
 

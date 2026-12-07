@@ -24,6 +24,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg':
 
 const DEFAULTS = {
   dataDir: process.env.CHRONOS_DATA || path.join(os.homedir(), '.local', 'share', 'chronos'),
+  // From Atlas ({brain}/Core/…: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
+  // without Atlas, the Projects Index in Hestia's old clone of fburgerdev/brain.
   projectsFile: process.env.CHRONOS_PROJECTS_INDEX || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain', 'Core', 'Projects', 'Projects Index.md'),
 };
 

@@ -30,7 +30,6 @@ import * as days from './days.js';
 import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
-import { git as runGit } from './git.js';
 import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
 import { initHold } from './hold.js';
 import { initPi } from './pi.js';
@@ -119,7 +118,8 @@ const pruner = createPruner({
   pullForWriting: brain.pullForWriting,
   commitAndPush: brain.commitAndPush,
   discardChanges: brain.discardChanges,
-  checkPush: () => runGit(config.brainDir, ['push', '--dry-run', '--quiet', 'origin', `HEAD:${config.brainBranch}`]),
+  // A dry run of the push, or (the vault on Mnemo) an Atlas that answers as the data home.
+  checkPush: () => brain.checkPublish(),
   checkPolicy: async () => {
     const policy = buildPolicy({ mode: 'extract', cwd: config.brainDir, artifactsDir: null, protectedPaths: config.protectedPaths });
     const probes = [

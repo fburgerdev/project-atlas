@@ -53,6 +53,15 @@ const DEFAULTS = {
   // Where the app keeps its own clone. Never point this at the Obsidian folder.
   brainDir: '',
 
+  // Where the vault lives. "brain" (the default): its own repo, `brainRepo` above, cloned into
+  // `brainDir` and pushed to directly. "atlas": the folder `prefix` of the data repo `repo`
+  // (Mnemo, docs/data.md in project-atlas). The app then keeps its own partial clone of that
+  // repo in `dir` (empty: <data folder>/mnemo), checked out only in `prefix`, and the vault is
+  // that folder; nothing is pushed from here: a commit is handed to Atlas at `atlasUrl`
+  // (`publish: "atlas"`), which merges it into main and pushes, as the data repo's one writer.
+  // Threads still open the vault as `brain`. See docs/vault-on-mnemo.md.
+  vault: { mode: 'brain', repo: 'https://github.com/fburgerdev/data-project-atlas.git', branch: 'main', prefix: 'apps/mnemo', publish: 'atlas', atlasUrl: 'http://127.0.0.1:4700', dir: '' },
+
   // Vault files put into every thread's instructions, so Claude has the current rules
   // without spending a tool call on reading them. Paths relative to the vault.
   preload: ['Agent/Instructions.md', 'Agent/Thinking With Me.md', 'Agent/Reply Format.md'],
@@ -240,7 +249,7 @@ export function loadConfig() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULTS, null, 2) + '\n');
   }
   const config = { ...DEFAULTS, ...stored };
-  for (const key of ['google', 'hermes', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
+  for (const key of ['google', 'hermes', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci', 'vault']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   const piper = stored.voice?.piper || {};
   config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };
   if (process.env.APP_AI_PORT) config.port = Number(process.env.APP_AI_PORT);
@@ -250,8 +259,45 @@ export function loadConfig() {
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);
+  applyVaultMode(config);
   activeBrainDir = config.brainDir;
   config.fake = process.env.APP_AI_FAKE === '1';
+  return config;
+}
+
+// The vault's git place, from `vault` (and the APP_AI_VAULT* variables, which win):
+//   vaultAtlas   true when the vault is a folder of the data repo
+//   vaultRoot    the folder git runs in (the clone's root); brainDir itself otherwise
+//   vaultPrefix  the vault's folder inside it ('' otherwise)
+//   vaultRemote  what the clone is made from (brainRepo otherwise)
+// With the switch off, brainDir, brainRepo and brainBranch are exactly what they were.
+export function applyVaultMode(config) {
+  const v = config.vault || {};
+  const env = process.env;
+  if (env.APP_AI_VAULT) v.mode = env.APP_AI_VAULT;
+  if (env.APP_AI_VAULT_REPO) v.repo = env.APP_AI_VAULT_REPO;
+  if (env.APP_AI_VAULT_PREFIX) v.prefix = env.APP_AI_VAULT_PREFIX;
+  if (env.APP_AI_VAULT_PUBLISH) v.publish = env.APP_AI_VAULT_PUBLISH;
+  if (env.APP_AI_VAULT_ATLAS) v.atlasUrl = env.APP_AI_VAULT_ATLAS;
+  if (env.APP_AI_VAULT_DIR) v.dir = env.APP_AI_VAULT_DIR;
+  config.vault = v;
+  if (v.mode !== 'atlas') {
+    config.vaultAtlas = false;
+    config.vaultRoot = config.brainDir;
+    config.vaultPrefix = '';
+    config.vaultRemote = config.brainRepo;
+    return config;
+  }
+  const prefix = String(v.prefix || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!prefix || prefix.split('/').some((p) => !p || p === '.' || p === '..')) throw new Error(`vault.prefix "${v.prefix}" is not a folder inside the data repo`);
+  config.vaultAtlas = true;
+  config.vaultRoot = path.resolve(v.dir || path.join(DATA_DIR, 'mnemo'));
+  config.vaultPrefix = prefix;
+  config.vaultRemote = v.repo;
+  config.brainBranch = v.branch || 'main';
+  config.brainDir = path.join(config.vaultRoot, ...prefix.split('/'));
+  config.atlasUrl = String(v.atlasUrl || 'http://127.0.0.1:4700').replace(/\/+$/, '');
+  config.vaultPublish = v.publish || 'atlas';
   return config;
 }
 
