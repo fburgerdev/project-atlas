@@ -3732,7 +3732,7 @@ function sleepFields() {
   const on = h('input', { type: 'checkbox', checked: sl.on, onchange: (e) => save({ on: e.target.checked }) });
   return [
     h('h3', { class: 'window-head' }, 'Sleep time'),
-    h('p', { class: 'panel-note' }, 'In this time the app shows a go-to-sleep screen instead of the queue. You can get past it, but it comes back every time you open the app again.'),
+    h('p', { class: 'panel-note' }, 'In this time Claude is away: you can read, write, sort and close threads, and what you send goes out when the sleep time ends. Turns already running finish.'),
     h('div', { class: 'sleep-fields' }, h('label', { class: 'check' }, on, ' On'), ' from ', time('from'), ' to ', time('to')),
   ];
 }
@@ -4112,9 +4112,7 @@ $('open-search').addEventListener('click', () => togglePalette());
 
 // ---------- sleep time ----------
 //
-// Between the sleep hours the app covers itself with a go-to-sleep screen. Getting past it
-// lasts only as long as this window stays open: opening the app again, or coming back to it
-// after a while away, brings the screen back.
+// Between the sleep hours a band says Claude is away; what he sends waits until they end.
 
 const minutesOf = (hhmm) => { const [a, b] = hhmm.split(':').map(Number); return a * 60 + b; };
 // The last sleep hours are kept here, so the screen is up before anything is loaded and
@@ -4140,16 +4138,20 @@ function sleepWindow(now = new Date()) {
   return { until: sl.to, end: end.getTime() };
 }
 
+// Since 07-12-2026 the sleep time detaches the agent instead of covering the app (Florian:
+// "ai is detached but i can prepare or sort or mark threads as done etc. so that my ideas
+// are not lost"). He reads, writes, sorts and closes; what he sends waits on the server and
+// goes to Claude when the sleep time ends (runner.js, holdForNight). Running turns finish.
+// `sleepScreen` is never shown any more; the pomodoro and the shortcuts still ask it.
 const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
-document.body.append(sleepScreen);
+const nightBand = h('div', { class: 'night-band', hidden: true, role: 'status' });
+document.body.append(sleepScreen, nightBand);
 checkSleepEarly();
 
-// Before anything is loaded: the hours from the last visit decide whether the screen is
+// Before anything is loaded: the hours from the last visit decide whether the band is
 // up straight away. Whatever the app then says replaces it.
 function checkSleepEarly() {
   if (sleepWindow()) { checkSleep(); return; }
-  // Nothing remembered yet: wait for the app's own answer rather than show the queue
-  // and cover it a moment later.
   if (localStorage.getItem(SLEEP_SAVED)) document.body.classList.remove('is-booting');
   setTimeout(() => document.body.classList.remove('is-booting'), 3000);
 }
@@ -4157,27 +4159,11 @@ function checkSleepEarly() {
 function checkSleep() {
   if (S.settings?.sleep) { try { localStorage.setItem(SLEEP_SAVED, JSON.stringify(S.settings.sleep)); } catch { /* fine */ } }
   const w = sleepWindow();
-  const show = Boolean(w);
-  if (!show) {
-    if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
-    document.body.classList.remove('is-booting');
-    return;
-  }
-  const now = new Date();
-  sleepScreen.replaceChildren(h('div', { class: 'sleep-inner' },
-    h('div', { class: 'sleep-moon', 'aria-hidden': 'true' }),
-    h('h1', { class: 'sleep-title' }, 'Time to sleep.'),
-    h('p', { class: 'sleep-text' }, `It is ${clock(now.getTime())}. Everything here is still here at ${w.until}, and the queue keeps until then.`),
-  ));
+  if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
   document.body.classList.remove('is-booting');
-  if (sleepScreen.hidden) {
-    sleepScreen.hidden = false;
-    document.body.classList.add('is-asleep');
-    // At the very start the pickers do not exist yet (closePickers is defined further
-    // down): calling it then stopped the whole page, 17-11-2026.
-    try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  }
+  document.body.classList.toggle('is-night', Boolean(w));
+  nightBand.hidden = !w;
+  if (w) nightBand.replaceChildren(h('span', { class: 'night-band-moon', 'aria-hidden': 'true' }), `Sleep time until ${w.until}: Claude is away. What you send goes out then.`);
 }
 
 setInterval(checkSleep, 30 * 1000);
