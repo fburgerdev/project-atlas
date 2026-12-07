@@ -20,6 +20,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json' };
 
+// The vault from Atlas ({brain}: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
+// without Atlas, Hestia's old clone of fburgerdev/brain.
 const DEFAULT_VAULT = process.env.MNEMO_VAULT || path.join(os.homedir(), 'AppData', 'Local', 'app-ai', 'brain');
 
 const send = (res, code, body, type = 'application/json') => {

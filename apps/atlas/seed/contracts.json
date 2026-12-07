@@ -1,12 +1,20 @@
 {
   "contracts": [
-    { "id": "hestia-core", "app": "dot", "repo": "fburgerdev/brain", "path": "Core", "access": "writes",
+    { "id": "hestia-core", "app": "dot", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Core", "access": "writes",
       "intent": "Hestia's brain update files what Florian said, did and was mailed into Core, when he presses Update brain." },
-    { "id": "hestia-threads", "app": "dot", "repo": "fburgerdev/brain", "path": "Threads", "access": "writes",
+    { "id": "hestia-threads", "app": "dot", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Threads", "access": "writes",
       "intent": "Hestia's script writes every thread here as a file on each brain update; nothing else writes here." },
-    { "id": "hestia-work", "app": "dot", "repo": "fburgerdev/brain", "path": "Work", "access": "writes",
+    { "id": "hestia-work", "app": "dot", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Work", "access": "writes",
       "intent": "Hestia keeps each project's working documents here, one folder per project; written by the app only." },
-    { "id": "hestia-opportunities", "app": "dot", "repo": "fburgerdev/brain", "path": "Artifacts/Opportunities", "access": "writes",
-      "intent": "Every card Hestia makes gets a row in Log.md here, so no opportunity comes twice." }
+    { "id": "hestia-opportunities", "app": "dot", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Artifacts/Opportunities", "access": "writes",
+      "intent": "Every card Hestia makes gets a row in Log.md here, so no opportunity comes twice." },
+    { "id": "mnemo-brain", "app": "mnemo", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo", "access": "reads",
+      "intent": "Mnemo shows the brain from here (MNEMO_VAULT, {brain} from Atlas) and never writes it." },
+    { "id": "hermes-brain", "app": "hermes", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Core", "access": "reads",
+      "intent": "Hermes reads the projects, areas and people in Core to sort mail (HERMES_BRAIN, {brain} from Atlas); it never writes there." },
+    { "id": "chronos-projects", "app": "chronos", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Core/Projects/Projects Index.md", "access": "reads",
+      "intent": "Chronos offers the projects and areas of the Projects Index for its entries (CHRONOS_PROJECTS_INDEX); it never writes there." },
+    { "id": "atlas-areas", "app": "atlas", "repo": "fburgerdev/data-project-atlas", "path": "apps/mnemo/Core/Areas", "access": "reads",
+      "intent": "Atlas answers GET /api/brain/areas from the brain's areas here, so Odysseus's spaces follow them." }
   ]
 }

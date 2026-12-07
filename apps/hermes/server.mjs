@@ -22,6 +22,8 @@ const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT || process.env.HERMES_PORT || 4950);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = process.env.HERMES_DATA || path.join(os.homedir(), '.local', 'share', 'hermes');
+// The brain from Atlas ({brain}: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
+// without Atlas, Hestia's old clone of fburgerdev/brain.
 const BRAIN = process.env.HERMES_BRAIN || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain');
 const EVERY_MIN = Number(process.env.HERMES_EVERY_MIN || 5);
 const TOKENS_CACHE = path.join(DATA, 'tokens.css');

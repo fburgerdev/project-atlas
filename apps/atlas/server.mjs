@@ -16,11 +16,11 @@ import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
 import { createDataHome } from './datahome.mjs';
-import { createRunner, RESTART_CODE } from './runner.mjs';
+import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
-import { allContracts, evaluate, validContracts, manifestKey } from './public/contracts.js';
+import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
 import { createLeases, leaseRoute } from './leases.mjs';
@@ -41,13 +41,21 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // This machine's role, from <data>/config.json (no file: Atlas as before, nothing run, no data home).
 //   { "dataHome": "fburgerdev/data-project-atlas", "repo": "C:/Users/…/project-atlas",
-//     "run": ["chronos", "hermes", "lyra"], "brain": "C:/Users/…/app-ai/brain" }
-// ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma list) and ATLAS_BRAIN override it.
+//     "run": ["chronos", "hermes", "lyra"], "brain": "mnemo" }
+// "brain" is "mnemo" (the brain's copy in the data home, <data home>/apps/mnemo) or a folder; without
+// it, Hestia's old clone of fburgerdev/brain. ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma
+// list) and ATLAS_BRAIN override it.
 const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch { return {}; } })();
 const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
+const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
-const BRAIN = process.env.ATLAS_BRAIN || CONFIG.brain || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain');
+const BRAIN_AT = resolveBrain({
+  env: process.env.ATLAS_BRAIN, config: CONFIG.brain, homeDir: HOME_REPO ? HOME_DIR : '',
+  fallback: path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain'),
+});
+const BRAIN = BRAIN_AT.dir;
+if (BRAIN_AT.mnemo && !BRAIN) log('brain: "mnemo" needs a data home (dataHome in config.json); the apps get no brain');
 
 // Apps whose data folder stays where it is and is copied into apps/<app> before each checkpoint
 // (mirror.mjs): config "mirror": { "hestia": "C:/…/app-ai" }, "mirrorExclude": { "hestia": [...] }
@@ -56,7 +64,7 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
-const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
+const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
@@ -380,7 +388,12 @@ async function liveState(force = false) {
 const CONTRACTS_FILE = 'contracts/contracts.json';
 const CONTRACTS_SEED = path.join(ROOT, 'seed', 'contracts.json');
 
+// With brain: "mnemo", contracts still written on fburgerdev/brain are read as apps/mnemo in the data home.
 async function readContracts() {
+  const doc = await readContractsAsStored();
+  return BRAIN_AT.mnemo ? onMnemo(doc) : doc;
+}
+async function readContractsAsStored() {
   const text = await store.readText(CONTRACTS_FILE);
   if (text) { try { const doc = JSON.parse(text); if (validContracts(doc)) return doc; } catch {} log('contracts: data-atlas copy unreadable, using the seed'); }
   return JSON.parse(await fs.readFile(CONTRACTS_SEED, 'utf8'));
@@ -529,7 +542,8 @@ async function connRoute(id, action, req, res) {
       return send(res, 200, { ok: true });
     }
     if (action === 'import' && body.source === 'brain') {
-      const brain = process.env.ATLAS_BRAIN || (dotDir() ? path.join(dotDir(), 'brain') : '');
+      // The resolved brain (apps/mnemo in the data home with brain: "mnemo"); without a setting, as before, Hestia's clone.
+      const brain = BRAIN_AT.set ? BRAIN : (dotDir() ? path.join(dotDir(), 'brain') : '');
       const file = path.join(brain, 'Core', 'Secrets.md.age');
       if (!brain || !existsSync(file)) throw new Error("the brain's secrets were not found on this machine");
       const value = await secrets.lineFrom(file, String(body.name || '').trim());

@@ -1,6 +1,6 @@
 // Atlas UI: views over the registry (what Florian records) and live state (what the machine reports).
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
-import { buildGraph, neighbours, contractsOf, summary, cleanPath } from './contracts.js';
+import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
 import { reposView, loadLeases } from './repos-view.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -428,8 +428,8 @@ function editContract(id) {
   const written = con.written || [];
   const c = written.find((x) => x.id === id);
   const isNew = !c;
-  const cur = c || { app: sortedApps(reg.apps).find((a) => !isSelfApp(a))?.id || '', repo: 'fburgerdev/brain', path: '', access: 'writes', intent: '' };
-  const repoOptions = [...new Set(['fburgerdev/brain', ...live.repos.map((r) => r.name), cur.repo])].map((r) => [r, r]);
+  const cur = c || { app: sortedApps(reg.apps).find((a) => !isSelfApp(a))?.id || '', repo: BRAIN_REPO, path: `${BRAIN_DIR}/`, access: 'writes', intent: '' };
+  const repoOptions = [...new Set([BRAIN_REPO, ...live.repos.map((r) => r.name), cur.repo])].map((r) => [r, r]);
   openDialog({
     title: isNew ? 'Add contract' : 'Edit contract',
     fields: [
