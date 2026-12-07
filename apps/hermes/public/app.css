@@ -64,8 +64,9 @@ button.small { padding: 4px 10px; font-size: 12px; }
 .row .from { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 .row .subject { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .summary { color: var(--read); cursor: pointer; }
+.row .reason { font-size: 12px; color: var(--faint); margin-top: 2px; }
 .row .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.row .side { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.row .side { grid-column: 2; grid-row: 1 / span 4; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .row .when { font: 11px var(--mono); color: var(--faint); white-space: nowrap; }
 .ack { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
 .ack:hover { background: transparent; color: var(--done); border-color: var(--done); }
@@ -73,6 +74,8 @@ button.small { padding: 4px 10px; font-size: 12px; }
 .list.grey .row { color: var(--muted); }
 .list.grey .row .from { font-weight: 500; }
 .list.grey .row .summary { color: var(--faint); }
+.waits { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; font-size: 13px; color: var(--read); }
+.wait .when { font: 11px var(--mono); color: var(--faint); }
 
 /* Chips */
 .chip { font: 11px var(--mono); padding: 1px 8px; border: var(--hairline); border-radius: 999px; color: var(--muted); white-space: nowrap; }

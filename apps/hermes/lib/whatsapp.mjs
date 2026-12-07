@@ -1,14 +1,12 @@
 // WhatsApp, receive only: Hermes is linked to Florian's own WhatsApp as a linked device
 // (Settings > Linked devices), the way WhatsApp Web is. It never sends, never marks a chat
-// read, never shows "online". Messages arrive as items next to the mail; a one-to-one chat
-// counts like a mail, a group like a newsletter (greyed).
+// read, never shows "online". Every message, his own too, goes to chats.mjs in full, which
+// makes items of them next to the mail; the AI sorts them like mail, groups included.
 // This is the unofficial route (Baileys): outside WhatsApp's terms, so a ban is possible
 // but unlikely while it only listens.
 
 import path from 'node:path';
 import { existsSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
-
-const SNIPPET = 300;
 
 // The text of a message, or a tag for what has none. Never throws on an unknown shape.
 export function textOf(message) {
@@ -29,41 +27,51 @@ export function textOf(message) {
   return '';
 }
 
-// One received WhatsApp message as a Hermes item, or null if it is not one to show
-// (own message, status update, protocol message, reaction, empty).
-export function toItem(msg, { groupName = '', now = Date.now() } = {}) {
+// The context of a message (mentions, the message it replies to), wherever it sits.
+function contextOf(message) {
+  let m = message || {};
+  for (const wrap of ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'documentWithCaptionMessage', 'editedMessage']) {
+    if (m[wrap]?.message) m = m[wrap].message;
+  }
+  for (const v of Object.values(m)) if (v && typeof v === 'object' && v.contextInfo) return v.contextInfo;
+  return null;
+}
+
+const bare = (jid) => String(jid || '').split('@')[0].split(':')[0];
+
+// One WhatsApp message as a record for chats.mjs, his own included, or null if it is not a
+// message (status update, protocol message, reaction, empty). The whole text is kept:
+// WhatsApp cannot be fetched again later. `me` is his own number, to see mentions of him.
+export function toMessage(msg, { groupName = '', me = '', now = Date.now() } = {}) {
   const jid = msg?.key?.remoteJid || '';
-  if (!msg?.key?.id || msg.key.fromMe || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return null;
+  if (!msg?.key?.id || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return null;
   const text = textOf(msg.message).trim();
   if (!text) return null;
-  const isGroup = jid.endsWith('@g.us');
-  const sender = msg.pushName || (msg.key.participant || jid).split('@')[0];
-  const date = (Number(msg.messageTimestamp) || now / 1000) * 1000;
+  const group = jid.endsWith('@g.us');
+  const fromMe = Boolean(msg.key.fromMe);
+  const ctx = contextOf(msg.message);
+  const mine = bare(me);
+  const mentionsMe = !fromMe && Boolean(mine) && (
+    (ctx?.mentionedJid || []).some((j) => bare(j) === mine)
+    || (ctx?.participant && bare(ctx.participant) === mine));
   return {
-    id: `wa:${msg.key.id}`,
-    source: 'whatsapp',
+    id: msg.key.id,
     chat: jid,
-    fromName: sender,
-    fromEmail: '',
-    subject: isGroup ? (groupName || 'WhatsApp group') : 'WhatsApp',
-    date,
-    category: isGroup ? 'group' : 'whatsapp',
-    project: '',
-    knownAs: [],
-    important: false,
-    replyNeeded: false,
-    // WhatsApp cannot be fetched again later, so the start of the text is kept here.
-    summary: text.slice(0, SNIPPET),
-    deadline: '',
-    files: [],
-    sortedBy: 'rules',
-    state: 'new',
-    seenAt: now,
+    chatName: group ? groupName : '',
+    group,
+    from: fromMe ? 'Florian' : (msg.pushName || bare(msg.key.participant || jid)),
+    fromMe,
+    date: (Number(msg.messageTimestamp) || now / 1000) * 1000,
+    text,
+    mentionsMe,
   };
 }
 
+// Messages older than this are not taken from a catch-up batch (after the laptop slept).
+export const CATCH_UP_MS = 3 * 864e5;
+
 // The listener. status: off | connecting | qr | open | loggedOut
-export function createWhatsApp({ dir, onItem, log = () => {} }) {
+export function createWhatsApp({ dir, onMessage, log = () => {} }) {
   const authDir = path.join(dir, 'whatsapp-auth');
   const flag = path.join(dir, 'whatsapp.on');
   const st = { status: 'off', qr: '', since: 0, error: '' };
@@ -111,18 +119,23 @@ export function createWhatsApp({ dir, onItem, log = () => {} }) {
         if (!stopped) setTimeout(() => connect().catch(fail), Math.min(60_000, 2000 * 2 ** retry++));
       }
     });
+    // 'notify' is what arrives live; 'append' includes what arrived while Hermes was away
+    // (the laptop asleep) and what he sent from the phone. Both are taken, the batch only for
+    // the last few days; chats.mjs drops a message it already has.
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return; // not the history the phone replays
+      if (type !== 'notify' && type !== 'append') return;
       for (const msg of messages) {
         try {
+          const date = Number(msg.messageTimestamp) * 1000 || Date.now();
+          if (type === 'append' && Date.now() - date > CATCH_UP_MS) continue;
           let groupName = '';
           const jid = msg.key?.remoteJid || '';
           if (jid.endsWith('@g.us')) {
             if (!groups.has(jid)) groups.set(jid, (await sock.groupMetadata(jid).catch(() => null))?.subject || '');
             groupName = groups.get(jid);
           }
-          const item = toItem(msg, { groupName });
-          if (item) onItem(item);
+          const rec = toMessage(msg, { groupName, me: sock.user?.id || '' });
+          if (rec) onMessage(rec);
         } catch (e) { log('whatsapp message:', e.message); }
       }
     });
