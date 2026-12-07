@@ -12,7 +12,7 @@ const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
 const { PasswordStore } = require('./passwords');
-const { DataSync } = require('./datasync');
+const { AtlasSync, DEFAULT_URL: ATLAS_URL } = require('./datasync');
 const { createLogins } = require('./logins');
 const { importDia } = require('./dia');
 
@@ -32,7 +32,7 @@ function frameColor(space) {
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload.js');
 const TAB_PRELOAD = path.join(__dirname, '..', 'tab-preload.js');
-const SYNC_MS = 5 * 60 * 1000;
+const SYNC_MS = 3 * 60 * 1000;
 const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
 // Test runs (scripts/smoke.js, scripts/sitecheck.js) keep the window hidden, so they do
 // not pop up on Florian's screen while he works.
@@ -45,7 +45,7 @@ let peekView = null; // the sidebar brought in over the page from the left edge
 let peeking = false;
 let frame = '';
 let store; // saved logins
-let sync; // the data folder on GitHub
+let sync; // the data, synced with Atlas
 let logins; // saving and filling logins
 let state;
 let history;
@@ -61,11 +61,11 @@ const permissionAnswers = new Map(); // "origin|permission" -> boolean
 
 // ---------- saving ----------
 
-// Everything about Florian lives in one folder, saved to GitHub (see datasync.js);
-// Chromium's own profile (cookies, cache) stays beside it, on this laptop only.
+// Everything about Florian lives in one folder, the working copy that is synced with Atlas
+// (see datasync.js); Chromium's own profile (cookies, cache) stays beside it, on this device only.
+// The folder's old .git (from when it was pushed to app-browser-data) is left alone and unused.
 const dataDir = () => path.join(app.getPath('userData'), 'data');
 const dataFile = (name) => path.join(dataDir(), name);
-const DATA_REPO = 'https://github.com/fburgerdev/app-browser-data.git';
 
 // The first version kept its files in the profile folder itself.
 function moveOldFiles() {
@@ -106,9 +106,70 @@ function saveNow() {
     }
     writeJson('state.json', S.serialize(state));
     writeJson('history.json', history);
+    if (sync) sync.notice();
   } catch (err) {
     console.error('save failed', err);
   }
+}
+
+// ---------- syncing with Atlas ----------
+
+// Where Atlas is: the setting atlasUrl (the laptop's own Atlas by default). A test profile
+// (APP_BROWSER_DATA) does not sync unless APP_BROWSER_ATLAS names an Atlas.
+function atlasUrl() {
+  if (process.env.APP_BROWSER_ATLAS) return process.env.APP_BROWSER_ATLAS;
+  if (process.env.APP_BROWSER_DATA) return '';
+  return (state && state.settings.atlasUrl) || ATLAS_URL;
+}
+
+// The logins go to Atlas as they are on disk, age-encrypted; they are never decrypted for it.
+let loginsCache = null;
+function loginsItem() {
+  try {
+    const st = fs.statSync(dataFile('logins.age'));
+    if (!loginsCache || loginsCache.mtime !== st.mtimeMs || loginsCache.size !== st.size) {
+      loginsCache = { mtime: st.mtimeMs, size: st.size, age: fs.readFileSync(dataFile('logins.age')).toString('base64') };
+    }
+    return { age: loginsCache.age };
+  } catch {
+    return null;
+  }
+}
+
+function sharedItems() {
+  const { items } = S.splitState(state);
+  const lg = loginsItem();
+  if (lg) items['logins/main'] = lg;
+  return items;
+}
+
+function deviceFiles() {
+  return { 'session.json': S.splitState(state).session, 'history.json': history };
+}
+
+// Versions from Atlas that won: spaces and settings go into the model, the logins onto disk.
+function applyTaken(taken) {
+  const { items, session } = S.splitState(state);
+  let model = false;
+  for (const [key, data] of Object.entries(taken)) {
+    if (key === 'logins/main') {
+      if (data && typeof data.age === 'string') {
+        const file = dataFile('logins.age');
+        fs.writeFileSync(file + '.tmp', Buffer.from(data.age, 'base64'));
+        fs.renameSync(file + '.tmp', file);
+        if (store) store.load().then(changed);
+      }
+      continue;
+    }
+    model = true;
+    if (data === null) delete items[key];
+    else items[key] = data;
+  }
+  if (!model) return;
+  state = S.joinState(items, session);
+  for (const id of [...views.keys()]) if (!state.tabs[id]) destroyView(id);
+  saveNow();
+  if (win) afterSwitch();
 }
 
 // ---------- pushing changes to the sidebar ----------
@@ -697,6 +758,7 @@ const actions = {
     if (key === 'sidebarWidth') value = Math.max(180, Math.min(480, Math.round(Number(value) || 260)));
     if (key === 'archiveAfterHours') value = Math.max(0, Number(value) || 0);
     if (key === 'searchEngine' && !String(value).includes('%s')) return;
+    if (key === 'atlasUrl' && !/^https?:\/\/[^\s/]+/i.test(String(value))) return;
     state.settings[key] = value;
     changed();
   },
@@ -888,6 +950,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     tieShortcutsToApp();
     moveOldFiles();
+    // No data of its own yet (a new device): what Atlas has wins over the defaults.
+    const fresh = !fs.existsSync(dataFile('state.json'));
     state = S.loadState(readJson('state.json'));
     history = H.loadHistory(readJson('history.json'));
     store = new PasswordStore({ file: dataFile('logins.age'), keyFile: state.settings.ageKey || undefined });
@@ -902,17 +966,11 @@ if (!app.requestSingleInstanceLock()) {
     });
     Object.assign(actions, logins.actions);
     store.load().then(changed);
-    sync = new DataSync({ dir: dataDir(), remote: process.env.APP_BROWSER_DATA ? '' : DATA_REPO, log: (m) => console.error('sync:', m) });
-    sync.init().then(async (fromGitHub) => {
-      if (fromGitHub) {
-        // A new computer: take spaces, tabs and logins from GitHub.
-        state = S.loadState(readJson('state.json'));
-        history = H.loadHistory(readJson('history.json'));
-        await store.load();
-      }
-      await sync.sync();
-      changed();
-    });
+    // The first start after the move to Atlas has no sync.json yet: what is here is the starting
+    // state and goes to Atlas as it is.
+    sync = new AtlasSync({ dir: dataDir(), url: atlasUrl, items: sharedItems, files: deviceFiles, apply: applyTaken, fresh, log: (m) => console.error('sync:', m) });
+    sync.notice();
+    sync.sync().then(changed);
     setInterval(() => { saveNow(); sync.sync().then(changed); }, SYNC_MS);
     S.archiveStale(state);
     setUpSession();

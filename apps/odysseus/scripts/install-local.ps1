@@ -1,11 +1,26 @@
 # Installs the packaged browser (named Odysseus) for the current user and adds a Start
-# menu shortcut. Run through `npm run install-local`, which packages it first.
+# menu shortcut. Run through `npm run install-local` in apps/odysseus of the project-atlas
+# monorepo (C:\Users\Florian\project-atlas\apps\odysseus), which packages it first; run
+# directly, it packages by itself when there is no package yet. Every path is taken from
+# this script's own folder, so it works from wherever it is called.
+# The install folder (Programs\app-browser) and the window's app id (fburgerdev.app-browser,
+# set in src/main/main.js) stay what they were before the monorepo, so the taskbar pin and the
+# data folder (%APPDATA%\app-browser) carry over.
 $ErrorActionPreference = 'Stop'
 $name = 'Odysseus'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root "dist\$name-win32-x64"
-# The folder keeps the repo's name, so earlier installs are replaced in place.
+# The folder keeps the old repo's name, so earlier installs are replaced in place.
 $target = Join-Path $env:LOCALAPPDATA 'Programs\app-browser'
+
+if (-not (Test-Path (Join-Path $source "$name.exe"))) {
+  Push-Location $root
+  try {
+    if (-not (Test-Path (Join-Path $root 'node_modules\@electron\packager'))) { npm ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' } }
+    npm run package; if ($LASTEXITCODE) { throw 'packaging failed' }
+  } finally { Pop-Location }
+}
+if (-not (Test-Path (Join-Path $source "$name.exe"))) { throw "No packaged browser at $source" }
 
 # 'Browser' is the exe's name before the rename to Odysseus.
 if (Get-Process -Name $name, 'Browser' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target*" }) {

@@ -628,9 +628,16 @@ async function shutdown(code = 0, reason = '') {
   process.exit(code);
 }
 
+/* ---------- Client apps (Odysseus) sync their items and device files through Atlas: clientsync.mjs ---------- */
+
+const clientSync = homeReady ? (await import('./clientsync.mjs')).createClientSync({ dir: home.dir, folderFor: home.folderFor, log }) : null;
+const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) : send(res, 503, { error: 'no data home on this machine' }));
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+
+  if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
 
   if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
   if (p === '/api/leases' || p.startsWith('/api/leases/')) return leasesRoute(p, req, res);
