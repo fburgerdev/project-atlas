@@ -10,8 +10,9 @@
 //   - the "Notes for Claude" pad, which is emptied once filed
 //   - the cards he accepted or declined
 //
-// "Update Gmail" is the mail part by itself: it takes in the mail since the mail level
-// and raises only that level.
+// A mail-only run (`only: 'mail'`) takes in the mail since the mail level and raises only
+// that level. Its "Update Gmail" button was removed 07-12-2026, since Hermes hands over
+// mail that needs an answer by itself; the path stays for runs already queued.
 //
 // It runs only when he asks, it is the only thing in the app that files facts into the
 // vault, and only one can run at a time. It ends in one commit and a push. (A thread can

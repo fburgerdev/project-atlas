@@ -66,7 +66,7 @@ const PARTS = [
   { group: 'Inbox drawer', key: 'coming', label: 'Events coming later', sel: '[data-part="coming"]' },
   { group: 'Inbox drawer', key: 'opportunities', label: 'Look for opportunities', sel: '.group-foot' },
   { group: 'Inbox drawer', key: 'done-list', label: 'Done', sel: '.group[data-drop="done"]' },
-  { group: 'Inbox drawer', key: 'gmail', label: 'Update Gmail', sel: '.brain-gmail, .brain-sub.is-mail' },
+  { group: 'Inbox drawer', key: 'gmail', label: 'Up to when mail is in the brain', sel: '.brain-sub.is-mail' },
   { group: 'Right bar', key: 'tree', label: 'The right bar (Brain moves into the inbox drawer)', sel: '' },
   { group: 'Right bar', key: 'tree-people', label: 'People', sel: '.slide-tab[data-part="tree-people"]', redraw: true },
   { group: 'Right bar', key: 'tree-next', label: 'Next actions, asleep', sel: '[data-part="tree-next"]', redraw: true },
@@ -1461,8 +1461,9 @@ function renderBrain() {
     rows.push(h('div', { class: 'brain-btns' },
       h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean, title: 'Files what is new in the threads, the cards you decided and new mail, and clears Done of what is already in the brain (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
-      h('button', { class: 'btn brain-gmail', type: 'button', disabled: !b.mail, title: b.mail ? 'Takes in the mail that arrived and went out since the last time, and nothing else' : 'Connect Gmail in the settings first', onclick: () => updateBrain('mail') }, 'Update Gmail'),
     ));
+    // No "Update Gmail" any more (Florian, 07-12-2026): Hermes hands over mail that needs an
+    // answer within minutes (handoff.js), and "Update brain" files the rest of the mail.
     if (b.mail) rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
@@ -3520,7 +3521,7 @@ async function fillConnections(body, token) {
       h('button', { class: 'btn', type: 'button', onclick: async () => { await api('POST', '/api/google/disconnect', {}); toast('Disconnected.'); openSettings('connections'); } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block('Gmail and Calendar', { text: 'not connected' },
-      note('Sign in with Google once. Threads can then read your mail and calendar, "Update Gmail" takes in new mail, and the buttons on a mail work.'),
+      note('Sign in with Google once. Threads can then read your mail and calendar, "Update brain" takes in new mail, and the buttons on a mail work.'),
       h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
   } else {
     body.append(block('Gmail and Calendar', { text: 'not set up' },

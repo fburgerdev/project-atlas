@@ -183,7 +183,7 @@ Every thread has a line: **In the brain up to here**. Everything above it has be
 
 The same press also takes in:
 
-- **New mail**, as "Update Gmail" below does.
+- **New mail**, everything received and sent since mail was last taken in (the first time: the last day): what matters is filed in the brain, and sent mail gets its Waiting For row. Under the button you see up to when mail has been taken in.
 - **Cards you decided**, with your reasons, so sent messages and their Waiting For rows land in the vault.
 
 For every thread in which Claude made something (a mail, a document, a deck, a script) the update also does the first two stages of the vault's `Agent/Learning From Feedback.md`:
@@ -200,7 +200,7 @@ Then the app makes one `thinking:` commit and pushes.
 
 **Each update runs in a thread of its own**, "Brain update DD-MM-YYYY HH:MM", made the moment you press the button (click "Updating the brain" in the drawer to watch its steps; pressing again while it runs opens it). It ends in one short sentence, its questions and any problem, and nothing else. With no questions and no problem it closes itself and never enters the inbox. Otherwise it waits in the inbox, and in Focus. Answer there: that thread writes your answers into the vault and commits them at once (`thinking: answers in the brain update, …`), so they do not wait for the next press. What the vault says needs your confirmation is asked there and not written until you answer. If the update fails, it says so in the same thread instead of opening a Repair thread: say "retry" and it runs again in that thread, or ask Claude there to look into it. The night prune's morning thread works the same way.
 
-**Update Gmail**, next to it, is the mail part by itself, with its own water level: everything received and sent since mail was last taken in (the first time: the last day). What matters is filed in the brain, sent mail gets its Waiting For row, and a mail that needs your answer becomes a thread in the queue with Claude already drafting the reply. Under the buttons you see up to when mail has been taken in.
+**Mail that needs your answer** does not wait for the button. With `"mail": "hermes"` in config.json, Hermes reads Gmail every 5 minutes and Hestia asks it every 3 minutes for mail it marked "reply needed": each becomes a thread in the queue with Claude already drafting the reply (`server/handoff.js`). Without Hermes, the brain update opens those threads. There is no separate "Update Gmail" button any more (07-12-2026).
 
 **Done stays short.** A closed thread whose content is entirely in the brain is archived by the next "Update brain" and leaves the Done list. A thread closed with nothing of yours left to file is archived by the press alone, even when there is nothing else to file. Archived threads are kept in the app's data, not deleted; reopening one brings it back.
 
