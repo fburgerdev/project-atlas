@@ -286,6 +286,8 @@ test('the folders the app keeps other repos in are never saved with its state', 
   // repos.js puts all three into the data folder; shared/ held 39 GB of video when
   // "git add -A" tried to take it in (23-11-2026).
   for (const dir of ['repos', 'worktrees', 'shared']) assert.match(IGNORE, new RegExp(`^/${dir}/$`, 'm'), `${dir}/ is ignored`);
+  // The vault's clones: brain, and data-project-atlas in atlas mode (vault-on-mnemo.md).
+  for (const dir of ['brain', 'mnemo']) assert.match(IGNORE, new RegExp(`^/${dir}/(\\s|$)`, 'm'), `${dir}/ is ignored`);
 });
 
 test('a git step stopped by its timeout says so, and is marked as such', async () => {
