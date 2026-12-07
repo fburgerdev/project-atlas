@@ -100,6 +100,27 @@ take turns). A repo can opt out, and name its shared folders, in a file on its m
     the app also checks what changed; a turn that broke the rules, or changed `.app/repo.json`
     without the repo to itself, is noted in the thread and not merged until you have written there.
 
+## Atlas holds the editing rights too
+
+Florian, 07-12-2026: Atlas manages the repos, every repo a thread opens. Step 4 of
+`docs/data.md` moves that over in parts; this first part moves the **leases**, the editing
+rights. Worktrees, shared folders and the merge queue stay here in `server/repos.js` for now.
+
+- **Both locks.** Hestia's own lock (above) stays as it is. Each time it would hand a repo to a
+  thread or to the brain update, it first asks Atlas (`http://127.0.0.1:4700`, `ATLAS_URL` to
+  point elsewhere) for a lease of the same form (`server/atlaslease.js`). Atlas's rules are the
+  same: shared by many, exclusive for one, the vault one at a time.
+- **Atlas's answer is binding while Atlas answers.** A queued lease means the thread waits,
+  exactly as when another thread holds the repo here: the same waiting line in the inbox, the
+  same parking after `repoWaitMs`, the same start by itself once Atlas grants it. Hestia polls a
+  waiting lease every 2 s and renews a held one every 30 s; Atlas drops a lease not renewed for
+  2 minutes, so a crashed Hestia never blocks a repo for long.
+- **Atlas down changes nothing.** When Atlas does not answer within 2 s, Hestia logs it once and
+  goes on with its own lock alone, as before Atlas had leases; it looks again every 30 s, and
+  once Atlas answers, registers there what it holds. Off in tests and fake mode, and with
+  `ATLAS_URL=off` or `"atlas": false` in `config.json`.
+- Atlas's **Repos** view shows who holds which repo, shared or alone, since when, and who waits.
+
 ## Stacks: one thread leading several
 
 Florian's decisions, 29-11-2026. Threads side by side in one repo clashed at merge time

@@ -1,5 +1,6 @@
 // Imports a Dia export (spaces and tabs) and a browser's password CSV into the
-// browser's data folder, then saves it to GitHub. Run it while the browser is closed:
+// browser's data folder; the browser sends it to Atlas at its next start (it notices the
+// change against its sync.json). Run it while the browser is closed:
 //   node scripts/import-data.mjs [--dia export.md] [--passwords export.csv]
 // It prints counts only, never a login.
 
@@ -12,13 +13,11 @@ const require = createRequire(import.meta.url);
 const S = require('../src/main/state.js');
 const { importDia } = require('../src/main/dia.js');
 const { PasswordStore } = require('../src/main/passwords.js');
-const { DataSync } = require('../src/main/datasync.js');
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const profile = process.env.APP_BROWSER_DATA || path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'app-browser');
 const dataDir = path.join(profile, 'data');
-const remote = process.env.APP_BROWSER_DATA ? '' : 'https://github.com/fburgerdev/app-browser-data.git';
 
 // Chromium holds its lockfile while the browser runs; renaming it fails then.
 const lock = path.join(profile, 'lockfile');
@@ -37,9 +36,6 @@ for (const name of ['state.json', 'history.json']) {
   const old = path.join(profile, name);
   if (fs.existsSync(old) && !fs.existsSync(path.join(dataDir, name))) fs.renameSync(old, path.join(dataDir, name));
 }
-
-const sync = new DataSync({ dir: dataDir, remote });
-await sync.init();
 
 const stateFile = path.join(dataDir, 'state.json');
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -63,5 +59,4 @@ if (opt('--passwords')) {
   console.log(`Passwords: ${c.added} added, ${c.updated} updated, ${c.same} already there, ${c.skipped} without a password; ${store.entries.length} in total`);
 }
 
-const st = await sync.sync();
-console.log(remote ? (st.error ? `Not saved to GitHub: ${st.error}` : 'Saved to GitHub (fburgerdev/app-browser-data)') : 'Test profile: not saved to GitHub');
+console.log('Saved in the data folder; Odysseus syncs it with Atlas when it next starts.');

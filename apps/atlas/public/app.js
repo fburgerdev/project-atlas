@@ -1,6 +1,7 @@
 // Atlas UI: views over the registry (what Florian records) and live state (what the machine reports).
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
 import { buildGraph, neighbours, contractsOf, summary, cleanPath } from './contracts.js';
+import { reposView, loadLeases } from './repos-view.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -259,6 +260,7 @@ const views = {
             <tr><td>Last push to GitHub</td><td>${hm(h.lastPush)}</td></tr>
             <tr><td>Last commit on main</td><td>${hm(h.lastDayCommit)}${h.pending ? ' <span class="ui-label">newer data waits for tonight</span>' : ''}</td></tr>
             <tr><td>Folders</td><td>${(h.apps || []).map((a) => `<span class="ui-chip">${esc(a)}</span>`).join(' ') || '—'}</td></tr>
+            ${Object.values(h.mirrors || {}).map((m) => `<tr><td>Copied in: ${esc(m.app)}</td><td>from ${esc(m.from)} · ${m.lastPass ? `${m.files} files, ${(m.bytes / 1e6).toFixed(0)} MB, ${esc(ago(m.lastPass))}` : 'not yet'}${m.skipped?.length ? ` · <span class="ui-label" title="${esc(m.skipped.join('\n'))}">${m.skipped.length} over GitHub's size limit, not saved</span>` : ''}${m.error ? ` · <span class="danger-text">${esc(m.error)}</span>` : ''}</td></tr>`).join('')}
           </tbody></table>
         </article>`;
     const STATE = { up: 'ok', starting: 'optional', 'not answering': 'danger', crashed: 'danger', broken: 'danger', stopped: 'off' };
@@ -274,16 +276,32 @@ const views = {
       <table><thead><tr><th>App</th><th>State</th><th>Address</th><th>Since</th><th></th></tr></thead><tbody>${appRows}</tbody></table>
       <p class="card-about">Version ${esc(d?.head || '?')}${d?.at ? ', checked ' + esc(ago(d.at)) : ''}${d?.last ? `; last deploy ${esc(d.last.from)} → ${esc(d.last.to)}${d.last.restarted.length ? ', restarted ' + esc(d.last.restarted.join(', ')) : ''}` : ''}${d?.error ? ` · <span class="danger-text">${esc(d.error)}</span>` : ''}</p>` : '';
     const folders = h?.apps || [];
+    // A mirrored app (Hestia) keeps its data elsewhere and is not run by Atlas: its versions are
+    // shown, and restoring is done by hand with the steps for the version picked.
+    const mirror = hist ? h?.mirrors?.[hist.app] : null;
     const histRows = hist ? hist.rows.map((r) => `<tr>
         <td>${esc(new Date(r.date).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</td>
         <td><span class="ui-chip ${r.kind === 'commit' ? 'ui-sea' : ''}">${r.kind === 'quarter' ? 'quarter hour' : r.kind}</span></td>
         <td>${esc(r.subject)}</td>
-        <td class="right"><button class="ui-quiet ui-small" data-restore="${esc(r.sha)}">Restore ${esc(hist.app)} to this</button></td></tr>`).join('') : '';
+        <td class="right">${mirror
+          ? `<button class="ui-quiet ui-small" data-mirror-steps="${esc(r.sha)}">How to restore this</button>`
+          : `<button class="ui-quiet ui-small" data-restore="${esc(r.sha)}">Restore ${esc(hist.app)} to this</button>`}</td></tr>`).join('') : '';
+    const steps = mirror && ui.mirrorSha ? `
+      <article class="ui-card card"><div class="card-title">Restoring ${esc(hist.app)} to ${esc(ui.mirrorSha.slice(0, 7))} by hand</div>
+        <p class="card-about">Atlas copies ${esc(mirror.from)} into apps/${esc(hist.app)} before every checkpoint and does not run ${esc(hist.app)}, so it cannot put the folder back itself. Press Save now first, so what is there now is kept too.</p>
+        <ol class="card-about">
+          <li>Stop ${esc(hist.app)}: end its run.cmd and its node process in Task Manager, so it does not start itself again.</li>
+          <li>In a terminal, take that version out of the data repo and put it back over the folder (files made since stay; machine-local files are not touched):
+<pre>git -C "${esc(h.dir)}" archive -o ${esc(hist.app)}-restore.tar ${esc(ui.mirrorSha)} apps/${esc(hist.app)}
+tar -xf ${esc(hist.app)}-restore.tar --strip-components=2 -C "${esc(mirror.from)}"</pre></li>
+          <li>Start ${esc(hist.app)} again (on Windows: "Brain app" in the Startup folder). The next checkpoint copies the restored folder in.</li>
+        </ol></article>` : '';
     const restorePart = h?.ready ? `
       <div class="section-head"><h2>Restore one app</h2>
         <div class="row"><select id="hist-app">${folders.map((a) => `<option value="${esc(a)}" ${a === ui.histApp ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
         <button class="ui-quiet ui-small" data-show-history>Show versions</button></div></div>
-      <p class="card-about">Commits on main go back as far as the repo does; quarter hours are kept on this machine for the last day or two. Restoring saves the current state first, so it can be undone the same way.</p>
+      <p class="card-about">Commits on main go back as far as the repo does; quarter hours are kept on this machine for the last day or two. Restoring saves the current state first, so it can be undone the same way.${mirror ? ` ${esc(hist.app)} is copied in from its own folder and is restored by hand: pick a version for the steps.` : ''}</p>
+      ${steps}
       ${hist ? `<table><thead><tr><th>When</th><th>Kind</th><th>What</th><th></th></tr></thead><tbody>${histRows || '<tr><td colspan="4" class="muted">No versions of this folder yet.</td></tr>'}</tbody></table>` : ''}` : '';
     return head + homeCard + runPart + restorePart;
   },
@@ -459,6 +477,14 @@ function render() {
   if (focused === 'repo-filter') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
 window.addEventListener('hashchange', () => { $('#view').scrollTop = 0; render(); });
+
+/* ---------- Repos: the lease table (repos-view.js) ---------- */
+views.repos = reposView;
+const refreshLeases = () => loadLeases().then(() => { if (currentView() === 'repos' && !dlg.open) render(); });
+window.addEventListener('hashchange', () => { if (currentView() === 'repos') refreshLeases(); });
+refreshLeases();
+setInterval(() => { if (currentView() === 'repos') refreshLeases(); }, 5_000);
+/* ---------- end Repos ---------- */
 
 /* ---------- Dialog ---------- */
 
@@ -835,7 +861,10 @@ document.addEventListener('click', (e) => {
       .finally(() => loadData().catch(() => {}));
   } else if (d.showHistory !== undefined) {
     ui.histApp = $('#hist-app')?.value || '';
-    fetch('/api/data/history?app=' + encodeURIComponent(ui.histApp)).then((r) => r.json()).then((j) => { hist = { app: ui.histApp, rows: j.history || [] }; render(); });
+    fetch('/api/data/history?app=' + encodeURIComponent(ui.histApp)).then((r) => r.json()).then((j) => { hist = { app: ui.histApp, rows: j.history || [] }; ui.mirrorSha = ''; render(); });
+  } else if (d.mirrorSteps) {
+    ui.mirrorSha = d.mirrorSteps;
+    render();
   } else if (d.restore) {
     if (!confirm(`Take ${hist.app}'s data back to ${d.restore.slice(0, 7)}? Atlas saves what is there now first, stops the app if it runs it, and starts it again after.`)) return;
     b.disabled = true;

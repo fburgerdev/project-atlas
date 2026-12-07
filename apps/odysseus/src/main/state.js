@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   sidebarWidth: 260,
   sidebarHidden: false, // true: the sidebar shows only when the pointer rests at the left edge
   neverSavePasswords: [], // sites where the "Save password?" bar does not come
+  atlasUrl: 'http://127.0.0.1:4700', // where Atlas is, which syncs the data (this device's own setting)
 };
 
 let counter = 0;
@@ -388,6 +389,110 @@ function loadState(raw) {
   return state;
 }
 
+// ---- syncing through Atlas ----
+// The state splits into what every device shares and what stays on this one. Shared items, one
+// per key, merged by "the newer one wins" (datasync.js): `space/<id>` (name, colour, place in the
+// order, pinned tabs at their pinned address) and `settings/main`. Device-local, never merged: the
+// session (open tabs, which tab and space is active, the split, the archive, the window, the
+// settings that belong to a machine) and, beside it, the history.
+
+const DEVICE_SETTINGS = ['ageKey', 'atlasUrl', 'sidebarWidth', 'sidebarHidden'];
+
+function splitState(state) {
+  const items = {};
+  state.spaces.forEach((s, order) => {
+    items[`space/${s.id}`] = {
+      name: s.name,
+      color: s.color,
+      order,
+      pinned: s.pinned.filter((id) => state.tabs[id]).map((id) => {
+        const t = state.tabs[id];
+        return { id, url: t.pinnedUrl || t.url, title: t.pinnedTitle ?? t.title ?? '' };
+      }),
+    };
+  });
+  const shared = {};
+  const own = {};
+  for (const [k, v] of Object.entries(state.settings)) (DEVICE_SETTINGS.includes(k) ? own : shared)[k] = v;
+  items['settings/main'] = shared;
+  const tabs = {};
+  for (const s of state.spaces) {
+    for (const id of s.tabs) if (state.tabs[id]) tabs[id] = { ...state.tabs[id] };
+    for (const id of s.pinned) {
+      const t = state.tabs[id];
+      if (t) tabs[id] = { url: t.url, title: t.title, favicon: t.favicon ?? null, lastActive: t.lastActive || 0 };
+    }
+  }
+  const session = {
+    activeSpaceId: state.activeSpaceId,
+    previousSpaceId: state.previousSpaceId || null,
+    spaces: Object.fromEntries(state.spaces.map((s) => [s.id, { tabs: [...s.tabs], activeTabId: s.activeTabId, previousTabId: s.previousTabId, split: s.split }])),
+    tabs,
+    archive: state.archive,
+    window: state.window || null,
+    settings: own,
+  };
+  return { items, session: JSON.parse(JSON.stringify(session)) };
+}
+
+// The state again from shared items and this device's session. A space that is gone (deleted on
+// another device) takes its open tabs here to the archive.
+function joinState(items, session = {}, now = Date.now()) {
+  const local = session && typeof session === 'object' ? session : {};
+  const liveTabs = local.tabs || {};
+  const localSpaces = local.spaces || {};
+  const spaces = Object.entries(items)
+    .filter(([key, v]) => key.startsWith('space/') && v && typeof v === 'object')
+    .map(([key, v]) => ({ id: key.slice('space/'.length), ...v }))
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const tabs = {};
+  const raw = [];
+  for (const s of spaces) {
+    const pinned = [];
+    for (const p of Array.isArray(s.pinned) ? s.pinned : []) {
+      if (!p || !p.id || typeof p.url !== 'string') continue;
+      const live = liveTabs[p.id] || {};
+      tabs[p.id] = {
+        id: p.id,
+        url: typeof live.url === 'string' ? live.url : p.url,
+        title: live.title || p.title || '',
+        favicon: live.favicon ?? null,
+        lastActive: live.lastActive || 0,
+        pinnedUrl: p.url,
+        pinnedTitle: p.title || '',
+      };
+      pinned.push(p.id);
+    }
+    const mine = localSpaces[s.id] || {};
+    const normal = (mine.tabs || []).filter((id) => liveTabs[id] && !tabs[id]);
+    for (const id of normal) {
+      tabs[id] = { ...liveTabs[id], id };
+      delete tabs[id].pinnedUrl;
+      delete tabs[id].pinnedTitle;
+    }
+    raw.push({ id: s.id, name: s.name, color: s.color, pinned, tabs: normal, activeTabId: mine.activeTabId, previousTabId: mine.previousTabId, split: mine.split });
+  }
+  const archive = Array.isArray(local.archive) ? [...local.archive] : [];
+  const kept = new Set(spaces.map((s) => s.id));
+  for (const [spaceId, mine] of Object.entries(localSpaces)) {
+    if (kept.has(spaceId)) continue;
+    for (const id of mine.tabs || []) {
+      const t = liveTabs[id];
+      if (t && typeof t.url === 'string' && !t.url.startsWith('data:') && !tabs[id]) archive.unshift({ url: t.url, title: t.title, favicon: t.favicon, spaceId, closedAt: now });
+    }
+  }
+  const shared = items['settings/main'] && typeof items['settings/main'] === 'object' ? items['settings/main'] : {};
+  return loadState({
+    spaces: raw,
+    activeSpaceId: local.activeSpaceId,
+    previousSpaceId: local.previousSpaceId,
+    tabs,
+    archive,
+    settings: { ...shared, ...(local.settings || {}) },
+    window: local.window || null,
+  });
+}
+
 module.exports = {
   ARCHIVE_LIMIT,
   COLORS,
@@ -424,4 +529,7 @@ module.exports = {
   visibleTabs,
   serialize,
   loadState,
+  DEVICE_SETTINGS,
+  splitState,
+  joinState,
 };

@@ -41,7 +41,7 @@ Right-click a tab for split, move to space, duplicate and close below; right-cli
 
 When you log in somewhere, a bar offers to save the login; next time it is filled in. Right-click a field for "Fill login". Settings has Passwords… (view, copy, delete, import a CSV) and Import from Dia….
 
-Everything is saved to the private repo `fburgerdev/app-browser-data`, the logins encrypted with your age key (`~/.config/age/brain.agekey`). Details: [docs/architecture/overview.md](docs/architecture/overview.md#saved-data).
+Everything is synced through Atlas into `fburgerdev/data-project-atlas`, the logins encrypted with your age key (`~/.config/age/brain.agekey`). Details: [docs/architecture/overview.md](docs/architecture/overview.md#saved-data).
 
 To bring in a Dia export and a password CSV with the browser closed:
 

@@ -23,6 +23,7 @@ import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
+import { createLeases, leaseRoute } from './leases.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -47,8 +48,14 @@ const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 const BRAIN = process.env.ATLAS_BRAIN || CONFIG.brain || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain');
 
+// Apps whose data folder stays where it is and is copied into apps/<app> before each checkpoint
+// (mirror.mjs): config "mirror": { "hestia": "C:/…/app-ai" }, "mirrorExclude": { "hestia": [...] }
+// (replaces the default excludes); ATLAS_MIRROR="hestia=C:/…/app-ai;…" overrides "mirror".
+const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== undefined
+  ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
+  : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
-const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite }) : null;
+const home = HOME_REPO ? createDataHome({ dir: path.join(DATA, 'data-project-atlas'), repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS }) : null;
 if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
@@ -592,6 +599,20 @@ async function dataRoute(p, url, req, res) {
   }
 }
 
+/* ---------- Repo leases: who may work in which repo (leases.mjs) ---------- */
+
+const leases = createLeases({ file: path.join(DATA, 'leases.json'), log });
+setInterval(() => leases.sweep(), 10_000).unref();
+
+async function leasesRoute(p, req, res) {
+  // Editing rights are for the apps on this machine only.
+  if (!/^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '')) return send(res, 403, { error: 'leases are local only' });
+  let body = {};
+  if (req.method === 'POST') { try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch { return send(res, 400, { error: 'not JSON' }); } }
+  const r = leaseRoute(leases, req.method, p, body);
+  return send(res, r.code, r.body);
+}
+
 let shuttingDown = false;
 // Stops the apps Atlas runs, saves the data, and exits: code 75 = start again (run.cmd), 0 = stopped.
 async function shutdown(code = 0, reason = '') {
@@ -607,11 +628,19 @@ async function shutdown(code = 0, reason = '') {
   process.exit(code);
 }
 
+/* ---------- Client apps (Odysseus) sync their items and device files through Atlas: clientsync.mjs ---------- */
+
+const clientSync = homeReady ? (await import('./clientsync.mjs')).createClientSync({ dir: home.dir, folderFor: home.folderFor, log }) : null;
+const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) : send(res, 503, { error: 'no data home on this machine' }));
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
 
+  if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
+
   if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
+  if (p === '/api/leases' || p.startsWith('/api/leases/')) return leasesRoute(p, req, res);
 
   const cm = /^\/api\/conn\/([a-z0-9-]+)\/(key|import|handover|takeback|forget)$/.exec(p);
   if (cm && req.method === 'POST') return connRoute(cm[1], cm[2], req, res);

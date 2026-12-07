@@ -125,8 +125,16 @@ export async function initDataSync(cfg) {
 }
 
 export function startDataSync() {
-  if (!status.enabled || timer) return;
-  const every = Math.max(1, Number(config.dataSyncMinutes) || 5) * 60_000;
+  if (timer) return;
+  const every = Math.max(1, Number(config?.dataSyncMinutes) || 5) * 60_000;
+  // Without a data repo (dataRepo: '', since Atlas copies this folder into data-project-atlas,
+  // docs/data.md step 3) no git runs here at all, but a secret value typed into a thread is still
+  // replaced by its placeholder on the same clock, so the copy Atlas takes never holds one.
+  if (!status.enabled) {
+    timer = setInterval(() => saveNow().catch(() => {}), every);
+    timer.unref?.();
+    return;
+  }
   // Both ways: what the other computer saved comes in, what changed here goes out.
   timer = setInterval(() => pullNow().catch(() => {}).then(() => saveNow()).catch(() => {}), every);
   timer.unref?.();
@@ -331,7 +339,10 @@ export async function pushTakingIn(push, takeIn, { tries = 4, wait = 1500 } = {}
 
 // Commits what changed and pushes. Safe to call at any time.
 export function saveNow(reason = 'state') {
-  if (!status.enabled) return Promise.resolve(dataSyncStatus());
+  // No data repo: nothing is committed or pushed, only the conversation files are redacted.
+  if (!status.enabled) {
+    return serial(() => redactMessages().catch((err) => log(`app data: redacting secrets failed: ${err.message}`))).then(() => dataSyncStatus());
+  }
   return serial(async () => {
     const branch = config.dataBranch;
     try {
@@ -417,7 +428,9 @@ export function purgeHistory(paths) {
 // for the save every few minutes but not for a handover: the other computer would take
 // in an older state and call it everything.
 export async function notOnGithub() {
-  if (!status.enabled) return '';
+  // Without a data repo nothing reaches GitHub from here, so a handover would leave the other
+  // computer with an old state: it is refused rather than called complete.
+  if (!status.enabled) return 'this computer does not save the app\'s data to GitHub (no data repo)';
   if (status.error) return status.error;
   const left = await unsaved();
   return left.ahead ? 'GitHub could not be reached, so the latest changes are only on this computer' : '';

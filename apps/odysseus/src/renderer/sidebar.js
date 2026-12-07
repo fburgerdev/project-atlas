@@ -239,7 +239,7 @@ function renderPanel() {
   const hours = el('input', { type: 'number', min: '0', step: '1', value: String(s.archiveAfterHours), onchange: (e) => send('setSetting', { key: 'archiveAfterHours', value: e.target.value }) });
   const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const sync = model.sync;
-  const syncLine = !sync ? '' : sync.error ? `Not saved to GitHub: ${sync.error}` : sync.lastPush ? `Saved to GitHub at ${time(sync.lastPush)}` : sync.enabled ? 'Up to date with GitHub' : 'Not saved to GitHub (test profile)';
+  const syncLine = !sync ? '' : !sync.enabled ? 'Not synced with Atlas (test profile)' : sync.error ? `Not synced: ${sync.error}` : sync.lastPush ? `Synced with Atlas at ${time(sync.lastPush)}` : 'Not synced with Atlas yet';
   const lg = model.logins;
   const loginLine = !lg ? '' : lg.state === 'ready' ? `${lg.count} saved login${lg.count === 1 ? '' : 's'}, encrypted with your age key` : lg.reason;
   fill(box,
@@ -249,7 +249,7 @@ function renderPanel() {
       el('button', { class: 'pill', text: 'Passwords…', onclick: () => send('command', { name: 'passwords' }) }),
       el('button', { class: 'pill', text: 'Import from Dia…', onclick: () => send('importDia') })),
     el('div', { class: 'note' + (sync && sync.error ? ' bad' : ''), text: syncLine }),
-    el('div', { class: 'buttons' }, el('button', { class: 'pill', text: 'Save to GitHub now', onclick: () => send('syncNow') })),
+    el('div', { class: 'buttons' }, el('button', { class: 'pill', text: 'Sync now', onclick: () => send('syncNow') })),
     el('h3', {}, el('span', { text: 'Settings' })),
     el('label', {}, 'Search engine', engine),
     known ? null : el('label', {}, 'Address, %s is the search', custom),
