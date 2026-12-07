@@ -29,6 +29,17 @@ The **Data** view shows both: when the last save went out, which apps run and th
            "timers": [{ "at": "06:00", "post": "/api/daily" }, { "everyMin": 60, "post": "/api/plays" }] }
 ```
 
+## Repo leases: who works in which repo
+
+Atlas keeps the editing rights for every repo the apps on this machine work in (Florian, 07-12-2026: Atlas manages the repos, all of them, not only project-atlas, data-project-atlas and brain). Step 4 of [`docs/data.md`](../../docs/data.md); this first part moves the **leases** only. Worktrees and the merge queue are still Hestia's (`apps/hestia/server/repos.js`) and move later.
+
+- **A lease**: `{ id, repo, holder: { app, id, label }, kind: shared | exclusive, path, since, lastSeen }`. Many shared leases on a repo at once; an exclusive one only when nobody else holds it, and while one waits, no new shared one is granted (first come, first served). The vault, `fburgerdev/brain`, takes one lease at a time: every lease on it acts exclusive.
+- **Heartbeat**: a holder renews every 30 s; a lease, held or waiting, not renewed for 2 minutes expires, so a crashed holder never blocks a repo. The same holder asking again for the same repo gets its own lease back.
+- **Kept** in `leases.json` in Atlas's data folder (never in the data repo), so a restart of Atlas loses nothing.
+- **API**, on 127.0.0.1 only: `POST /api/leases` (`{ repo, holder, kind, path }` → `{ id, granted }` or `{ id, queued, position }`), `POST /api/leases/:id/renew` (a queued lease is polled this way; 404 = gone, ask again), `DELETE /api/leases/:id`, `GET /api/leases` (every repo with its holders and who waits).
+- **Hestia** asks whenever its own lock hands a repo to a thread or the brain update (`apps/hestia/server/atlaslease.js`); a queued lease makes the thread wait as before. When Atlas does not answer within 2 s, Hestia goes on with its own lock alone.
+- The **Repos** view shows it: each repo, who holds it, shared or alone, since when, and who waits.
+
 ## Connections: credentials in one place
 
 Apps don't log in themselves: Atlas holds the credentials and hands them to the devices that need them.
@@ -105,6 +116,8 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state re
 | File | What it is |
 | --- | --- |
 | `server.mjs` | the server: static files, `/api/state` (registry + live state), `PUT /api/registry`, `/api/plan`, `/api/install`, `/api/uninstall`, `/api/jobs/:id`, `/lib-ui/…` |
+| `leases.mjs` | the repo leases: pure rules, the table in `leases.json`, the `/api/leases` routes |
+| `public/repos-view.js` | the Repos view |
 | `datarepo.mjs` | the registry in the data-atlas repo: clone, pull, commit, push; local file as fallback |
 | `deploy-script.mjs` | pure builders for the install and removal scripts and the systemd unit |
 | `atlas.json` | how Atlas installs Atlas |
