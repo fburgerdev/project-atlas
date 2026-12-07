@@ -118,3 +118,20 @@ export function view(store) {
   const log = all.filter((i) => i.state !== 'new').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 200);
   return { open, log, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
 }
+
+// Mail that needs an answer, for Hestia (docs/hestia-via-hermes.md, step 4): every item the
+// sorting marked replyNeeded that Hestia has not taken yet, oldest first. Hestia opens a
+// thread with a drafted reply for each and then marks it taken.
+export function handoffList(store) {
+  return Object.values(store.data.items)
+    .filter((i) => i.replyNeeded && !i.handedAt)
+    .sort((a, b) => a.date - b.date)
+    .map(({ id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }) => ({ id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
+}
+
+export function markHanded(store, id, { thread = '' } = {}, now = Date.now()) {
+  const item = store.data.items[id];
+  if (!item) return false;
+  if (!item.handedAt) { item.handedAt = now; item.hestiaThread = String(thread || ''); store.save(); }
+  return true;
+}

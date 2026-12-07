@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as gmail from './lib/gmail.mjs';
 import { aiSort, aiAvailable } from './lib/ai.mjs';
 import { loadBrain } from './lib/brain.mjs';
-import { openStore, syncOnce, acknowledge, view } from './lib/sync.mjs';
+import { openStore, syncOnce, acknowledge, view, handoffList, markHanded } from './lib/sync.mjs';
 import { extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import * as mail from './lib/mailread.mjs';
@@ -92,7 +92,15 @@ const server = http.createServer(async (req, res) => {
         if (!q.get('q')) return send(res, 400, { error: 'q missing' });
         return send(res, 200, await mail.search({ query: q.get('q'), max: q.get('max') }));
       }
-      let mm = /^\/api\/mail\/thread\/([\w-]+)$/.exec(p);
+      if (p === '/api/mail/handoff') return send(res, 200, handoffList(store));
+      let mm = /^\/api\/mail\/handoff\/([\w-]+)\/taken$/.exec(p);
+      if (mm && req.method === 'POST') {
+        let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        if (!markHanded(store, mm[1], { thread: body.thread })) return send(res, 404, { error: 'no such item' });
+        log(`handoff: ${mm[1]} taken by Hestia${body.thread ? ` (thread ${body.thread})` : ''}`);
+        return send(res, 200, { ok: true });
+      }
+      mm = /^\/api\/mail\/thread\/([\w-]+)$/.exec(p);
       if (mm) return send(res, 200, await mail.readThread({ threadId: mm[1] }));
       mm = /^\/api\/mail\/attachment\/([\w-]+)\/([\w.-]+)$/.exec(p);
       if (mm) return send(res, 200, await mail.attachment({ messageId: mm[1], part: mm[2] }));

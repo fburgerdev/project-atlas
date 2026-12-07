@@ -43,6 +43,20 @@ export const search = ({ query, max = 10 }) => get(`/api/mail/search?${new URLSe
 
 export const readThread = ({ threadId }) => get(`/api/mail/thread/${encodeURIComponent(threadId)}`);
 
+// The mails Hermes marked "reply needed" that Hestia has not taken yet (handoff.js).
+export const handoff = () => get('/api/mail/handoff');
+
+export async function handoffTaken(id, thread = '') {
+  const key = cfg.hermes?.key || process.env.HERMES_KEY || '';
+  const res = await fetchFn(`${hermesUrl()}/api/mail/handoff/${encodeURIComponent(id)}/taken`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(key ? { 'x-hermes-key': key } : {}) },
+    body: JSON.stringify({ thread }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`Hermes answered ${res.status}`);
+}
+
 export async function attachment({ messageId, part }) {
   const r = await get(`/api/mail/attachment/${encodeURIComponent(messageId)}/${encodeURIComponent(part)}`, 5 * 60_000);
   return { ...r, data: Buffer.from(r.data || '', 'base64') };

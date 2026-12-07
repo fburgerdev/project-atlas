@@ -292,6 +292,7 @@ export function setState(patch) {
     } else next.askDefault = patch.askDefault;
   }
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
+  if (Number.isFinite(patch.handoffSince)) next.handoffSince = patch.handoffSince; // handoff.js: Hermes's hand-off took mail from here on
   if (Number.isFinite(patch.cardsLevel)) next.cardsLevel = patch.cardsLevel;
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.
   // `gate` when it waits for the lock instead (gate.js): 'update' or 'handover'.
