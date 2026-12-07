@@ -12,6 +12,7 @@
 //   hermes    no Gmail sync (HERMES_NO_SYNC); --sync turns it on, reading Gmail with the
 //             live connections and sorting into its own data
 //   chronos   own data; reads the live brain's Projects Index
+//   mnemo     reads the live brain, never writes it
 //   lyra      own data, no timers (the morning playlist stays the Pi's)
 //   odysseus  own profile, no sync to app-browser-data (opens a window)
 // --fresh deletes an app's .dev-data folder before it starts. Ctrl+C stops all of them.
@@ -91,6 +92,12 @@ const APPS = {
     port: 5720,
     cmd: ['server.mjs'],
     env: (data) => ({ PORT: '5720', CHRONOS_DATA: data, CHRONOS_PROJECTS_INDEX: path.join(liveBrain, 'Core', 'Projects', 'Projects Index.md') }),
+    health: '/api/health',
+  },
+  mnemo: {
+    port: 5730,
+    cmd: ['server.mjs'],
+    env: () => ({ PORT: '5730', MNEMO_VAULT: liveBrain }),
     health: '/api/health',
   },
   lyra: {

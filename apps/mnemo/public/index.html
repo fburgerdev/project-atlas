@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mnemo</title>
+<meta name="theme-color" content="#1b1d2a">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <img class="logo" src="/icon.svg" alt="">
+  <h1>Mnemo</h1>
+  <input id="q" class="search" type="search" placeholder="Search the brain (/)" autocomplete="off" autofocus>
+  <div id="layers" class="seg"></div>
+  <div class="spacer"></div>
+  <span id="count" class="faint"></span>
+</header>
+<main>
+  <section id="results" class="results"></section>
+  <article id="note" class="note">
+    <p class="faint">Search, or open a note: <a href="#Core/Next Actions.md">Next Actions</a> · <a href="#Core/Projects/Projects Index.md">Projects Index</a> · <a href="#Core/People/People Index.md">People Index</a></p>
+  </article>
+</main>
+<script src="/app.js" type="module"></script>
+</body></html>

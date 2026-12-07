@@ -136,6 +136,18 @@
       "installs": []
     },
     {
+      "id": "mnemo",
+      "name": "Mnemo",
+      "about": "The brain, read",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/mnemo",
+      "requires": [],
+      "optional": [
+        "git"
+      ],
+      "installs": []
+    },
+    {
       "id": "chronos",
       "name": "Chronos",
       "about": "The calendar",

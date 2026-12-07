@@ -1,0 +1,11 @@
+{
+  "name": "app-mnemo",
+  "private": true,
+  "type": "module",
+  "description": "Mnemo: the brain, read",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}
