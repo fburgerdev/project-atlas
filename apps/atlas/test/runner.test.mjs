@@ -95,3 +95,28 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
   }
   assert.equal(await get('/'), null);
 });
+
+test('an app installed from Atlas starts and joins the run list; removing it stops it', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-add-'));
+  const repo = path.join(root, 'repo');
+  const port = await freePort();
+  mkdirSync(path.join(repo, 'apps', 'demo'), { recursive: true });
+  writeFileSync(path.join(repo, 'apps', 'demo', 'package.json'), '{"name":"demo","type":"module"}');
+  writeFileSync(path.join(repo, 'apps', 'demo', 'atlas.json'), JSON.stringify({ atlas: 1, name: 'Demo', port, health: '/', local: { start: ['node', 'server.mjs'] } }));
+  writeFileSync(path.join(repo, 'apps', 'demo', 'server.mjs'), `import http from 'node:http'; http.createServer((q, s) => s.end('hi')).listen(Number(process.env.PORT), process.env.HOST);`);
+  const names = [];
+  const runner = createRunner({ repo, names, brain: '/b', dataFor: (n) => { mkdirSync(path.join(root, 'data', n), { recursive: true }); return path.join(root, 'data', n); },
+    logDir: path.join(root, 'logs'), stateFile: path.join(root, 'timers.json') });
+  await runner.init();
+  const get = () => fetch(`http://127.0.0.1:${port}/`).then((r) => r.text(), () => null);
+  try {
+    await runner.add('demo');
+    assert.deepEqual(runner.names(), ['demo']);
+    assert.ok(await waitFor(async () => (await get()) === 'hi'));
+    await assert.rejects(runner.add('nope'));
+    await runner.remove('demo');
+    assert.deepEqual(runner.names(), []);
+    assert.equal(runner.has('demo'), false);
+    assert.ok(await waitFor(async () => (await get()) === null));
+  } finally { await runner.stopAll(); }
+});

@@ -9,7 +9,7 @@
 
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { promises as fs, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +65,7 @@ const store = createStore({
   folder: homeReady ? home.folderFor('atlas') : null,
 });
 
-const runner = PROJECT_REPO && RUN.length ? createRunner({
+const runner = PROJECT_REPO ? createRunner({
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
   dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
@@ -148,11 +148,60 @@ function startJob(title, target, script, onDone) {
   return job;
 }
 
+/* ---------- Installing on this machine (the laptop, Windows too): Atlas runs the app itself ---------- */
+
+const selfDevice = async () => (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
+const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app.path.split('/')[1] : null);
+function localManifest(app) {
+  const folder = folderOf(app);
+  if (!PROJECT_REPO || !folder) return null;
+  try { return JSON.parse(readFileSync(path.join(PROJECT_REPO, app.path, 'atlas.json'), 'utf8')); } catch { return null; }
+}
+// The apps run here are this machine's config "run" list; an install or removal from Atlas changes it.
+function saveRunList() {
+  const file = path.join(DATA, 'config.json');
+  let cfg = {};
+  try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+  cfg.run = runner.names();
+  writeFileSync(file + '.tmp', JSON.stringify(cfg, null, 2));
+  renameSync(file + '.tmp', file);
+}
+// What Atlas runs here is recorded in the registry as installed on this device.
+async function recordLocalInstalls() {
+  if (!runner) return;
+  const reg = await readRegistry();
+  const here = await selfDevice();
+  let changed = false;
+  for (const name of runner.names()) {
+    const app = reg.apps.find((a) => folderOf(a) === name);
+    const m = app && localManifest(app);
+    if (!app || !m?.port) continue;
+    app.installs ||= [];
+    const entry = { device: here, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port };
+    const i = app.installs.findIndex((x) => x.device === here);
+    if (i < 0) { app.installs.push(entry); changed = true; }
+    else if (!app.installs[i].local) { app.installs[i] = entry; changed = true; }
+  }
+  if (changed) { await writeRegistry(reg, `atlas: apps run on ${here} recorded`); probes.clear(); }
+}
+
 // Checks what an install needs: the app's repo and atlas.json, the device's SSH target, Linux.
+// On the machine Atlas runs on, an app with a "local" section in its atlas.json is run by Atlas itself.
 async function installPlan(appId, deviceId) {
   const reg = await readRegistry();
   const app = reg.apps.find((a) => a.id === appId);
   if (!app) return { error: 'no such app' };
+  if (deviceId && deviceId === await selfDevice()) {
+    const out = { app, reg, kind: 'local', installable: false, reason: '', target: 'this machine' };
+    const m = localManifest(app);
+    if (!runner) out.reason = 'this Atlas has no project-atlas clone to run apps from (config "repo")';
+    else if (!m) out.reason = 'the app has no atlas.json in project-atlas';
+    else if (folderOf(app) === 'atlas') out.reason = 'Atlas already runs here';
+    else if (m.local?.start) { out.manifest = m; out.installable = true; }
+    else if (m.local?.install) { out.manifest = m; out.kind = 'desktop'; out.installable = true; }
+    else out.reason = 'it starts itself on this machine (no "local" section in its atlas.json)';
+    return out;
+  }
   const target = reg.deviceSsh?.[deviceId];
   const dev = (await tailscale()).devices.find((d) => d.id === deviceId);
   const out = { app, target, dev, reg, installable: false, reason: '' };
@@ -684,6 +733,40 @@ async function handle(req, res) {
     const plan = await installPlan(body.app, body.device);
     if (plan.error && !plan.app) return send(res, 404, { error: plan.error });
     if (!plan.installable) return send(res, 400, { error: plan.reason });
+    if (plan.kind === 'local' || plan.kind === 'desktop') {
+      const name = folderOf(plan.app), m = plan.manifest;
+      const job = taskJob(`Install ${plan.app.name} on ${body.device}`, async (line) => {
+        if (plan.kind === 'local') {
+          line(`starting ${name} from ${PROJECT_REPO}`);
+          await runner.add(name);
+          saveRunList();
+        } else {
+          line(`installing with ${m.local.install.join(' ')} in apps/${name}`);
+          await new Promise((resolve, reject) => {
+            const child = spawn(m.local.install[0], m.local.install.slice(1), { cwd: path.join(PROJECT_REPO, 'apps', name), shell: process.platform === 'win32', windowsHide: true });
+            const out = (b) => String(b).split(/\r?\n/).filter((x) => x.trim()).slice(-3).forEach((x) => line(x.slice(0, 200)));
+            child.stdout.on('data', out); child.stderr.on('data', out);
+            child.on('error', reject);
+            child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`the install stopped with code ${code}${name === 'odysseus' ? ' (is the browser still open? close it and try again)' : ''}`))));
+          });
+        }
+        const reg = await readRegistry();
+        const app = reg.apps.find((a) => a.id === body.app);
+        app.installs ||= [];
+        const entry = plan.kind === 'local'
+          ? { device: body.device, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port }
+          : { device: body.device, url: '', managed: true, local: true, desktop: true };
+        const i = app.installs.findIndex((x) => x.device === body.device);
+        if (i >= 0) app.installs[i] = entry; else app.installs.push(entry);
+        await writeRegistry(reg, `atlas: installed ${app.name} on ${body.device}`);
+        probes.clear();
+        const caps = new Set([...(app.requires || []), ...(app.optional || [])]);
+        const want = reg.connections.filter((c) => caps.has(c.provides) && c.secret).map((c) => c.id);
+        if (want.length) { line('handing over ' + want.join(', ')); await handOver(body.device, { put: want }, line).catch((e) => line('handing over failed: ' + e.message)); }
+        if (plan.kind === 'local') { await new Promise((r) => setTimeout(r, 3000)); line((await runner.health(name)) ? `${plan.app.name} answers on port ${m.port}` : `${plan.app.name} is starting (see Data for its state)`); }
+      });
+      return send(res, 202, { job: job.id });
+    }
     const port = Number(body.port) || plan.manifest.port;
     if (!Number.isInteger(port) || port < 1024 || port > 65535) return send(res, 400, { error: 'bad port' });
     const script = installScript({ repo: plan.app.repo, path: plan.app.path, manifest: plan.manifest, port, about: plan.app.about });
@@ -724,6 +807,11 @@ async function handle(req, res) {
       await writeRegistry(r, message);
       probes.clear();
     };
+    if (inst.local) {
+      if (runner?.has(folderOf(app))) { await runner.remove(folderOf(app)); saveRunList(); }
+      await drop(`atlas: ${app.name} taken off ${body.device}`);
+      return send(res, 200, { ok: true });
+    }
     if (!inst.managed) { await drop(`atlas: ${app.name} taken off ${body.device}`); return send(res, 200, { ok: true }); }
     const target = reg.deviceSsh?.[body.device];
     if (!target) return send(res, 400, { error: 'the device has no SSH target' });
@@ -740,7 +828,7 @@ async function handle(req, res) {
   }
   if (p === '/api/plan') {
     const plan = await installPlan(url.searchParams.get('app'), url.searchParams.get('device'));
-    return send(res, 200, { installable: !!plan.installable, reason: plan.reason || plan.error || '', manifest: plan.manifest || null, target: plan.target || null });
+    return send(res, 200, { installable: !!plan.installable, reason: plan.reason || plan.error || '', manifest: plan.manifest || null, target: plan.target || null, kind: plan.kind || 'ssh' });
   }
 
   if (p.startsWith('/api/icon/') && req.method === 'GET') {
@@ -796,6 +884,7 @@ async function startRunner() {
   if (!runner) return;
   if (home && !homeReady) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init();
+  await recordLocalInstalls().catch((e) => log('run: recording installs:', e.message));
   setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
   setInterval(() => runner.deploy().catch((e) => log('deploy:', e.message)), 5 * 60_000).unref();
   setTimeout(() => runner.deploy().catch(() => {}), 60_000).unref();

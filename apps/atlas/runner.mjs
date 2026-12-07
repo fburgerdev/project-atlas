@@ -250,9 +250,29 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
 
   async function stopAll() { stopping = true; await Promise.all([...apps.keys()].map(stop)); }
 
+  // Installing on this machine from Atlas: the app joins the ones run here, and starts.
+  async function add(name) {
+    if (!/^[a-z0-9-]+$/.test(name)) throw new Error('bad app name');
+    if (!fs.existsSync(path.join(repo, 'apps', name, 'atlas.json'))) throw new Error('no such app in the repo');
+    if (apps.has(name) && apps.get(name).child) return;
+    apps.set(name, { name, manifest: null, port: null, child: null, state: 'stopped', since: 0, restarts: 0, error: null, stopped: false });
+    if (!names.includes(name)) names.push(name);
+    if (!(await install(name))) { apps.get(name).state = 'broken'; apps.get(name).error = 'npm ci failed'; throw new Error('npm ci failed'); }
+    start(name);
+  }
+
+  // Taking it off this machine: it stops and is no longer run here; its data stays.
+  async function remove(name) {
+    await stop(name);
+    apps.delete(name);
+    const i = names.indexOf(name);
+    if (i >= 0) names.splice(i, 1);
+    savePids();
+  }
+
   function list() {
     return [...apps.values()].map((a) => ({ name: a.name, port: a.port, state: a.state, since: a.since ? new Date(a.since).toISOString() : null, error: a.error, pid: a.child?.pid || null }));
   }
 
-  return { status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, has: (n) => apps.has(n) };
+  return { status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove, has: (n) => apps.has(n), names: () => [...names] };
 }
