@@ -477,6 +477,13 @@ async function appIcon(appId) {
       break;
     } catch {}
   }
+  // An app with no page of its own (the Odysseus browser, a desktop app) has its icon in the monorepo.
+  if (!found && app?.path) {
+    const base = path.resolve(ROOT, '..', '..', app.path);
+    for (const rel of ['public/icon.svg', 'assets/icon.svg']) {
+      try { found = { type: 'image/svg+xml', body: await fs.readFile(path.join(base, rel)) }; break; } catch {}
+    }
+  }
   const entry = { at: Date.now(), ...(found || { type: '', body: null }) };
   iconCache.set(appId, entry);
   return entry;
