@@ -135,7 +135,7 @@ function activeIn(win) {
 // also when it was filed a day later.
 async function vaultLines(day, from) {
   const dir = brain.brainDir();
-  if (!dir || !fs.existsSync(path.join(dir, '.git'))) return [];
+  if (!dir || !brain.hasHistory()) return [];
   const [y, m, d] = parts(day);
   const dmy = `${pad(d)}-${pad(m)}-${y}`;
   let out = '';

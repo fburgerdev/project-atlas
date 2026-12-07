@@ -984,7 +984,7 @@ async function runTurn(threadId, prompt) {
         // Merged at the end of the turn even if the turn goes on to another repo (ship.js).
         repos.addShip(threadId, full);
         if (alone && exclusive && repos.isParallel(full)) store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude took ${full} alone (the exclusive lock) on ${dateTimeDMY(Date.now())}; other threads wait until this turn ends.]` });
-        return { dir, branch, base, full, parallel: repos.isParallel(full), exclusive: alone, shared: repos.repoSettings(full).shared };
+        return { dir, branch, base, full, parallel: repos.isParallel(full), exclusive: alone, shared: repos.repoSettings(full).shared, viaAtlas: repos.isVaultOnAtlas(full) };
       } catch (err) {
         repos.release(full, threadId);
         throw err;

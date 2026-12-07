@@ -34,6 +34,7 @@ import { DATA_DIR, log } from './config.js';
 import { git } from './git.js';
 import * as store from './store.js';
 import * as atlas from './atlaslease.js';
+import * as brain from './brain.js';
 
 let config;
 export function initRepos(cfg) {
@@ -48,7 +49,7 @@ export function initRepos(cfg) {
 const busy = new Map(); // repo key -> promise: one git operation at a time per repo
 
 const key = (full) => full.toLowerCase();
-export const dirOf = (full) => path.join(config.reposDir, ...full.split('/'));
+export const dirOf = (full) => (vaultAtlas(full) ? config.vaultRoot : path.join(config.reposDir, ...full.split('/')));
 const owner = () => config?.github?.owner || 'fburgerdev';
 
 // "app-ai", "fburgerdev/app-ai" or a GitHub URL, as "owner/name"; null if it is none of these.
@@ -85,9 +86,29 @@ async function defaultBranch(dir) {
   }
 }
 
+// The vault on Mnemo (`vault.mode: "atlas"`, config.js). Threads still open it as `brain`, and
+// the lock and Atlas's lease are still asked for under that name, so vault work stays one at a
+// time. But there is no clone of `brain`: the repo is the app's own clone of the data repo
+// (brain.js), a thread gets a worktree of it checked out only in the vault's folder, and its
+// branch goes into main through Atlas, which merges and pushes; nothing here pushes. The data
+// repo itself is never opened as a repo: Atlas is its only writer.
+const vaultAtlas = (full) => Boolean(config?.vaultAtlas) && isVault(full);
+export const isVaultOnAtlas = (full) => vaultAtlas(full);
+const isDataRepo = (full) => Boolean(config?.vaultAtlas) && key(full) === key(vaultRepo(config.vaultRemote) || '');
+
+async function ensureVault() {
+  await brain.ensureClone();
+  const dir = config.vaultRoot;
+  if (!fs.existsSync(path.join(dir, '.git'))) throw new Error(`The vault is not cloned yet: ${brain.brainStatus().error || 'the app is still cloning it'}`);
+  await brain.vaultGit(() => git(dir, ['fetch', '--quiet', 'origin', config.brainBranch])).catch((err) => log(`repos: fetching the vault failed: ${err.message}`));
+  return { dir, base: config.brainBranch };
+}
+
 // Clones the repo if it is not here yet, otherwise fetches. Returns its folder and main branch.
 export function ensure(full) {
+  if (isDataRepo(full)) return Promise.reject(new Error(`${full} is written only by Atlas. To change the vault, open it as \`brain\`.`));
   return serial(full, async () => {
+    if (vaultAtlas(full)) return ensureVault();
     const dir = dirOf(full);
     if (!fs.existsSync(path.join(dir, '.git'))) {
       fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -816,6 +837,7 @@ export async function openFor(threadId, full, { exclusive = false, check = true,
   }
   // A stack's subthread starts from the stack's branch and goes back into it (server/stack.js).
   if (thread?.stackBase) base = thread.stackBase;
+  if (vaultAtlas(full)) return openVaultWorktree(threadId, full, dir, base, { current });
   if (!isParallel(full)) {
     // The repo is one thread at a time, but this thread still has a worktree from when it
     // was not: its work goes onto its branch and the worktree goes, so the branch can be
@@ -889,6 +911,65 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
   });
 }
 
+// The vault on Mnemo: every thread works in a worktree of the app's clone of the data repo,
+// checked out only in the vault's folder, so the clone's own working tree (the vault every
+// thread reads) never moves. The folder named to the thread is the vault's folder in it.
+function openVaultWorktree(threadId, full, rootDir, base, { current = true } = {}) {
+  const thread = store.getThread(threadId);
+  const wt = worktreeOf(full, threadId);
+  const prefix = config.vaultPrefix;
+  return serial(full, () => brain.vaultGit(async () => {
+    const { branch, from } = await pickBranch(rootDir, thread, threadId, full, base);
+    const known = (await worktreeList(rootDir)).includes(norm(wt));
+    if (known && fs.existsSync(path.join(wt, '.git'))) {
+      if (from) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', '-B', branch, from]); }
+      else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
+    } else {
+      if (fs.existsSync(wt)) fs.rmSync(wt, { recursive: true, force: true });
+      await git(rootDir, ['worktree', 'prune']).catch(() => {});
+      fs.mkdirSync(path.dirname(wt), { recursive: true });
+      if (from) await git(rootDir, ['worktree', 'add', '--quiet', '--no-checkout', '-B', branch, wt, from]);
+      else await git(rootDir, ['worktree', 'add', '--quiet', '--no-checkout', wt, branch]);
+      await git(wt, ['sparse-checkout', 'set', '--no-cone', '--', `/${prefix}/`]);
+      await git(wt, ['reset', '--quiet', '--hard', 'HEAD']);
+      log(`repos: "${thread.title}" got a worktree of the vault (${prefix} of the data repo)`);
+    }
+    store.updateThread(threadId, openedPatch(threadId, full, branch, base, current));
+    return { dir: path.join(wt, ...prefix.split('/')), branch, base, worktree: true };
+  }));
+}
+
+// A vault thread's branch into main, through Atlas (POST /api/data/merge): Atlas fetches the
+// branch from the app's clone, merges it into the data repo's main and pushes; the clone then
+// takes main from GitHub. Atlas not there: the merge fails with that reason, and ship.js tries
+// again later, as after a push that failed.
+async function mergeVault(threadId, thread, full, base, current) {
+  if (thread.stackBase) throw new Error('A vault thread goes into main through Atlas, not into a stack\'s branch.');
+  const root = config.vaultRoot;
+  return serial(full, async () => {
+    const branch = branchIn(thread, full);
+    const own = dirFor(threadId, full);
+    if ((await currentBranch(own)) === branch) await commitLeftovers(own, `Work in progress: ${thread.title}`);
+    const ahead = (await git(root, ['rev-list', '--count', `origin/${base}..${branch}`])).trim();
+    if (ahead === '0') throw new Error('There is nothing on this branch that main does not have.');
+    try {
+      await brain.publishBranch(branch, `Merge "${thread.title}" (${branch})`);
+    } catch (err) {
+      if (/did not go cleanly/i.test(err.message)) throw new Error(CLASH(base));
+      throw err;
+    }
+    if (own !== root) await removeWorktree(full, threadId);
+    await git(root, ['branch', '-D', branch]).catch(() => {});
+    store.updateThread(threadId, current
+      ? { repoBranch: '', repoMerged: Date.now(), repoBranches: keepBranch(threadId, full, '') }
+      : { repoBranches: keepBranch(threadId, full, '') });
+    log(`repos: Atlas merged ${branch} into ${base} of the vault`);
+    // The vault every thread reads takes it now, not at its next minute.
+    brain.refresh({ force: true }).catch(() => {});
+    return { base, via: 'atlas' };
+  });
+}
+
 // A thread's worktree goes (its branch was merged, or the thread was deleted). Its links into
 // the shared stores are taken out first, by the app, so nothing deletes through them.
 export async function dropWorktree(full, threadId) {
@@ -956,6 +1037,7 @@ export async function autoPush(threadId) {
   if (config.autoPush === false) return false;
   const { repo: full, repoBranch: branch, repoMain } = store.getThread(threadId) || {};
   if (!full || !branch || !holds(full, threadId)) return false;
+  if (vaultAtlas(full)) return false; // the vault's branches leave only through Atlas, at the merge
   const dir = dirOf(full);
   return serial(full, async () => {
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then((o) => o.trim(), () => '');
@@ -1041,6 +1123,7 @@ export async function push(threadId) {
   const thread = store.getThread(threadId);
   if (!thread?.repo || !thread.repoBranch) throw new Error('This thread has no branch to push.');
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Push when it is done.');
+  if (vaultAtlas(thread.repo)) throw new Error('The vault\'s branches are not pushed: the app hands this one to Atlas when it merges it.');
   const dir = dirFor(threadId, thread.repo);
   return serial(thread.repo, async () => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
@@ -1121,6 +1204,7 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
   if (!(await acquire(full, threadId, { wait: false, mode: 'shared' }))) throw new Error(`${(holderName(full, threadId) || 'A thread waiting to work in it alone').replace(/^the /, 'The ')} ${holders(full).length ? 'is working' : 'goes first'} in ${full} right now. Merge when it is done.`);
   try {
     const { dir, base: main } = await ensure(full);
+    if (vaultAtlas(full)) return await mergeVault(threadId, thread, full, main, current);
     // A stack's subthread merges into the stack's branch, not into main (server/stack.js).
     const base = thread.stackBase || main;
     const parallel = isParallel(full);
@@ -1169,6 +1253,7 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
 
 // The stack's branch, made on GitHub from main as it is now, unless it is there already.
 export async function startStackBranch(full, branch) {
+  if (vaultAtlas(full)) throw new Error('The vault takes no stack: its branches go into main through Atlas.');
   const { dir, base } = await ensure(full);
   await serial(full, async () => {
     if (await hasRef(dir, `refs/remotes/origin/${branch}`)) return;
@@ -1327,7 +1412,8 @@ export async function rename(fromInput, toName) {
   // clones are pointed at the new one so nothing depends on that.
   for (const field of ['brainRepo', 'dataRepo']) {
     if (config[field] && repoName(config[field]) && key(repoName(config[field])) === k) {
-      const dir = field === 'brainRepo' ? config.brainDir : null;
+      // The vault on Mnemo is a clone of the data repo, not of brainRepo: its remote stays.
+      const dir = field === 'brainRepo' && !config.vaultAtlas ? config.brainDir : null;
       config[field] = `https://github.com/${to}.git`;
       if (dir) await git(dir, ['remote', 'set-url', 'origin', config[field]]).catch(() => {});
     }
