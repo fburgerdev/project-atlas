@@ -375,7 +375,15 @@ async function probe(url) {
 const probes = cached(20_000, async () => {
   const reg = await readRegistry();
   const jobs = reg.apps.flatMap((a) => (a.installs || []).filter((i) => i.url).map(async (i) => [installKey(a.id, i.device), await probe(i.url)]));
-  return Object.fromEntries(await Promise.all(jobs));
+  const out = Object.fromEntries(await Promise.all(jobs));
+  // A desktop app on this machine (Odysseus) has no page to ask: it is up while its installed program is there.
+  const here = await selfDevice();
+  for (const a of reg.apps) {
+    const i = (a.installs || []).find((x) => x.desktop && !x.url && x.device === here);
+    const where = i && localManifest(a)?.local?.installed;
+    if (where) out[installKey(a.id, here)] = existsSync(expandEnv(where)) ? 'up' : 'down';
+  }
+  return out;
 });
 
 async function liveState(force = false) {

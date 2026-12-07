@@ -30,8 +30,9 @@ export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 // What to show for one install: blocked (a required capability is missing) wins over up/down.
 export function installState(app, install, registry, checks, probes = {}) {
   if (unmetRequired(app, registry, checks).length) return 'blocked';
-  if (!install.url) return 'recorded';
-  return probes[installKey(app.id, install.device)] || 'unknown';
+  const live = probes[installKey(app.id, install.device)];
+  if (live) return live; // a desktop app is checked without an address (server.mjs, probes)
+  return install.url ? 'unknown' : 'recorded';
 }
 
 export function slug(name) {
