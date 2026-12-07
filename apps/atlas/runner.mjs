@@ -21,6 +21,17 @@ export function fill(text, vars) {
   return String(text).replace(/\{(port|data|brain|repo)\}/g, (_, k) => vars[k] ?? '');
 }
 
+// Where the brain is on this machine, for `{brain}` and the secret import. The setting is
+// ATLAS_BRAIN, else config `brain`: a folder, or the word "mnemo" for the brain's copy in the data
+// home (<data home>/apps/mnemo, docs/data.md "Mnemo: the brain"). Without either, Hestia's old
+// clone of fburgerdev/brain (`fallback`), as before. `set` says whether a setting was given.
+export function resolveBrain({ env, config, homeDir, fallback }) {
+  const v = String(env || config || '').trim();
+  if (!v) return { dir: fallback, set: false, mnemo: false };
+  if (v.toLowerCase() === 'mnemo') return { dir: homeDir ? path.join(homeDir, 'apps', 'mnemo') : '', set: true, mnemo: true };
+  return { dir: v, set: true, mnemo: false };
+}
+
 // The environment an app starts with.
 export function envFor(manifest, { port, data, brain, repo }) {
   const local = manifest.local || {};

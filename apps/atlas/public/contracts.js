@@ -53,7 +53,22 @@ export const validContracts = (doc) => !!doc && Array.isArray(doc.contracts) && 
 // An app's manifest: atlas.json at the root of its repo, or in its folder (project-atlas: apps/<name>).
 export const manifestKey = (repo, dir = '') => (dir ? `${repo}/${dir}` : repo);
 
-const shortRepo = (repo) => (repo === 'fburgerdev/brain' ? 'brain' : repo.split('/')[1] || repo);
+// The brain is apps/mnemo in data-project-atlas (docs/data.md "Mnemo: the brain"); fburgerdev/brain is
+// its old repo, read only until Florian archives it.
+export const BRAIN_REPO = 'fburgerdev/data-project-atlas';
+export const BRAIN_DIR = 'apps/mnemo';
+export const OLD_BRAIN_REPO = 'fburgerdev/brain';
+// Contracts written on the old brain repo, read as the same paths in apps/mnemo (once Atlas has
+// brain: "mnemo"). Only how they are read: the stored file is left as it is.
+export const onMnemo = (doc) => ({
+  ...doc,
+  contracts: (doc.contracts || []).map((c) => (c.repo === OLD_BRAIN_REPO ? { ...c, repo: BRAIN_REPO, path: `${BRAIN_DIR}/${cleanPath(c.path)}` } : c)),
+});
+const shortRepo = (repo, p = '') => {
+  if (repo === OLD_BRAIN_REPO) return 'brain (old repo)';
+  if (repo === BRAIN_REPO && (p === BRAIN_DIR || String(p).startsWith(BRAIN_DIR + '/'))) return 'brain';
+  return repo.split('/')[1] || repo;
+};
 
 // Every contract, implied and written, in one list. Each: { id, kind, from, to, intent, written, ... }.
 export function allContracts(reg, written = []) {
@@ -84,7 +99,7 @@ export function allContracts(reg, written = []) {
     out.push({
       ...c, kind: 'path', written: true, path: cleanPath(c.path),
       from: node.app(c.app), to: node.path(c.repo, cleanPath(c.path)),
-      intent: c.intent || `${app?.name || c.app} ${c.access} ${shortRepo(c.repo)}/${cleanPath(c.path)}.`,
+      intent: c.intent || `${app?.name || c.app} ${c.access} ${shortRepo(c.repo, cleanPath(c.path))}/${cleanPath(c.path)}.`,
     });
   }
   return out;
@@ -153,7 +168,7 @@ export function buildGraph(reg, contracts, results = {}, live = {}) {
       const n = nodes.get(c.from); if (n) n.manifest = { contract: c.id, state: r.state };
       continue;
     }
-    if (c.kind === 'path') add(c.to, { col: 2, label: `${c.path}/`, kind: 'path', sub: shortRepo(c.repo), repo: c.repo, path: c.path });
+    if (c.kind === 'path') add(c.to, { col: 2, label: `${c.path}/`, kind: 'path', sub: shortRepo(c.repo, c.path), repo: c.repo, path: c.path });
     edges.push({ contract: c.id, from: c.from, to: c.to, state: r.state });
   }
   // A node is broken when one of its contracts is.

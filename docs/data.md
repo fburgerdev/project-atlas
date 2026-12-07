@@ -95,6 +95,23 @@ Kept, because a restore of Hestia needs it: `threads/` (848 MB on disk, 572 MB a
 - `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
 - Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
 
+**The takeover** (Florian, 07-12-2026: every app works from `data-project-atlas/apps/mnemo`, so nobody needs `brain` any more). Prepared, and off until the switch:
+
+- Atlas's `config.json` takes `"brain": "mnemo"` (or `ATLAS_BRAIN=mnemo`): the brain is then `<data home>/apps/mnemo`. It fills `{brain}` for Hermes (`HERMES_BRAIN`), Chronos (`CHRONOS_PROJECTS_INDEX`) and Mnemo (`MNEMO_VAULT`), and is where Connections takes a key from `Core/Secrets.md.age`. `/api/brain/areas` (Odysseus's spaces) already reads the data home. Without the setting everything reads Hestia's clone of `brain`, as before.
+- The apps only read the brain. Run without Atlas they still fall back to Hestia's old clone. Mnemo finds the history in the data repo's git (the vault is a folder inside it, not a repo of its own).
+- Atlas's seed contracts name `apps/mnemo/…` in `data-project-atlas`: Hestia writes Core, Threads, Work and the opportunities log there; Mnemo, Hermes, Chronos and Atlas read it. The registry lists the brain as Mnemo's data; `fburgerdev/brain` stays only as the old repo.
+- `node scripts/dev.mjs --brain=mnemo` (or `--brain=<folder>`) points the dev apps at it.
+- Hestia's own switch to the new vault is its own step (`apps/hestia`).
+
+The switch-over, in this order:
+
+1. Hestia idle: no thread working, no brain update running, nothing left to merge into `brain`.
+2. A last `node scripts/mnemo-sync.mjs`, so `apps/mnemo` holds every commit of `brain`.
+3. Set `"brain": "mnemo"` in Atlas's `config.json`, and Hestia's vault switch to `apps/mnemo`.
+4. Restart Atlas (it restarts Hermes, Chronos and Mnemo with the new `{brain}`) and Hestia.
+
+`fburgerdev/brain` is left untouched: nothing writes to it from then on, and Florian archives it by hand.
+
 ## Client apps: syncing through Atlas
 
 Florian's decisions, 07-12-2026: all app data goes to `data-project-atlas`, written only by Atlas; Odysseus, the one app on several devices (laptop now, phone later), syncs with Atlas over HTTP (Tailscale), not through git; `app-browser-data` is never written again (Florian archives it by hand).
@@ -144,5 +161,6 @@ An app may keep a credential beside its data in a `*.local.json` file. Git ignor
 | 3 | Hestia's data moves in (slimmed down), Hestia only on the laptop, handover off | mirror built 07-12-2026; the switch in the live configs is next |
 | 4 | Repo service in Atlas: leases, worktrees, merge queue | |
 | 5 | Odysseus sync through Atlas | built 07-12-2026 |
+| 6 | The brain moves to `apps/mnemo`: every app reads it there, Hestia writes it there, `brain` is archived | prepared 07-12-2026 (Atlas `brain: "mnemo"`, contracts, dev); the switch-over is next (Mnemo: the brain, above) |
 
 The old data repos keep their history and are never imported.

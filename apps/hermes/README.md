@@ -7,7 +7,7 @@ The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only
 - Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days.
 - **Rules first** (`lib/classify.mjs`): login codes, invitations, replies to a mail Florian wrote, shipping, invoices, university mail, newsletters. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
 - **Then Claude Haiku** (`lib/ai.mjs`, `claude-haiku-5-5`, low effort), for every mail but a login code: category, the project or area it belongs to, important, reply needed, a one-line summary, a deadline. Without a Claude connection it runs on the rules alone.
-- **The brain** (`lib/brain.mjs`): project and area names from `Core/Projects` and `Core/Areas`, and which Core file mentions a sender's address or domain. Read from a vault clone kept current by Dot (`HERMES_BRAIN`, default `~/.local/share/app-ai/brain`); never written.
+- **The brain** (`lib/brain.mjs`): project and area names from `Core/Projects` and `Core/Areas`, and which Core file mentions a sender's address or domain. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`): `apps/mnemo` in the data home once Atlas has `brain: "mnemo"`, else Hestia's clone; run without Atlas, `~/.local/share/app-ai/brain`. Never written.
 - **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail for him, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists what he finished, or what was read elsewhere, for 30 days.
 
 ## WhatsApp (receive only)

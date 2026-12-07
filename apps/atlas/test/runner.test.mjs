@@ -120,3 +120,22 @@ test('an app installed from Atlas starts and joins the run list; removing it sto
     assert.ok(await waitFor(async () => (await get()) === null));
   } finally { await runner.stopAll(); }
 });
+
+test('the brain: "mnemo" is apps/mnemo in the data home; without a setting, the old clone', async () => {
+  const { resolveBrain } = await import('../runner.mjs');
+  const home = path.join('D', 'atlas', 'data-project-atlas');
+  const fallback = path.join('L', 'app-ai', 'brain');
+  const mnemo = resolveBrain({ config: 'mnemo', homeDir: home, fallback });
+  assert.deepEqual(mnemo, { dir: path.join(home, 'apps', 'mnemo'), set: true, mnemo: true });
+  assert.equal(resolveBrain({ env: 'MNEMO', config: '/x', homeDir: home, fallback }).dir, path.join(home, 'apps', 'mnemo'), 'ATLAS_BRAIN wins over config');
+  assert.deepEqual(resolveBrain({ homeDir: home, fallback }), { dir: fallback, set: false, mnemo: false });
+  assert.equal(resolveBrain({ config: '/b', homeDir: home, fallback }).dir, '/b');
+  assert.equal(resolveBrain({ config: 'mnemo', homeDir: '', fallback }).dir, '', 'mnemo without a data home: no brain rather than the old clone');
+  // Every app that reads the brain gets the resolved path through its atlas.json.
+  const read = (a) => JSON.parse(readFileSync(new URL(`../../${a}/atlas.json`, import.meta.url), 'utf8'));
+  const data = (a) => path.join(home, 'apps', a);
+  assert.equal(envFor(read('hermes'), { port: 4950, data: data('hermes'), brain: mnemo.dir, repo: '/r' }).HERMES_BRAIN, mnemo.dir);
+  assert.equal(envFor(read('mnemo'), { port: 4730, data: data('mnemo'), brain: mnemo.dir, repo: '/r' }).MNEMO_VAULT, mnemo.dir);
+  assert.equal(envFor(read('chronos'), { port: 4720, data: data('chronos'), brain: mnemo.dir, repo: '/r' }).CHRONOS_PROJECTS_INDEX,
+    `${mnemo.dir}/Core/Projects/Projects Index.md`);
+});
