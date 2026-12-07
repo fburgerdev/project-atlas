@@ -31,6 +31,8 @@ test('blocked beats the probe, no url means recorded', () => {
   assert.equal(installState(echo, { device: 'pi', url: 'x' }, reg, {}, { 'echo@pi': 'up' }), 'blocked');
   assert.equal(installState(dot, { device: 'pi', url: 'x' }, reg, {}, { 'dot@pi': 'down' }), 'down');
   assert.equal(installState(dot, { device: 'pi', url: '' }, reg, {}, {}), 'recorded');
+  // A desktop app has no url but is checked on its machine (Odysseus).
+  assert.equal(installState(dot, { device: 'pi', url: '', desktop: true }, reg, {}, { 'dot@pi': 'up' }), 'up');
 });
 
 test('ids are unique slugs', () => {

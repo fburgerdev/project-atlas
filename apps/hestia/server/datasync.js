@@ -33,6 +33,7 @@ export const IGNORE = [
   'google-token.json',
   '*.agekey',
   '/brain/',
+  '/mnemo/', // the vault's clone of data-project-atlas in atlas mode (vault-on-mnemo.md)
   'log.txt',
   'reads.jsonl',
   '*.tmp',

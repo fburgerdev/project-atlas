@@ -14,6 +14,9 @@ test('names, documents, contents and sizes are judged; encrypted and allowed fil
   assert.match(check('apps/hestia/threads/t/uploads/Chrome Passwords Private.csv', 10, text('x')), /password/);
   assert.match(check('apps/x/server.pem', 10, text('x')), /key or certificate/);
   assert.match(check('apps/x/.env', 10, text('X=1')), /environment/);
+  assert.match(check('apps/hermes/whatsapp-auth/creds.json', 10, text('{}')), /login session/);
+  assert.match(check('apps/x/baileys_auth_info/session-1.json', 10, text('{}')), /login session/);
+  assert.equal(check('apps/x/author/notes.md', 10, text('notes')), null);
   assert.match(check('apps/hestia/threads/t/versions/v1__Formblatt.pdf', 10, text('x')), /personal document/);
   assert.match(check('apps/x/note.md', 20, text('key sk-ant-api03-abcdefghijklmnopqrstuvwxyz')), /Anthropic/);
   assert.match(check('apps/x/a.json', 20, text('{"k":"-----BEGIN PRIVATE KEY-----"}')), /private key/);

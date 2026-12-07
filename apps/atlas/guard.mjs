@@ -27,6 +27,8 @@ const NAME = [
   [/(^|\/)(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/, 'an SSH key'],
   [/(^|\/)\.env(\.[^/]*)?$/, 'an environment file with secrets'],
   [/(^|\/)(\.netrc|\.npmrc|\.pypirc)$/, 'a file with credentials'],
+  // A linked-device login (Hermes's WhatsApp keys in whatsapp-auth/): whoever has it reads the account.
+  [/(^|\/)[^/]*[-_]auth(_info[^/]*)?\//i, 'a login session (linked-device keys)'],
 ];
 
 const DOCUMENT = /\.(pdf|png|jpe?g|heic|webp|gif|bmp|tiff?|docx?|xlsx?|pptx?|odt|ods|csv|zip|7z|rar|tar|gz|mp4|mov|mkv|mp3|m4a|wav)$/i;
