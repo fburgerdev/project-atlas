@@ -51,10 +51,10 @@ Gmail ──(Atlas token)──▶ Hermes ──HTTP──▶ Hestia
 
 ## Steps
 
-1. **Hermes: read API.** `mail/since`, `search`, `thread`, `attachment`, key check. Tests with the fake `gmail` that `sync.test.mjs` already uses.
-2. **Hestia: `mailsource.js` and the switch.** Default `gmail`, so nothing changes until the switch is flipped. Tests: the same results through both backends.
-3. **Switch over on the laptop.** `mail: hermes`, run one brain update and compare it with the previous one.
-4. **Hand-off.** Hestia pulls `/api/handoff` every few minutes and opens a `mail-reply` thread for each one it takes. The brain update no longer creates reply threads (`## Mail to answer` is dropped), or creates only those Hermes missed.
+1. **Hermes: read API.** *Built 07-12-2026* (`lib/mailread.mjs`, routes `/api/mail/…`; the key only applies if `HERMES_KEY` is set).
+2. **Hestia: the switch.** *Built 07-12-2026*: `server/hermes.js`, with `google.js` asking Hermes when `config.mail` is `hermes`, so no separate `mailsource.js` was needed. Default `gmail`.
+3. **Switch over on the laptop.** *Done 07-12-2026*: `"mail": "hermes"` is in the laptop's `config.json`, and takes effect once Hestia has picked up the new version. The Pi stays on `gmail`.
+4. **Hand-off.** Decided 07-12-2026: Hermes decides, live. Hestia pulls `/api/handoff` every few minutes and opens a `mail-reply` thread for each one it takes. The brain update no longer creates reply threads (`## Mail to answer` is dropped), or creates only those Hermes missed.
 5. *(later)* Draft, send and archive into Hermes; Hestia's Gmail token goes. Calendar through Chronos.
 
 The contract "Hermes → Hestia (mails needing an answer)" in `atlas/docs/contracts.md` gets the format from steps 1 and 4.
