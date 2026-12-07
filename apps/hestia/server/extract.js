@@ -47,6 +47,7 @@ import { exportWorkFiles } from './workfiles.js';
 import { overLimit } from './notelimits.js';
 import { refreshSecrets } from './secrets.js';
 import * as gate from './gate.js';
+import { openReplyThread } from './handoff.js';
 import { block, dateDMY, dateTimeDMY, messageText, readPrompt, safeFileName, todayLine } from './util.js';
 
 let config;
@@ -148,7 +149,7 @@ export function extractionStatus() {
     clean: filedDone().length, // closed threads already in the brain, archived by the next update
     notes: Boolean((readPad('notes') || '').trim()),
     cards: readCardLog().filter((e) => e.ts > state.cardsLevel && e.type !== 'prep').length,
-    mail: google.googleConnected(),
+    mail: google.mailConnected(),
     mailLevel: state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
@@ -192,7 +193,7 @@ export async function mailFileLines(thread, filesDir) {
       fs.mkdirSync(filesDir, { recursive: true });
       const src = store.mailFilePath(thread.id, f.name);
       if (src) fs.copyFileSync(src, dest);
-      else if (google.googleConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
+      else if (google.mailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
       else throw new Error('not on this computer, and Gmail is not connected');
       lines.push(`${said}: \`${dest}\``);
     } catch (err) {
@@ -526,8 +527,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     let mailThreads = [];
     let mailError = '';
     let mailRead = false;
-    if (google.googleConnected()) {
-      setStep('Reading new mail');
+    if (google.mailConnected()) {
+      setStep(google.mailViaHermes() ? 'Reading new mail from Hermes' : 'Reading new mail');
       // The first time, look back one day.
       const since = state.mailLevel || pressedAt - 24 * 3600_000;
       try {
@@ -536,7 +537,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
         log(`brain update: read ${mailThreads.read ?? '?'} mail(s) since ${new Date(since).toISOString()}, skipped ${mailThreads.skipped ?? 0} automated`);
         if (mailThreads.length) {
           writeMail(dir, mailThreads, since);
-          material.push('- `Mail.md`');
+          material.push(google.mailViaHermes() ? '- `Mail.md` (read through Hermes, which already hands every mail that needs an answer to the app: leave "Mail to answer" empty)' : '- `Mail.md`');
         }
       } catch (err) {
         mailError = err.message;
@@ -643,21 +644,10 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     finishLevels();
 
     // Mail that needs an answer: one thread each, with Claude already drafting the reply.
+    // Through Hermes, Hermes hands these over itself within minutes (handoff.js).
     const replyThreads = [];
-    for (const m of report.mail.slice(0, 8)) {
-      const thread = store.createThread({ title: `Reply: ${m.subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply' });
-      store.updateThread(thread.id, { sessionProvider: result.provider });
-      runner.sendMessage(thread.id, [
-        'A mail arrived that needs an answer from Florian. The brain update noticed it; he has not seen it yet.',
-        '',
-        `Gmail thread id: ${m.threadId}`,
-        `Subject: ${m.subject}`,
-        `What it is about: ${m.why}`,
-        '',
-        'Read the conversation with the mail tools and the notes in the vault that it concerns. Then draft the reply as a mail file, with this thread id in `reply-to-thread:`. In your message, tell Florian in two or three sentences who wrote and what they want, say that a draft is ready, and ask the one thing you need from him, if any.',
-        'If the reply has to go out today (a deadline today or tomorrow, a call or meeting with the sender today, or they have waited too long already; check his calendar when a date matters), call mark_pressing with a one-line reason, so it reaches him while he focuses. Otherwise do not call it: the reply waits for Catch-up.',
-      ].join('\n'), { auto: true });
-      replyThreads.push(thread.id);
+    for (const m of google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
+      replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why, provider: result.provider }).id);
     }
 
     return {

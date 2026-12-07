@@ -8,7 +8,7 @@ const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 let tokenFn = () => accessToken('google');
 export const setTokenFn = (fn) => { tokenFn = fn; };
 
-async function api(url, { method = 'GET', body } = {}) {
+export async function api(url, { method = 'GET', body } = {}) {
   const token = await tokenFn();
   const res = await fetch(url.startsWith('http') ? url : GMAIL + url, {
     method,

@@ -26,7 +26,7 @@ function row(i, { log = false } = {}) {
   const cat = state.categories[i.category]?.label || i.category;
   const wants = !log && (i.replyNeeded || i.category === 'reply');
   const chips = [
-    i.replyNeeded ? '<span class="chip wants">reply needed</span>' : '',
+    i.replyNeeded ? (i.handedAt ? '<span class="chip wants" title="Hestia has a thread with a drafted reply">→ Hestia</span>' : '<span class="chip wants">reply needed</span>') : '',
     i.project ? `<span class="chip project">${esc(i.project)}</span>` : '',
     `<span class="chip">${esc(cat)}</span>`,
     i.deadline ? `<span class="chip">due ${esc(i.deadline)}</span>` : '',

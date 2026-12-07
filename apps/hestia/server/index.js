@@ -13,6 +13,7 @@ import * as runner from './runner.js';
 import * as stack from './stack.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
+import * as handoff from './handoff.js';
 import { initReads, logRead } from './reads.js';
 import * as queue from './queue.js';
 import * as cards from './cards.js';
@@ -1279,7 +1280,9 @@ runner.watchLeftOver(link.mayRunBackground);
 // The last line of what Claude runs in the background, for the thread's status line.
 runner.watchBackground();
 days.initDays(config, { mayRun: link.mayRunBackground, notesChanged: () => store.events.emit('brain', extraction.extractionStatus()) });
-events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.googleConnected() });
+events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.mailConnected() });
+// Mail Hermes marked "reply needed" becomes a reply thread within minutes (handoff.js).
+if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
 setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) runner.backfillSignatures().catch(() => {}); }, 20_000).unref?.();

@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
 import { defineServer, defineTool } from './mcptools.js';
+import * as hermes from './hermes.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -29,6 +30,7 @@ const pendingStates = new Map(); // state -> { redirectUri, expires }
 
 export function initGoogle(cfg) {
   config = cfg;
+  hermes.initHermes(cfg);
 }
 
 // For tests: replace the network.
@@ -59,6 +61,11 @@ export function googleStatus() {
 }
 
 export const googleConnected = () => googleStatus().connected;
+
+// Whether mail can be read: through Hermes when config.json says `"mail": "hermes"`,
+// else with this app's own Google sign-in. Drafts, Send and the calendar always need the latter.
+export const mailViaHermes = () => hermes.mailViaHermes();
+export const mailConnected = () => hermes.mailViaHermes() || googleConnected();
 
 // ---------- signing in ----------
 
@@ -239,6 +246,7 @@ function bodyText(payload) {
 }
 
 export async function gmailSearch({ query, max = 10 }) {
+  if (hermes.mailViaHermes()) return hermes.search({ query, max });
   const n = Math.min(Math.max(Number(max) || 10, 1), 25);
   const list = await api(`${GMAIL}/messages?${new URLSearchParams({ q: query, maxResults: String(n) })}`);
   const out = [];
@@ -286,6 +294,7 @@ export function attachmentsOf(payload) {
 }
 
 export async function gmailReadThread({ threadId }) {
+  if (hermes.mailViaHermes()) return hermes.readThread({ threadId });
   const thread = await api(`${GMAIL}/threads/${encodeURIComponent(threadId)}?format=full`);
   return (thread.messages || []).map((m) => {
     let text = bodyText(m.payload);
@@ -309,6 +318,7 @@ export async function gmailReadThread({ threadId }) {
 // the message and the part, so it can be fetched again later (on another computer, by
 // the brain update) without anything stored but those two.
 export async function gmailAttachment({ messageId, part }) {
+  if (hermes.mailViaHermes()) return hermes.attachment({ messageId, part });
   const m = await api(`${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`);
   let found = null;
   walkParts(m.payload, (p) => { if (!found && p.filename && String(p.partId) === String(part)) found = p; });
@@ -389,6 +399,7 @@ export function isAutomated(headers, labels = []) {
 // Gmail's Promotions and Social tabs, and automated mail (judged from the headers, so
 // skipping it costs one small request each). Returns the threads and what was skipped.
 export async function gmailSince(sinceMs) {
+  if (hermes.mailViaHermes()) return hermes.since(sinceMs);
   const q = `after:${Math.floor(sinceMs / 1000)} -in:drafts -in:spam -in:trash -category:promotions -category:social`;
   const ids = [];
   let pageToken = '';
