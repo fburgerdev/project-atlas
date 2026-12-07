@@ -70,6 +70,8 @@ The smallest manifest an app carries:
 
 ## Installing apps on a device
 
+**On the machine Atlas runs on** (the laptop, Windows included), "Install on device" needs no SSH. An app whose `atlas.json` has a `local.start` is run by Atlas itself from the project-atlas clone: it joins `run` in Atlas's `config.json`, starts, restarts when it stops, and gets every new version (see Data). An app with `local.install` (Odysseus: `npm run install-local`) is a desktop app that Atlas builds and installs. Removing it stops the app and takes it off `run`; its data stays. Hestia starts itself and Atlas already runs, so both are refused with a reason. Apps Atlas runs here are recorded as installed on this device at every start.
+
 "Install on device" installs the app itself when three things hold: the app's repo has an `atlas.json`, the device has an SSH target (Devices → Edit, e.g. `pi`, a host alias from `~/.ssh/config`), and the device runs Linux. Atlas then runs a script there over SSH:
 
 1. clones the repo into `~/<repo name>` (or pulls it), runs the install steps;

@@ -31,7 +31,8 @@ const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/project-atlas';
 const LIB_UI_DIR = process.env.ATLAS_LIB_UI_DIR ?? (process.env.ATLAS_LIB_UI ? '' : 'packages/lib-ui');
-const DATA_REPO = process.env.ATLAS_DATA_REPO ?? 'fburgerdev/data-atlas';
+// No default repo any more: data-atlas is read only (07-12-2026); without a data home Atlas works on a local file.
+const DATA_REPO = process.env.ATLAS_DATA_REPO ?? '';
 const MANIFEST_REF = process.env.ATLAS_MANIFEST_REF || '';
 
 mkdirSync(DATA, { recursive: true });
