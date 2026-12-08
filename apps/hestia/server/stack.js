@@ -27,6 +27,7 @@
 import * as store from './store.js';
 import * as repos from './repos.js';
 import * as ship from './ship.js';
+import { getState, tierForProvider } from './state.js';
 import { log } from './config.js';
 import { dateTimeDMY, messageText } from './util.js';
 
@@ -105,7 +106,7 @@ export async function addTask(leadId, { title, goal, files = [], done = '', repo
     hidden: true, stackOf: leadId, round: stack.round, stackBase: stack.branch,
     repo: full, repoSet: true, repoMain: stack.branch,
     brief: { goal: String(goal || '').trim(), files: (files || []).map((f) => String(f).trim()).filter(Boolean).slice(0, 40), done: String(done || '').trim() },
-    taskState: 'queued', nextTier: lead.lastTier || '', lead: lead.title,
+    taskState: 'queued', nextTier: tierForProvider(lead.lastTier, getState().automaticProvider), lead: lead.title,
   });
   log(`stack: "${lead.title}" added the task "${name}"`);
   pump(leadId);

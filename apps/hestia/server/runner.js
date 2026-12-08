@@ -1161,16 +1161,7 @@ async function runTurn(threadId, prompt) {
       }
       return out;
     };
-    let result = await turnOn(threadProvider(tier));
-    // ChatGPT cannot take it here (not signed in, unreachable, at its limit): the turn is
-    // done on Claude rather than not at all, and the thread says so.
-    if (turnProvider !== 'claude' && result.unavailable && !result.aborted) {
-      log(`thread "${thread.title}": ChatGPT not available (${String(result.error).slice(0, 200)}); this turn runs on Claude`);
-      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[ChatGPT could not take this turn (${String(result.error).replace(/\s+/g, ' ').slice(0, 160)}), so the app ran it on Claude, on ${dateTimeDMY(Date.now())}.]` });
-      run.parts.length = 0;
-      run.text = '';
-      result = await turnOn('claude');
-    }
+    const result = await turnOn(threadProvider(tier));
 
     // How big the conversation is now and when it was last read: Claude keeps what it
     // has read ready for an hour, per model (stickyTier below).
@@ -1672,7 +1663,7 @@ export async function tierFor(threadId, prompt) {
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
   const settings = getState();
-  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
+  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || settings.automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';
