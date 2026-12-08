@@ -662,3 +662,17 @@ test('pomodoro: 25 minutes, a break he starts, an hour after every fourth', asyn
   assert.deepEqual(pomodoroFrom('stop', p, at), off);
   assert.equal(pomodoroFrom('nonsense', p, at), null);
 });
+test('sleep clears a Pomodoro across a closed night and permits a fresh waking session', async () => {
+  const { sleepEndsRound } = await import('../public/pomodoro-sleep.js');
+  const sleep = { on: true, from: '23:00', to: '07:00' };
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  for (const timer of [
+    { phase: 'work', until: at(8, 23, 15) },
+    { phase: 'break', long: true, until: at(8, 23, 50) },
+  ]) {
+    assert.equal(sleepEndsRound(timer, sleep, at(8, 22, 59)), false);
+    assert.equal(sleepEndsRound(timer, sleep, at(8, 23)), true);
+    assert.equal(sleepEndsRound(timer, sleep, at(9, 7)), true);
+  }
+  assert.equal(sleepEndsRound({ phase: 'work', until: at(9, 7, 25) }, sleep, at(9, 7)), false);
+});

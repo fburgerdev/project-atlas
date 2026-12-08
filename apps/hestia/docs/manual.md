@@ -313,7 +313,7 @@ From 00:00 to 08:00 Claude is away. The app stays open: you can read everything,
 
 ## Pomodoro
 
-**Pomodoro** in the top bar starts 25 minutes of work; the button counts the minutes down. When they are up, the app covers itself, and you start the break yourself: **5 minutes**, and after every fourth pomodoro **1 hour**. The break covers the app too, with its countdown; when it is over, **Start pomodoro 2** (and so on) starts the next one. **Stop pomodoros** on the screen, or clicking the top-bar button twice, ends the round and the count starts at 1 again. The timer is kept in the app's state, so laptop, Pi and phone show the same one, at sleep time too. A soft chime rings when the 25 minutes or a break are up, on every device you have clicked in since it opened (browsers allow sound only after a click). Hide the button in Settings → Layout.
+**Start 25 minutes** opens the inbox for a work session. The timer stays in sync across devices and reloads. When time is up, start a five-minute break, or an hour after every fourth session. The break screen counts down and waits for you to start the next session. Stopping a round returns you to the start screen and resets the count. Sleep hours end the round and leave the inbox accessible until morning.
 
 ## The laptop and the Pi
 

@@ -3,6 +3,7 @@
 
 import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
+import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { parseMail, serializeMail } from '/mail.js';
 
 const $ = (id) => document.getElementById(id);
@@ -4177,7 +4178,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // state holds it, so laptop, Pi and phone show the same timer.
 
 const POMO_EVERY = 4;
-const pomoScreen = h('div', { class: 'sleep pomo', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pomodoro' });
+const pomoScreen = h('dialog', { class: 'sleep pomo', hidden: true, 'aria-label': 'Pomodoro' });
+pomoScreen.addEventListener('cancel', event => event.preventDefault());
 document.body.append(pomoScreen);
 let pomoKey = '';
 let pomoLeft = null; // the countdown on the break screen
@@ -4263,14 +4265,16 @@ function scheduleChime(at) {
 
 function checkPomodoro() {
   const p = pomoNow();
-  const stage = pomoStage(p);
+  const night = Boolean(sleepWindow());
+  const stage = sleepEndsRound(p, S.settings?.sleep) ? 'off' : pomoStage(p);
+  document.getElementById('pomodoro').disabled = night;
   renderPomoButton(stage, p);
   // A running pomodoro or break has its chime waiting; anything else has none.
   scheduleChime(stage === 'work' || stage === 'break' ? p.until : 0);
   // The sleep screen comes first; the pomodoro waits behind it.
-  const show = ['due', 'break', 'over'].includes(stage) && sleepScreen.hidden;
+  const show = stage !== 'work' && !night;
   if (!show) {
-    if (!pomoScreen.hidden) { pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
+    if (!pomoScreen.hidden) { pomoScreen.close(); pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
     pomoKey = '';
     return;
   }
@@ -4282,7 +4286,9 @@ function checkPomodoro() {
     const stop = h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => pomodoro('stop') }, 'Stop pomodoros');
     pomoLeft = null;
     let body;
-    if (stage === 'due') {
+    if (stage === 'off') {
+      body = [h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
+    } else if (stage === 'due') {
       body = [h('h1', { class: 'sleep-title' }, `Pomodoro ${((done - 1) % POMO_EVERY) + 1} done.`),
         h('p', { class: 'sleep-text' }, long ? `That was the fourth. Take an hour: everything here keeps.` : `Five minutes away from the screen. ${POMO_EVERY - (done % POMO_EVERY)} to go until the long break.`),
         h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('break') }, long ? 'Start the 1-hour break' : 'Start the 5-minute break'), stop];
@@ -4294,7 +4300,7 @@ function checkPomodoro() {
       const next = (p.count % POMO_EVERY) + 1;
       body = [h('h1', { class: 'sleep-title' }, 'Break over.'),
         h('p', { class: 'sleep-text' }, `Pomodoro ${next} of ${POMO_EVERY} is next: 25 minutes.`),
-        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, `Start pomodoro ${next}`), stop];
+        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
     }
     pomoScreen.replaceChildren(h('div', { class: 'sleep-inner' }, h('div', { class: 'pomo-mark', 'aria-hidden': 'true' }), ...body));
   }
@@ -4303,10 +4309,11 @@ function checkPomodoro() {
     pomoScreen.hidden = false;
     document.body.classList.add('is-pomo');
     try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    pomoScreen.showModal();
   }
 }
 setInterval(checkPomodoro, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPomodoro(); });
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
 //
