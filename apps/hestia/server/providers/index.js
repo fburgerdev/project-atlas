@@ -1,6 +1,5 @@
 // The AI providers a turn can run on. Each adapter runs one turn and reports it as the
-// app's events; the contract is in docs/providers.md. Claude runs everything; ChatGPT
-// (OpenAI's Codex) runs the small jobs without tools when Settings → General says so.
+// app's events. The adapter contract is in docs/providers.md.
 
 import * as claude from './claude.js';
 import * as codex from './codex.js';
@@ -25,8 +24,7 @@ export function getProvider(name = DEFAULT_PROVIDER) {
   return p;
 }
 
-// Which provider a turn runs on: the one it names, else ChatGPT for the small jobs
-// without tools when `background` (state.js) says 'codex', else Claude.
+// An explicit selection wins over the default for automatic work.
 export function chooseProvider({ provider, mode, background = DEFAULT_PROVIDER }) {
   if (provider) return { name: provider, chosen: false };
   if (background && background !== DEFAULT_PROVIDER && (registry()[background]?.MODES || []).includes(mode)) return { name: background, chosen: true };

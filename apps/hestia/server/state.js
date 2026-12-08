@@ -76,6 +76,14 @@ export function allTiers(quick = load().quick) {
   }
   return { ...TIERS, ...codex, ...own };
 }
+// Preserve the model and effort choice when a new chat starts on another provider.
+export function tierForProvider(name, provider, quick = load().quick) {
+  const button = quick.find(q => ['claude', 'codex'].some(p => quickIdFor(q, p) === name));
+  if (button) return quickIdFor(button, provider);
+  const base = String(name || '').replace(/^codex-/, '');
+  return TIER_NAMES.includes(base) ? (provider === 'codex' ? `codex-${base}` : base) : '';
+}
+
 export const isTier = (name) => typeof name === 'string' && Object.hasOwn(allTiers(), name);
 // What quick select shows, in his order.
 export function quickNames(quick = load().quick) {
@@ -178,6 +186,8 @@ function load() {
     // first start
   }
   state = { ...DEFAULTS, ...stored };
+  // Before Follow chat existed, the saved small-task provider was a fixed choice.
+  if (!Object.hasOwn(stored, 'followChat') && BACKGROUND_PROVIDERS.includes(stored.background)) state.followChat = false;
   if (!MODELS.includes(state.model)) state.model = DEFAULTS.model;
   if (!EFFORTS.includes(state.effort)) state.effort = DEFAULTS.effort;
   // Until 13-11-2026 a fixed tier could be set here too. Such a state reads as Auto now.

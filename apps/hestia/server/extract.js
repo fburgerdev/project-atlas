@@ -678,7 +678,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     // Through Hermes, Hermes hands these over itself within minutes (handoff.js).
     const replyThreads = [];
     for (const m of google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
-      replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why, provider: result.provider }).id);
+      replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why }).id);
     }
 
     return {

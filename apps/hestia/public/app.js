@@ -2191,16 +2191,31 @@ function askChoice({ label, aria, items, def, go }) {
   tierAsk = ask;
   els.input.focus();
 }
+function composerTiers() {
+  let names = quickList();
+  let def = askDefault(names);
+  if (!S.settings.quickByProvider) {
+    const paired = S.settings.providerQuickNames?.[chatProvider()];
+    const mapped = paired?.[names.indexOf(def)];
+    if (mapped) {
+      def = mapped;
+      if (!S.settings.quick?.length) names = paired;
+      else if (!names.includes(mapped)) names = [...names, mapped];
+    }
+  }
+  return { names, def };
+}
 function askTier(go) {
-  const names = quickList();
+  const { names, def } = composerTiers();
   askChoice({
     label: 'How much?', aria: 'How much is this worth?',
     items: names.map(n => {
       const tier = S.settings.tiers?.[n];
       const label = tier?.label || n;
-      return { key: n, label, about: tier?.about };
+      return { key: n, label: names.some(other => other !== n && S.settings.tiers?.[other]?.label === label)
+        ? `${label} · ${PROVIDER_LABELS[tier.provider || 'claude']}` : label, about: tier?.about };
     }),
-    def: askDefault(names),
+    def,
     go,
   });
   tierAsk.refreshProvider = () => {
@@ -2634,6 +2649,7 @@ async function refreshThread() {
 }
 
 function openNew(project = '') {
+  newChatProvider = '';
   saveDraft();
   closeTierAsk();
   if (phone.matches) setRail(false);
@@ -3254,11 +3270,13 @@ function fillGeneral(body) {
 // The AI used when automatic work starts.
 function backgroundFields() {
   const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
-  const note = h('p', { class: 'panel-note' }, 'Follow chat uses the open chat’s AI for brain and Gmail updates. Queue ordering, digests and reports use the AI of the last chat you wrote to. Choose an AI here to pin these jobs to it.');
+  const note = h('p', { class: 'panel-note' }, 'This AI starts new chats and runs automatic work, including cards, repair chats and small tasks. Follow chat uses the last chat you wrote to, or the open chat for a brain update.');
   const state = h('span', { class: 'status' });
-  const pick = h('select', { class: 'select', 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
+  const pick = h('select', { class: 'select', 'aria-label': 'AI for new chats and automatic tasks', onchange: async (e) => {
     const value = e.target.value;
     try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
+    renderSettings();
+    checkUsage();
     check();
   } },
   h('option', { value: 'follow', selected: now === 'follow' }, 'Follow chat'),
@@ -3272,7 +3290,7 @@ function backgroundFields() {
     }).catch(() => { state.textContent = ''; });
   };
   check();
-  return [h('h3', { class: 'window-head' }, 'Automatic jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
+  return [h('h3', { class: 'window-head' }, 'AI for new chats and automatic tasks ', state), note, h('div', { class: 'sleep-fields' }, pick)];
 }
 
 for (const b of els.settings.querySelectorAll('.window-tab')) b.addEventListener('click', () => openSettings(b.dataset.tab));
@@ -4792,12 +4810,13 @@ function renderSettings() {
   };
   const kept = t?.keepTier && s.tiers?.[t.keepTier] ? t.keepTier : '';
   const mode = s.tier === 'ask' ? 'ask' : 'auto'; // an older state may still name a tier
+  const { names, def } = composerTiers();
   picker(els.tier, {
     options: ['auto', 'ask'],
     value: kept ? 'kept' : mode,
     name: (n) => (n === 'auto' ? 'Auto' : n === 'ask' ? 'Quick select' : `${s.tiers?.[kept]?.label || kept}, kept`),
     describe: (n) => (n === 'auto' ? 'Picked per message by a cheap model, so you never have to choose.'
-      : `Send asks first: ${quickList().length} buttons over the box, 1 to ${quickList().length}, or Enter for ${s.tiers?.[askDefault()]?.label || 'Default'}. Settings → General sets the buttons and that one.`),
+      : `Send asks first: ${names.length} buttons over the box, or Enter for ${s.tiers?.[def]?.label || 'Default'}. Settings → General sets the buttons and that one.`),
     onPick: (n) => {
       closeTierAsk();
       if (kept) {

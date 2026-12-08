@@ -61,15 +61,14 @@ A thread's session belongs to the provider that made it. A thread whose session 
 `server/providers/codex.js` runs a turn through `@openai/codex-sdk`, which starts the Codex CLI that ships with it (`@openai/codex`), signed in with the ChatGPT subscription.
 
 - **Sign in** once per computer: `npm run login -- codex` prints a link and a code to enter in the browser (works on the Pi). `npm run login -- codex status` says whether it is signed in.
-- **Automatic jobs run on** in Settings → General defaults to Follow chat. Brain and Gmail updates take the open chat’s provider. Other automatic jobs use the provider of the last chat Florian messaged, falling back to the configured default. Choosing Claude or ChatGPT pins the background jobs to that provider.
-- **Falls back to Claude** for a job the setting sent to ChatGPT when Codex is not signed in on this computer, not installed, cannot reach OpenAI, or is at its limit. A ChatGPT limit never holds Claude's work (`limits.js` only counts Claude's).
+- **AI for new chats and automatic tasks** in Settings → General selects the provider for new conversations, card runs, repair chats and small jobs. Follow chat uses the last chat Florian messaged, or the open chat for a brain update.
 - **Models**: `haiku` → `gpt-6-luna`, `sonnet` → `gpt-6.2-sol`, `opus` and `fable` → `gpt-6.2-astra` (fable at `xhigh` effort). From `codex debug models`, 30-11-2026.
 - **How it runs**: read-only sandbox, no approvals, an empty working folder of its own (`codex-plain/` in the data folder), no AGENTS.md, web search only in `lookup`. The app's instructions go in as `developer_instructions`, or into the input when longer than 6,000 characters (the Windows command line is short). The session file of a job is removed afterwards. Usage lines carry `provider: "codex"` and cost 0 (subscription).
 - **Text** arrives a reply at a time, not word by word.
 
 ### Threads on ChatGPT
 
-Quick select names the provider for a turn. Auto retains the session’s provider. Stack tasks inherit the lead’s tier. A Codex brain update uses the extract policy, disables web search and keeps its provider when it resumes to shorten notes or answer filing questions.
+Quick select names the provider for a turn. Auto retains the session’s provider. Stack tasks use the lead’s tier on the automatic provider. A Codex brain update uses the extract policy, disables web search and keeps its provider when it resumes to shorten notes or answer filing questions.
 
 `server/providers/codexthread.js` runs such a turn through Codex's app server (`codex app-server`, JSON lines over stdio, its experimental API on), one process per turn:
 
@@ -78,7 +77,6 @@ Quick select names the provider for a turn. Auto retains the session’s provide
 - **Messages added mid-turn** go in with `turn/steer`.
 - **Text** streams word by word (`item/agentMessage/delta`).
 - **Sessions**: Codex's thread id. A thread records which AI its session belongs to (`sessionProvider`); a turn on the other AI starts from the thread's text (`recap`). A session Codex no longer has reads as "No conversation found", like Claude's.
-- **Falls back to Claude** when ChatGPT is not signed in, unreachable or at its limit, and the thread says so in a line.
 - **What the agent is told on top** (`THREAD_NOTE` in `codex.js`): the tool namespaces, files read with shell commands and written with apply_patch, no background jobs that wake it (start detached, `continue_later`), no sub-agents, web pages by search or curl from the workbench.
 - **Checked** against codex-cli 0.172.0 with a real turn on the Pi, 01-12-2026: the vault stayed unchanged, a file went into the artifacts folder, Calendar and show_file were called, the next turn resumed the session. `node scripts/try-codex-thread.mjs` runs the same check where Codex is signed in.
 

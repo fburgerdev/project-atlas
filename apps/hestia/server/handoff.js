@@ -19,9 +19,9 @@ const LOOK_BACK_MS = 24 * 3600_000;
 const AT_MOST = 8; // per round, as the brain update did
 
 // One thread for one mail: Claude reads it, drafts the reply and says what it needs.
-export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update', provider }) {
+export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update' }) {
   const thread = store.createThread({ title: `Reply: ${subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply' });
-  store.updateThread(thread.id, { mailThreadId: threadId, ...(provider ? { sessionProvider: provider } : {}) });
+  store.updateThread(thread.id, { mailThreadId: threadId });
   runner.sendMessage(thread.id, [
     `A mail arrived that needs an answer from Florian. ${source} noticed it; he has not seen it yet.`,
     '',
