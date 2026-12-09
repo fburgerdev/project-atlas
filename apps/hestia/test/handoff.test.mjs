@@ -73,7 +73,7 @@ test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmai
   const boxes = ['primary@example.test', 'shared@example.test'];
   const items = boxes.map(mailbox => ({
     id: 'outlook:user:' + mailbox + ':id/+', provider: 'outlook', source: 'outlook', account: 'user',
-    mailbox, conversationId: 'one-conversation', messageIds: ['id/+'], date: now, replyNeeded: true, subject: 'Meeting',
+    mailbox: 'b:user:' + mailbox, mailboxName: mailbox, conversationId: 'one-conversation', messageIds: ['id/+'], date: now, replyNeeded: true, subject: 'Meeting',
   }));
   let first = true;
   let mismatch = true;
@@ -83,7 +83,7 @@ test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmai
     assert.equal(request.pathname, '/api/mail/evidence');
     const identity = Object.fromEntries(request.searchParams);
     reads.push(identity);
-    return Response.json({ ...identity, mailbox: mismatch && identity.mailbox === boxes[0] ? boxes[1] : identity.mailbox, text: 'Original for ' + identity.mailbox });
+    return Response.json({ ...identity, mailbox: mismatch && identity.mailbox === items[0].mailbox ? items[1].mailbox : identity.mailbox, text: 'Original for ' + identity.mailbox });
   } });
   const options = { now, legacy: async () => [], fetchChanges: async () => {
     const changes = first ? items.map(item => ({ type: 'added', item })) : [];
@@ -96,10 +96,12 @@ test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmai
   const thread = store.getThread(id);
   assert.equal(thread.mailThreadId, undefined);
   assert.equal(thread.outlookItem, items[0].id);
-  assert.deepEqual(reads.map(r => r.mailbox), [...boxes, boxes[0]]);
-  assert.deepEqual(reads[0], { provider: 'outlook', conversationId: 'one-conversation', messageId: 'id/+', mailbox: boxes[0], account: 'user' });
+  assert.deepEqual(reads.map(r => r.mailbox), [items[0].mailbox, items[1].mailbox, items[0].mailbox]);
+  assert.deepEqual(reads[0], { provider: 'outlook', conversationId: 'one-conversation', messageId: 'id/+', mailbox: items[0].mailbox });
+  store.loadThreads();
+  assert.deepEqual(store.getThread(id).mailSource, { source: 'outlook', provider: 'outlook', account: 'user', mailbox: items[0].mailbox, mailboxName: boxes[0], conversationId: 'one-conversation', messageIds: ['id/+'] });
   const prompt = store.readMessages(id)[0].text;
-  assert.match(prompt, /Original for primary@example.test/);
+  assert.match(prompt, /Original for b:user:primary@example.test/);
   assert.match(prompt, /Outlook reply.txt/);
   assert.deepEqual(await handoff.pollFeed(options), []);
   assert.equal(store.listThreads().filter(t => t.outlookItem).length, 2);

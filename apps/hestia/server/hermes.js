@@ -51,7 +51,6 @@ export async function outlookMessage(item, messageId) {
   const { conversationId, mailbox, account } = item;
   if (!messageId || !conversationId || !mailbox) throw new Error('Outlook message identity is incomplete');
   const query = new URLSearchParams({ provider: 'outlook', conversationId, messageId, mailbox });
-  if (account) query.set('account', account);
   const m = await get('/api/mail/evidence?' + query);
   if (m.provider !== 'outlook' || m.mailbox !== mailbox || m.conversationId !== conversationId || m.messageId !== messageId
     || (m.account && account && m.account !== account) || typeof m.text !== 'string' || (!m.text.trim() && !m.attachments?.length)) {
