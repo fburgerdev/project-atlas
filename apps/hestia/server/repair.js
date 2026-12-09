@@ -20,6 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR, LOG_FILE, log } from './config.js';
 import * as store from './store.js';
+import { getState } from './state.js';
 import { readPrompt } from './util.js';
 
 const SEEN = path.join(DATA_DIR, 'repairs.json');
@@ -58,7 +59,7 @@ export function report(source, message) {
     let tail = '';
     try { tail = fs.readFileSync(LOG_FILE, 'utf8').split('\n').slice(-60).join('\n'); } catch { /* no log */ }
     const thread = store.createThread({ title: `Repair: ${source}`.slice(0, 100), kind: 'repair' });
-    store.updateThread(thread.id, { projectGuessed: true, repo: config.repair?.repo || 'fburgerdev/project-atlas', repoSet: true, keepTier: 'high' });
+    store.updateThread(thread.id, { projectGuessed: true, repo: config.repair?.repo || 'fburgerdev/project-atlas', repoSet: true, keepTier: getState().automaticProvider === 'codex' ? 'codex-high' : 'high' });
     deps.send(thread.id, readPrompt('repair.md', { source, message: String(message).slice(0, 3000), log: tail, repo: config.repair?.repo || 'fburgerdev/project-atlas' }), { auto: true });
     log(`repair: opened a thread for "${source}": ${String(message).slice(0, 160)}`);
     return thread.id;

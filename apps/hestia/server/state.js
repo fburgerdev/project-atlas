@@ -3,6 +3,7 @@
 // of the app's data.
 
 import fs from 'node:fs';
+import { sleepEndsRound } from '../public/pomodoro-sleep.js';
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
 import { events } from './store.js';
@@ -75,6 +76,14 @@ export function allTiers(quick = load().quick) {
   }
   return { ...TIERS, ...codex, ...own };
 }
+// Preserve the model and effort choice when a new chat starts on another provider.
+export function tierForProvider(name, provider, quick = load().quick) {
+  const button = quick.find(q => ['claude', 'codex'].some(p => quickIdFor(q, p) === name));
+  if (button) return quickIdFor(button, provider);
+  const base = String(name || '').replace(/^codex-/, '');
+  return TIER_NAMES.includes(base) ? (provider === 'codex' ? `codex-${base}` : base) : '';
+}
+
 export const isTier = (name) => typeof name === 'string' && Object.hasOwn(allTiers(), name);
 // What quick select shows, in his order.
 export function quickNames(quick = load().quick) {
@@ -98,6 +107,7 @@ const DEFAULTS = {
   askDefault: 'default', // the tier quick select starts on
   quick: [], // his own quick select buttons: [{ id, label, model, effort }]; none = the five tiers
   mailLevel: 0, // mail up to this moment has been through a brain update
+  waLevel: 0, // WhatsApp (through Hermes) up to this moment has been through a brain update
   cardsLevel: 0, // card outcomes up to this moment have been through a brain update
   sleep: { on: true, from: '00:00', to: '08:00' }, // the app shows a go-to-sleep screen in between
   // Off is Catch-up: everything. On, either `deep` (his own threads, until his sleep time)
@@ -176,6 +186,8 @@ function load() {
     // first start
   }
   state = { ...DEFAULTS, ...stored };
+  // Before Follow chat existed, the saved small-task provider was a fixed choice.
+  if (!Object.hasOwn(stored, 'followChat') && BACKGROUND_PROVIDERS.includes(stored.background)) state.followChat = false;
   if (!MODELS.includes(state.model)) state.model = DEFAULTS.model;
   if (!EFFORTS.includes(state.effort)) state.effort = DEFAULTS.effort;
   // Until 13-11-2026 a fixed tier could be set here too. Such a state reads as Auto now.
@@ -221,6 +233,7 @@ export function reloadState() { state = null; }
 
 export function getState() {
   const s = { ...load() };
+  if (sleepEndsRound(s.pomodoro, s.sleep)) s.pomodoro = { ...DEFAULTS.pomodoro };
   s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
   if (s.focus?.on && !inFocus()) s.focus = { ...DEFAULTS.focus };
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
@@ -292,6 +305,7 @@ export function setState(patch) {
     } else next.askDefault = patch.askDefault;
   }
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
+  if (Number.isFinite(patch.waLevel)) next.waLevel = patch.waLevel;
   if (Number.isFinite(patch.handoffSince)) next.handoffSince = patch.handoffSince; // handoff.js: Hermes's hand-off took mail from here on
   if (Number.isFinite(patch.cardsLevel)) next.cardsLevel = patch.cardsLevel;
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.
@@ -305,7 +319,6 @@ export function setState(patch) {
   if (Array.isArray(patch.replies)) next.replies = cleanReplies(patch.replies);
   if (patch.look && typeof patch.look === 'object') next.look = cleanLook(patch.look, next.look);
   if (patch.alt && typeof patch.alt === 'object') next.alt = cleanAlt(patch.alt, next.alt);
-  if (typeof patch.pomodoro === 'string') { const p = pomodoroFrom(patch.pomodoro, next.pomodoro); if (p) next.pomodoro = p; }
   if (patch.focus != null) { const f = focusFrom(patch.focus, next.sleep); if (f) next.focus = f; }
   if (patch.sleep && typeof patch.sleep === 'object') {
     const sl = { ...DEFAULTS.sleep, ...next.sleep };
@@ -313,6 +326,11 @@ export function setState(patch) {
     if (HHMM.test(patch.sleep.from || '')) sl.from = patch.sleep.from;
     if (HHMM.test(patch.sleep.to || '')) sl.to = patch.sleep.to;
     next.sleep = sl;
+  }
+  if (sleepEndsRound(next.pomodoro, next.sleep)) next.pomodoro = { ...DEFAULTS.pomodoro };
+  if (typeof patch.pomodoro === 'string') {
+    const timer = pomodoroFrom(patch.pomodoro, next.pomodoro);
+    if (timer && !sleepEndsRound(timer, next.sleep)) next.pomodoro = timer;
   }
   state = next;
   const tmp = `${FILE}.${process.pid}.tmp`;

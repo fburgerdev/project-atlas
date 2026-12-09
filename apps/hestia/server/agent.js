@@ -33,16 +33,9 @@ export async function runAgent(params) {
   const started = Date.now();
   // The stand-in, or the provider the turn asks for: the one it names, else ChatGPT for
   // the small jobs when Settings say so, else Claude.
-  let provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.background || backgroundSetting() }).name);
+  const provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.background || backgroundSetting() }).name);
   try {
-    let out = await (provider ? provider.run(params) : runFake(params));
-    // Chosen by the setting, but ChatGPT cannot run on this computer (not signed in, not
-    // installed) or is at its limit: the job is done on Claude rather than not at all.
-    if (out.unavailable && provider.name !== DEFAULT_PROVIDER && !params.provider && !(params.mode === 'extract' && out.sessionId)) {
-      log(`${provider.label} is not available here (${out.error}); this ${params.mode} job runs on Claude`);
-      provider = getProvider(DEFAULT_PROVIDER);
-      out = await provider.run(params);
-    }
+    const out = await (provider ? provider.run(params) : runFake(params));
     const durationMs = Date.now() - started;
     // The stand-in reports a made-up amount, so the usage view has something to show.
     const usage = out.usage || (params.fake ? { input_tokens: 1200, output_tokens: Math.ceil((out.text || '').length / 4) } : null);

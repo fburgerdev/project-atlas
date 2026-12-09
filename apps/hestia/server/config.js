@@ -249,6 +249,13 @@ export function loadConfig() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULTS, null, 2) + '\n');
   }
   const config = { ...DEFAULTS, ...stored };
+  // Early installs saved the two-file default in config.json, so the newer
+  // reply-format guide never reached those threads. Keep custom lists intact.
+  if (['Claude', 'Agent'].some(folder =>
+    stored.preload?.length === 2 &&
+    stored.preload[0] === `${folder}/Instructions.md` &&
+    stored.preload[1] === `${folder}/Thinking With Me.md`
+  )) config.preload = [...DEFAULTS.preload];
   for (const key of ['google', 'hermes', 'voice', 'queue', 'cards', 'report', 'github', 'repair', 'limits', 'leftOver', 'autoRetry', 'ci', 'vault']) config[key] = { ...DEFAULTS[key], ...(stored[key] || {}) };
   const piper = stored.voice?.piper || {};
   config.voice.piper = { ...DEFAULTS.voice.piper, ...piper, voices: { ...DEFAULTS.voice.piper.voices, ...(piper.voices || {}) } };

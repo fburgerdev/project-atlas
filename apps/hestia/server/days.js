@@ -35,7 +35,7 @@ import { readCardLog } from './cards.js';
 import { areaOfProject, areaRanks, repoOf } from './projects.js';
 import { gmailLink } from './mailhistory.js';
 import { redact } from './secrets.js';
-import { readPad, writePad } from './state.js';
+import { getState, readPad, writePad } from './state.js';
 import { dateDMY, dateTimeDMY, readPrompt, replaceFile } from './util.js';
 
 const execFileP = promisify(execFile);
@@ -431,7 +431,7 @@ export function dueDay({ now, at, madeAt, active }) {
 
 const settled = new Set(); // days over and done, not looked at again
 function tick() {
-  if (!config.report?.auto || running || pending.length || !deps.mayRun() || limitedUntil() || !brain.brainStatus().ready) return;
+  if (!config.report?.auto || running || pending.length || !deps.mayRun() || (getState().automaticProvider === 'claude' && limitedUntil()) || !brain.brainStatus().ready) return;
   const now = Date.now();
   const before = shiftDay(dayOf(now), -1);
   const due = dueDay({

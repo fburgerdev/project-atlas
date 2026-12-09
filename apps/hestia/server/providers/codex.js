@@ -23,8 +23,7 @@ import { describeTool } from '../activity.js';
 
 export const name = 'codex';
 export const label = 'ChatGPT';
-export const MODES = ['plain', 'lookup', 'extract']; // what the background setting may send here
-export const THREAD_MODES = ['thread']; // what a ChatGPT button in quick select may
+export const MODES = ['plain', 'lookup', 'extract', 'thread']; // what the background setting may send here
 const INLINE_MAX = 6000;
 
 // The app's model names (Claude's families, state.js) onto Codex's catalog as of
@@ -50,8 +49,7 @@ export function friendlyError(text) {
 
 export const limitFromError = (message) => limitOf({ error: message });
 
-// Whether a failed run means Codex cannot run here at all (not signed in, not installed),
-// so the job is better done on Claude than not done.
+// A sign-in failure or missing executable prevents Codex from starting.
 export const unavailable = (text) => SIGNED_OUT.test(String(text || '')) || MISSING.test(String(text || ''));
 
 // Where Codex works for the jobs without tools: an empty folder of the app's own, so it
@@ -120,16 +118,15 @@ If a command to read an allowed vault file is denied, retry once with a single p
 
 export async function run(params) {
   const { prompt, systemAppend, model, effort, mode, signal, onEvent } = params;
-  if (!MODES.includes(mode) && !THREAD_MODES.includes(mode)) throw new Error(`ChatGPT does not run "${mode}" turns.`);
+  if (!MODES.includes(mode)) throw new Error(`ChatGPT does not run "${mode}" turns.`);
   const slug = modelFor(model);
-  // Not signed in here: said at once, so runAgent hands the job to Claude, instead of
-  // after Codex has tried to reach OpenAI for several seconds.
+  // Report sign-in failures before starting the turn.
   const login = await loginStatus();
   if (!login.signedIn) {
     const error = friendlyError(`Not logged in: ${login.how}`);
     return { sessionId: null, text: '', finalText: '', error, aborted: false, usage: null, cost: 0, limit: null, context: 0, model: slug, unavailable: true };
   }
-  if (mode === 'extract' || THREAD_MODES.includes(mode)) {
+  if (mode === 'extract' || mode === 'thread') {
     const { runThread } = await import('./codexthread.js');
     const codexNote = mode === 'extract' ? 'Read the vault and supplied transcripts with shell read commands. Use apply_patch for vault edits. The app handles commits and pushes.' : THREAD_NOTE;
     return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote });

@@ -180,7 +180,7 @@ function startWork(card, text, lead) {
 
 export async function makeCards({ cards: wantCards = true } = {}) {
   if (running) return cardsStatus();
-  if (limitedUntil()) return cardsStatus(); // the usage limit is on: this round is skipped
+  if (getState().automaticProvider === 'claude' && limitedUntil()) return cardsStatus(); // the usage limit is on: this round is skipped
   if (!brain.brainStatus().ready) throw new Error('The brain is not cloned yet.');
   running = true;
   if (wantCards) lastRun = Date.now();

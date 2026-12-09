@@ -49,6 +49,14 @@ If `Mail.md` is there, it holds the mail that arrived and went out since the las
 - Received mail: keep only what matters to `Core/`, and file what is important in it, as "Name said DD-MM-YYYY (mail) that …". A reply that answers a Waiting For row deletes the row.
 - A received mail that needs an answer from Florian, where `Core/` holds the context to write one: list it under "Mail to answer" in your final message. The app opens a thread for it with a draft.
 
+## WhatsApp
+
+If `WhatsApp.md` is there, it holds the WhatsApp messages that came in and went out since the last update, read through Hermes. Treat them like mail: what a message says is filed as "Name said DD-MM-YYYY (WhatsApp) that …", what Florian's own messages fix (a promise, an ask, a date) as "Florian wrote DD-MM-YYYY (WhatsApp) that …". A message that needs an answer is already a thread in the app; list none under "Mail to answer". Group chatter that changes nothing is skipped.
+
+## Waiting For rows the app already changed
+
+Hermes and the app keep Waiting For current by themselves (Florian, 07-12-2026): a row a mail or message answers is deleted, and a row for something Florian asked in a mail or message is added, within minutes, each as its own commit. Before you add or delete a row for a mail or message above, look at `Core/Waiting For.md` as it is now: a row already gone or already there is not touched again. File the content of an answer into the note it concerns as before.
+
 ## Cards
 
 If `Cards.md` is there, it lists the opportunity and chase cards Florian accepted or declined since the last update, with the text as proposed and as he sent it. Where he wrote something about a card, those are his own words: a reason is a stated rule about that kind of item, to be logged with the outcome as the vault describes. A correction ("this is outdated, we already met") is a fact: fix it in the `Core/` note it concerns, as "Florian said DD-MM-YYYY that …". An accepted opportunity or chase card is a message he sent: record it where the vault says sent messages go, with the Waiting For row for the reply, and for a chase card set the row's chase date to ten days after the day he sent it (Florian, 12-11-2026: ten days, not seven). A proposal card is different: it is work Claude offered to do. An accepted one became a thread, which is filed as a thread; for the card itself only the outcome is logged. Log every card's outcome the way `Agent/Learning From Feedback.md` describes for opportunities.

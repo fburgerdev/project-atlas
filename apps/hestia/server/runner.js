@@ -176,10 +176,14 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
     if (provider && provider !== getState().lastChatProvider) setState({ lastChatProvider: provider });
   }
   const run = running.get(threadId);
-  if (!auto && !doneAfter && thread.state === 'working' && !thread.held && run?.steer) return addMidTurn(threadId, thread, run, { text, files, tier, mode, answers, typed });
+  // Sleep time (Florian, 07-12-2026): the agent is detached. He can read, write, sort and
+  // close threads; what he sends waits, and goes to Claude when the sleep time ends. A turn
+  // already running finishes as usual and does not take it in.
+  const night = !auto && !doneAfter && detached();
+  if (!night && !auto && !doneAfter && thread.state === 'working' && !thread.held && run?.steer) return addMidTurn(threadId, thread, run, { text, files, tier, mode, answers, typed });
   // What he had queued as "Next" and the supervisor held: he writes again, so it goes in
   // first, before this message, as he sent it.
-  const heldQueued = !auto && !doneAfter && thread.state !== 'working' && thread.queued?.length ? takeQueued(threadId) : [];
+  const heldQueued = !night && !auto && !doneAfter && thread.state !== 'working' && thread.queued?.length ? takeQueued(threadId) : [];
   const stored = { role: 'user', text, ...(answers.length ? { answers, typed } : {}) };
   if (auto) stored.auto = true;
   if (files.length) stored.files = files;
@@ -208,6 +212,7 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
   // What he sent with "send and done" goes in first, so Claude has it too.
   const withUnsent = [...(thread.unsent || []), ...heldQueued, prompt].join('\n\n');
   if (thread.unsent?.length) store.updateThread(threadId, { unsent: [] });
+  if (night) { holdForNight(threadId, withUnsent); return message; }
   // Waiting to carry on by itself (not for the usage limit): his message starts the turn now.
   if (thread.state === 'working' && thread.held?.kind && thread.held.kind !== 'limit' && !isRunning(threadId)) {
     const { held } = thread;
@@ -457,6 +462,47 @@ function waitForGate(threadId, prompt) {
   log(`thread "${t?.title}": queued for the ${held.reason}`);
 }
 
+// ---------- sleep time: what he sends waits for the morning ----------
+//
+// A thread that is not at work waits as a hold of its own (`night`), shown like the
+// others ("Sends at 08:00, when your sleep time ends"); more of his messages join it in
+// `pending`. A thread whose turn is still running keeps them in `night` until that turn
+// has ended; then they become such a hold (nightTick). The hold ends by the sleep hours,
+// not by `until`, so changing the hours in Settings moves it too.
+
+// The stand-in app the tests run keeps no sleep time unless a test asks for it
+// (APP_AI_NIGHT=1), so the suite passes at night too.
+const detached = (now = Date.now()) => (!config?.fake || process.env.APP_AI_NIGHT === '1') && inSleep(getState().sleep, now);
+
+function holdForNight(threadId, text) {
+  const t = store.getThread(threadId);
+  if (!t) return;
+  if (t.held?.kind === 'night') { store.updateThread(threadId, { pending: [...(t.pending || []), text] }); return; }
+  if (t.state === 'working' || isRunning(threadId)) { store.updateThread(threadId, { night: [...(t.night || []), text] }); return; }
+  holdAuto(threadId, { kind: 'night', until: sleepEnd(getState().sleep), reason: 'sleep time', prompt: text, tier: t.nextTier || '', tries: 0 });
+  store.updateThread(threadId, { archived: false, deferred: false, error: '' }, { quiet: true });
+}
+
+// What waited in `night` behind a running turn: once the turn is over it waits as a hold
+// (and starts at once if the sleep time has ended meanwhile); a turn still running when the
+// sleep time ends takes it in as a follow-up, like any message sent mid-turn.
+export function nightTick({ mayRun = () => true, now = Date.now() } = {}) {
+  const asleep = detached(now);
+  let moved = 0;
+  for (const t of store.listThreads().filter((x) => x.night?.length)) {
+    if (!mayRun()) return moved;
+    const text = t.night.join('\n\n');
+    if (t.held?.kind === 'night') store.updateThread(t.id, { night: [], pending: [...(t.pending || []), text] });
+    else if (t.state !== 'working' && !isRunning(t.id)) {
+      store.updateThread(t.id, { night: [] }, { quiet: true });
+      holdAuto(t.id, { kind: 'night', until: sleepEnd(getState().sleep, now), reason: 'sleep time', prompt: text, tier: t.nextTier || '', tries: 0 });
+    } else if (!asleep) store.updateThread(t.id, { night: [], pending: [...(t.pending || []), text] });
+    else continue;
+    moved += 1;
+  }
+  return moved;
+}
+
 // Starts every held turn whose limit has lifted. `mayRun` says whether this computer is
 // the one doing the work; the other one leaves the hold alone.
 export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
@@ -472,7 +518,8 @@ export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
   }
   // Oldest first, so what waited for the lock (gate.js) starts in the order it came.
   for (const t of store.listThreads().filter((x) => x.held).sort((a, b) => (a.held.at || 0) - (b.held.at || 0))) {
-    if (!t.held || t.held.kind === 'repo' || t.state !== 'working' || isRunning(t.id) || now < t.held.until) continue;
+    if (!t.held || t.held.kind === 'repo' || t.state !== 'working' || isRunning(t.id)) continue;
+    if (t.held.kind === 'night' ? detached(now) : now < t.held.until) continue;
     if (!mayRun()) return started;
     if (!gate.allows(t)) continue;
     startHeld(t, now);
@@ -575,6 +622,7 @@ export function watchHolds(mayRun) {
   const tick = () => {
     try { releaseStaleHold(); } catch (err) { log(`hold: ${err.stack || err.message}`); }
     try { retryInterrupted({ mayRun }); } catch (err) { log(`interrupted turns: ${err.stack || err.message}`); }
+    try { nightTick({ mayRun }); } catch (err) { log(`sleep time: ${err.stack || err.message}`); }
     try { resumeHeld({ mayRun }); } catch (err) { log(`held turns: ${err.stack || err.message}`); }
     try { retryMerges({ mayRun }); } catch (err) { log(`merges to try again: ${err.stack || err.message}`); }
   };
@@ -616,7 +664,7 @@ export function answerLeftOver({ mayRun = () => true, now = Date.now() } = {}) {
   const { minAgeMs = 60_000, maxAgeMs = 6 * 3600_000, slackMs = 5000 } = config.leftOver || {};
   let started = 0;
   for (const t of store.listThreads()) {
-    if (t.state !== 'ready' || t.held || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
+    if (t.state !== 'ready' || t.held || t.night?.length || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
     // Cheap first: nothing of his since the thread was last looked at.
     if (!t.lastUserTs || now - t.lastUserTs > maxAgeMs || t.leftOverAt === t.lastUserTs) continue;
     if (!mayRun()) return started;
@@ -1113,16 +1161,7 @@ async function runTurn(threadId, prompt) {
       }
       return out;
     };
-    let result = await turnOn(threadProvider(tier));
-    // ChatGPT cannot take it here (not signed in, unreachable, at its limit): the turn is
-    // done on Claude rather than not at all, and the thread says so.
-    if (turnProvider !== 'claude' && result.unavailable && !result.aborted) {
-      log(`thread "${thread.title}": ChatGPT not available (${String(result.error).slice(0, 200)}); this turn runs on Claude`);
-      store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[ChatGPT could not take this turn (${String(result.error).replace(/\s+/g, ' ').slice(0, 160)}), so the app ran it on Claude, on ${dateTimeDMY(Date.now())}.]` });
-      run.parts.length = 0;
-      run.text = '';
-      result = await turnOn('claude');
-    }
+    const result = await turnOn(threadProvider(tier));
 
     // How big the conversation is now and when it was last read: Claude keeps what it
     // has read ready for an hour, per model (stickyTier below).
@@ -1589,6 +1628,15 @@ export function inSleep(sleep, now = Date.now()) {
   const d = new Date(now); const at = d.getHours() * 60 + d.getMinutes();
   return from < to ? at >= from && at < to : at >= from || at < to;
 }
+// When the sleep time that is on now (or the next one) ends.
+export function sleepEnd(sleep, now = Date.now()) {
+  const to = minutesOf(sleep?.to);
+  if (to === null) return now;
+  const end = new Date(now);
+  end.setHours(Math.floor(to / 60), to % 60, 0, 0);
+  if (end.getTime() <= now) end.setDate(end.getDate() + 1);
+  return end.getTime();
+}
 export function fableOpen({ plan, sleep, now = Date.now() } = {}) {
   if (inSleep(sleep, now)) return true;
   const wk = plan?.week;
@@ -1615,7 +1663,7 @@ export async function tierFor(threadId, prompt) {
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
   const settings = getState();
-  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || (thread?.stackOf && store.getThread(thread.stackOf)?.sessionProvider) || settings.automaticProvider;
+  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || settings.automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';

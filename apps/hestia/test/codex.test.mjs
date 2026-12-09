@@ -10,7 +10,7 @@ import path from 'node:path';
 import * as codex from '../server/providers/codex.js';
 import { chooseProvider, setStandIn } from '../server/providers/index.js';
 import { runAgent } from '../server/agent.js';
-import { setState } from '../server/state.js';
+import { setState, tierForProvider } from '../server/state.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-codex-'));
 const bin = path.join(dir, 'codex');
@@ -93,41 +93,47 @@ test('the automatic provider routes brain updates and small jobs', async () => {
   assert.equal(setState({ followChat: false }).automaticProvider, 'claude');
   assert.deepEqual(chooseProvider({ mode: 'plain', background: 'codex' }), { name: 'codex', chosen: true });
   assert.deepEqual(chooseProvider({ mode: 'lookup', background: 'codex' }), { name: 'codex', chosen: true });
-  assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'claude');
+  assert.equal(chooseProvider({ mode: 'thread', background: 'codex' }).name, 'codex');
   assert.equal(chooseProvider({ mode: 'extract', background: 'codex' }).name, 'codex');
   assert.equal(chooseProvider({ mode: 'plain', background: 'claude' }).name, 'claude');
   assert.equal(chooseProvider({ mode: 'thread', provider: 'codex' }).name, 'codex', 'a turn that names one gets it');
+  assert.equal(tierForProvider('high', 'codex'), 'codex-high');
+  assert.equal(tierForProvider('codex-cheap', 'claude'), 'cheap');
+  assert.equal(tierForProvider('my-work', 'codex', [{ id: 'my-work' }]), 'codex-my-work');
   assert.equal(codex.effortFor('fable', 'high'), 'xhigh');
   assert.equal(codex.modelFor('opus'), 'gpt-6.2-astra');
 });
 
-test('runAgent sends small jobs to ChatGPT when set, and to Claude when ChatGPT cannot run here', { skip }, async () => {
+test('runAgent sends small jobs to ChatGPT when set, and keeps the selected AI when signed out', async () => {
   const claudeRuns = [];
+  let signedIn = true;
+  setStandIn('codex', { ...codex, run: async () => signedIn
+    ? { finalText: 'Hello there' }
+    : { error: 'ChatGPT is signed out', unavailable: true } });
   setStandIn('claude', { name: 'claude', label: 'Claude', friendlyError: (t) => t, run: async (p) => { claudeRuns.push(p.mode); return { sessionId: null, text: 'from claude', finalText: 'from claude', error: '', aborted: false }; } });
   try {
-    setState({ background: 'codex' });
-    delete process.env.FAKE_CODEX;
+    setState({ background: 'codex', followChat: false });
     const a = await runAgent({ mode: 'plain', model: 'haiku', prompt: 'x' });
     assert.equal(a.finalText, 'Hello there');
     assert.deepEqual(claudeRuns, []);
 
-    process.env.FAKE_CODEX = 'signedout';
-    codex.forgetLoginStatus();
+    signedIn = false;
     const b = await runAgent({ mode: 'plain', model: 'haiku', prompt: 'x' });
-    assert.equal(b.finalText, 'from claude', 'not signed in: the job is done on Claude');
-    assert.deepEqual(claudeRuns, ['plain']);
+    assert.equal(b.unavailable, true);
+    assert.deepEqual(claudeRuns, []);
 
     await runAgent({ mode: 'thread', prompt: 'x' });
-    assert.deepEqual(claudeRuns, ['plain', 'thread'], 'threads stay on Claude');
+    assert.deepEqual(claudeRuns, [], 'thread jobs respect the setting');
 
     setState({ background: 'claude' });
     delete process.env.FAKE_CODEX;
     codex.forgetLoginStatus();
     await runAgent({ mode: 'plain', prompt: 'x' });
-    assert.deepEqual(claudeRuns, ['plain', 'thread', 'plain']);
+    assert.deepEqual(claudeRuns, ['plain']);
     setState({ background: 'nobody' });
     assert.equal(JSON.parse(JSON.stringify(setState({}))).background, 'claude', 'an unknown provider is not saved');
   } finally {
+    setStandIn('codex', null);
     setStandIn('claude', null);
     delete process.env.FAKE_CODEX;
     codex.forgetLoginStatus();

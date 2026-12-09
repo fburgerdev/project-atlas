@@ -113,6 +113,7 @@ export function holdLine(held, now = Date.now()) {
   if (held.kind === 'merge') return `Could not merge: Claude fixes it by itself at ${at}`;
   if (held.kind === 'goahead') return `Claude only needed a go-ahead: the supervisor carries on at ${at}`;
   if (held.kind === 'gate') return gateLine(held);
+  if (held.kind === 'night') return `Sleep time: sends at ${at}, when it ends`;
   if (held.kind === 'stack') return `Its stack is at work (${held.reason || 'subthreads running'}): carries on by itself when one finishes`;
   if (held.kind === 'repo') return `Waiting for ${held.repo || held.reason}${held.mode === 'exclusive' ? ' (alone)' : ''}${held.holder ? `, held by ${held.holder}` : ''}: carries on by itself when it is free`;
   return '';
@@ -161,6 +162,13 @@ ${held.prompt}`,
       note: `[Queued for the ${held.reason === 'handover' ? 'handover' : held.reason === 'hold' ? 'hold (Atlas held the app quiet)' : 'update'} at ${dateTimeDMY(held.at)}; the app started it on ${dateTimeDMY(now)}.]`,
     };
   }
+  if (held.kind === 'night') {
+    // Written during his sleep time, when the agent is detached (Florian, 07-12-2026).
+    return {
+      prompt: `[The app: Florian wrote what follows during his sleep time, from ${dateTimeDMY(held.at)}; the app held it until the sleep time ended and sends it now. Answer it as you would have then.]\n\n${held.prompt}`,
+      note: `[Written during sleep time; the app sent it when the sleep time ended, on ${dateTimeDMY(now)}.]`,
+    };
+  }
   if (held.kind === 'merge') {
     return {
       prompt: held.prompt,
@@ -191,7 +199,7 @@ export function interruptedText(held, message) {
   if (held.kind === 'goahead') return `[The app: your last reply waited for a go-ahead, and the supervisor was about to tell you to carry on. Florian wrote first. Answer him, in the light of the work you were on.]
 
 ${message}`;
-  if (held.kind === 'gate') return `${held.prompt}\n\n${message}`;
+  if (held.kind === 'gate' || held.kind === 'night') return `${held.prompt}\n\n${message}`;
   if (held.kind === 'merge') return `[The app: the merge of this thread's branch into main had failed, and a turn to fix it was about to start by itself. Florian wrote first. Answer him; unless he says otherwise, also fix what stopped the merge. What the app had for that turn:]\n\n${held.prompt}\n\n[Florian's new message:]\n\n${message}`;
   if (held.kind === 'stack') return `[The app: this lead thread was waiting for its stack's subthreads, which go on working. What came in:]
 

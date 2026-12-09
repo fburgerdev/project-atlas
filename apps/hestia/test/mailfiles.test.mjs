@@ -133,3 +133,16 @@ test('the download tool is offered only where there is a workbench to save to', 
   assert.ok(without.includes('gmail_read_thread'));
   assert.ok(!without.includes('gmail_download_attachment'), 'a card has no workbench, so no download');
 });
+
+test('WhatsApp for the brain update: one section per chat, his own messages marked', async () => {
+  const { writeWhatsApp } = await import('../server/extract.js');
+  const dir = fs.mkdtempSync(path.join(root, 'wa-'));
+  writeWhatsApp(dir, [
+    { chat: 'j@s.whatsapp.net', name: 'Jivan', group: false, messages: [{ date: '2026-12-07T11:00:00.000Z', from: 'Florian', sent: true, text: 'Kommst du\nmorgen?' }, { date: '2026-12-07T11:05:00.000Z', from: 'Jivan', sent: false, text: 'Ja' }] },
+    { chat: '1@g.us', name: 'Juso HSG', group: true, messages: [{ date: '2026-12-07T12:00:00.000Z', from: 'Rike', sent: false, text: '@Florian kannst du?' }] },
+  ], Date.UTC(2026, 11, 6, 12));
+  const text = fs.readFileSync(path.join(dir, 'WhatsApp.md'), 'utf8');
+  assert.match(text, /^# WhatsApp since /);
+  assert.match(text, /## Jivan\n\n- SENT by Florian, 2026-12-07T11:00:00.000Z: Kommst du \/ morgen\?\n- Jivan, /);
+  assert.match(text, /## Group: Juso HSG/);
+});

@@ -1,28 +1,37 @@
 # Hermes
 
-The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only) on a timer, sorts every message, and shows what it read. Florian only acknowledges. Concept in [docs/concept.md](docs/concept.md); this is phase 1 (read and sort).
+The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only), sorts every message, and shows what it read. Florian only acknowledges. Hestia reads mail and WhatsApp through it, takes what needs an answer as threads, and keeps Waiting For current from what it finds. Concept in [docs/concept.md](docs/concept.md); how Hestia uses it in [docs/hestia-via-hermes.md](docs/hestia-via-hermes.md).
 
 ## What it does
 
-- Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days.
-- **Rules first** (`lib/classify.mjs`): login codes, invitations, replies to a mail Florian wrote, shipping, invoices, university mail, newsletters. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
-- **Then Claude Haiku** (`lib/ai.mjs`, `claude-haiku-5-5`, low effort), for every mail but a login code: category, the project or area it belongs to, important, reply needed, a one-line summary, a deadline. Without a Claude connection it runs on the rules alone.
-- **The brain** (`lib/brain.mjs`): project and area names from `Core/Projects` and `Core/Areas`, and which Core file mentions a sender's address or domain. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`): `apps/mnemo` in the data home once Atlas has `brain: "mnemo"`, else Hestia's clone; run without Atlas, `~/.local/share/app-ai/brain`. Never written.
-- **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail for him, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists what he finished, or what was read elsewhere, for 30 days.
+- Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days, and the mail Florian sent since the last look.
+- **Rules** (`lib/classify.mjs`) catch login codes, and give the AI a first guess. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
+- **Claude Haiku decides** (`lib/ai.mjs`, `claude-haiku-5-5`, medium effort), for every mail but a login code and for every WhatsApp burst (Florian, 07-12-2026: it should actually think, not go by whether a known name appears). It gets the sender's lines from the brain, the projects and areas with their goals, the open Waiting For rows, and what Florian last wrote in the conversation. It gives the category, project, important, reply needed, a one-line reason shown on the item, a summary, a deadline, and which Waiting For rows the message answers. Without a Claude connection, the rules alone sort.
+- **Waiting For** (Florian, 07-12-2026, both ways): a message that answers an open row, and a mail or WhatsApp of his that asks for something (Haiku writes the row in the vault's style, chase date ten days on, marked \*), become events at `/api/mail/waiting`. Hestia changes `Core/Waiting For.md`, commits, and marks them done. Hermes never writes the brain.
+- **The brain** (`lib/brain.mjs`): projects and areas with their `goal:` lines, which Core file mentions a sender's address or domain (or a WhatsApp name), those files' field lines, and the rows of `Waiting For.md`. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`). Never written.
+- **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail and chats for him with the reason Haiku gave, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists the Waiting For changes and what he finished, or what was read elsewhere, for 30 days.
 
 ## WhatsApp (receive only)
 
 - Press "Link WhatsApp" in the rail, scan the QR code on the phone (Settings, Linked devices). Hermes then listens as a linked device (`lib/whatsapp.mjs`, Baileys) and starts again by itself at every launch. It never sends, never marks chats read and never shows him online.
-- A one-to-one message is an item like a mail; a group message is greyed like a newsletter. WhatsApp cannot be fetched again, so the first 300 characters of the text are stored with the item. Acknowledging touches nothing on WhatsApp. Not sorted by Claude yet.
-- The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
+- Every message is kept in full (`lib/chats.mjs`, `messages.json`), his own too, also those that arrived while the laptop slept (the last three days).
+- An item is a burst of one chat: what comes in while it is open joins it. Once the chat has been quiet for 30 seconds (a group: 3 minutes, unless it mentions him), Haiku sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
+- Acknowledging touches nothing on WhatsApp. The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch; Atlas's guard keeps it out of the data repo). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
 
 ## What it stores
 
-`~/.local/share/hermes/items.json` (`HERMES_DATA`): per mail the sender, subject, category, project, summary and state. Never the mail's text (fetched live when opened) and never a login code (masked in the subject, read live when shown).
+In `HERMES_DATA` (Atlas: the data home, `apps/hermes`):
+
+- `items.json`: per mail or chat burst the sender, subject, category, project, summary, reason and state; the Waiting For events. Never a mail's text (fetched live when opened) and never a login code (masked in the subject, read live when shown).
+- `messages.json`: the WhatsApp messages in full, 30 days. It goes into the data repo too (Florian, 07-12-2026).
+
+## API for Hestia
+
+All under `/api/mail/`, with `x-hermes-key` when `HERMES_KEY` is set: `since`, `search`, `thread/:id`, `attachment/:id/:part` (Gmail, live), `handoff` and `handoff/:id/taken` (mail and WhatsApp that need an answer; a WhatsApp item carries the chat as text), `whatsapp/since?t=` (for the brain update: one-to-one chats in full, a group only where he wrote or it mattered), `waiting` and `waiting/:id/done`.
 
 ## Connections
 
-Google and Claude come from Atlas (`lib/atlas-connect.mjs`, copied from `app-atlas/client/`): Atlas hands them to the device. The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
+Google and Claude come from Atlas (`lib/atlas-connect.mjs`): Atlas hands them to the device. The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
 
 ## Run
 
@@ -30,10 +39,12 @@ Installed by Atlas from `atlas.json` (port 4950, `npm ci --omit=dev`, `node serv
 
 | File | What it is |
 | --- | --- |
-| `server.mjs` | HTTP server, the timer, `/api/state`, `/api/sync`, `/api/ack`, `/api/code/:id`, `/api/text/:id` |
-| `lib/sync.mjs` | one sync, the store, acknowledging, the view |
-| `lib/gmail.mjs` | the Gmail API calls |
+| `server.mjs` | HTTP server, the timers, the page's API and the API for Hestia |
+| `lib/sync.mjs` | one sync (inbox and sent mail), sorting the WhatsApp bursts, the store, the view, hand-off and Waiting For events |
+| `lib/chats.mjs` | the WhatsApp messages and their bursts |
+| `lib/whatsapp.mjs` | the linked device |
+| `lib/gmail.mjs`, `lib/mailread.mjs` | the Gmail API calls; mail for Hestia |
 | `lib/classify.mjs` | the rules |
-| `lib/ai.mjs` | the Haiku call |
-| `lib/brain.mjs` | projects and senders from the vault |
+| `lib/ai.mjs` | the Haiku calls: sorting, and whether a sent message asks for something |
+| `lib/brain.mjs` | projects, senders and Waiting For from the vault |
 | `public/` | the page |

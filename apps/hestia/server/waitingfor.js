@@ -1,0 +1,144 @@
+// Waiting For, kept current by Hermes (Florian, 07-12-2026: "auto update the brain for waiting
+// for rows", both ways). Hermes's sorting finds a mail or WhatsApp message that answers an
+// open row, and a mail or message of his that asks for something; this takes those events
+// every few minutes, changes `Core/Waiting For.md`, commits as its own small `thinking:`
+// commit, and tells Hermes. Only that file is touched; the content of an answer is still
+// filed by the brain update.
+//
+// Only on the computer that does the background work, only while mail goes through Hermes,
+// and never while something else writes the brain or holds the vault: then it waits for the
+// next round.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as brain from './brain.js';
+import * as hermes from './hermes.js';
+import * as repos from './repos.js';
+import { log } from './config.js';
+import { dateDMY } from './util.js';
+
+const EVERY_MS = 3 * 60_000;
+
+const cellsOf = (line) => line.split('|').slice(1, -1).map((c) => c.trim());
+const isRow = (line) => /^\|/.test(line) && !/^\|[\s:|-]*\|?\s*$/.test(line);
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+// Pure: the file with the events applied, and a result per event:
+// answered → 'removed' | 'gone' (already not there); asked → 'added' | 'exists' | 'no-section'.
+export function applyEvents(text, events) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  let lines = text.split(/\r?\n/);
+  const results = {};
+  for (const e of events) {
+    if (e.kind === 'answered') {
+      let i = lines.findIndex((l) => l.trimEnd() === String(e.line || '').trimEnd());
+      if (i < 0) {
+        // The row was edited since Hermes read it: the same person and the same start.
+        i = lines.findIndex((l) => {
+          if (!isRow(l)) return false;
+          const c = cellsOf(l);
+          return norm(c[0]) === norm(e.person) && norm(c[1]).slice(0, 60) === norm(e.waitingOn).slice(0, 60);
+        });
+      }
+      if (i < 0) { results[e.id] = 'gone'; continue; }
+      lines.splice(i, 1);
+      results[e.id] = 'removed';
+    } else if (e.kind === 'asked') {
+      const person = String(e.person || '').replace(/\|/g, '/').trim();
+      const waitingOn = String(e.waitingOn || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+      if (!person || !waitingOn || !e.section) { results[e.id] = 'no-section'; continue; }
+      if (lines.some((l) => isRow(l) && norm(cellsOf(l)[0]) === norm(person) && norm(cellsOf(l)[1]) === norm(waitingOn))) { results[e.id] = 'exists'; continue; }
+      const top = lines.findIndex((l) => /^#\s+waiting on a person/i.test(l));
+      const end = (() => { const j = lines.findIndex((l, k) => k > top && /^#\s/.test(l)); return j < 0 ? lines.length : j; })();
+      const head = top < 0 ? -1 : lines.findIndex((l, k) => k > top && k < end && /^##\s/.test(l) && norm(l.replace(/^##\s+/, '')) === norm(e.section));
+      if (head < 0) { results[e.id] = 'no-section'; continue; }
+      const row = `| ${person} | ${waitingOn} | ${e.chaseBy || ''} |`;
+      // The section's table: its last line that starts with "|", before the next heading.
+      let last = -1;
+      for (let k = head + 1; k < end && !/^#{1,2}\s/.test(lines[k]); k++) if (lines[k].startsWith('|')) last = k;
+      if (last >= 0) lines.splice(last + 1, 0, row);
+      else lines.splice(head + 1, 0, '', '| Person | Waiting on | Chase by |', '|---|---|---|', row);
+      results[e.id] = 'added';
+    } else {
+      results[e.id] = 'unknown';
+    }
+  }
+  return { text: lines.join(nl), results };
+}
+
+const short = (e) => String(e.person || '').replace(/\[\[|\]\]/g, '').split(' (')[0].slice(0, 40);
+
+// One round: take Hermes's open events, file them, tell Hermes. Returns the results.
+export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDone, brainRepo = '' } = {}) {
+  const events = (await list()).filter((e) => e && e.id && e.state !== 'done');
+  if (!events.length) return {};
+  if (!brain.brainStatus().ready) return {};
+  const vault = repos.vaultRepo(brainRepo);
+  if (vault && repos.holder(vault)) return {}; // a thread changes the vault: next round
+  const job = repos.jobHolder('Waiting For from Hermes');
+  if (vault) await repos.acquire(vault, job);
+  let results;
+  try {
+    results = await brain.withWriter('Waiting For from Hermes', async () => {
+      try {
+        await brain.pullForWriting();
+        const file = path.join(brain.brainDir(), ...brain.corePath('Waiting For.md').split('/'));
+        const before = fs.readFileSync(file, 'utf8');
+        const out = applyEvents(before, events);
+        if (out.text !== before) {
+          fs.writeFileSync(file, out.text);
+          const removed = events.filter((e) => out.results[e.id] === 'removed').map(short);
+          const added = events.filter((e) => out.results[e.id] === 'added').map(short);
+          const what = [removed.length && `answered: ${removed.join(', ')}`, added.length && `waiting on: ${added.join(', ')}`].filter(Boolean).join('; ');
+          await brain.commitAndPush({
+            subject: `thinking: Waiting For kept by Hermes (${what}), ${dateDMY()}`.slice(0, 200),
+            body: 'Co-Authored-By: Claude Haiku <noreply@anthropic.com>\nClaude-Session: app-ai, Waiting For from Hermes',
+          });
+        }
+        return out.results;
+      } catch (err) {
+        await brain.discardChanges().catch(() => {});
+        throw err;
+      }
+    });
+  } catch (err) {
+    if (/already writing the brain/.test(err.message)) return {}; // someone else writes: next round
+    throw err;
+  } finally {
+    if (vault) repos.release(vault, job);
+  }
+  for (const e of events) {
+    await done(e.id, results[e.id] || 'skipped').catch((err) => log(`waiting for: Hermes was not told about ${e.id}: ${err.message}`));
+  }
+  const n = Object.values(results).filter((r) => r === 'removed' || r === 'added').length;
+  if (n) log(`waiting for: ${n} row(s) changed from Hermes (${Object.entries(results).map(([id, r]) => `${id} ${r}`).join(', ')})`);
+  return results;
+}
+
+let timer = null;
+let busy = false;
+let saidDown = false;
+
+// index.js: `mayRunHere` is link.mayRunBackground; `enabled` is whether mail goes through Hermes.
+export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes, brainRepo = '' } = {}) {
+  stop();
+  const round = async () => {
+    if (busy || !enabled() || !mayRunHere()) return;
+    busy = true;
+    try {
+      await fileOnce({ brainRepo });
+      saidDown = false;
+    } catch (err) {
+      if (!saidDown) log(`waiting for: ${err.message}`);
+      saidDown = true;
+    } finally { busy = false; }
+  };
+  timer = setInterval(round, EVERY_MS);
+  timer.unref?.();
+  setTimeout(round, 60_000).unref?.();
+}
+
+export function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+}

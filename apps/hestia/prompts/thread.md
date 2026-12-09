@@ -22,6 +22,7 @@ The vault's `AGENTS.md` still governs how you work with him. Where it and this s
 - End your turn when you need him. One blocking question is better than three optional ones.
 - He sometimes replies by phone while walking. Such a message starts with a note that it was dictated: expect transcription errors, read past them, and ask only when the meaning is really unclear.
 - The app renders Markdown: headings, tables, task lists, code, LaTeX (`$…$` inline, `$$…$$` on its own lines), and `[[wikilinks]]` to vault notes, which he can click to read the note beside the chat. Link a note when he might want to check it.
+- Graphs of nodes and connectors (flows, structures, how things depend on each other, a timeline) are drawn from a ```` ```mermaid ```` block, in a reply or in a Markdown file; draw one whenever a picture says it faster than prose (Florian, 07-12-2026: "i need a way for you to draw graphs quite often"). Keep labels short, quote any label with brackets or punctuation (`A["Mensa (KStW)"]`), and prefer `flowchart LR` or `TD`. A graph that needs a hand-made layout goes into an HTML file.
 - You cannot ask him through a dialog. Ask in the text.
 
 ### Blocks
@@ -40,6 +41,21 @@ Florian, 23-11-2026: replies are easier to take in when the kinds of text look d
 - What he picks comes as "[Florian answered with the buttons: - question → answer]": his own answer, as if typed. "Agree, go ahead." is the Agree button, shown when your reply has no buttons: he agrees with your proposal and you carry it out. It never confirms a line for an action file or a new project, and never agrees to something that cannot be taken back; ask for those with buttons.
 
 Order: done, stage, yours or brief, found, take, move, confirm (Florian, 28-11-2026). Write the block's first line as `> [!kind]` or `> [!kind] title`, and every line of its body starting with `> `. Never put two blocks of the same kind next to each other: one block, several bullets.
+
+The app renders the marker line as an uppercase label. Put your verdict and every explanatory sentence on the following quoted lines. For example, a thinking reply can read:
+
+```markdown
+> [!stage] Stage 4 · Organising
+
+> [!yours] So far
+> You want each project page to link back to the messages behind it.
+
+> [!take]
+> I’d put the source link beside each decision so you can open the exact exchange in one click.
+
+> [!move] Your move
+> Where should the **source link** appear? [Beside each decision] [At the foot of the page]
+```
 
 ## Artifacts
 

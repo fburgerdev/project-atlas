@@ -34,6 +34,7 @@ import path from 'node:path';
 import { runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as google from './google.js';
+import * as hermes from './hermes.js';
 import * as repos from './repos.js';
 import * as runner from './runner.js';
 import * as store from './store.js';
@@ -308,6 +309,15 @@ function writeMail(dir, threads, since) {
   fs.writeFileSync(path.join(dir, 'Mail.md'), `# Mail since ${dateTimeDMY(since)}\n\nOnly the messages that are new since then; earlier messages of a conversation are in Gmail.\n\n${blocks.join('\n\n')}\n`);
 }
 
+export function writeWhatsApp(dir, chats, since) {
+  const blocks = chats.map((c) => [
+    `## ${c.group ? `Group: ${c.name}` : c.name}`,
+    '',
+    ...c.messages.map((m) => `- ${m.sent ? 'SENT by Florian' : m.from}, ${m.date}: ${String(m.text || '').replace(/\r?\n/g, ' / ')}`),
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'WhatsApp.md'), `# WhatsApp since ${dateTimeDMY(since)}\n\nOnly the messages that are new since then. One-to-one chats in full; a group only where Florian wrote or Hermes found it mattered.\n\n${blocks.join('\n\n')}\n`);
+}
+
 // Splits Claude's final message into the parts the app needs.
 export function parseReport(text) {
   const raw = String(text || '').trim();
@@ -546,6 +556,25 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       }
     }
 
+    // WhatsApp, read through Hermes like the mail (Florian, 07-12-2026). Its own level, so a
+    // failure here neither holds the mail back nor loses the messages.
+    let waRead = false;
+    if (google.mailViaHermes()) {
+      setStep('Reading WhatsApp from Hermes');
+      const since = state.waLevel || pressedAt - 24 * 3600_000;
+      try {
+        const { chats = [] } = await hermes.whatsappSince(since);
+        waRead = true;
+        if (chats.length) {
+          writeWhatsApp(dir, chats, since);
+          material.push('- `WhatsApp.md` (read through Hermes, which already hands every message that needs an answer to the app)');
+        }
+        log(`brain update: ${chats.length} WhatsApp chat(s) since ${new Date(since).toISOString()}`);
+      } catch (err) {
+        log(`brain update: WhatsApp could not be read: ${err.message}`);
+      }
+    }
+
     const finishLevels = () => {
       for (const c of changed) {
         const thread = store.getThread(c.thread.id);
@@ -558,6 +587,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       nextActions.afterUpdate(changed);
       const levels = mailOnly ? {} : { cardsLevel: pressedAt };
       if (mailRead) levels.mailLevel = pressedAt;
+      if (waRead) levels.waLevel = pressedAt;
       setState(levels);
       // The notes pad is emptied of what was filed; anything typed since stays.
       if (notes.trim()) {
@@ -648,7 +678,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     // Through Hermes, Hermes hands these over itself within minutes (handoff.js).
     const replyThreads = [];
     for (const m of google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
-      replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why, provider: result.provider }).id);
+      replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why }).id);
     }
 
     return {

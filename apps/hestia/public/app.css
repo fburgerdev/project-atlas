@@ -951,6 +951,19 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 .md tbody tr:last-child td { border-bottom: 0; }
 .md tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.022); }
 
+/* Graphs (```mermaid): the picture on the reading ground, its source folded under it. */
+.md .diagram-block { margin: 0.2em 0 1em; }
+.md .diagram { overflow-x: auto; text-align: center; padding: 6px 0 2px; }
+.md .diagram svg { max-width: 100%; height: auto; }
+.md .diagram p, .md .diagram span { margin: 0; font: inherit; color: inherit; }
+.md .diagram-src > summary {
+  width: max-content; margin-left: auto; cursor: pointer; list-style: none;
+  font: 12px var(--sans); color: var(--faint); padding: 2px 6px; border-radius: 5px;
+}
+.md .diagram-src > summary::-webkit-details-marker { display: none; }
+.md .diagram-src > summary:hover { color: var(--text); background: var(--raised); }
+.md .diagram-src[open] > summary { margin-bottom: 6px; }
+
 .md .math-block { margin: 0.4em 0 1em; overflow-x: auto; overflow-y: hidden; padding: 4px 0; text-align: center; }
 .md .katex { font-size: 1.06em; color: var(--bright); }
 .md .math-error { font-family: var(--mono); color: var(--bad); }
@@ -1565,6 +1578,8 @@ a.chip:hover { border-color: var(--muted); }
   animation: sleep-in 0.6s ease;
 }
 .sleep[hidden] { display: none; }
+dialog.pomo { width: 100%; height: 100%; max-width: none; max-height: none; box-sizing: border-box; margin: 0; border: 0; }
+dialog.pomo::backdrop { background: #120d0c; }
 /* The night screen is dark in the light look too, so it carries its own colours. */
 .sleep { --text: #dfe1ee; --muted: #a9adc4; --faint: #7d819b; color: #dfe1ee; }
 .sleep .link { color: #a9adc4; }
@@ -1579,6 +1594,15 @@ a.chip:hover { border-color: var(--muted); }
 .sleep-text { margin: 0; color: var(--muted); line-height: 1.55; }
 .sleep-pass { margin-top: 18px; opacity: 0.55; font-size: 13px; }
 .sleep-pass:hover, .sleep-pass:focus-visible { opacity: 1; }
+/* Sleep time since 07-12-2026: no screen, a quiet band at the bottom; the agent is detached. */
+.night-band {
+  position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 900;
+  display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+  border-radius: 999px; background: #161a2c; color: #a9adc4; font-size: 13px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); pointer-events: none;
+}
+.night-band[hidden] { display: none; }
+.night-band-moon { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset -3px 2px 0 0 #e9dcb4; transform: rotate(-20deg); flex: none; }
 /* The pomodoro screen: the sleep screen's frame, warmer. */
 .pomo { background: radial-gradient(ellipse at 50% 35%, #2a1d1a 0%, #120d0c 70%); }
 .pomo-mark { width: 56px; height: 56px; border-radius: 50%; margin-bottom: 10px; background: #d9694f; box-shadow: 0 0 24px rgba(217, 105, 79, 0.35); }

@@ -3,6 +3,7 @@
 
 import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
+import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { parseMail, serializeMail } from '/mail.js';
 
 const $ = (id) => document.getElementById(id);
@@ -2190,16 +2191,31 @@ function askChoice({ label, aria, items, def, go }) {
   tierAsk = ask;
   els.input.focus();
 }
+function composerTiers() {
+  let names = quickList();
+  let def = askDefault(names);
+  if (!S.settings.quickByProvider) {
+    const paired = S.settings.providerQuickNames?.[chatProvider()];
+    const mapped = paired?.[names.indexOf(def)];
+    if (mapped) {
+      def = mapped;
+      if (!S.settings.quick?.length) names = paired;
+      else if (!names.includes(mapped)) names = [...names, mapped];
+    }
+  }
+  return { names, def };
+}
 function askTier(go) {
-  const names = quickList();
+  const { names, def } = composerTiers();
   askChoice({
     label: 'How much?', aria: 'How much is this worth?',
     items: names.map(n => {
       const tier = S.settings.tiers?.[n];
       const label = tier?.label || n;
-      return { key: n, label, about: tier?.about };
+      return { key: n, label: names.some(other => other !== n && S.settings.tiers?.[other]?.label === label)
+        ? `${label} · ${PROVIDER_LABELS[tier.provider || 'claude']}` : label, about: tier?.about };
     }),
-    def: askDefault(names),
+    def,
     go,
   });
   tierAsk.refreshProvider = () => {
@@ -2633,6 +2649,7 @@ async function refreshThread() {
 }
 
 function openNew(project = '') {
+  newChatProvider = '';
   saveDraft();
   closeTierAsk();
   if (phone.matches) setRail(false);
@@ -3253,11 +3270,13 @@ function fillGeneral(body) {
 // The AI used when automatic work starts.
 function backgroundFields() {
   const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
-  const note = h('p', { class: 'panel-note' }, 'Follow chat uses the open chat’s AI for brain and Gmail updates. Queue ordering, digests and reports use the AI of the last chat you wrote to. Choose an AI here to pin these jobs to it.');
+  const note = h('p', { class: 'panel-note' }, 'This AI starts new chats and runs automatic work, including cards, repair chats and small tasks. Follow chat uses the last chat you wrote to, or the open chat for a brain update.');
   const state = h('span', { class: 'status' });
-  const pick = h('select', { class: 'select', 'aria-label': 'Automatic jobs run on', onchange: async (e) => {
+  const pick = h('select', { class: 'select', 'aria-label': 'AI for new chats and automatic tasks', onchange: async (e) => {
     const value = e.target.value;
     try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
+    renderSettings();
+    checkUsage();
     check();
   } },
   h('option', { value: 'follow', selected: now === 'follow' }, 'Follow chat'),
@@ -3271,7 +3290,7 @@ function backgroundFields() {
     }).catch(() => { state.textContent = ''; });
   };
   check();
-  return [h('h3', { class: 'window-head' }, 'Automatic jobs run on ', state), note, h('div', { class: 'sleep-fields' }, pick)];
+  return [h('h3', { class: 'window-head' }, 'AI for new chats and automatic tasks ', state), note, h('div', { class: 'sleep-fields' }, pick)];
 }
 
 for (const b of els.settings.querySelectorAll('.window-tab')) b.addEventListener('click', () => openSettings(b.dataset.tab));
@@ -3732,7 +3751,7 @@ function sleepFields() {
   const on = h('input', { type: 'checkbox', checked: sl.on, onchange: (e) => save({ on: e.target.checked }) });
   return [
     h('h3', { class: 'window-head' }, 'Sleep time'),
-    h('p', { class: 'panel-note' }, 'In this time the app shows a go-to-sleep screen instead of the queue. You can get past it, but it comes back every time you open the app again.'),
+    h('p', { class: 'panel-note' }, 'In this time Claude is away: you can read, write, sort and close threads, and what you send goes out when the sleep time ends. Turns already running finish.'),
     h('div', { class: 'sleep-fields' }, h('label', { class: 'check' }, on, ' On'), ' from ', time('from'), ' to ', time('to')),
   ];
 }
@@ -4112,9 +4131,7 @@ $('open-search').addEventListener('click', () => togglePalette());
 
 // ---------- sleep time ----------
 //
-// Between the sleep hours the app covers itself with a go-to-sleep screen. Getting past it
-// lasts only as long as this window stays open: opening the app again, or coming back to it
-// after a while away, brings the screen back.
+// Between the sleep hours a band says Claude is away; what he sends waits until they end.
 
 const minutesOf = (hhmm) => { const [a, b] = hhmm.split(':').map(Number); return a * 60 + b; };
 // The last sleep hours are kept here, so the screen is up before anything is loaded and
@@ -4140,16 +4157,20 @@ function sleepWindow(now = new Date()) {
   return { until: sl.to, end: end.getTime() };
 }
 
+// Since 07-12-2026 the sleep time detaches the agent instead of covering the app (Florian:
+// "ai is detached but i can prepare or sort or mark threads as done etc. so that my ideas
+// are not lost"). He reads, writes, sorts and closes; what he sends waits on the server and
+// goes to Claude when the sleep time ends (runner.js, holdForNight). Running turns finish.
+// `sleepScreen` is never shown any more; the pomodoro and the shortcuts still ask it.
 const sleepScreen = h('div', { class: 'sleep', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Time to sleep' });
-document.body.append(sleepScreen);
+const nightBand = h('div', { class: 'night-band', hidden: true, role: 'status' });
+document.body.append(sleepScreen, nightBand);
 checkSleepEarly();
 
-// Before anything is loaded: the hours from the last visit decide whether the screen is
+// Before anything is loaded: the hours from the last visit decide whether the band is
 // up straight away. Whatever the app then says replaces it.
 function checkSleepEarly() {
   if (sleepWindow()) { checkSleep(); return; }
-  // Nothing remembered yet: wait for the app's own answer rather than show the queue
-  // and cover it a moment later.
   if (localStorage.getItem(SLEEP_SAVED)) document.body.classList.remove('is-booting');
   setTimeout(() => document.body.classList.remove('is-booting'), 3000);
 }
@@ -4157,27 +4178,11 @@ function checkSleepEarly() {
 function checkSleep() {
   if (S.settings?.sleep) { try { localStorage.setItem(SLEEP_SAVED, JSON.stringify(S.settings.sleep)); } catch { /* fine */ } }
   const w = sleepWindow();
-  const show = Boolean(w);
-  if (!show) {
-    if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
-    document.body.classList.remove('is-booting');
-    return;
-  }
-  const now = new Date();
-  sleepScreen.replaceChildren(h('div', { class: 'sleep-inner' },
-    h('div', { class: 'sleep-moon', 'aria-hidden': 'true' }),
-    h('h1', { class: 'sleep-title' }, 'Time to sleep.'),
-    h('p', { class: 'sleep-text' }, `It is ${clock(now.getTime())}. Everything here is still here at ${w.until}, and the queue keeps until then.`),
-  ));
+  if (!sleepScreen.hidden) { sleepScreen.hidden = true; document.body.classList.remove('is-asleep'); }
   document.body.classList.remove('is-booting');
-  if (sleepScreen.hidden) {
-    sleepScreen.hidden = false;
-    document.body.classList.add('is-asleep');
-    // At the very start the pickers do not exist yet (closePickers is defined further
-    // down): calling it then stopped the whole page, 17-11-2026.
-    try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-  }
+  document.body.classList.toggle('is-night', Boolean(w));
+  nightBand.hidden = !w;
+  if (w) nightBand.replaceChildren(h('span', { class: 'night-band-moon', 'aria-hidden': 'true' }), `Sleep time until ${w.until}: Claude is away. What you send goes out then.`);
 }
 
 setInterval(checkSleep, 30 * 1000);
@@ -4191,7 +4196,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // state holds it, so laptop, Pi and phone show the same timer.
 
 const POMO_EVERY = 4;
-const pomoScreen = h('div', { class: 'sleep pomo', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pomodoro' });
+const pomoScreen = h('dialog', { class: 'sleep pomo', hidden: true, 'aria-label': 'Pomodoro' });
+pomoScreen.addEventListener('cancel', event => event.preventDefault());
 document.body.append(pomoScreen);
 let pomoKey = '';
 let pomoLeft = null; // the countdown on the break screen
@@ -4277,14 +4283,16 @@ function scheduleChime(at) {
 
 function checkPomodoro() {
   const p = pomoNow();
-  const stage = pomoStage(p);
+  const night = Boolean(sleepWindow());
+  const stage = sleepEndsRound(p, S.settings?.sleep) ? 'off' : pomoStage(p);
+  document.getElementById('pomodoro').disabled = night;
   renderPomoButton(stage, p);
   // A running pomodoro or break has its chime waiting; anything else has none.
   scheduleChime(stage === 'work' || stage === 'break' ? p.until : 0);
   // The sleep screen comes first; the pomodoro waits behind it.
-  const show = ['due', 'break', 'over'].includes(stage) && sleepScreen.hidden;
+  const show = stage !== 'work' && !night;
   if (!show) {
-    if (!pomoScreen.hidden) { pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
+    if (!pomoScreen.hidden) { pomoScreen.close(); pomoScreen.hidden = true; document.body.classList.remove('is-pomo'); }
     pomoKey = '';
     return;
   }
@@ -4296,7 +4304,9 @@ function checkPomodoro() {
     const stop = h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => pomodoro('stop') }, 'Stop pomodoros');
     pomoLeft = null;
     let body;
-    if (stage === 'due') {
+    if (stage === 'off') {
+      body = [h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
+    } else if (stage === 'due') {
       body = [h('h1', { class: 'sleep-title' }, `Pomodoro ${((done - 1) % POMO_EVERY) + 1} done.`),
         h('p', { class: 'sleep-text' }, long ? `That was the fourth. Take an hour: everything here keeps.` : `Five minutes away from the screen. ${POMO_EVERY - (done % POMO_EVERY)} to go until the long break.`),
         h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('break') }, long ? 'Start the 1-hour break' : 'Start the 5-minute break'), stop];
@@ -4308,7 +4318,7 @@ function checkPomodoro() {
       const next = (p.count % POMO_EVERY) + 1;
       body = [h('h1', { class: 'sleep-title' }, 'Break over.'),
         h('p', { class: 'sleep-text' }, `Pomodoro ${next} of ${POMO_EVERY} is next: 25 minutes.`),
-        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, `Start pomodoro ${next}`), stop];
+        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
     }
     pomoScreen.replaceChildren(h('div', { class: 'sleep-inner' }, h('div', { class: 'pomo-mark', 'aria-hidden': 'true' }), ...body));
   }
@@ -4317,10 +4327,11 @@ function checkPomodoro() {
     pomoScreen.hidden = false;
     document.body.classList.add('is-pomo');
     try { closePickers(); } catch { /* nothing open yet */ }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    pomoScreen.showModal();
   }
 }
 setInterval(checkPomodoro, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPomodoro(); });
 
 // ---------- the status line: which computer, and whether the laptop can sleep ----------
 //
@@ -4799,12 +4810,13 @@ function renderSettings() {
   };
   const kept = t?.keepTier && s.tiers?.[t.keepTier] ? t.keepTier : '';
   const mode = s.tier === 'ask' ? 'ask' : 'auto'; // an older state may still name a tier
+  const { names, def } = composerTiers();
   picker(els.tier, {
     options: ['auto', 'ask'],
     value: kept ? 'kept' : mode,
     name: (n) => (n === 'auto' ? 'Auto' : n === 'ask' ? 'Quick select' : `${s.tiers?.[kept]?.label || kept}, kept`),
     describe: (n) => (n === 'auto' ? 'Picked per message by a cheap model, so you never have to choose.'
-      : `Send asks first: ${quickList().length} buttons over the box, 1 to ${quickList().length}, or Enter for ${s.tiers?.[askDefault()]?.label || 'Default'}. Settings → General sets the buttons and that one.`),
+      : `Send asks first: ${names.length} buttons over the box, or Enter for ${s.tiers?.[def]?.label || 'Default'}. Settings → General sets the buttons and that one.`),
     onPick: (n) => {
       closeTierAsk();
       if (kept) {

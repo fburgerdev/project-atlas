@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquire, holder, holderName, jobHolder, release, repoName } from '../server/repos.js';
+import { acquire, holder, holderName, isVault, jobHolder, release, repoName } from '../server/repos.js';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,6 +21,13 @@ test('repo names are read the ways Florian writes them', () => {
   assert.equal(repoName('https://github.com/fburgerdev/brain.git'), 'fburgerdev/brain');
   assert.equal(repoName('../../etc'), null);
   assert.equal(repoName('a b'), null);
+});
+
+test('only the own brain is the vault, not a repo called brain in another org', () => {
+  assert.equal(isVault('fburgerdev/brain'), true);
+  assert.equal(isVault('FBurgerdev/Brain'), true);
+  assert.equal(isVault('TheOater/brain'), false, "The Oater's company brain is an ordinary repo");
+  assert.equal(isVault('fburgerdev/brain-company'), false);
 });
 
 test('a job holds a repo until it gives it back; a waiter that gave up is not handed it later', async () => {

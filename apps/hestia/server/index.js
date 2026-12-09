@@ -14,6 +14,7 @@ import * as stack from './stack.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as handoff from './handoff.js';
+import * as waitingFor from './waitingfor.js';
 import { initReads, logRead } from './reads.js';
 import * as queue from './queue.js';
 import * as cards from './cards.js';
@@ -245,6 +246,7 @@ vendor('/vendor/marked', 'marked/lib');
 vendor('/vendor/dompurify', 'dompurify/dist');
 vendor('/vendor/katex', 'katex/dist');
 vendor('/vendor/highlight', '@highlightjs/cdn-assets');
+vendor('/vendor/mermaid', 'mermaid/dist');
 vendor('/vendor/fonts/literata', '@fontsource-variable/literata');
 vendor('/vendor/fonts/instrument-sans', '@fontsource-variable/instrument-sans');
 vendor('/vendor/fonts/jetbrains-mono', '@fontsource-variable/jetbrains-mono');
@@ -1283,6 +1285,8 @@ days.initDays(config, { mayRun: link.mayRunBackground, notesChanged: () => store
 events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.mailConnected() });
 // Mail Hermes marked "reply needed" becomes a reply thread within minutes (handoff.js).
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
+// Waiting For rows Hermes found answered or asked are changed in the brain within minutes (waitingfor.js).
+if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, brainRepo: config.brainRepo });
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
 setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) runner.backfillSignatures().catch(() => {}); }, 20_000).unref?.();
