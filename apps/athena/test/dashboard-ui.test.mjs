@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -60,8 +59,10 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(!get('refresh').disabled && get('status').textContent.includes('503'),'retry');
       document.body.dataset.result='passed';
     } catch (e) {document.body.dataset.result=e.message;}
+    await fetch('/result',{method:'POST',body:document.body.dataset.result});
   };
   let posts = 0;
+  let report;
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -73,6 +74,11 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
       res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+    } else if(req.url==='/result' && req.method==='POST') {
+      let result='';
+      for await(const part of req) result+=part;
+      res.end();
+      report(result);
     } else if (assets[req.url]) {
       const [type,file]=assets[req.url];
       res.setHeader('content-type',type); res.end(await readFile(file));
@@ -93,11 +99,23 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {
     posts=0;
-    const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
+    const result=new Promise(resolve=>{report=resolve;});
+    const child=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
       '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','--virtual-time-budget=9000','--dump-dom','http://127.0.0.1:'+server.address().port],
-      {timeout:45000,windowsHide:true});
-    assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
+      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],
+      {windowsHide:true,stdio:'ignore'});
+    const closed=once(child,'close');
+    let timer;
+    try {
+      const deadline=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Dashboard did not report a result')),45000);
+      });
+      assert.equal(await Promise.race([result,deadline,closed.then(()=>{throw Error('Browser exited before reporting');})]),'passed');
+    } finally {
+      clearTimeout(timer);
+      child.kill();
+      await closed;
+    }
     assert.equal(posts,2);
   }
 });
