@@ -88,7 +88,7 @@ export function readCardLog() {
   }
 }
 
-const openCards = () => store.listThreads().filter((t) => t.kind === 'card' && t.state === 'ready');
+const openCards = () => store.listThreads().filter((t) => t.kind === 'card' && t.card?.type !== 'clarification' && t.state === 'ready');
 
 export function cardsStatus() {
   return { running, lastRun, lastMade, lastError, ready: openCards().length };
