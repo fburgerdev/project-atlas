@@ -6,32 +6,37 @@ Open the standalone private Git repo and start in `Core/` for the current pictur
 /
 ├── README.md                   How to read the image and when it was refreshed
 ├── Core/
-│   ├── Horizons/               Purpose, priorities and longer-term goals
-│   ├── Areas/                  Continuing responsibilities
-│   ├── Projects/               Athena’s project state with Mnemo’s project notes
+│   ├── <published views>       Workflow-specific views with linked Mnemo notes
 │   ├── People/                 Mnemo briefings with last contact from Hermes
 │   ├── Organizations/          Maintained organisation notes
 │   ├── Learnings/              Condensed findings worth retaining
 │   ├── Calendar.md             Chronos’s calendar in date order
-│   ├── Next Actions.md         Athena’s current actions by project
-│   ├── Waiting For.md          Athena’s outstanding replies and triggers
-│   ├── Someday.md              Athena’s optional future actions
 │   └── …                       Other maintained notes from the brain
 ├── Contacts/                   Hermes
 │   ├── Index.md                Every contact, including those without a Core note
 │   └── <contact>/History.md    Dated exchanges with links to the source records
 ├── Threads/                    Hestia conversations with speakers and dates
-├── Work/<project>/             Current versions of Hestia working documents
-├── Mails/                      Hestia mail drafts and the corresponding sent text where available
+├── Work/                       Working documents at their associated nodes
+│   └── <node path>             Container nodes are folders, terminal nodes are files
+├── Messages/
+│   └── <channel>/              For example, Mails/ and WhatsApp/
 ├── Browsing/                   Odysseus browsing archive
 ├── Agent/                      Portable instructions, including writing guidance
 ├── Artifacts/                  Daedalus improvement material by format
 │   └── <format>/               Captures, feedback and learning pools
 ├── Files/                      Original documents, with protected files kept encrypted
 └── Archive/
-    ├── Projects/               Finished project notes as they stood at closure
-    └── Work/<project>/         Their frozen working documents
+    ├── <published note paths>  Archived notes at their source-relative paths
+    └── Work/<node path>        Frozen work with the same hierarchy as live work
 ```
+
+## How code determines a path
+
+The owning app publishes the labels, parent relationships and whether each node is a container or a terminal record. Mnemo walks the published hierarchy from its highest node. Each container contributes a directory and each terminal node contributes one file. An empty container still renders as a directory. Hestia’s working documents follow their association with those nodes. Archiving preserves the relative path under the archive root.
+
+For GTD, a work path could be `Work/<area>/<project>/<next action>.md`. For Oater, code follows whatever containers Athena publishes and writes the card as the terminal file. The same traversal handles both. Likewise, the channel published for a message determines its directory under `Messages/`. Adding a channel or changing the depth of a workflow requires only the corresponding published structure. No model interprets record text to choose a path.
+
+Core can still include GTD views such as Next Actions or Waiting For when Athena publishes them for that workflow.
 
 ## How an agent would use it
 
