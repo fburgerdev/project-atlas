@@ -147,7 +147,17 @@ export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes,
       } catch (err) {
         if (athena.active()) log('waiting for: ' + err.message);
       }
-      if (enabled() && mayRunHere()) await fileOnce({ brainRepo });
+      if (enabled() && mayRunHere()) {
+        const other = await fileOnce({ brainRepo,
+          list: async () => (await hermes.waiting({})).filter(event => ['whatsapp', 'outlook'].includes(event.source)),
+        }).then(() => null, error => error);
+        const account = await hermes.gmailAccount();
+        await fileOnce({ brainRepo,
+          list: async () => (await hermes.waiting({ account })).filter(event => event.account === account && !['whatsapp', 'outlook'].includes(event.source)),
+          done: (id, result) => hermes.waitingDone(id, result, account),
+        });
+        if (other) throw other;
+      }
       saidDown = false;
     } catch (err) {
       if (!saidDown) log(`waiting for: ${err.message}`);
