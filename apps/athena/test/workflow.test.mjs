@@ -39,6 +39,7 @@ test('published evidence, Mnemo roster context, clarification, and canonical Hes
   };
   env('APP_AI_DATA', hestiaDir);
   env('ATLAS_CONNECTIONS_DIR', path.join(dir, 'connections'));
+  env('HERMES_OUTLOOK_CREDENTIAL_DIR', path.join(dir, 'outlook-credentials'));
   env('HERMES_NO_SYNC', '1');
   env('HERMES_DATA', hermesDir);
   env('HERMES_KEY', 'disposable-key');
