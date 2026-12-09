@@ -2,6 +2,8 @@
 
 The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only), sorts every message, and shows what it read. Florian only acknowledges. Hestia reads mail and WhatsApp through it, takes what needs an answer as threads, and keeps Waiting For current from what it finds. Concept in [docs/concept.md](docs/concept.md); how Hestia uses it in [docs/hestia-via-hermes.md](docs/hestia-via-hermes.md).
 
+Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook settings**. [Microsoft registration and setup](docs/outlook.md).
+
 ## What it does
 
 - Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days, and the mail Florian sent since the last look.

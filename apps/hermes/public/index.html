@@ -20,6 +20,7 @@
     <a href="#read" data-tab="log">What I read <span class="count" id="n-log"></span></a>
   </nav>
   <div class="rail-foot">
+    <button class="ghost small" id="outlook-open">Outlook settings</button>
     <button class="ghost small" id="sync">Sync now</button>
     <button class="ghost small" id="wa-link" hidden>Link WhatsApp</button>
     <p class="label" id="status"></p>
@@ -36,6 +37,13 @@
   <section id="grey"></section>
   <section id="log" hidden></section>
 </main>
+<dialog id="outlook-settings">
+  <h2>Outlook settings</h2>
+  <div id="outlook-account"></div>
+  <p id="outlook-notice" role="status"></p>
+  <button id="outlook-close">Close</button>
+</dialog>
+<script type="module" src="outlook.js"></script>
 <div id="toast" hidden></div>
 <script src="app.js" type="module"></script>
 </body>
