@@ -61,7 +61,13 @@ async function refreshState() {
     const s = await api('/api/state');
     if (version !== stateVersion) return;
     categories = s.categories || {};
-    const items = [...s.open,...s.log].sort((a,b)=>b.date-a.date);
+    const records = s.processed ?? [...s.open,...s.log].sort((a,b)=>b.date-a.date);
+    const seen = new Set();
+    const items = records.filter(record => {
+      if (seen.has(record.id)) return false;
+      seen.add(record.id);
+      return true;
+    });
     replaceRecords($('stream'),items.map(i=>record(i)).join(''),'No messages processed yet.');
     $('count').textContent = items.length + (items.length === 1 ? ' message' : ' messages');
     $('last').textContent = s.syncing ? 'Checking sources…' : s.lastSync ? 'Last check '+when(s.lastSync) : '';
