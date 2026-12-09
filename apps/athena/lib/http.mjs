@@ -9,21 +9,36 @@ const assets = new Map([
   ['/packages/lib-ui/tokens.css', asset('../../../packages/lib-ui/tokens.css', 'text/css')],
 ]);
 
-export function waitingServer(service, trees) {
+const dashboardAssets = new Map([
+  ['/dashboard.js', 'text/javascript; charset=utf-8'],
+  ['/dashboard.css', 'text/css; charset=utf-8'],
+]);
+
+export function waitingServer(service, trees, dashboard) {
   return createServer(async (req, res) => {
     const json = (code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
     const pathname = req.url.split('?')[0];
     try {
       if (req.method === 'GET') {
         if (pathname === '/api/health') return json(200, { ok: true, app: 'athena', workflow: 'waiting' });
+        if (dashboardAssets.has(pathname)) {
+          const [type, body] = asset('../public' + pathname, dashboardAssets.get(pathname));
+          return res.writeHead(200, { 'Content-Type': type }).end(body);
+        }
         if (assets.has(pathname)) {
           const [type, body] = assets.get(pathname);
           return res.writeHead(200, { 'Content-Type': type }).end(body);
         }
       }
       const port = req.socket.localPort;
-      if (!['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host) ||
-        req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return json(403, { error: 'Local clients only' });
+      const local = ['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host);
+      const dashboardRoute = dashboard && (pathname === '/api/dashboard' || pathname === '/api/dashboard/refresh');
+      const originAllowed = dashboardRoute && req.headers.origin === 'http://' + req.headers.host;
+      if (!local || (req.headers.origin !== undefined && !originAllowed) ||
+        req.headers.forwarded !== undefined || req.headers['x-forwarded-for'] !== undefined ||
+        (dashboardRoute && req.headers['sec-fetch-site'] === 'cross-site')) return json(403, { error: 'Local clients only' });
+      if (dashboardRoute && req.method === 'GET' && pathname === '/api/dashboard') return json(200, await dashboard.read());
+      if (dashboardRoute && req.method === 'POST' && pathname === '/api/dashboard/refresh') return json(200, await dashboard.refresh());
       if (req.method === 'GET' && pathname === '/api/waiting/work') return json(200, await service.work());
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
       if (tree && req.method === 'GET') return json(200, trees.read(tree[1]));

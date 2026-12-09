@@ -1,12 +1,20 @@
 # Athena
 
+## Dashboard
+
+Open the loopback Athena address (default `http://127.0.0.1:4760/`). The dashboard requests the current GTD graph from Mnemo on every load. **Refresh** reads Mnemo again and runs Athena's Hermes feed and Hestia answer checks. A refresh during a scheduled check joins that run. Connection statuses describe the last checks, including failures in services they depend on. The settings link opens the Connections view in Atlas (`ATLAS_URL`, default loopback port 4700).
+
+`GET /api/dashboard` and `POST /api/dashboard/refresh` return the graph, instructions, recent changes, connection statuses, settings URL and panel errors. A failed graph read returns empty nodes and an error. Athena keeps the last successful comparison snapshot and the latest 40 graph changes and manual refresh outcomes in `dashboard-history.json` in its data directory.
+
+The instructions are read-only here. To edit app-wide guidance, have Hestia open the Project Atlas repo and edit `apps/athena/AGENTS.md`. To edit workflow guidance, update the `instructions` field in the active Athena data home's `workflows/gtd.json` through the Atlas data checkout on the service host. The same file defines the types and transitions used by the local tree API. Both readers pick up file edits on their next request.
+
 ## Ordered workflow trees
 
 Local clients read `GET /api/trees/gtd` or `/api/trees/oater`. The response contains the workflow definition, current revision and nodes in sibling order. POST JSON to the same URL with the revision from that read. A successful edit returns the affected ID and new revision. On HTTP 409, reread before retrying.
 
 Commands are `add` (type, title, optional parent and zero-based sibling index), `rename` (id, title), `move` (id, optional parent and index), `remove` (leaf id), and `transition` (id, state, optional condition). Omitting parent on move keeps the current parent. Explicit null moves to the root. Omitting index appends to the siblings.
 
-Definitions and workflow instructions are JSON files in `workflows/`. Set `ATHENA_WORKFLOWS` to an editable directory to supply other definitions. Keep type and state keys compatible with saved nodes when editing a definition. Each workflow has a separate tree under Athena's data directory. These trees start empty. The existing Waiting For integration continues to use its canonical Markdown.
+Startup copies missing bundled definitions into `workflows/` under Athena's data directory and preserves existing definitions. Set `ATHENA_WORKFLOWS` to use an existing directory of definitions instead. Keep type and state keys compatible with saved nodes. Each workflow has its own revisioned tree under `trees/`. Existing trees remain in place. The dashboard reads its GTD graph from canonical Mnemo Markdown independently of these trees.
 
 Athena assesses incoming Hermes messages against the person tables in Mnemo's `Core/Waiting For.md`. Hestia presents open questions and applies exact-row resolutions to the canonical markdown. Hestia continues to add rows for outgoing requests.
 
