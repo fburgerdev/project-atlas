@@ -83,7 +83,13 @@ const app = {
     return thread.title;
   },
   later: (id) => { recordDecision('requeued', store.getThread(id), { by: 'voice' }); store.updateThread(id, { requeuedAt: Date.now() }); },
-  done: (id) => { recordDecision('done', store.getThread(id), { by: 'voice' }); store.updateThread(id, { state: 'done', doneAt: Date.now(), error: '' }); },
+  done: (id) => {
+    const thread = store.getThread(id);
+    const blocked = store.stackClosureError(thread);
+    if (blocked) return blocked;
+    recordDecision('done', thread, { by: 'voice' });
+    store.updateThread(id, { state: 'done', doneAt: Date.now(), error: '' });
+  },
   mood: () => getState().mood || '',
   setMood: (text) => setState({ mood: String(text) }),
   words,

@@ -368,8 +368,9 @@ export class HostSession {
       this.app.later(this.current);
       await this.present(t.later);
     } else if (command === 'done') {
-      this.app.done(this.current);
-      await this.present(t.closed);
+      const blocked = this.app.done(this.current);
+      if (typeof blocked === 'string') this.speak(blocked);
+      else await this.present(t.closed);
     }
   }
 

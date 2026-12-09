@@ -12,6 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { outside } from '../server/stack.js';
+import * as store from '../server/store.js';
+import { resumeHeld } from '../server/runner.js';
 import { cleanup, freePort, until } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,6 +24,27 @@ test('a task\'s files: paths, folders and globs', () => {
   assert.deepEqual(outside(files, ['client/', 'server/*.ts']), ['README.md']);
   assert.deepEqual(outside(files, ['client']), ['server/talk.ts', 'server/engine.ts', 'README.md'], 'a folder named without a slash holds its files');
   assert.deepEqual(outside(files, []), [], 'no files named: nothing is outside');
+});
+
+test('only unfinished tasks in the current round and its active final merge prevent closure', () => {
+  const lead = store.createThread({ title: 'Lead' });
+  const task = store.createThread({ title: 'Child', kind: 'stack-task' });
+  store.updateThread(lead.id, { state: 'working', stack: { round: 2, state: 'building' }, held: { kind: 'stack', until: Date.now() + 86400000 } });
+  store.updateThread(task.id, { round: 2, stackOf: lead.id });
+  resumeHeld();
+  assert.equal(lead.state, 'ready', 'persisted stack waits return to the inbox');
+  assert.equal(lead.held, null);
+  for (const taskState of ['queued', 'running', 'stuck']) {
+    store.updateThread(task.id, { taskState });
+    assert.throws(() => store.updateThread(lead.id, { state: 'done' }), /unfinished tasks/);
+  }
+  store.updateThread(task.id, { round: 1 });
+  assert.equal(store.stackClosureError(lead), '');
+  store.updateThread(lead.id, { stack: { round: 2, state: 'merging' } });
+  assert.throws(() => store.updateThread(lead.id, { state: 'done' }), /merging into main/);
+  store.updateThread(lead.id, { stack: { round: 2, state: 'merged' } });
+  store.updateThread(lead.id, { state: 'done' });
+  assert.equal(lead.state, 'done');
 });
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-stack-'));
@@ -86,7 +109,9 @@ let lead;
 test('a lead starts two subthreads and waits; their work goes into the stack\'s branch, then into main as one', async () => {
   lead = (await call('POST', '/api/threads', { text: 'Lead of the game' })).data.thread;
   await ready(lead.id);
-  await send(lead.id, 'STACK-REPO=game STACK-TASKS=alpha,beta STACK-WAIT build');
+  const hold = path.join(data, 'hold-stack');
+  fs.writeFileSync(hold, '');
+  await send(lead.id, 'STACK-REPO=game STACK-TASKS=alpha,beta STACK-SLOW STACK-WAIT build');
   const subs = await until(async () => { const s = await subsOf(lead.id); return s.length === 2 ? s : null; }, 'two subthreads', 30000);
   for (const s of subs) {
     assert.equal(s.hidden, true, 'not in the inbox');
@@ -94,9 +119,17 @@ test('a lead starts two subthreads and waits; their work goes into the stack\'s 
   }
   const branch = subs[0].stackBase;
   assert.ok(branches().includes(branch), 'the stack\'s branch is on GitHub');
-  // The lead waits, out of the inbox, until a subthread finishes.
-  const waiting = await until(async () => { const t = (await thread(lead.id)).thread; return t.held?.kind === 'stack' || /subthread "(alpha|beta)"/.test(await said(lead.id)) ? t : null; }, 'the lead waits for its stack', 30000);
-  assert.equal(waiting.state, 'working');
+  const waiting = await ready(lead.id);
+  assert.ok(waiting.stack.progress.running > 0);
+  assert.ok(!waiting.thread.held);
+  for (const [route, body] of [['state', { state: 'done' }], ['messages', { text: 'premature close', done: true }], ['defer', {}]]) {
+    const response = await call('POST', `/api/threads/${lead.id}/${route}`, body);
+    assert.equal(response.status, 409);
+    assert.match(response.data.error, /unfinished tasks/);
+  }
+  assert.doesNotMatch(await said(lead.id), /premature close/);
+  assert.equal((await send(lead.id, 'Keep going with both tasks')).status, 200);
+  fs.unlinkSync(hold);
   // He cannot write into a subthread: he tells the lead.
   assert.equal((await send(subs[0].id, 'hello')).status, 409);
   // Both tasks land in the stack's branch, and from there in main, with one merge of the stack.
