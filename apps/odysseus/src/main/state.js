@@ -24,13 +24,14 @@ function newId(prefix) {
   return prefix + Date.now().toString(36) + counter.toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-function makeSpace(name, color) {
-  return { id: newId('s'), name, color, pinned: [], tabs: [], activeTabId: null, previousTabId: null, split: null };
+function makeSpace(id, name, color) {
+  return { id, name, color, pinned: [], tabs: [], activeTabId: null, previousTabId: null, split: null };
 }
 
 function createState() {
-  const space = makeSpace('Home', COLORS[0]);
-  return { version: 1, spaces: [space], activeSpaceId: space.id, tabs: {}, archive: [], settings: { ...DEFAULT_SETTINGS }, window: null };
+  const space = makeSpace('home', 'Home', COLORS[0]);
+  const hestia = makeSpace('hestia', 'Hestia', COLORS[3]);
+  return { version: 2, spaces: [space, hestia], activeSpaceId: space.id, tabs: {}, archive: [], settings: { ...DEFAULT_SETTINGS }, window: null };
 }
 
 // ---- lookups ----
@@ -58,19 +59,6 @@ function orderedTabs(space) {
 
 // ---- spaces ----
 
-function addSpace(state, name) {
-  const color = COLORS[state.spaces.length % COLORS.length];
-  const space = makeSpace(name || `Space ${state.spaces.length + 1}`, color);
-  state.spaces.push(space);
-  setActiveSpace(state, space.id);
-  return space;
-}
-
-function renameSpace(state, id, name) {
-  const space = getSpace(state, id);
-  if (space && name && name.trim()) space.name = name.trim();
-}
-
 function setSpaceColor(state, id, color) {
   const space = getSpace(state, id);
   if (space && /^#[0-9a-f]{6}$/i.test(color)) space.color = color;
@@ -89,81 +77,26 @@ function switchSpace(state, id) {
 
 // Ctrl+Space: the space you were in before this one.
 function toggleLastSpace(state) {
-  if (getSpace(state, state.previousSpaceId)) setActiveSpace(state, state.previousSpaceId);
+  setActiveSpace(state, state.activeSpaceId === 'home' ? 'hestia' : 'home');
 }
 
-const isHome = (space) => /^home$/i.test(space.name.trim());
-
-// The number keys: the areas 1 to 8 in their order, Home always 9, so the
-// numbers stay put however many areas there are.
-function spaceNumbers(state) {
-  const numbers = new Map();
-  let n = 0;
-  for (const s of state.spaces) if (!isHome(s) && n < 8) numbers.set(s.id, ++n);
-  const home = state.spaces.find(isHome);
-  if (home) numbers.set(home.id, 9);
-  return numbers;
+function spaceNumbers() {
+  return new Map([['home', 1], ['hestia', 2]]);
 }
 
 function spaceForNumber(state, number) {
+  if (number === 9) return getSpace(state, 'home'); // legacy Home shortcut
   for (const [id, n] of spaceNumbers(state)) if (n === number) return getSpace(state, id);
   return null;
 }
 
-// Spaces are the brain's areas (Florian, 06-12-2026). `areas` is [{ name }] in the brain's order.
-// An area gets the space of that name (any case), else a new one with the fixed id `area-<slug>`,
-// so two devices that both create it end up with one. Spaces that are no area are removed, their tabs
-// to the archive (Florian, 07-12-2026: "only the area spaces remain"); `removed` collects those tab
-// ids. Home stays, last. Returns whether anything changed.
-const areaId = (name) => 'area-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-
-function alignAreas(state, areas, removed = [], now = Date.now()) {
-  const list = (Array.isArray(areas) ? areas : []).filter((a) => a && typeof a.name === 'string' && a.name.trim());
-  if (!list.length) return false;
-  const before = state.spaces.map((s) => s.id).join();
-  const used = new Set();
-  const areaSpaces = [];
-  for (const a of list) {
-    const name = a.name.trim();
-    const id = areaId(name);
-    let space = state.spaces.find((s) => s.id === id) || state.spaces.find((s) => !used.has(s.id) && !isHome(s) && s.name.trim().toLowerCase() === name.toLowerCase());
-    if (!space) {
-      space = makeSpace(name, COLORS[(areaSpaces.length + 0) % COLORS.length]);
-      space.id = id;
-      state.spaces.push(space);
-    }
-    space.name = name; // the brain's spelling
-    used.add(space.id);
-    areaSpaces.push(space);
-  }
-  for (const s of state.spaces.filter((x) => !used.has(x.id) && !isHome(x))) removed.push(...removeSpace(state, s.id, now));
-  const home = state.spaces.filter((s) => !used.has(s.id) && isHome(s));
-  state.spaces = [...areaSpaces, ...home];
-  if (!getSpace(state, state.activeSpaceId)) state.activeSpaceId = state.spaces[0].id;
-  return state.spaces.map((s) => s.id).join() !== before;
-}
-
-// Removes a space; its tabs go to the archive. The last space stays.
-// Returns the ids of the tabs that were removed.
-function removeSpace(state, id, now = Date.now()) {
-  if (state.spaces.length <= 1) return [];
-  const space = getSpace(state, id);
-  if (!space) return [];
-  const removed = orderedTabs(space);
-  for (const tabId of removed) {
-    toArchive(state, tabId, space.id, now);
-    delete state.tabs[tabId];
-  }
-  state.spaces = state.spaces.filter((s) => s.id !== id);
-  if (state.activeSpaceId === id) state.activeSpaceId = state.spaces[0].id;
-  return removed;
-}
-
-function moveSpace(state, id, index) {
-  const from = state.spaces.findIndex((s) => s.id === id);
-  if (from < 0) return;
-  const [space] = state.spaces.splice(from, 1);
-  state.spaces.splice(Math.max(0, Math.min(index, state.spaces.length)), 0, space);
+// Move only the ownership record. Live views stay keyed by the original tab id.
+function handoffTab(state, tabId) {
+  const from = spaceOfTab(state, tabId);
+  if (!from) return;
+  const spaceId = from.id === 'home' ? 'hestia' : 'home';
+  moveTab(state, tabId, { spaceId, list: isPinned(state, tabId) ? 'pinned' : 'tabs', index: 0 });
+  activateTab(state, tabId);
 }
 
 // ---- tabs ----
@@ -171,7 +104,7 @@ function moveSpace(state, id, index) {
 // Opens a tab at the top of the space's normal tabs (or right below `afterTabId`).
 function openTab(state, url, opts = {}) {
   const now = opts.now ?? Date.now();
-  const space = getSpace(state, opts.spaceId) || activeSpace(state);
+  const space = getSpace(state, opts.spaceId) || getSpace(state, 'home');
   const tab = { id: newId('t'), url, title: opts.title || '', favicon: opts.favicon || null, lastActive: now };
   state.tabs[tab.id] = tab;
   let index = 0;
@@ -218,7 +151,7 @@ function pickNext(space, tabId) {
 function toArchive(state, tabId, spaceId, now) {
   const tab = state.tabs[tabId];
   if (!tab || !tab.url || tab.url.startsWith('data:')) return;
-  state.archive.unshift({ url: tab.url, title: tab.title, favicon: tab.favicon, spaceId, closedAt: now });
+  state.archive.unshift({ ...(tab.legacySpace && { legacySpace: tab.legacySpace }), url: tab.url, title: tab.title, favicon: tab.favicon, spaceId, closedAt: now });
   if (state.archive.length > ARCHIVE_LIMIT) state.archive.length = ARCHIVE_LIMIT;
 }
 
@@ -320,7 +253,7 @@ function archiveStale(state, now = Date.now()) {
     }
     for (const tabId of [...space.tabs]) {
       if (keep.has(tabId)) continue;
-      if ((state.tabs[tabId].lastActive || 0) < cutoff) {
+      if (space.id !== 'hestia' && Math.max(state.tabs[tabId].lastActive || 0, state.tabs[tabId].migratedAt || 0) < cutoff) {
         closeTab(state, tabId, now);
         archived.push(tabId);
       }
@@ -333,8 +266,9 @@ function restoreArchived(state, index, now = Date.now()) {
   const entry = state.archive[index];
   if (!entry) return null;
   state.archive.splice(index, 1);
-  const spaceId = getSpace(state, entry.spaceId) ? entry.spaceId : state.activeSpaceId;
-  return openTab(state, entry.url, { spaceId, title: entry.title, favicon: entry.favicon, now });
+  const tab = openTab(state, entry.url, { title: entry.title, favicon: entry.favicon, now });
+  if (entry.legacySpace) tab.legacySpace = entry.legacySpace;
+  return tab;
 }
 
 function reopenLastClosed(state, now = Date.now()) {
@@ -377,7 +311,7 @@ function serialize(state) {
 function loadState(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.spaces) || !raw.spaces.length) return createState();
   const state = {
-    version: 1,
+    version: 2,
     spaces: [],
     activeSpaceId: raw.activeSpaceId,
     previousSpaceId: raw.previousSpaceId || null,
@@ -417,8 +351,34 @@ function loadState(raw) {
     }
     state.spaces.push(space);
   }
-  if (!state.spaces.length) return createState();
-  if (!getSpace(state, state.activeSpaceId)) state.activeSpaceId = state.spaces[0].id;
+  const sources = state.spaces;
+  state.spaces = createState().spaces;
+  const ownerId = (id) => id === 'hestia' ? 'hestia' : 'home';
+  for (const source of sources) {
+    const target = getSpace(state, ownerId(source.id));
+    if (source.id === target.id || source.name.toLowerCase() === 'home') target.color = source.color;
+    target.pinned.push(...source.pinned);
+    target.tabs.push(...source.tabs);
+    if (source.id !== target.id) {
+      for (const id of orderedTabs(source)) {
+        const tab = state.tabs[id];
+        tab.legacySpace = { id: source.id, name: source.name };
+        tab.migratedAt ??= Date.now();
+      }
+    }
+    if (source.activeTabId && (!target.activeTabId || source.id === raw.activeSpaceId)) {
+      target.activeTabId = source.activeTabId;
+      target.previousTabId = source.previousTabId;
+      target.split = source.split;
+    }
+  }
+  state.archive = state.archive.map(entry => {
+    const source = sources.find(s => s.id === entry.spaceId);
+    if (!source || source.id === ownerId(source.id)) return entry;
+    return { ...entry, spaceId: 'home', legacySpace: { id: source.id, name: source.name } };
+  });
+  state.activeSpaceId = ownerId(raw.activeSpaceId);
+  state.previousSpaceId = raw.previousSpaceId ? ownerId(raw.previousSpaceId) : null;
   return state;
 }
 
@@ -440,7 +400,7 @@ function splitState(state) {
       order,
       pinned: s.pinned.filter((id) => state.tabs[id]).map((id) => {
         const t = state.tabs[id];
-        return { id, url: t.pinnedUrl || t.url, title: t.pinnedTitle ?? t.title ?? '' };
+        return { ...(t.legacySpace && { legacySpace: t.legacySpace }), id, url: t.pinnedUrl || t.url, title: t.pinnedTitle ?? t.title ?? '' };
       }),
     };
   });
@@ -470,7 +430,7 @@ function splitState(state) {
 
 // The state again from shared items and this device's session. A space that is gone (deleted on
 // another device) takes its open tabs here to the archive.
-function joinState(items, session = {}, now = Date.now()) {
+function joinState(items, session = {}) {
   const local = session && typeof session === 'object' ? session : {};
   const liveTabs = local.tabs || {};
   const localSpaces = local.spaces || {};
@@ -480,10 +440,13 @@ function joinState(items, session = {}, now = Date.now()) {
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const tabs = {};
   const raw = [];
+  // A pin already migrated to a fixed owner wins over its old area's copy.
+  spaces.sort((a, b) => Number(!['home', 'hestia'].includes(a.id)) - Number(!['home', 'hestia'].includes(b.id)));
+  const pinnedIds = new Set(spaces.flatMap(s => Array.isArray(s.pinned) ? s.pinned.map(p => p?.id) : []));
   for (const s of spaces) {
     const pinned = [];
     for (const p of Array.isArray(s.pinned) ? s.pinned : []) {
-      if (!p || !p.id || typeof p.url !== 'string') continue;
+      if (!p || !p.id || tabs[p.id] || typeof p.url !== 'string') continue;
       const live = liveTabs[p.id] || {};
       tabs[p.id] = {
         id: p.id,
@@ -491,13 +454,14 @@ function joinState(items, session = {}, now = Date.now()) {
         title: live.title || p.title || '',
         favicon: live.favicon ?? null,
         lastActive: live.lastActive || 0,
+        ...(p.legacySpace && { legacySpace: p.legacySpace }),
         pinnedUrl: p.url,
         pinnedTitle: p.title || '',
       };
       pinned.push(p.id);
     }
     const mine = localSpaces[s.id] || {};
-    const normal = (mine.tabs || []).filter((id) => liveTabs[id] && !tabs[id]);
+    const normal = (mine.tabs || []).filter((id) => liveTabs[id] && !pinnedIds.has(id) && !tabs[id]);
     for (const id of normal) {
       tabs[id] = { ...liveTabs[id], id };
       delete tabs[id].pinnedUrl;
@@ -509,14 +473,13 @@ function joinState(items, session = {}, now = Date.now()) {
   const kept = new Set(spaces.map((s) => s.id));
   for (const [spaceId, mine] of Object.entries(localSpaces)) {
     if (kept.has(spaceId)) continue;
-    for (const id of mine.tabs || []) {
-      const t = liveTabs[id];
-      if (t && typeof t.url === 'string' && !t.url.startsWith('data:') && !tabs[id]) archive.unshift({ url: t.url, title: t.title, favicon: t.favicon, spaceId, closedAt: now });
-    }
+    const ids = (mine.tabs || []).filter((id) => liveTabs[id] && !tabs[id]);
+    for (const id of ids) tabs[id] = { ...liveTabs[id], id };
+    raw.push({ id: spaceId, name: spaceId, ...mine, tabs: ids, pinned: [] });
   }
   const shared = items['settings/main'] && typeof items['settings/main'] === 'object' ? items['settings/main'] : {};
   return loadState({
-    spaces: raw,
+    spaces: raw.length ? raw : createState().spaces,
     activeSpaceId: local.activeSpaceId,
     previousSpaceId: local.previousSpaceId,
     tabs,
@@ -537,17 +500,12 @@ module.exports = {
   spaceOfTab,
   isPinned,
   orderedTabs,
-  addSpace,
-  renameSpace,
   setSpaceColor,
   switchSpace,
   toggleLastSpace,
   spaceNumbers,
   spaceForNumber,
-  removeSpace,
-  moveSpace,
-  alignAreas,
-  areaId,
+  handoffTab,
   openTab,
   activateTab,
   updateTab,
