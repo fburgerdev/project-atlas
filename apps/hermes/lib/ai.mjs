@@ -78,6 +78,11 @@ If it does:
 - section: the heading of "Waiting for" it belongs under, exactly as in the list of sections.
 If it does not, set asks to false and leave the rest empty.`;
 
+export const instructions = [
+  { name: 'Sorting incoming messages', text: SORT_SYSTEM },
+  { name: 'Waiting For', text: ASKS_SYSTEM },
+];
+
 let client = null;
 let clientKey = '';
 

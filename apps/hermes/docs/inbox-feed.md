@@ -14,6 +14,12 @@ Use the snapshot's `provider` when present. Legacy `source: "mail"` maps to `gma
 
 Hestia polls every three minutes while Hermes mail is enabled on the device running background work. It saves the returned time together with pending replies, then opens up to eight reply threads per round. During its first read it checks the old handoff receipts and existing threads. Later reads use message identity, so a new request in an existing Gmail conversation can surface again. Each poll also reconciles pending work with newer classifications and removals before opening threads.
 
+## Local dashboard
+
+The local browser sends `X-Hermes-UI: 1`. `GET /api/state` includes `processed`, ordered by message date, newest first. `GET /api/changelog` returns the latest 50 visible journal events and `nextBefore`; pass it verbatim as `?before=…` for the preceding page. A null cursor means the end. Each page rechecks the Gmail account and sync grant and includes Outlook messages only for currently connected mailboxes.
+
+`GET /api/instructions` returns the static system instructions for sorting and Waiting For. `POST /api/sync` checks mail and sorts settled WhatsApp bursts received by the listener. It returns `{ok:true}` on success or `{ok:false,errors:[…]}` after a partial or failed check.
+
 ## Personal Gmail authorization
 
 Hestia sends `Authorization: Bearer <hestia.key>` and `X-Atlas-Account: <id>` to local Hermes, plus `x-hermes-key` when configured. On each Gmail call Hermes supplies its own Atlas credential and delegates Hestia's read. Athena uses its own device-local `athena.key` from the same Atlas key directory on feed and exact-evidence routes. Its header is `X-Atlas-Athena`. Athena's Gmail evidence request also supplies the published `account` query parameter. These calls use the Hermes sync grant. Callers with missing or rejected credentials can still receive WhatsApp and Outlook changes. Keep each credential out of browser and agent requests.
