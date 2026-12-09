@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
 import { execFile, execFileSync } from 'node:child_process';
 import express from 'express';
 import { openBrowserLink } from './odysseus.js';
@@ -1267,19 +1268,31 @@ app.use((err, req, res, next) => {
 });
 
 // ---------- start ----------
-function openBrowser() {
-  if (process.platform === 'win32') openBrowserLink(url).catch(() => execFile('cmd', ['/c', 'start', '', url], { windowsHide: true }, () => {}));
-  else if (process.platform === 'darwin') execFile('open', [url], () => {});
-  else execFile('xdg-open', [url], () => {});
+async function openBrowser() {
+  if (process.platform === 'win32') {
+    try { await openBrowserLink(url); return; } catch { /* use the default browser */ }
+    await new Promise(resolve => execFile('cmd', ['/c', 'start', '', url], { windowsHide: true, timeout: 5000 }, resolve));
+    return;
+  }
+  const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const child = execFile(command, [url], () => {});
+  await once(child, 'spawn').catch(() => {});
 }
 
-const server = app.listen(config.port, '127.0.0.1', () => {
-  log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in Claude' : ''})`);
-  if (wantsOpen) openBrowser();
-  brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.events.emit('brain', extraction.extractionStatus()))
-    // The stats are counted once at the start, so the first look at them is instant.
-    .then(() => recountStats().catch(() => {}));
-});
+const server = app.listen(config.port, '127.0.0.1');
+try {
+  await once(server, 'listening');
+} catch (err) {
+  if (err.code !== 'EADDRINUSE') throw err;
+  console.log(`app-ai is already running at ${url}.`);
+  if (wantsOpen) await openBrowser();
+  process.exit(0);
+}
+log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in Claude' : ''})`);
+if (wantsOpen) openBrowser();
+brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.events.emit('brain', extraction.extractionStatus()))
+  // The stats are counted once at the start, so the first look at them is instant.
+  .then(() => recountStats().catch(() => {}));
 
 attachVoice(server, config, allowedHosts);
 datasync.startDataSync();
@@ -1357,13 +1370,3 @@ setTimeout(() => purgeWhenQuiet().catch((err) => log(`app data: cleaning the sav
 // A night prune cut off by a restart (an update, a crash) carries on once the vault is ready.
 setTimeout(() => { if (brain.brainStatus().ready) pruner.resume(); }, 45_000).unref?.();
 store.events.on('connections-changed', () => store.events.emit('connections', {}));
-
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.log(`app-ai is already running at ${url}.`);
-    if (wantsOpen) openBrowser();
-    setTimeout(() => process.exit(0), 300);
-  } else {
-    throw err;
-  }
-});

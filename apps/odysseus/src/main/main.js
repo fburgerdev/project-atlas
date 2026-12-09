@@ -939,6 +939,11 @@ function urlsFromArgs(argv) {
   return argv.slice(1).filter((a) => /^(https?|file):/i.test(a));
 }
 
+function focusWindow() {
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
 // ---------- start ----------
 
 app.setName('app-browser');
@@ -983,8 +988,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('second-instance', (_e, argv) => {
     if (!win) { pendingUrls.push(...urlsFromArgs(argv)); return; }
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    focusWindow();
     for (const url of urlsFromArgs(argv)) openTab(url);
   });
 
@@ -1018,7 +1022,10 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     createWindow();
     hestiaControl = startHestiaControl({
-      openHome: (url) => openTab(url, { spaceId: 'home' }),
+      openHome: (url) => {
+        openTab(url, { spaceId: 'home' });
+        focusWindow();
+      },
       listTabIds: () => S.orderedTabs(S.getSpace(state, 'hestia')),
       contentsFor: (id) => ownedByHestia(id) ? ensureView(id).webContents : null,
       ...(process.env.APP_BROWSER_DATA && { directory: path.join(dataDir(), 'control') }),
