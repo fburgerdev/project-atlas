@@ -6,9 +6,12 @@ import { treeStore, workflowDirectory } from './lib/tree.mjs';
 import { dashboardService } from './lib/dashboard.mjs';
 import { assessMessage, assessAnswer } from './lib/evidence.mjs';
 
+import { hermesHeaders } from './lib/hermes-headers.mjs';
+
 const env = process.env;
+const hermes = env.HERMES_URL || 'http://127.0.0.1:4950';
 async function get(base, route, headers) {
-  const res = await fetch(new URL(route, base), { headers, signal: AbortSignal.timeout(20000) });
+  const res = await fetch(new URL(route, base), { headers, redirect: 'error', signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(route + ' returned HTTP ' + res.status);
   return res.json();
 }
@@ -16,8 +19,7 @@ const dir = env.ATHENA_DATA || env.ATLAS_APP_DATA || path.join(os.homedir(), '.l
 const service = waitingService({
   dir,
   note: () => get(env.MNEMO_URL || 'http://127.0.0.1:4730', '/api/note?path=Core/Waiting%20For.md'),
-  changes: since => get(env.HERMES_URL || 'http://127.0.0.1:4950', '/api/mail/changes?since=' + since,
-    env.HERMES_KEY ? { 'x-hermes-key': env.HERMES_KEY } : {}),
+  changes: (since, gmailSince) => get(hermes, '/api/mail/changes?' + new URLSearchParams({ since, gmailSince }), hermesHeaders(hermes)),
   answers: () => get(env.HESTIA_URL || 'http://127.0.0.1:4317', '/api/clarifications/answers?source=athena'),
   assessMessage, assessAnswer,
 });

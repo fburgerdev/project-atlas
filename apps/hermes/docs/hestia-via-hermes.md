@@ -1,5 +1,7 @@
 # Hestia reads mail through Hermes: plan
 
+Current authorization and migration are described in [the Atlas Gmail contract](../../atlas/docs/gmail-access.md) and [the Hermes feed contract](inbox-feed.md). The design below predates the broker.
+
 **Abstract.** Hestia stops calling Gmail itself. Hermes becomes the only app that holds the Gmail connection, and Hestia asks Hermes for everything it needs. On Hestia's side the change is small: a new `mailsource.js` with the same functions as today, so the agent's `gmail_*` tools and the brain update stay as they are. Most of the work is in Hermes, which today keeps only a sorted list of *unread inbox* mail. It needs four things it doesn't have: a feed of all mail since a given time, including Sent; thread reads and search; attachments; and a hand-off for mails that need an answer. Sending, drafts and archiving can stay in Hestia for now and move later. Calendar stays direct to Google until Chronos takes it over. Four steps, each can go live on its own.
 
 ## Why it makes sense

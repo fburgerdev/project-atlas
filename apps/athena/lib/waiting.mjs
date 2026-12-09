@@ -83,7 +83,18 @@ export function waitingService({ dir, note, changes, answers, assessMessage, ass
   }
   const poll = () => transaction(async s => {
     await refresh(s);
-    const feed = await changes(s.cursor ?? 0);
+    const since = s.cursor ?? 0;
+    let gmailSince = s.gmailCursors?.[s.gmailAccount] ?? since;
+    let feed = await changes(since, gmailSince);
+    const account = feed.gmailRead?.account;
+    if (account && account !== s.gmailAccount) {
+      const cursor = s.gmailCursors?.[account] ?? 0;
+      if (gmailSince !== cursor) {
+        gmailSince = cursor;
+        feed = await changes(since, gmailSince);
+        if (feed.gmailRead?.account !== account) throw new Error('Hermes Gmail account changed during poll');
+      }
+    }
     if (!Array.isArray(feed.changes) || !Number.isSafeInteger(feed.fetchedAt) || feed.fetchedAt < (s.cursor ?? 0))
       throw new Error('Invalid Hermes cursor');
     if (s.cursor === null) {
@@ -95,7 +106,8 @@ export function waitingService({ dir, note, changes, answers, assessMessage, ass
       // Only the final snapshot of an item in this batch can create work.
       const latest = new Map(), earliest = new Map();
       for (const change of feed.changes) {
-        if (change.changedAt <= s.cursor) continue;
+        const gmail = (change.item || change).provider === 'gmail';
+        if (change.changedAt <= (gmail ? gmailSince : since)) continue;
         if (!Number.isSafeInteger(change.changedAt) || change.changedAt > feed.fetchedAt ||
           !['added', 'updated', 'removed'].includes(change.type)) throw new Error('Invalid Hermes change');
         const id = change.type === 'removed' ? change.id : change.item?.id;
@@ -133,6 +145,11 @@ export function waitingService({ dir, note, changes, answers, assessMessage, ass
       if (original && record.visible !== original) record.followup = { original, id: randomUUID(), question: request.question };
       if (!original) delete record.followup;
       record.visible = original;
+    }
+    if (account) {
+      if (!Number.isSafeInteger(feed.gmailFetchedAt) || feed.gmailFetchedAt < gmailSince) throw new Error('Invalid Hermes Gmail cursor');
+      (s.gmailCursors ||= {})[account] = feed.gmailFetchedAt;
+      s.gmailAccount = account;
     }
     s.cursor = feed.fetchedAt;
   });

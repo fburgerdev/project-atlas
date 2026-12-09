@@ -132,3 +132,23 @@ pre.log { font: 12px/1.5 var(--mono); color: var(--read); background: var(--sunk
 table.kv { margin-top: 12px; }
 table.kv td:first-child { color: var(--muted); width: 180px; }
 #hist-app { min-width: 140px; }
+
+.gmail-settings { max-width: 48rem; }
+.gmail-settings header.view { margin-bottom: 12px; }
+.gmail-settings h1 { margin-top: 8px; }
+.gmail-settings .row { gap: 16px; }
+.gmail-settings .card { margin: 12px 0; }
+.gmail-settings .gmail-target { border-inline-start: 2px solid var(--key); }
+.gmail-settings h2, .gmail-settings .card p { margin: 0; }
+.gmail-settings [role=status]:not(:empty), .gmail-account { margin: 16px 0 8px; }
+.gmail-account { overflow-wrap: anywhere; }
+.gmail-settings [aria-disabled=true] { opacity: .65; }
+.gmail-settings :focus-visible { outline: 2px solid var(--key); outline-offset: 3px; }
+@media (max-width: 700px) {
+  body:has(.gmail-settings) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body:has(.gmail-settings) .rail { padding: 8px; border-bottom: var(--hairline); }
+  body:has(.gmail-settings) .rail nav { display: flex; overflow-x: auto; padding: 0; }
+  body:has(.gmail-settings) .rail .brand, body:has(.gmail-settings) .rail-foot { display: none; }
+  main:has(.gmail-settings) { padding: 20px 16px; }
+  .gmail-settings .card-head { flex-wrap: wrap; }
+}

@@ -53,29 +53,31 @@ function answered(store, brain, item, numbers, now) {
   const rows = (brain.waiting || []).filter((r) => numbers.includes(r.n));
   const out = [];
   for (const r of rows) {
-    if ((store.data.waiting ||= []).some((e) => e.kind === 'answered' && e.line === r.line)) continue;
+    if ((store.data.waiting ||= []).some((e) => e.kind === 'answered' && e.account === item.account && e.line === r.line)) continue;
     store.data.waiting.push({
       id: `ans-${item.id}-${r.n}`.replace(/[^\w-]/g, '_'),
       kind: 'answered', state: 'open', at: now,
       section: r.section, person: r.person, waitingOn: r.waitingOn, line: r.line,
-      source: item.source || 'mail', ref: item.id, from: item.fromName, date: item.date, summary: item.summary,
+      provider: item.provider, account: item.account, source: item.source || 'mail', ref: item.id, from: item.fromName, date: item.date, summary: item.summary,
     });
     out.push({ person: r.person, waitingOn: r.waitingOn });
   }
   if (out.length) item.answers = [...(item.answers || []), ...out];
 }
 
-function asked(store, { ref, source, date, out, now }) {
+function asked(store, { ref, source, provider, account, date, out, now }) {
   if (!out?.asks || out.alreadyListed || !out.section || !out.person || !out.waitingOn) return false;
   const id = `ask-${ref}`.replace(/[^\w-]/g, '_');
   if ((store.data.waiting ||= []).some((e) => e.id === id)) return false;
   store.data.waiting.push({
     id, kind: 'asked', state: 'open', at: now,
     section: out.section, person: out.person, waitingOn: out.waitingOn, chaseBy: `${dmy(date + CHASE_DAYS * 864e5)}\\*`,
-    source, ref, date,
+    source, provider, account, ref, date,
   });
   return true;
 }
+
+const itemId = (account, id) => account ? 'gmail-' + account + '-' + id : id;
 
 export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.now(), log = () => {} }) {
   const sender = parseFrom(m.from);
@@ -134,34 +136,36 @@ export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.n
 
 // deps: { gmail, ai: aiSort|null, asks: aiAsks|null, brain, chats, now }
 export async function syncOnce(store, deps, log = () => {}) {
-  const { gmail, ai, brain } = deps;
+  const { gmail, ai, brain, account } = deps;
   const now = deps.now || Date.now();
   const items = store.data.items;
   const { ids, complete } = await gmail.unreadIds();
-  const unread = new Set(ids);
+  const unread = new Set(ids.map(id => itemId(account, id)));
   let added = 0;
   for (const id of ids) {
-    if (items[id]) continue;
+    const scopedId = itemId(account, id);
+    if (items[scopedId]) continue;
     const m = await gmail.getMessage(id);
     if ((m.labels || []).includes('SENT')) continue;
     let ctx = { wroteBefore: false, lastSent: '' };
     try {
       ctx = gmail.threadContext ? await gmail.threadContext(m.threadId, m.id) : { wroteBefore: await gmail.threadHasSent(m.threadId, m.id), lastSent: '' };
     } catch {}
-    items[id] = await classifyMail(store, m, { ai, brain, ctx, now, log });
+    const message = account ? { ...m, id: scopedId, scope: { provider: 'gmail', account, messageId: m.id } } : m;
+    items[scopedId] = await classifyMail(store, message, { ai, brain, ctx, now, log });
     added++;
   }
   // Read in Gmail, Hestia or elsewhere: no longer unread there.
   if (complete) {
     for (const item of Object.values(items)) {
-      if (!item.provider && item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
+      if (item.account === account && (!item.provider || item.provider === 'gmail') && item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
     }
   }
   if (deps.asks && gmail.sentIds) {
     try { await scanSentMail(store, deps, now, log); } catch (e) { log('sent mail: ' + e.message); }
   }
   forget(store, now);
-  try { store.data.spam = await gmail.spamCount(); } catch {}
+  try { store.data.spam = await gmail.spamCount(); store.data.spamAccount = account; } catch {}
   store.data.lastSync = now;
   store.data.lastError = '';
   store.save();
@@ -169,9 +173,10 @@ export async function syncOnce(store, deps, log = () => {}) {
 }
 
 // The mail he sent since the last look: does it ask for something he will wait on?
-async function scanSentMail(store, { gmail, asks, brain }, now, log) {
-  const after = store.data.sentAfter || now - FIRST_SENT_LOOK_BACK_MS;
-  const seen = (store.data.sentSeen ||= {});
+async function scanSentMail(store, { gmail, asks, brain, account }, now, log) {
+  const cursor = account ? ((store.data.sentByAccount ||= {})[account] ||= {}) : store.data;
+  const after = cursor.sentAfter || now - FIRST_SENT_LOOK_BACK_MS;
+  const seen = (cursor.sentSeen ||= {});
   let latest = after;
   for (const id of await gmail.sentIds({ afterSec: after / 1000 - 60 })) {
     if (seen[id]) continue;
@@ -184,10 +189,10 @@ async function scanSentMail(store, { gmail, asks, brain }, now, log) {
     const notesList = [...new Set(recipients.flatMap((r) => whoIs(brain, r.email)))];
     try {
       const out = await asks({ channel: 'mail', to: m.to, subject: m.subject, text, date: dmy(m.date), sections: brain.sections || [], notesList, ...brainInput(brain) });
-      if (asked(store, { ref: id, source: 'mail', date: m.date, out, now })) log(`waiting for: his mail "${m.subject}" asks ${out.person}`);
+      if (asked(store, { ref: itemId(account, id), source: 'mail', provider: account && 'gmail', account, date: m.date, out, now })) log(`waiting for: his mail "${m.subject}" asks ${out.person}`);
     } catch (e) { log('asks: ' + e.message); }
   }
-  store.data.sentAfter = Math.max(latest, after);
+  cursor.sentAfter = Math.max(latest, after);
   for (const [id, t] of Object.entries(seen)) if (now - t > 7 * 864e5) delete seen[id];
 }
 
@@ -264,12 +269,12 @@ export function acknowledge(store, ids, now = Date.now()) {
 }
 
 // What the view shows: open items first, codes on top, greyed ones last; and the read log.
-export function view(store) {
-  const all = Object.values(store.data.items);
+export function view(store, visible = () => true) {
+  const all = Object.values(store.data.items).filter(visible);
   const rank = (i) => (i.category === 'code' ? 0 : i.grey ? 2 : 1);
   const open = all.filter((i) => i.state === 'new').sort((a, b) => rank(a) - rank(b) || b.date - a.date);
   const log = all.filter((i) => i.state !== 'new').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 200);
-  const waiting = (store.data.waiting || []).slice().sort((a, b) => b.at - a.at).slice(0, 50);
+  const waiting = (store.data.waiting || []).filter(visible).sort((a, b) => b.at - a.at).slice(0, 50);
   return { open, log, waiting, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
 }
 
@@ -277,13 +282,13 @@ export function view(store) {
 // marked replyNeeded that Hestia has not taken yet, oldest first, mail and WhatsApp. Hestia
 // opens a thread with a drafted reply for each and then marks it taken. A WhatsApp item
 // carries the chat as text, since Hestia cannot read WhatsApp itself.
-export function handoffList(store, chats = null) {
+export function handoffList(store, chats = null, visible = () => true) {
   return Object.values(store.data.items)
-    .filter((i) => i.provider !== 'outlook' && i.replyNeeded && !i.handedAt && i.state !== 'answered')
+    .filter((i) => visible(i) && i.provider !== 'outlook' && i.replyNeeded && !i.handedAt && i.state !== 'answered')
     .sort((a, b) => a.date - b.date)
-    .map(({ id, source, threadId, chat, group, messages, fromName, fromEmail, subject, date, project, summary, deadline, important }) => (source === 'whatsapp'
+    .map(({ id, provider, account, source, threadId, chat, group, messages, fromName, fromEmail, subject, date, project, summary, deadline, important }) => (source === 'whatsapp'
       ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, text: chats ? conversationText(chats, chat, { mark: messages, until: date }) : '' }
-      : { id, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
+      : { id, provider, account, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
 }
 
 export function markHanded(store, id, { thread = '' } = {}, now = Date.now()) {
