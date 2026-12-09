@@ -80,22 +80,30 @@ function tabRow(tab, space) {
   if (inSplit) classes.push('split');
   const row = el('div', {
     class: classes.join(' '),
-    draggable: 'true',
+    draggable: String(!model.readOnly),
+    role: 'button',
+    tabindex: '0',
+    onkeydown: (e) => {
+      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        send('activateTab', { tabId: tab.id });
+      }
+    },
     title: `${tab.title}\n${tab.url}`,
     dataset: { id: tab.id },
     onmousedown: (e) => {
       if (e.button === 0 && !e.target.closest('.x')) send('activateTab', { tabId: tab.id });
-      if (e.button === 1) { e.preventDefault(); send('closeTab', { tabId: tab.id }); }
+      if (!model.readOnly && e.button === 1) { e.preventDefault(); send('closeTab', { tabId: tab.id }); }
     },
-    oncontextmenu: (e) => { e.preventDefault(); send('tabMenu', { tabId: tab.id }); },
-    ondragstart: (e) => { dragging = tab.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', tab.url); },
+    oncontextmenu: (e) => { e.preventDefault(); if (!model.readOnly) send('tabMenu', { tabId: tab.id }); },
+    ondragstart: (e) => { if (model.readOnly) return e.preventDefault(); dragging = tab.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', tab.url); },
     ondragend: () => { dragging = null; clearDropMarks(); if (pendingRender) render(); },
   },
   favicon(tab),
   el('span', { class: 'title', text: tab.title || displayUrl(tab.url) }),
   tab.audible ? icon('badge', ICON.audio) : null,
   icon('splitmark', ICON.split),
-  (() => {
+  model.readOnly ? null : (() => {
     const x = el('button', { class: 'x', title: tab.pinned ? 'Back to pinned page' : 'Close (Ctrl+W)', onclick: () => send('closeTab', { tabId: tab.id }) });
     x.innerHTML = ICON.close;
     return x;
@@ -103,7 +111,7 @@ function tabRow(tab, space) {
   return row;
 }
 
-// ---- drag and drop between and within the lists, and onto space dots ----
+// ---- drag and drop between and within the lists ----
 
 function clearDropMarks() {
   document.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-into'));
@@ -142,24 +150,13 @@ for (const list of [$('pinned'), $('tabs')]) {
 
 function renderSpaces() {
   const box = $('spaces');
-  // The areas in their order, Home last: the same order as the number keys.
-  const ordered = [...model.spaces].sort((x, y) => (x.number || 99) - (y.number || 99));
-  box.replaceChildren(...ordered.map((s) => {
+  box.replaceChildren(...model.spaces.map((s) => {
     const b = el('button', {
       class: 'chip' + (s.id === model.space.id ? ' active' : ''),
       title: s.number ? `${s.name}  ·  Ctrl ${s.number} or Alt ${s.number}` : s.name,
+      'aria-pressed': String(s.id === model.space.id),
       style: `--c:${s.color}`,
       onclick: () => send('switchSpace', { spaceId: s.id }),
-      oncontextmenu: (e) => { e.preventDefault(); send('spaceMenu', { spaceId: s.id }); },
-      ondragover: (e) => { if (dragging) { e.preventDefault(); b.classList.add('drop-into'); } },
-      ondragleave: () => b.classList.remove('drop-into'),
-      ondrop: (e) => {
-        if (!dragging) return;
-        e.preventDefault();
-        send('moveTab', { tabId: dragging, spaceId: s.id, list: 'tabs', index: 0 });
-        dragging = null;
-        clearDropMarks();
-      },
     }, el('span', { class: 'dot' }), el('span', { class: 'name', text: s.name }));
     return b;
   }));
@@ -268,8 +265,12 @@ function renderDownloads() {
 
 function render() {
   if (!model) return;
+  if (model.readOnly) {
+    panel = null;
+    dragging = null;
+  }
   if (dragging) { pendingRender = true; return; }
-  if (document.activeElement && document.activeElement.matches('#panel input, #space-head input')) { pendingRender = true; return; }
+  if (!model.readOnly && document.activeElement?.matches('#panel input')) { pendingRender = true; return; }
   pendingRender = false;
   if (panel === 'archive' && panelSpaceId && panelSpaceId !== model.space.id) panel = null;
   panelSpaceId = model.space.id;
@@ -281,13 +282,21 @@ function render() {
   document.documentElement.style.setProperty('--space', space.color);
   document.documentElement.style.setProperty('--w', model.settings.sidebarWidth + 'px');
   document.body.classList.toggle('hidden-sidebar', model.sidebarHidden);
-  $('back').disabled = !nav.canGoBack;
-  $('forward').disabled = !nav.canGoForward;
-  $('reload').disabled = !nav.url;
+  const readOnly = !!model.readOnly;
+  document.body.classList.toggle('read-only', readOnly);
+  $('ownership').textContent = readOnly ? 'Hestia · read-only' : 'You own this tab';
+  $('handoff').textContent = readOnly ? 'Return to Home' : 'Send to Hestia';
+  $('handoff').disabled = !space.activeTabId;
+  if (!space.activeTabId && !readOnly) $('ownership').textContent = 'Home';
+  $('urlbox').disabled = readOnly;
+  $('urlbox').title = readOnly ? 'Read-only address' : 'Edit address (Ctrl+L)';
+  $('back').disabled = readOnly || !nav.canGoBack;
+  $('forward').disabled = readOnly || !nav.canGoForward;
+  $('reload').disabled = readOnly || !nav.url;
   $('urlbox').classList.toggle('loading', !!nav.loading);
   let host = '';
   try { host = new URL(nav.url).host.replace(/^www\./, ''); } catch {}
-  $('url-host').textContent = nav.url ? host || displayUrl(nav.url) : 'Search or enter address';
+  $('url-host').textContent = nav.url ? host || displayUrl(nav.url) : readOnly ? 'No active page' : 'Search or enter address';
   $('url-title').textContent = nav.url && nav.title && nav.title !== nav.url ? nav.title : '';
   const name = $('space-name');
   if (name) name.textContent = space.name;
@@ -306,7 +315,10 @@ $('forward').onclick = () => send('command', { name: 'forward' });
 $('reload').onclick = () => send('command', { name: 'reload' });
 $('urlbox').onclick = () => send('command', { name: 'editUrl' });
 $('newtab').onclick = () => send('command', { name: 'newTab' });
-$('add-space').onclick = () => send('command', { name: 'newSpace' });
+$('handoff').onclick = () => {
+  const tabId = model?.space.activeTabId;
+  if (tabId) send('handoffTab', { tabId });
+};
 $('toggle-sidebar').onclick = () => send('command', { name: 'toggleSidebar' });
 $('archive-btn').onclick = () => { panel = panel === 'archive' ? null : 'archive'; render(); };
 
@@ -320,32 +332,6 @@ $('sidebar').addEventListener('mouseleave', () => {
 $('sidebar').addEventListener('mouseenter', () => clearTimeout(archiveTimer));
 let panelSpaceId = null;
 $('settings-btn').onclick = () => { panel = panel === 'settings' ? null : 'settings'; render(); };
-$('space-head').oncontextmenu = (e) => { e.preventDefault(); send('spaceMenu', { spaceId: model.space.id }); };
-$('space-head').ondblclick = () => startRename(model.space.id);
-
-function startRename(spaceId) {
-  if (!model || spaceId !== model.space.id) return;
-  const head = $('space-head');
-  const input = el('input', { value: model.space.name });
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    if (save) send('renameSpace', { spaceId, name: input.value });
-    head.replaceChildren(el('span', { id: 'space-name', text: save && input.value.trim() ? input.value.trim() : model.space.name }));
-    lastKey = '';
-    render();
-  };
-  input.onkeydown = (e) => {
-    if (e.key === 'Enter') finish(true);
-    if (e.key === 'Escape') finish(false);
-  };
-  input.onblur = () => finish(true);
-  head.replaceChildren(input);
-  input.focus();
-  input.select();
-}
-
 // Dragging the sidebar's right edge changes its width.
 $('resize').addEventListener('pointerdown', (e) => {
   const handle = e.currentTarget;
@@ -419,8 +405,7 @@ if (PEEK) {
 // ---- spaces on a slide, as in Arc: a sideways swipe on the sidebar (two fingers on
 // the touchpad) goes to the next or previous space, and the tabs slide with it ----
 
-// The spaces in the order the chips and number keys use: areas in order, Home last.
-const spaceOrder = () => [...model.spaces].sort((x, y) => (x.number || 99) - (y.number || 99)).map((s) => s.id);
+const spaceOrder = () => model.spaces.map((s) => s.id);
 
 let shownSpaceId = null;
 function slideToSpace(spaceId) {
@@ -467,5 +452,4 @@ $('sidebar').addEventListener('wheel', (e) => {
 
 window.browser.on('state', (m) => { model = m; render(); });
 window.browser.on('toast', toast);
-window.browser.on('rename-space', (spaceId) => setTimeout(() => startRename(spaceId), 30));
 window.browser.initial().then((m) => { if (!model) { model = m; render(); } });

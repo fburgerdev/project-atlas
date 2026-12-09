@@ -6,8 +6,15 @@ import { renderDiff } from '/diff.js';
 import { clarificationCard } from '/clarification.js';
 import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { parseMail, serializeMail } from '/mail.js';
+import { browserLinks } from '/browser-links.js';
 
 const $ = (id) => document.getElementById(id);
+const { open: openBrowserLink, click: openExternalAnchor } = browserLinks({
+  page: location, openHome: url => api('POST', '/api/browser/open', { url }),
+  openNative: url => window.open(url, '_blank', 'noopener'), onError: err => toast(err.message),
+});
+document.addEventListener('click', openExternalAnchor);
+document.addEventListener('auxclick', openExternalAnchor);
 const els = {
   app: $('app'), lists: $('rail-lists'), paneQueue: $('pane-queue'), paneFolders: $('pane-folders'), brain: $('brain'), head: $('thread-head'),
   scroller: $('scroller'), messages: $('messages'), composer: $('composer'), input: $('input'),
@@ -2516,7 +2523,7 @@ async function renderCard(t) {
       await flush();
       if (outcome === 'accepted' && !work) {
         await copyFilled(area.value).catch(() => {});
-        if (card.link) window.open(card.link, '_blank', 'noopener');
+        if (card.link) await openBrowserLink(card.link);
       }
       const out = await api('POST', `/api/threads/${t.id}/card`, { outcome, reason: reason.value });
       S.threads.set(t.id, out.thread);
@@ -3104,7 +3111,7 @@ async function showRepo(panel) {
       h('button', { class: 'btn', type: 'button', onclick: async (e) => {
         const btn = e.currentTarget; // gone from the event once it awaits
         btn.disabled = true;
-        try { const out = await api('POST', `/api/threads/${threadId}/repo/push`, {}); toast('Pushed.'); window.open(out.compare, '_blank', 'noopener'); showRepo(panel); } catch (err) { toast(err.message); btn.disabled = false; }
+        try { const out = await api('POST', `/api/threads/${threadId}/repo/push`, {}); toast('Pushed.'); await openBrowserLink(out.compare); showRepo(panel); } catch (err) { toast(err.message); btn.disabled = false; }
       } }, st.pushed ? 'Open pull request' : 'Push and open pull request'),
       armedButton(`Merge into ${st.main}`, `Merge into ${st.main} and push`, async () => {
         await api('POST', `/api/threads/${threadId}/repo/merge`, {});

@@ -2,6 +2,7 @@
 // described without any provider's SDK (mcptools.js).
 
 import { defineServer, defineTool, ok, fail } from './mcptools.js';
+import { browserRequest } from './odysseus.js';
 
 // The app's own tools for a thread, free of any provider's SDK (mcptools.js); the
 // provider adapter turns them into what its agent takes. `spinOff` starts a new thread.
@@ -13,6 +14,15 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
     version: '1.0.0',
     instructions: 'Tools of Florian\'s inbox app itself.',
     tools: [
+      tool('browser_tabs', 'List the live Odysseus tabs Florian handed to Hestia. Returns each site and a temporary navigation handle.', {}, async () => {
+        try { return ok(JSON.stringify(await browserRequest({ action: 'list' }))); }
+        catch { return fail('Odysseus is unavailable on this computer.'); }
+      }),
+      tool('browser_navigate', 'Navigate a handed-off Hestia tab to a web address. Handback immediately expires its handle.',
+        { handle: z.string(), url: z.string() }, async ({ handle, url }) => {
+          try { await browserRequest({ action: 'navigate', handle, url }); return ok('Navigated.'); }
+          catch { return fail('Navigation failed. List the handed-off tabs again.'); }
+        }),
       ...(repoTools ? [
         tool('open_repo', 'Open one of Florian\'s GitHub repos to work in it during this turn: the app clones or updates it and puts this thread on its own branch. Call it before reading or changing the code, in every turn that needs the code. Most repos take one thread at a time; a repo whose .app/repo.json says "parallel": true lets threads work side by side, each in a worktree of its own. If the repo is in use, this waits a few minutes; after that the turn is parked: end it with one line, and the app starts it again by itself the moment the repo is free. Set exclusive: true when the work needs nobody else working in the repo at the same time: a migration, renaming or moving folders, a dependency upgrade, changing .app/repo.json, writing into a shared read-only folder. Take it on your own judgement, without asking Florian, and say in your reply that you took it and why. Returns the folder to work in.',
           {
