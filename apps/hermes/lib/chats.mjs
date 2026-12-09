@@ -34,6 +34,12 @@ export function openChats(dir) {
 
 const nameOfChat = (chats, rec) => rec.chatName || chats.data.names[rec.chat] || rec.chat.split('@')[0];
 
+export function exactMessage(chats, chat, id) {
+  const rec = chats.data.messages[id];
+  if (!chat || !id || rec?.chat !== chat || rec.fromMe || rec.id !== id) return null;
+  return { messageId: rec.id, from: rec.from, date: rec.date, text: rec.text };
+}
+
 // One message in. Returns what happened: 'dup', 'own', 'joined' or 'new'.
 export function addMessage(store, chats, rec, now = Date.now()) {
   if (!rec?.id || chats.data.messages[rec.id]) return 'dup';

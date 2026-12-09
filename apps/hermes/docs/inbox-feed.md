@@ -8,4 +8,9 @@ Readers fetch `GET /api/mail/changes?since=0` for the first read. Use the existi
 
 On upgrade Hermes publishes its existing inbox items as a starting snapshot. History begins there. Later updates and removals remain replayable after ordinary inbox cleanup. The scope is what Hermes records in its categorized inbox.
 
+To read the original for a published version, use the same key on the following GET requests.
+
+- For Gmail, `/api/mail/message/:id` returns the complete body, sender, conversation ID and attachment metadata for one message.
+- For WhatsApp, request `/api/mail/whatsapp/message?chat=<conversationId>&id=<messageId>` for each message ID in the snapshot. It returns that incoming message or 404 if unavailable. This also works for an earlier version of a burst that later grew.
+
 Hestia polls every three minutes while Hermes mail is enabled on the device running background work. It saves the returned time together with pending replies, then opens up to eight reply threads per round. During its first read it checks the old handoff receipts and existing threads. Later reads use message identity, so a new request in an existing Gmail conversation can surface again. Each poll also reconciles pending work with newer classifications and removals before opening threads.

@@ -19,11 +19,14 @@ function walk(part, fn) {
 
 function bodyText(payload) {
   let plain = '', html = '';
-  walk(payload, (p) => {
+  function visit(p) {
+    if (!p || p.filename || p.mimeType === 'message/rfc822') return;
+    for (const child of p.parts || []) visit(child);
     if (!p.body?.data) return;
     if (p.mimeType === 'text/plain' && !plain) plain = fromB64url(p.body.data).toString('utf8');
     if (p.mimeType === 'text/html' && !html) html = fromB64url(p.body.data).toString('utf8');
-  });
+  }
+  visit(payload);
   if (plain) return plain;
   return html
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
@@ -101,6 +104,17 @@ export async function readThread({ threadId }) {
       ...(files.length ? { attachments: files } : {}),
     };
   });
+}
+
+// A feed reader needs the complete body of precisely this message, even after
+// the conversation receives further replies. Attachment bytes stay in Gmail.
+export async function readMessage(messageId) {
+  const m = await api('/messages/' + encodeURIComponent(messageId) + '?format=full');
+  return {
+    messageId: m.id, conversationId: m.threadId, from: header(m, 'From'), to: header(m, 'To'),
+    date: header(m, 'Date'), subject: header(m, 'Subject'), text: bodyText(m.payload),
+    attachments: attachmentsOf(m.payload),
+  };
 }
 
 // One attachment, whole, its bytes as base64 (JSON carries no Buffer).
