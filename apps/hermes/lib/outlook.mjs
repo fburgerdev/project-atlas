@@ -1,5 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, rmSync, mkdirSync } from 'node:fs';
-import path from 'node:path';
+import { outlookCredentials } from './outlook-credentials.mjs';
 import { classifyMail } from './sync.mjs';
 
 const graph = 'https://graph.microsoft.com/v1.0';
@@ -10,25 +9,52 @@ const address = p => p?.emailAddress?.address || '';
 const format = p => p?.emailAddress?.name ? p.emailAddress.name + ' <' + address(p) + '>' : address(p);
 const inbox = box => box === 'me' ? '/me' : '/users/' + encodeURIComponent(box);
 
-export function createOutlook({ dir, store, clientId, request = fetch, now = Date.now }) {
-  // Private to the Hermes service account. Only the refresh credential survives a restart.
-  const folder = path.join(dir, 'private');
-  const file = path.join(folder, 'microsoft.json');
-  let auth;
-  try { auth = JSON.parse(readFileSync(file, 'utf8')); }
-  catch (e) { if (e.code !== 'ENOENT') throw new Error('Cannot read the private Outlook credential file.'); }
+// Graph may render collection keys as /users/key or /users('key') on later pages.
+// Keep each key intact, including percent-encoded slashes in immutable IDs.
+function graphPath(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch {}
+  if (!parsed || parsed.origin !== 'https://graph.microsoft.com' || parsed.username || parsed.password ||
+      parsed.hash || !parsed.pathname.startsWith('/v1.0/')) throw error(502, 'Invalid Microsoft Graph URL.');
+  try {
+    return parsed.pathname.slice(6).split('/').flatMap(segment => {
+      const value = decodeURIComponent(segment);
+      const keyed = /^(users|mailfolders|messages)\('((?:[^']|'')+)'\)$/i.exec(value);
+      return keyed ? [keyed[1], keyed[2].replaceAll("''","'")] : [value];
+    });
+  } catch { throw error(502, 'Invalid Microsoft Graph collection path.'); }
+}
+
+function continuation(url, box, auth, collection, key) {
+  const segments = graphPath(url);
+  const owner = segments.shift().toLowerCase();
+  const correctOwner = owner === 'me' ? box === 'me' :
+    owner === 'users' && (box === 'me' ? [auth.id, auth.email] : [box])
+      .some(id => id?.toLowerCase() === segments[0]?.toLowerCase());
+  if (owner === 'users') segments.shift();
+  const [resource, id, subresource, action] = segments;
+  const valid = collection === 'attachments'
+    ? segments.length === 3 && resource?.toLowerCase() === 'messages' && id === key && subresource?.toLowerCase() === 'attachments'
+    : segments.length === 4 && resource?.toLowerCase() === 'mailfolders' && (id === key || id?.toLowerCase() === 'inbox') &&
+      subresource?.toLowerCase() === 'messages' && action?.toLowerCase() === 'delta';
+  if (!correctOwner || !valid) throw error(502, 'Microsoft continuation did not match the requested mailbox and collection.');
+  return url;
+}
+
+export function createOutlook({ dir, credentialDir, store, clientId, request = fetch, now = Date.now }) {
+  const credentials = outlookCredentials(dir, credentialDir);
+  let auth = credentials.load();
   let pending, access, expiry = 0, queue = Promise.resolve();
   function saveAuth(value) {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 });
-    renameSync(file + '.tmp', file);
+    credentials.save(value);
     auth = value;
   }
-  const state = () => store.data.outlook ||= { boxes: {} };
+  const state = () => auth;
   const status = () => ({ configured: Boolean(clientId), account: auth?.email, kind: auth?.kind,
     mailboxes: auth ? Object.entries(state().boxes).map(([name,b]) => ({ name, error: b.error || '' })) : [] });
   async function oauth(tenant, endpoint, params) {
-    const r = await request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST',
+    if (!['organizations', 'consumers'].includes(tenant)) throw error(400, 'Unknown Microsoft account type.');
+    const r = await request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST', redirect: 'error',
       body: new URLSearchParams({ client_id: clientId, ...params }), signal: AbortSignal.timeout(30000) });
     const data = await r.json().catch(() => { throw error(502, 'Invalid Microsoft sign-in response.'); });
     if (!r.ok) {
@@ -38,7 +64,7 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     return data;
   }
   async function get(url, token) {
-    if (!url.startsWith(graph + '/')) throw error(502, 'Invalid Microsoft Graph continuation.');
+    graphPath(url);
     const r = await request(url, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {
       Authorization: 'Bearer ' + token, Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", odata.maxpagesize=50' } });
     if (r.status === 429 || r.status === 503) {
@@ -50,7 +76,7 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     return r.json().catch(() => { throw error(502, 'Invalid Microsoft Graph response.'); });
   }
   async function graphGet(url) {
-    if (!auth) throw error(409, 'Connect Outlook first.');
+    if (!auth || auth.clientId !== clientId) throw error(409, 'Reconnect Outlook using the configured Microsoft registration.');
     async function renew() {
       const t = await oauth(auth.tenant,'token',{ grant_type:'refresh_token', refresh_token:auth.refresh });
       if (!t.access_token) throw error(401,'Reconnect Outlook.');
@@ -88,9 +114,10 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     if (!me.id) throw error(502,'Microsoft did not return an account ID.');
     if (auth && auth.id !== me.id) throw error(409,'Disconnect the current Outlook account before switching accounts.');
     await get(graph+'/me/mailFolders/inbox/messages?$top=1&$select=id', t.access_token);
-    state().boxes.me ||= {};
-    store.save();
-    saveAuth({ id:me.id, email:me.mail || me.userPrincipalName, tenant, kind, refresh:t.refresh_token });
+    const folder = await get(graph+'/me/mailFolders/inbox?$select=id', t.access_token);
+    if (!folder.id) throw error(502,'Microsoft did not return the Inbox folder ID.');
+    saveAuth({ id:me.id, email:me.mail || me.userPrincipalName, tenant, kind, clientId,
+      refresh:t.refresh_token, boxes: { ...auth?.boxes, me: { ...auth?.boxes.me, folderId: folder.id } } });
     access = t.access_token; expiry = now()+t.expires_in*1000;
     return status();
   }
@@ -99,20 +126,24 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     name = String(name).trim().toLowerCase();
     if (!/^[^\s/@?#]+@[^\s/@?#]+\.[^\s/@?#]+$/.test(name) || name === auth.email?.toLowerCase()) throw error(400,'Enter a shared mailbox email address.');
     await graphGet(graph+inbox(name)+'/mailFolders/inbox/messages?$top=1&$select=id');
-    state().boxes[name] ||= {}; store.save(); return status();
+    const folder = await graphGet(graph+inbox(name)+'/mailFolders/inbox?$select=id');
+    if (!folder.id) throw error(502,'Microsoft did not return the Inbox folder ID.');
+    auth.boxes[name] = { ...auth.boxes[name], folderId: folder.id }; saveAuth(auth); return status();
   }
   function remove(name) {
     if (name === 'me') throw error(400,'Disconnect to remove the primary mailbox.');
-    if (name && !Object.hasOwn(state().boxes,name)) throw error(404,'Unknown mailbox.');
-    if (!name) { rmSync(file,{force:true}); auth = null; }
-    for (const [id,i] of Object.entries(store.data.items)) if (i.provider === 'outlook' && (!name || i.mailbox === name)) delete store.data.items[id];
-    if (name) delete state().boxes[name];
-    else { state().boxes = {}; pending = access = null; }
+    if (name && (!auth || !Object.hasOwn(auth.boxes,name))) throw error(404,'Unknown mailbox.');
+    for (const [id,i] of Object.entries(store.data.items)) {
+      if (i.provider === 'outlook' && i.account === auth?.id && (!name || i.mailbox === name)) delete store.data.items[id];
+    }
     store.save();
+    if (name) { delete auth.boxes[name]; saveAuth(auth); }
+    else { credentials.clear(); auth = pending = access = null; }
     return status();
   }
   async function message(box, raw) {
     if (!auth || !Object.hasOwn(state().boxes,box)) throw error(404,'Mailbox disconnected.');
+    if (!raw || raw === '.' || raw === '..') throw error(404,'Unknown Outlook message.');
     const base = graph+inbox(box)+'/messages/'+encodeURIComponent(raw);
     const m = await graphGet(base+'?$select=id,subject,conversationId,from,toRecipients,ccRecipients,body,receivedDateTime,internetMessageHeaders,hasAttachments');
     if (m.id !== raw) throw error(404,'Unknown Outlook message.');
@@ -122,7 +153,7 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     while (page) {
       const data = await graphGet(page);
       for (const a of data.value) attachments.push({part:a.id,name:a.name,type:a.contentType,size:a.size,inline:a.isInline});
-      page = data['@odata.nextLink'];
+      page = data['@odata.nextLink'] && continuation(data['@odata.nextLink'], box, auth, 'attachments', raw);
     }
     const from = format(m.from);
     const files = attachments.map(a=>a.name);
@@ -147,9 +178,9 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
       const first = graph+inbox(box)+'/mailFolders/inbox/messages/delta?$select=id,isRead';
       try {
         for (let count=0; count<20; count++) {
-          const page = await graphGet(b.cursor || first);
+          const page = await graphGet(b.cursor ? continuation(b.cursor, box, auth, 'delta', b.folderId) : first);
           const next = page['@odata.nextLink'] || page['@odata.deltaLink'];
-          if (!next?.startsWith(graph+'/')) throw error(502,'Missing Graph continuation.');
+          continuation(next, box, auth, 'delta', b.folderId);
           for (const m of page.value) {
             const id = scoped('m',auth.id,box,m.id), item = store.data.items[id];
             if (m['@removed'] || m.isRead) {
@@ -168,7 +199,8 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
             }
             delete b.remaining;
           }
-          b.cursor=next; b.error=''; store.save();
+          store.save(); // Publish the page before advancing the local cursor. Replay is idempotent.
+          b.cursor=next; b.error=''; saveAuth(auth);
           if (!page['@odata.nextLink']) break;
         }
       } catch (e) {
@@ -177,12 +209,10 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
           delete b.cursor;
           b.remaining = Object.fromEntries(Object.values(store.data.items).filter(i=>i.account === auth.id && i.mailbox === box && i.state === 'new').map(i=>[i.id,true]));
         }
-        b.error = e.status ? e.message : 'Outlook sync interrupted. Hermes will retry.'; store.save();
+        b.error = e.status ? e.message : 'Outlook sync interrupted. Hermes will retry.'; saveAuth(auth);
       }
     }
   }
-  // Finish local cleanup after an interrupted disconnect before accepting another account.
-  if (!auth && store.data.outlook && Object.keys(state().boxes).length) remove();
   const serial = fn => (...args) => {
     const result = queue.then(()=>fn(...args)); queue = result.catch(()=>{}); return result;
   };

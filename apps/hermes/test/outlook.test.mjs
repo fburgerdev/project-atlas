@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createOutlook } from '../lib/outlook.mjs';
@@ -13,6 +13,7 @@ function microsoft() {
   let fail = false, tokenPending = false, expired = false, accountId = "acct";
   async function request(url, options) {
     calls.push({url, options});
+    assert.equal(options.redirect,'error');
     const u = new URL(url);
     const ok = data => Response.json(data);
     if (u.pathname.endsWith('/devicecode')) return ok({ device_code:'private-device', user_code:'human',verification_uri:'https://microsoft.com/devicelogin', expires_in:900,interval:1 });
@@ -22,6 +23,7 @@ function microsoft() {
     assert.match(options.headers.Prefer,/ImmutableId/);
     if (u.pathname.endsWith('/me')) return ok({id:accountId,mail:'owner@example.org'});
     if (url.includes('denied')) return new Response(null,{status:403});
+    if (u.pathname.endsWith('/mailFolders/inbox')) return ok({id:'inbox-id'});
     if (u.pathname.endsWith('/inbox/messages')) return ok({value:[]});
     if (u.pathname.endsWith('/delta')) {
       const cursor = u.searchParams.get('cursor');
@@ -42,11 +44,12 @@ function directory(t) {
   t.after(()=>rmSync(dir,{recursive:true,force:true})); return dir;
 }
 test('consent, two delegated Inboxes, interrupted page, restart and original identity',async t=>{
-  const dir=directory(t), ms=microsoft();
+  const dir=directory(t), credentialDir=directory(t), ms=microsoft();
+  assert.throws(()=>createOutlook({dir, credentialDir:path.join(dir,'private'), store:openStore(dir)}),/outside the Atlas data home/);
   let time=Date.now();
   function restart() {
     const store=openStore(dir);
-    return {store,o:createOutlook({dir,store,clientId:'registration',request:ms.request,now:()=>time})};
+    return {store,o:createOutlook({dir,credentialDir,store,clientId:'registration',request:ms.request,now:()=>time})};
   }
   let {store,o}=restart();
   assert.equal((await o.start('work')).code,'human');
@@ -78,15 +81,54 @@ test('consent, two delegated Inboxes, interrupted page, restart and original ide
   assert.equal((await o.original(items[0].id)).scope.account,'acct');
   await o.remove(items[1].mailboxName);
   await assert.rejects(o.original(items[1].id),/disconnected/);
-  assert.ok(!readFileSync(path.join(dir,'items.json'),'utf8').includes('private-'));
+  assert.deepEqual(readdirSync(dir),['items.json']);
+  assert.doesNotMatch(readFileSync(path.join(dir,'items.json'),'utf8'),/private-(access|refresh|device)|cursor=/);
+  const local = path.join(credentialDir,readdirSync(credentialDir)[0]);
+  const privateFile = path.join(local,readdirSync(local)[0]);
+  if (process.platform === 'win32') {
+    assert.equal(path.extname(privateFile), '.dpapi');
+    assert.ok(!readFileSync(privateFile).includes(Buffer.from('private-refresh')));
+  } else {
+    assert.equal(statSync(local).mode & 0o777, 0o700);
+    assert.equal(statSync(privateFile).mode & 0o777, 0o600);
+  }
   await o.remove(); await o.start('personal');
   assert.doesNotMatch(ms.calls.at(-1).options.body.get('scope'),/Shared/);
   await o.finish(); await assert.rejects(o.add('one@example.org'),/work or school/);
 });
 
+test('Graph paging stays within the signed-in mailbox, folder and attachment collection', async t => {
+  const dir = directory(t), ms = microsoft();
+  const store = openStore(dir);
+  const graph = 'https://graph.microsoft.com/v1.0';
+  let deltaNext, attachmentNext;
+  const seen = [];
+  const request = async (url, options) => {
+    seen.push(url);
+    const response = await ms.request(url, options);
+    if (deltaNext && url.includes('/messages/delta')) return Response.json({value:[], '@odata.nextLink':deltaNext});
+    if (attachmentNext && url.includes('/attachments')) return Response.json({value:[], '@odata.nextLink':attachmentNext});
+    return response;
+  };
+  const o = createOutlook({dir, credentialDir:directory(t), store, clientId:'test', request});
+  await o.start('work'); await o.finish(); await o.sync({brain:buildIndex({files:{}})});
+  const [id] = Object.keys(store.data.items);
+  for (const next of [graph+'/users/other/mailFolders/inbox/messages/delta', graph+'/me/mailFolders/sentitems/messages/delta',
+    'https://example.org/v1.0/me/mailFolders/inbox/messages/delta']) {
+    deltaNext = next;
+    await o.sync({brain:buildIndex({files:{}})});
+    assert.match(o.status().mailboxes[0].error,/Invalid Microsoft Graph URL|did not match/);
+    assert.ok(!seen.includes(next));
+  }
+  attachmentNext = graph+'/me/messages/other/attachments?$skip=4';
+  await assert.rejects(o.original(id),/did not match/);
+  assert.ok(!seen.includes(attachmentNext));
+});
+
 test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowledgement',async t=>{
   const dir=directory(t), ms=microsoft(), httpFetch=globalThis.fetch;
   Object.assign(process.env,{PORT:'0',HOST:'127.0.0.1',HERMES_DATA:dir,HERMES_BRAIN:dir,ATLAS_CONNECTIONS_DIR:dir,HERMES_NO_SYNC:'1',HERMES_MICROSOFT_CLIENT_ID:'registration',HERMES_KEY:'test-key'});
+  process.env.HERMES_OUTLOOK_CREDENTIAL_DIR=directory(t);
   t.mock.method(globalThis,'fetch',ms.request);
   const {server}=await import('../server.mjs');
   if (!server.listening) await once(server,'listening');
