@@ -2,7 +2,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
 import { waitingService } from './lib/waiting.mjs';
-import { treeStore } from './lib/tree.mjs';
+import { treeStore, workflowDirectory } from './lib/tree.mjs';
+import { dashboardService } from './lib/dashboard.mjs';
 import { assessMessage, assessAnswer } from './lib/evidence.mjs';
 
 import { hermesHeaders } from './lib/hermes-headers.mjs';
@@ -22,13 +23,14 @@ const service = waitingService({
   answers: () => get(env.HESTIA_URL || 'http://127.0.0.1:4317', '/api/clarifications/answers?source=athena'),
   assessMessage, assessAnswer,
 });
-const server = waitingServer(service, treeStore(path.join(dir, 'trees'), env.ATHENA_WORKFLOWS));
+const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS));
+const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'http://127.0.0.1:' + (env.ATLAS_PORT || 4700);
+const dashboard = dashboardService({ dir, trees, service, mnemoUrl: env.MNEMO_URL || 'http://127.0.0.1:4730',
+  settingsUrl: new URL('/#connections', atlasUrl).href });
+const server = waitingServer(service, trees, dashboard);
 server.listen(Number(env.PORT || 4760), '127.0.0.1', async () => {
   async function round() {
-    try { await service.poll(); }
-    catch (e) { console.error('Athena feed:', e.message); }
-    try { await service.pullAnswers(); }
-    catch (e) { console.error('Athena answers:', e.message); }
+    await dashboard.round();
     setTimeout(round, 3 * 60_000).unref();
   }
   await round();
