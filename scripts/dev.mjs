@@ -71,6 +71,18 @@ function demoVault(dir) {
 const sync = process.argv.includes('--sync');
 
 const APPS = {
+  athena: {
+    port: 5760,
+    cmd: ['../../scripts/serve-placeholder.mjs'],
+    env: () => ({ PORT: '5760' }),
+    health: '/api/health',
+  },
+  deadalus: {
+    port: 5750,
+    cmd: ['../../scripts/serve-placeholder.mjs'],
+    env: () => ({ PORT: '5750' }),
+    health: '/api/health',
+  },
   hestia: {
     port: 5317,
     cmd: ['server/index.js'],

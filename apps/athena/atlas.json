@@ -1,0 +1,19 @@
+{
+  "atlas": 1,
+  "name": "Athena",
+  "about": "GTD productivity management",
+  "port": 4760,
+  "health": "/api/health",
+  "serve": true,
+  "env": {},
+  "linux": {
+    "install": [],
+    "start": "node ../../scripts/serve-placeholder.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "../../scripts/serve-placeholder.mjs"
+    ]
+  }
+}
