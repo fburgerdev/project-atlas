@@ -1,0 +1,46 @@
+{
+  "instructions": "Create a case under its process. Add its cards in execution order and activate the first card. Complete a ready card when its work is finished.",
+  "types": {
+    "process": {
+      "parents": [
+        null
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": []
+      }
+    },
+    "case": {
+      "parents": [
+        "process"
+      ],
+      "initial": "open",
+      "transitions": {
+        "open": [
+          "closed"
+        ],
+        "closed": []
+      }
+    },
+    "card": {
+      "parents": [
+        "case"
+      ],
+      "initial": "queued",
+      "transitions": {
+        "queued": [
+          "ready"
+        ],
+        "ready": [
+          "done"
+        ],
+        "done": []
+      },
+      "advanceNext": {
+        "on": "done",
+        "from": "queued",
+        "to": "ready"
+      }
+    }
+  }
+}

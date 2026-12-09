@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
 import { waitingService } from './lib/waiting.mjs';
+import { treeStore } from './lib/tree.mjs';
 import { assessMessage, assessAnswer } from './lib/evidence.mjs';
 
 import { hermesHeaders } from './lib/hermes-headers.mjs';
@@ -13,14 +14,15 @@ async function get(base, route, headers) {
   if (!res.ok) throw new Error(route + ' returned HTTP ' + res.status);
   return res.json();
 }
+const dir = env.ATHENA_DATA || env.ATLAS_APP_DATA || path.join(os.homedir(), '.local', 'share', 'athena');
 const service = waitingService({
-  dir: env.ATHENA_DATA || env.ATLAS_APP_DATA || path.join(os.homedir(), '.local', 'share', 'athena'),
+  dir,
   note: () => get(env.MNEMO_URL || 'http://127.0.0.1:4730', '/api/note?path=Core/Waiting%20For.md'),
   changes: (since, gmailSince) => get(hermes, '/api/mail/changes?' + new URLSearchParams({ since, gmailSince }), hermesHeaders(hermes)),
   answers: () => get(env.HESTIA_URL || 'http://127.0.0.1:4317', '/api/clarifications/answers?source=athena'),
   assessMessage, assessAnswer,
 });
-const server = waitingServer(service);
+const server = waitingServer(service, treeStore(path.join(dir, 'trees'), env.ATHENA_WORKFLOWS));
 server.listen(Number(env.PORT || 4760), '127.0.0.1', async () => {
   async function round() {
     try { await service.poll(); }
