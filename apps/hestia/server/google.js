@@ -500,7 +500,7 @@ export async function calendarCreate({ title, start, end, allDay, location, desc
 // `onInvite({ title, start, invited })` is told when an entry went out with guests.
 // `saveAttachment(file, { messageId, part })` keeps a downloaded attachment on the
 // thread's workbench and says where; without it there is no download tool.
-export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
+export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly = false } = {}) {
   const { z } = await import('zod');
   const tool = defineTool;
   const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] });
@@ -514,7 +514,7 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
   return defineServer({
     name: 'google',
     version: '1.0.0',
-    instructions: 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',
+    instructions: calendarOnly ? 'Florian\'s Google Calendar.' : 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',
     tools: [
       tool('gmail_search', 'Search Florian\'s mail with Gmail search syntax (from:, to:, subject:, newer_than:7d, in:sent, is:unread …). Returns the newest matching messages with their thread ids.',
         { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch)),
@@ -539,6 +539,6 @@ export async function buildGoogleServer({ onInvite, saveAttachment } = {}) {
           if (out.invited?.length) { try { onInvite?.({ title: args.title, start: args.start, invited: out.invited }); } catch { /* the entry is made either way */ } }
           return out;
         })),
-    ],
+    ].filter(tool => !calendarOnly || tool.name.startsWith('calendar_')),
   });
 }

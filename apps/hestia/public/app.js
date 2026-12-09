@@ -1631,7 +1631,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
 // Turns the last mention of each mail file in the thread into a live mail card.
 async function upgradeMailCards() {
   const threadId = S.current;
-  if (!threadId || !S.view) return;
+  if (!threadId || !S.view || S.threads.get(threadId)?.outlookItem) return;
   const last = new Map();
   for (const el of els.messages.querySelectorAll('.artifact-card[data-name], .mail[data-name]')) last.set(el.dataset.name, el);
   for (const [name, el] of last) {

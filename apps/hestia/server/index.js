@@ -1075,6 +1075,7 @@ async function attachedFiles(threadId, names = []) {
 async function mailFor(req, res) {
   const thread = need(req, res);
   if (!thread) return null;
+  if (thread.outlookItem) { res.status(409).json({ error: 'Copy the reply into Outlook.' }); return null; }
   const name = String(req.body.name || '');
   const key = `${thread.id}\n${name}`;
   if (mailBusy.has(key)) { res.status(409).json({ error: 'This mail is already on its way to Gmail.' }); return null; }
