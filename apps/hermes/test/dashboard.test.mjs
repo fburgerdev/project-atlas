@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,7 +23,7 @@ async function exercise() {
   window.fetch = async (url, opts = {}) => {
     if (opts.method === 'POST') writes.push(url);
     if (url === '/api/state') return Response.json({open:[{id:'secret',date:10,subject:'Code 013832',category:'code'}],
-      log:revoked ? [] : [item],categories:{reply:{label:'Reply needed'}},connected:{google:!revoked},whatsapp:{status:'off'}});
+      log:[item],...(revoked && {processed:[]}),categories:{reply:{label:'Reply needed'}},connected:{google:!revoked},whatsapp:{status:'off'}});
     if (url === '/api/changelog') return Response.json({changes:[change],nextBefore:'a/b?c'});
     if (url === '/api/changelog?before=a%2Fb%3Fc') return Response.json({changes:[{type:'removed',id:'old',provider:'outlook',changedAt:5}],nextBefore:null});
     if (url === '/api/instructions') return Response.json({instructions:[{name:'Mail rules',text:'One\n  two'}]});
@@ -72,7 +73,10 @@ async function exercise() {
   finally {await original('/finished');}
 }
 
-test('inspect messages, published changes and connections, then check sources', {skip:!browser && 'Chromium unavailable'}, async t=>{
+const headless = {skip:!browser && 'Chromium unavailable'};
+test('inspect messages, published changes and connections, then check sources', headless, t=>runBrowser(t,exercise));
+
+async function runBrowser(t, scenario, upstream) {
   const dir=new URL('../public/',import.meta.url);
   const index=(await readFile(new URL('index.html',dir),'utf8')).replace(/<link[^>]*https:\/\/[^>]*>/g,'');
   let release;
@@ -80,7 +84,11 @@ test('inspect messages, published changes and connections, then check sources', 
   const server=createServer(async(req,res)=>{
     if(req.url==='/') {
       res.setHeader('content-type','text/html');
-      res.end(index.replace('<script type="module"',()=>'<img hidden src="/pending"><script>('+exercise+')()</script><script type="module"'));
+      res.end(index.replace('<script type="module"',()=>'<img hidden src="/pending"><script>('+scenario+')()</script><script type="module"'));
+    } else if(upstream && req.url==='/api/state') {
+      const state=await fetch(upstream+req.url,{headers:{'X-Hermes-UI':req.headers['x-hermes-ui'] || ''}});
+      res.writeHead(state.status,{'content-type':'application/json'});
+      res.end(await state.text());
     } else if(req.url==='/pending') {await done;res.end();}
     else if(req.url==='/finished') {release();res.end();}
     else if(['/app.css','/tokens.css','/app.js','/outlook.js','/icon.svg'].includes(req.url)) {
@@ -96,4 +104,35 @@ test('inspect messages, published changes and connections, then check sources', 
     '--no-default-browser-check',...(process.getuid?.()===0?['--no-sandbox']:[]),'--user-data-dir='+profile,'--dump-dom',
     'http://127.0.0.1:'+server.address().port],{timeout:30000,windowsHide:true});
   assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1],'passed');
+}
+
+test('real state renders all 203 historical records in published order',headless,async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'hermes-history-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const items={};
+  for(let n=0;n<203;n++){
+    const id='wa:'+n;
+    items[id]={id,source:'whatsapp',category:'personal',state:'answered',date:n+1,subject:'History '+n};
+  }
+  await writeFile(join(dir,'items.json'),JSON.stringify({items}));
+  Object.assign(process.env,{PORT:'0',HOST:'127.0.0.1',HERMES_DATA:dir,HERMES_BRAIN:dir,
+    HERMES_NO_SYNC:'1',ATLAS_CONNECTIONS_DIR:dir,ATLAS_GMAIL_ACCESS_DIR:dir,ATLAS_URL:'http://127.0.0.1:1'});
+  const {server}=await import('../server.mjs');
+  if(!server.listening) await once(server,'listening');
+  t.after(()=>server.close());
+  const upstream='http://127.0.0.1:'+server.address().port;
+  const state=await (await fetch(upstream+'/api/state',{headers:{'X-Hermes-UI':'1'}})).json();
+  assert.equal(state.processed.length,203);
+  assert.equal(state.log.length,200);
+  await runBrowser(t,async function(){
+    try {
+      for(let n=0;n<200 && !document.querySelector('#stream details');n++) await new Promise(r=>setTimeout(r,15));
+      const rows=[...document.querySelectorAll('#stream details')];
+      if(rows.length!==203 || rows.some((row,n)=>row.dataset.key!=='wa:'+(202-n))) throw Error('Wrong history: '+rows.length);
+      rows.at(-1).querySelector('summary').click();
+      if(!rows.at(-1).innerText.includes('wa:0')) throw Error('Missing oldest record detail');
+      document.body.dataset.result='passed';
+    }catch(error){document.body.dataset.result=error.message;}
+    finally{await fetch('/finished');}
+  },upstream);
 });
