@@ -82,6 +82,7 @@ export function document(text, chase = false) {
       );
       if (idx.title >= 0 && idx.when >= 0 && (!chase || names[idx.when] === 'chase by')) {
         head = idx;
+        if (chase) head.person = names.indexOf('person');
         firstTable ||= { head, count: cells.length, after: i + 1 };
       }
       continue;
@@ -118,6 +119,7 @@ export function document(text, chase = false) {
         ? { start: meta.start, end: meta.end, allDay: meta.allDay }
         : schedule(when)),
       project: chase ? section : project,
+      ...(chase && head.person >= 0 && { person: value('person') }),
       kind: legacyKind === 'action' ? 'task' : legacyKind || meta.kind || (chase ? 'task' : 'commitment'),
       relation: when.match(/^(by|from|on)\s/i)?.[1].toLowerCase() || meta.relation || 'on',
       readOnly: chase,

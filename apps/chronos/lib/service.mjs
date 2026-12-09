@@ -4,8 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { document, hash, schedule } from './calendar.mjs';
 import { normalise } from './model.mjs';
 import { projection, equivalent, synced } from './google.mjs';
+import { assignEntries, atlasBase, manageLink, sourceNames } from './sources.mjs';
 
 export const fail = (status, message) => Object.assign(new Error(message), { status });
+const googleError = (status, message) => Object.assign(fail(status, message), { source: 'google' });
 const optional = async (file, fallback) => {
   try {
     return await fs.readFile(file, 'utf8');
@@ -57,6 +59,19 @@ function desired(old, req, id) {
     ...changes,
     id,
   };
+  if (Object.hasOwn(changes, 'assignments')) {
+    const choices = changes.assignments;
+    if (!choices || Array.isArray(choices) || typeof choices !== 'object') throw fail(400, 'Invalid assignments');
+    e.assignments = { ...old?.assignments };
+    for (const [source, value] of Object.entries(choices)) {
+      if (!sourceNames.includes(source)) throw fail(400, 'Unknown assignment source');
+      if (value === null) { delete e.assignments[source]; continue; }
+      const ids = Array.isArray(value) ? value : [value];
+      if (!ids.length || ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200))
+        throw fail(400, 'Invalid assignment id');
+      e.assignments[source] = Array.isArray(value) ? [...new Set(ids)] : value;
+    }
+  }
   if (changes.when && typeof changes.when !== 'string') throw fail(400, 'Invalid when');
   if (changes.when && !changes.start) Object.assign(e, schedule(changes.when));
   if (changes.start && changes.allDay === undefined) e.allDay = /^\d{4}-\d\d-\d\d$/.test(changes.start);
@@ -94,10 +109,24 @@ const applied = (e, v) => {
   return out;
 };
 
-export function calendarService({ dir, core, provider, writeCalendar, lookups = async () => ({}) }) {
+export function calendarService({ dir, core, provider, writeCalendar, lookups = async () => ({}), atlas = atlasBase() }) {
   const file = path.join(core, 'Calendar.md'),
     journal = path.join(dir, 'calendar-sync.json');
-  const read = () => fs.readFile(file, 'utf8');
+  const local = {
+    mnemo: { refreshedAt: null, error: null },
+    waitingFor: { refreshedAt: null, error: null },
+  };
+  async function sourceText(name, filename, parse = text => text) {
+    try {
+      const value = parse(await fs.readFile(filename, 'utf8'));
+      local[name] = { refreshedAt: new Date().toISOString(), error: null };
+      return value;
+    } catch (e) {
+      local[name].error = 'Cannot read ' + path.basename(filename) + ' (' + (e.code || 'read error') + ')';
+      throw e;
+    }
+  }
+  const read = () => sourceText('mnemo', file);
   let chain = Promise.resolve();
   const serial = (fn) => {
     const job = chain.then(fn);
@@ -127,16 +156,21 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     const after = doc.edit(id, e);
     if (before !== after) await commitText(before, after);
   }
-  async function entries(chase = false) {
-    const rows = document(await optional(file, '')).entries;
+  const missingAsEmpty = e => { if (e.code === 'ENOENT') return ''; throw e; };
+  async function entries(chase = false, filters = {}) {
+    const rows = document(await read().catch(missingAsEmpty)).entries;
     const legacy = JSON.parse(await optional(path.join(dir, 'entries.json'), '{"entries":[]}'));
     const ids = new Set(rows.map((r) => r.id));
     const s = await state();
     for (const e of legacy.entries)
       if (!ids.has(e.id) && !s.bases[e.id] && !s.migrated?.includes(e.id))
         rows.push({ ...e, legacy: true, readOnly: true });
-    if (chase) rows.push(...document(await optional(path.join(core, 'Waiting For.md'), ''), true).entries);
-    return rows;
+    if (chase) {
+      const waiting = await sourceText('waitingFor', path.join(core, 'Waiting For.md'), text => document(text, true).entries)
+        .catch(() => []);
+      rows.push(...waiting);
+    }
+    return assignEntries(rows, await lookups(), filters);
   }
   async function reconcile(s, id, remote, retried = false) {
     const row = document(await read()).entries.find((x) => x.id === id) || null;
@@ -213,21 +247,21 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
             .map((k) => [k, value[k]]),
         );
       try {
-        await provider.write(gid, patch, remote?.etag, !remoteValue, job?.request);
+        await googleCall('write', gid, patch, remote?.etag, !remoteValue, job?.request);
       } catch (e) {
         if (![409, 412].includes(e.status)) throw e;
-        if (retried) throw fail(503, 'Google changed again during the write');
-        return reconcile(s, id, await provider.get(gid), true);
+        if (retried) throw googleError(503, 'Google changed again during the write');
+        return reconcile(s, id, await googleCall('get', gid), true);
       }
-      const verified = await provider.get(gid);
-      if (!same(value, projection(verified?.entry || null))) throw fail(503, 'Google verification pending');
+      const verified = await googleCall('get', gid);
+      if (!same(value, projection(verified?.entry || null))) throw googleError(503, 'Google verification pending');
       remoteEntry = verified?.entry || null;
       if (
         job.request.guests?.some(
           (email) => !remoteEntry?.guests?.some((g) => g.toLowerCase() === email.toLowerCase()),
         )
       )
-        throw fail(503, 'Google guest verification pending');
+        throw googleError(503, 'Google guest verification pending');
       value = projection(remoteEntry);
     }
     const template = local || remoteEntry;
@@ -263,6 +297,10 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     await save(s);
   }
 
+  async function googleCall(method, ...args) {
+    try { return await provider[method](...args); }
+    catch (e) { e.source = 'google'; throw e; }
+  }
   async function run(s, only) {
     try {
       const result = await sync(s, only);
@@ -270,6 +308,10 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
       return result;
     } catch (e) {
       lastError = e.message;
+      if (e.source === 'google') {
+        s.googleError = e.message;
+        await save(s);
+      }
       throw e;
     }
   }
@@ -277,12 +319,12 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     const connected = provider.connected(),
       account = provider.account?.();
     if (connected && account && s.account && account !== s.account)
-      throw fail(409, 'Google calendar account differs from the sync journal');
+      throw googleError(409, 'Google calendar account differs from the sync journal');
     if (account && !s.account) {
       s.account = account;
       await save(s);
     }
-    const events = connected ? await provider.list() : [];
+    const events = connected ? await googleCall('list') : [];
     const before = await read(),
       identified = document(before).identify();
     if (before !== identified) await commitText(before, identified);
@@ -342,7 +384,7 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     for (const [gid, id] of ids) {
       if (!connected || s.conflicts[id]) continue;
       try {
-        const event = remote.get(gid) || (await provider.get(gid)),
+        const event = remote.get(gid) || (await googleCall('get', gid)),
           row = byId.get(id),
           base = s.bases[id];
         if (
@@ -375,7 +417,12 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     }
     if (errors.length) throw errors[0];
     s.refreshedAt = new Date().toISOString();
+    if (connected) {
+      s.googleRefreshedAt = s.refreshedAt;
+      s.googleError = null;
+    }
     await save(s);
+    const entry = only && document(await read()).entries.find(e => e.id === only);
     return {
       connected,
       pending: Object.keys(s.pending).length,
@@ -383,30 +430,55 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
       ...(only && {
         id: only,
         queued: !!s.pending[only],
-        entry: document(await read()).entries.find((e) => e.id === only) || null,
+        entry: entry ? assignEntries([entry], await lookups())[0] : null,
         conflict: s.conflicts[only] || null,
       }),
     };
   }
-  return {
-    entries,
-    lookups,
-    status: async () => {
+  async function status() {
+    const s = await state();
+    const sources = {};
+    const names = { mnemo: file, waitingFor: path.join(core, 'Waiting For.md') };
+    for (const [name, filename] of Object.entries(names)) {
+      const enabled = await fs.access(filename).then(() => true, () => false);
+      sources[name] = { ...local[name], enabled, manageUrl: manageLink(atlas, 'apps') };
+    }
+    for (const [name, { nodes, ...info }] of Object.entries(await lookups())) sources[name] = info;
+    sources.google = { enabled: provider.connected(), refreshedAt: s.googleRefreshedAt || null,
+      error: s.googleError || null, manageUrl: manageLink(atlas, 'connections') };
+    for (const [name, info] of Object.entries(sources))
+      info.refreshedAt ||= s.sourceRefreshes?.[name] || null;
+    return {
+      connected: sources.google.enabled,
+      canonical: sources.mnemo.enabled,
+      sources,
+      refreshedAt: s.refreshedAt || null,
+      error: lastError,
+      pending: Object.keys(s.pending).length,
+      conflicts: Object.keys(s.conflicts).length,
+    };
+  }
+  let refreshing;
+  function refresh() {
+    // Both trusted and view refreshes share the same sync job and source snapshot.
+    return refreshing ??= serial(async () => {
+      await lookups(true);
       const s = await state();
-      return {
-        connected: provider.connected(),
-        canonical: await fs.access(file).then(
-          () => true,
-          () => false,
-        ),
-        refreshedAt: s.refreshedAt || null,
-        error: lastError,
-        pending: Object.keys(s.pending).length,
-        conflicts: Object.keys(s.conflicts).length,
-      };
-    },
+      let projected, result, sources;
+      try { result = await run(s); }
+      finally {
+        projected = await entries(true);
+        ({ sources } = await status());
+        s.sourceRefreshes = Object.fromEntries(Object.entries(sources).map(([name, info]) => [name, info.refreshedAt]));
+        await save(s);
+      }
+      return { ...result, entryCount: projected.length, sources };
+    }).finally(() => { refreshing = null; });
+  }
+  return {
+    entries, lookups, status,
     conflicts: async () => Object.values((await state()).conflicts),
-    refresh: () => serial(async () => run(await state())),
+    refresh,
     mutate: (req) =>
       serial(async () => {
         if (
