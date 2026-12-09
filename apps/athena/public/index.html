@@ -5,18 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Athena</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../../../packages/lib-ui/tokens.css">
-  <style>
-    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: var(--sunken); color: var(--text); }
-    main { text-align: center; }
-    img { display: block; margin: auto; }
-    h1 { margin: 1rem 0 0; font: 500 2rem var(--serif); }
-  </style>
+  <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
 </head>
 <body>
+  <header><img src="icon.svg" alt="" width="44" height="44"><h1>Athena</h1>
+    <button id="refresh">Refresh</button></header>
   <main>
-    <img src="icon.svg" alt="" width="96" height="96">
-    <h1>Athena</h1>
+    <div id="status" role="status"></div>
+    <section aria-labelledby="graph-title">
+      <div class="toolbar"><div><h2 id="graph-title">Hierarchy</h2><small id="source"></small></div>
+        <label>Find an item<input type="search" id="search" placeholder="Search the hierarchy" autocomplete="off"></label>
+      </div>
+      <section id="matches" aria-label="Search results" hidden></section>
+      <nav id="trail" aria-label="Hierarchy path"></nav>
+      <div id="viewport" role="region" tabindex="0" aria-label="Hierarchy graph. Arrow keys pan, plus and minus zoom, Home fits the branch.">
+        <div id="world"><svg id="edges" aria-hidden="true"></svg><div id="nodes"></div></div>
+      </div>
+      <div class="controls"><div id="pages"></div><div class="zoom">
+        <button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button>
+      </div></div>
+    </section>
+    <details><summary>Instructions</summary><h3>App</h3><pre id="app"></pre><h3>Workflow</h3><pre id="workflow"></pre></details>
+    <details><summary>Changelog</summary><ul id="changes"></ul></details>
+    <details><summary>Settings</summary><h3>Connections</h3><ul id="connections"></ul><a id="settings" hidden>Atlas settings ↗</a></details>
   </main>
 </body>
 </html>

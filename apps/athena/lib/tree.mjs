@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export class CommandError extends Error {
@@ -77,17 +77,33 @@ export function editTree(nodes, definition, command) {
   return id;
 }
 
-export function treeStore(directory, definitions = new URL('../workflows/', import.meta.url)) {
-  function read(workflow) {
+const bundled = new URL('../workflows/', import.meta.url);
+
+export function workflowDirectory(dataHome, override) {
+  if (override) return override;
+  const directory = path.join(dataHome, 'workflows');
+  mkdirSync(directory, { recursive: true });
+  for (const name of readdirSync(bundled).filter(name => name.endsWith('.json'))) {
+    try { copyFileSync(new URL(name, bundled), path.join(directory, name), constants.COPYFILE_EXCL); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+  }
+  return directory;
+}
+
+export function treeStore(directory, definitions = bundled) {
+  function readDefinition(workflow) {
     requireValue(/^[a-z0-9][a-z0-9-]*$/.test(workflow), 'Invalid workflow name');
     const filename = workflow + '.json';
     const source = definitions instanceof URL ? new URL(filename, definitions) : path.join(definitions, filename);
-    let definition;
-    try { definition = JSON.parse(readFileSync(source, 'utf8')); }
+    try { return JSON.parse(readFileSync(source, 'utf8')); }
     catch (error) {
       if (error.code === 'ENOENT') throw new CommandError('Unknown workflow', 404);
       throw error;
     }
+  }
+  function read(workflow) {
+    const definition = readDefinition(workflow);
+    const filename = workflow + '.json';
     let tree;
     try { tree = JSON.parse(readFileSync(path.join(directory, filename), 'utf8')); }
     catch (error) {
@@ -98,6 +114,7 @@ export function treeStore(directory, definitions = new URL('../workflows/', impo
   }
   return {
     read,
+    readDefinition,
     apply(workflow, command) {
       const { nodes, revision, definition } = read(workflow);
       if (command?.revision !== revision) throw new CommandError('Read the latest revision before editing', 409);

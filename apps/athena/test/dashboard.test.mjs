@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { request } from 'node:http';
+import path from 'node:path';
+import { waitingServer } from '../lib/http.mjs';
+import { treeStore, workflowDirectory } from '../lib/tree.mjs';
+import { dashboardService } from '../lib/dashboard.mjs';
+
+async function fixture(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'athena-dashboard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const directory = workflowDirectory(dir);
+  const trees = treeStore(path.join(dir, 'trees'), directory);
+  const counts = { reads: 0, polls: 0, answers: 0 };
+  const service = {
+    async poll() { counts.polls++; },
+    async pullAnswers() { counts.answers++; },
+  };
+  const options = { dir, trees, service, settingsUrl: 'http://localhost:4700/#connections', mnemoUrl: 'http://mnemo.test',
+    readGraph: async url => {
+      assert.equal(url, options.mnemoUrl);
+      counts.reads++;
+      return { nodes: [{ id: 'p', parent: null, type: 'project', title: 'Graph ' + counts.reads }], source: 'Mnemo' };
+    } };
+  const dashboard = dashboardService(options);
+  const server = waitingServer(service, trees, dashboard);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return { dir, directory, trees, service, dashboard, counts, options, url: 'http://127.0.0.1:' + server.address().port };
+}
+
+test('browser load and refresh refetch Mnemo and share a scheduled check', async t => {
+  const { url, counts, dashboard, options, service } = await fixture(t);
+  const first = await (await fetch(url + '/api/dashboard')).json();
+  assert.equal(first.graph.nodes[0].title, 'Graph 1');
+  assert.ok(first.instructions.app.includes('Athena'));
+  assert.ok(first.instructions.workflow);
+  assert.deepEqual(first.errors, []);
+  let release, started;
+  const entered = new Promise(resolve => { started = resolve; });
+  service.poll = () => { counts.polls++; started(); return new Promise(resolve => { release = resolve; }); };
+  const scheduled = dashboard.round();
+  await entered;
+  const manual = dashboard.refresh();
+  release();
+  await Promise.all([scheduled, manual]);
+  assert.deepEqual(counts, { reads: 2, polls: 1, answers: 1 });
+  service.poll = async () => { counts.polls++; };
+  const fresh = await (await fetch(url + '/api/dashboard/refresh', { method: 'POST', headers: { origin: url } })).json();
+  assert.equal(fresh.graph.nodes[0].title, 'Graph 3');
+  assert.ok(fresh.changes.some(change => change.summary.includes('1 edited')));
+  const reopened = await dashboardService(options).read();
+  assert.ok(reopened.changes.some(change => change.summary.includes('reconsidered answers')));
+  for (const headers of [{ origin: 'https://other.test' }, { origin: 'null' }, { forwarded: 'for=test' },
+    { 'x-forwarded-for': 'test' }, { host: 'evil.test' }, { 'sec-fetch-site': 'cross-site' }]) {
+    const status = await new Promise((resolve, reject) => {
+      request(url + '/api/dashboard/refresh', { method: 'POST', headers }, res => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject).end();
+    });
+    assert.equal(status, 403, JSON.stringify(headers));
+  }
+  assert.equal((await fetch(url + '/api/trees/gtd', { headers: { origin: url } })).status, 403);
+  assert.equal(counts.polls, 2);
+});
+
+test('offline graph and failed feed preserve other panels and answer reconsideration', async t => {
+  const { options, service, directory } = await fixture(t);
+  await dashboardService(options).read();
+  writeFileSync(path.join(directory, 'gtd.json'), 'broken');
+  service.poll = async () => { throw Error('unreachable'); };
+  const offline = dashboardService({ ...options, readGraph: async () => { throw Error('offline'); } });
+  const payload = await offline.refresh();
+  assert.deepEqual(payload.graph, { source: 'Mnemo', nodes: [] });
+  assert.ok(payload.instructions.app);
+  assert.equal(payload.errors.length, 3);
+  assert.ok(payload.changes.some(change => change.summary.includes('Loaded 1')));
+  assert.equal(payload.connections.find(c => c.name === 'Hestia answers').status, 'Last check succeeded');
+});
+
+test('active definition edits survive startup alongside existing trees and overrides', async t => {
+  const { dir, directory, trees, dashboard } = await fixture(t);
+  trees.apply('gtd', { revision: 0, op: 'add', type: 'project', title: 'Local project' });
+  const file = path.join(directory, 'gtd.json');
+  const definition = JSON.parse(readFileSync(file, 'utf8'));
+  definition.instructions = 'Changed locally';
+  writeFileSync(file, JSON.stringify(definition));
+  assert.equal(workflowDirectory(dir), directory);
+  assert.equal(workflowDirectory(dir, 'custom-directory'), 'custom-directory');
+  assert.equal(trees.read('gtd').nodes.length, 1);
+  assert.equal((await dashboard.read()).instructions.workflow, definition.instructions);
+});
