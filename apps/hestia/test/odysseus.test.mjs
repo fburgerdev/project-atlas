@@ -3,10 +3,49 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import net from 'node:net';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { browserRequest } from '../server/odysseus.js';
 import control from '../../odysseus/src/main/hestia-control.js';
 import { browserLinks } from '../public/browser-links.js';
+
+for (const installed of [true, false]) {
+  const action = installed ? 'Odysseus cold start' : 'system browser fallback';
+  test('duplicate --open waits for ' + action, { skip: process.platform !== 'win32' }, async t => {
+    const data = await fs.mkdtemp(path.join(os.tmpdir(), 'hestia-launch-'));
+    t.after(() => fs.rm(data, { force: true, recursive: true, maxRetries: 20, retryDelay: 100 }));
+    const occupied = net.createServer();
+    await new Promise(resolve => occupied.listen(0, '127.0.0.1', resolve));
+    t.after(() => occupied.close());
+    const port = occupied.address().port;
+    if (installed) {
+      const bin = path.join(data, 'Programs', 'app-browser');
+      await fs.mkdir(bin, { recursive: true });
+      await fs.copyFile(process.execPath, path.join(bin, 'Odysseus.exe'));
+    }
+    const fixture = fileURLToPath(new URL('./fixtures/inbox-launch.cjs', import.meta.url));
+    const index = fileURLToPath(new URL('../server/index.js', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [index, '--open'], {
+      env: {
+        ...process.env, USERPROFILE: data, LOCALAPPDATA: data, INBOX_LAUNCH_FIXTURE: data,
+        APP_AI_PORT: String(port), APP_AI_FAKE: '1', APP_AI_DATA: path.join(data, 'hestia'),
+        APP_AI_DATA_REPO: '', NODE_OPTIONS: '--require="' + fixture.split(path.sep).join('/') + '"',
+      },
+      windowsHide: true, timeout: 20000,
+    });
+    assert.match(stdout, /already running/);
+    if (installed) {
+      assert.equal(await fs.readFile(path.join(data, 'opened'), 'utf8'), `http://localhost:${port}/`);
+      assert.equal(await fs.stat(path.join(data, 'fallback')).catch(() => null), null);
+    } else {
+      const args = JSON.parse(await fs.readFile(path.join(data, 'fallback'), 'utf8'));
+      assert.deepEqual(args, ['/c', 'start', '', `http://localhost:${port}`]);
+    }
+  });
+}
 
 test('external desktop link clicks go to Home while downloads, internal links and remote clicks keep their normal action', () => {
   const opened = [];
