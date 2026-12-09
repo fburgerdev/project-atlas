@@ -54,6 +54,16 @@
   ],
   "apps": [
     {
+      "id": "agora",
+      "name": "Agora",
+      "about": "People and teams",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/agora",
+      "requires": [],
+      "optional": [],
+      "installs": []
+    },
+    {
       "id": "athena",
       "name": "Athena",
       "about": "GTD productivity management",
