@@ -51,6 +51,8 @@ Every app's icon is a star pattern, so all icons read as one family.
 - Anything else (canvas, games, scripts): read `tokens.json`.
 - `preview.html` shows the whole palette and every component on a sample screen.
 
+For an installable web app, follow the [Edge PWA setup and checks](../../scripts/pwa-tools/README.md).
+
 ## Components
 
 `components.css` holds the parts every app builds, taken from Hestia: buttons (`ui-primary`, `ui-quiet`, `ui-danger`, `ui-small`, `ui-icon`), fields, chips (`ui-chip` with `ui-amber`, `ui-sea`, `ui-lilac`, `ui-danger`, `ui-off`), cards, panels, tabs, tables, dialogs, the toast and text helpers (`ui-label`, `ui-muted`, `ui-hint`).
