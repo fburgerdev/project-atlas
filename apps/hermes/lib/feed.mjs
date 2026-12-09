@@ -11,7 +11,7 @@ function snapshot(item) {
     id: item.id, source: item.source || 'mail',
     ...(item.provider ? { provider: item.provider, account: item.account, mailbox: item.mailboxKey, mailboxName: item.mailbox } : {}),
     conversationId: whatsapp ? item.chat : item.threadId,
-    messageIds: whatsapp ? item.messages || [item.id.slice(3)] : [item.id],
+    messageIds: whatsapp ? item.messages || [item.id.slice(3)] : [item.messageId || item.id],
   };
   for (const field of fields) {
     if (item[field] !== undefined) value[field] = item[field];
@@ -40,8 +40,11 @@ export function inboxFeed(dir, data) {
         changes.push({ changedAt, type: published.has(item.id) ? 'updated' : 'added', item: JSON.parse(json) });
       }
     }
-    for (const id of published.keys()) {
-      if (!next.has(id)) changes.push({ changedAt, type: 'removed', id });
+    for (const [id, previousItem] of published) {
+      if (!next.has(id)) {
+        const { provider, account, source } = JSON.parse(previousItem);
+        changes.push({ changedAt, type: 'removed', id, ...(provider && { provider, account }), source });
+      }
     }
     if (!changes.length) return { feed: previous, next };
     const recent = previous.recent.concat(changes);
