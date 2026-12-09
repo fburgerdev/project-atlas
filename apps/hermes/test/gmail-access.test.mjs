@@ -8,6 +8,9 @@ import http from 'node:http';
 import { createGmailAccess, gmailAccessRoute } from '../../atlas/gmail-access.mjs';
 import { GOOGLE_TOKEN_URI } from '../../atlas/connections.mjs';
 import { openStore } from '../lib/sync.mjs';
+import { waitingService } from '../../athena/lib/waiting.mjs';
+import { createEvidence } from '../../athena/lib/evidence.mjs';
+import { hermesHeaders } from '../../athena/lib/hermes-headers.mjs';
 
 test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under grant changes', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-hermes-auth-'));
@@ -24,7 +27,10 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     if (target === GOOGLE_TOKEN_URI) return Response.json({ access_token: 'fixture' });
     const url = new URL(target), route = url.pathname.slice('/gmail/v1/users/me'.length);
     google.push([opts.method, route]);
-    if (route === '/messages' && url.searchParams.get('q')?.includes('is:unread')) return Response.json({ messages: [{ id: 'm1' }] });
+    if (route === '/messages' && url.searchParams.get('q')?.includes('is:unread')) return Response.json({ messages: [{ id: 'm1' }, { id: 'delivery' }] });
+    if (route === '/messages/delivery') return Response.json({ id: 'delivery', threadId: 'delivery-thread', internalDate: Date.now(),
+      payload: { headers: [{ name: 'Subject', value: 'Design delivered' }], mimeType: 'text/plain',
+        body: { data: Buffer.from('The final design is attached.').toString('base64') } } });
     if (route === '/messages/m1') {
       if (hold) await hold();
       return Response.json({ id: 'm1', threadId: 't1', internalDate: Date.now(), payload: {
@@ -103,7 +109,32 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.equal((await get('/api/sync', delegated, {})).status, 403);
   assert.equal((await get('/api/code/' + scoped + '/copied', delegated, {})).status, 403);
   assert.equal((await get('/api/ack', delegated, { ids: [scoped] })).status, 403);
-  await json('/api/sync', ui, {});
+  await t.test('Athena resolves a Waiting For row from exact Gmail evidence while Hestia is denied', async sub => {
+    const hermes = 'http://127.0.0.1:' + server.address().port;
+    const previousUrl = process.env.HERMES_URL;
+    process.env.HERMES_URL = hermes;
+    sub.after(() => { if (previousUrl === undefined) delete process.env.HERMES_URL; else process.env.HERMES_URL = previousUrl; });
+    const service = waitingService({
+      dir: path.join(dir, 'athena'), now: () => 1,
+      note: async () => ({ text: '# Waiting on a person\n## Design\n| Alex | Final design | Friday |' }),
+      changes: (since, gmailSince) => json('/api/mail/changes?' + new URLSearchParams({ since, gmailSince }), hermesHeaders(hermes)),
+      ...createEvidence({ model: async (_, { rows, messages }) => {
+        assert.deepEqual(messages.map(m => [m.provider, m.account, m.messageId, m.text]),
+          [['gmail', account, 'delivery', 'The final design is attached.']]);
+        return [{ rowId: rows[0].id, outcome: 'fulfilled', reason: 'Design delivered' }];
+      } }),
+    });
+    await service.poll();
+    await json('/api/sync', ui, {});
+    await service.poll();
+    assert.deepEqual((await service.work()).resolutions.map(r => r.waitingOn), ['Final design']);
+    const exact = '/api/mail/evidence?' + new URLSearchParams({ provider: 'gmail', account, messageId: 'delivery', conversationId: 'delivery-thread' });
+    const calls = google.length;
+    for (const headers of [delegated, { ...delegated, ...hermesHeaders(hermes) }]) {
+      assert.equal((await get(exact, headers)).status, 403);
+    }
+    assert.equal(google.length, calls);
+  });
   assert.ok((await json('/api/state', ui)).open.some(i => i.id === scoped));
   assert.equal((await get('/api/code/' + scoped, transport)).status, 403);
   assert.equal((await json('/api/code/' + scoped, ui)).code, '123456');
