@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow } = require('electron');
 const S = require('../src/main/state');
@@ -32,6 +33,23 @@ async function until(fn) {
   const win = await until(() => BrowserWindow.getAllWindows()[0]);
   const view = await until(() => win.contentView.children.find(v => v.webContents?.getURL() === tab.url && !v.webContents.isLoading()));
   const wc = view.webContents;
+  const endpointFile = path.join(dir, 'data', 'control', 'hestia-endpoint');
+  await until(() => fs.existsSync(endpointFile));
+  const endpoint = JSON.parse(fs.readFileSync(endpointFile));
+  const request = body => new Promise((resolve, reject) => {
+    const req = http.request({
+      socketPath: endpoint.socketPath, method: 'POST', path: '/',
+      headers: { authorization: 'Bearer ' + endpoint.token, 'content-type': 'application/json' },
+    }, async res => {
+      const chunks = [];
+      for await (const chunk of res) chunks.push(chunk);
+      resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() });
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+  const list = async () => JSON.parse((await request({ action: 'list' })).body).tabs;
+  assert.deepEqual(await list(), []);
   assert.equal(win.isVisible(), false);
   const send = (name, data) => win.webContents.executeJavaScript('browser.send(' + JSON.stringify(name) + ',' + JSON.stringify(data) + ')');
   const readOnly = () => win.webContents.executeJavaScript('browser.initial().then(s => s.readOnly)');
@@ -39,6 +57,7 @@ async function until(fn) {
   const entries = wc.navigationHistory.getAllEntries();
   await send('handoffTab', { tabId: tab.id });
   await until(readOnly);
+  const [{ handle }] = await list();
   const shield = win.contentView.children.at(-1);
   assert.notEqual(shield, view);
   assert.deepEqual(shield.getBounds(), view.getBounds());
@@ -51,6 +70,21 @@ async function until(fn) {
   assert.equal(win.contentView.children.at(-1), view);
   assert.deepEqual(wc.navigationHistory.getAllEntries(), entries);
   assert.deepEqual(await wc.executeJavaScript('[window.liveMarker, scrollY]'), [17, 420]);
-  console.log('Passed hidden-window ownership, command, wheel, history and scroll checks');
+  assert.deepEqual(await list(), []);
+  await send('handoffTab', { tabId: tab.id });
+  await until(readOnly);
+  const [fresh] = await list();
+  assert.notEqual(fresh.handle, handle);
+  const server = http.createServer((_req, res) => res.end('local navigation check'));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/';
+  assert.equal((await request({ action: 'navigate', handle, url })).status, 400);
+  assert.equal((await request({ action: 'navigate', handle: fresh.handle, url })).status, 200);
+  assert.equal(wc.getURL(), url);
+  await send('handoffTab', { tabId: tab.id });
+  await until(async () => !(await readOnly()));
+  assert.equal((await request({ action: 'navigate', handle: fresh.handle, url })).status, 400);
+  server.close();
+  console.log('Passed hidden-window ownership, wheel, history, scroll and scoped Hestia navigation checks');
   app.exit(0);
 })().catch(err => { console.error(err); app.exit(1); });

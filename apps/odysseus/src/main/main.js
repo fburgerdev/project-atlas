@@ -15,6 +15,7 @@ const { PasswordStore } = require('./passwords');
 const { AtlasSync, DEFAULT_URL: ATLAS_URL } = require('./datasync');
 const { createLogins } = require('./logins');
 const { importDia } = require('./dia');
+const { startHestiaControl } = require('./hestia-control');
 
 const GAP = 8;
 const TOP = 40; // the top bar, as tall as Windows' own window buttons
@@ -46,6 +47,7 @@ let peeking = false;
 let frame = '';
 let store; // saved logins
 let sync; // the data, synced with Atlas
+let hestiaControl;
 let logins; // saving and filling logins
 let state;
 let history;
@@ -170,7 +172,11 @@ function applyTaken(taken) {
     else items[key] = data;
   }
   if (!model) return;
-  state = S.joinState(items, session);
+  const next = S.joinState(items, session);
+  for (const id of S.orderedTabs(S.getSpace(state, 'hestia'))) {
+    if (S.spaceOfTab(next, id)?.id !== 'hestia') hestiaControl?.revoke(id);
+  }
+  state = next;
   for (const id of [...views.keys()]) if (!state.tabs[id]) destroyView(id);
   saveNow();
   if (win) afterSwitch();
@@ -272,6 +278,7 @@ function ensureView(tabId) {
 }
 
 function destroyView(tabId) {
+  hestiaControl?.revoke(tabId);
   const view = views.get(tabId);
   if (!view) return;
   if (attached.has(tabId)) win.contentView.removeChildView(view);
@@ -756,6 +763,7 @@ function handoffTab(tabId) {
   if (wc && !readOnly()) wc.executeJavaScript('document.exitPointerLock()').catch(() => {});
   if (fullscreenTabId) win.setFullScreen(false);
   closeOverlay();
+  if (ownedByHestia(tabId)) hestiaControl?.revoke(tabId);
   S.handoffTab(state, tabId);
   afterSwitch();
 }
@@ -1009,6 +1017,12 @@ if (!app.requestSingleInstanceLock()) {
     setUpSession();
     Menu.setApplicationMenu(null);
     createWindow();
+    hestiaControl = startHestiaControl({
+      openHome: (url) => openTab(url, { spaceId: 'home' }),
+      listTabIds: () => S.orderedTabs(S.getSpace(state, 'hestia')),
+      contentsFor: (id) => ownedByHestia(id) ? ensureView(id).webContents : null,
+      ...(process.env.APP_BROWSER_DATA && { directory: path.join(dataDir(), 'control') }),
+    });
     ensurePeek(); // loaded ahead, so the first slide-in is as quick as the rest
     for (const url of [...urlsFromArgs(process.argv), ...pendingUrls.splice(0)]) openTab(url);
     if (process.env.APP_BROWSER_SITECHECK) {
@@ -1053,6 +1067,8 @@ if (!app.requestSingleInstanceLock()) {
 
   let pushedOnQuit = false;
   app.on('before-quit', (e) => {
+    hestiaControl?.close();
+    hestiaControl = null;
     saveNow();
     if (pushedOnQuit || !sync) return;
     e.preventDefault();
