@@ -11,7 +11,10 @@
 import * as store from './store.js';
 import * as runner from './runner.js';
 import * as hermes from './hermes.js';
-import { log } from './config.js';
+import { DATA_DIR, log } from './config.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { replaceFile } from './util.js';
 import { getState, setState } from './state.js';
 
 const EVERY_MS = 3 * 60_000;
@@ -19,8 +22,8 @@ const LOOK_BACK_MS = 24 * 3600_000;
 const AT_MOST = 8; // per round, as the brain update did
 
 // One thread for one mail: Claude reads it, drafts the reply and says what it needs.
-export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update' }) {
-  const thread = store.createThread({ title: `Reply: ${subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply' });
+export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update', feedKey, existing }) {
+  const thread = existing || store.createThread({ title: `Reply: ${subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply', feedKey });
   store.updateThread(thread.id, { mailThreadId: threadId });
   runner.sendMessage(thread.id, [
     `A mail arrived that needs an answer from Florian. ${source} noticed it; he has not seen it yet.`,
@@ -39,9 +42,9 @@ export function openReplyThread({ threadId, subject, why, from = '', source = 'T
 // A WhatsApp chat that needs an answer (Florian, 07-12-2026: WhatsApp pulled by Hestia the
 // same as mail). Hestia cannot read or send WhatsApp, so Hermes hands over the chat as text
 // and Claude drafts the reply for him to copy into WhatsApp.
-export function openWhatsAppThread({ item, why }) {
+export function openWhatsAppThread({ item, why, feedKey, existing }) {
   const who = item.group ? `the group "${item.subject}"` : item.fromName;
-  const thread = store.createThread({ title: `Reply: WhatsApp ${item.group ? item.subject : item.fromName}`.slice(0, 100), kind: 'mail-reply' });
+  const thread = existing || store.createThread({ title: `Reply: WhatsApp ${item.group ? item.subject : item.fromName}`.slice(0, 100), kind: 'mail-reply', feedKey });
   store.updateThread(thread.id, { waItem: item.id, waChat: item.chat || '' });
   runner.sendMessage(thread.id, [
     `A WhatsApp message in ${who} needs an answer from Florian. Hermes noticed it; he has not seen it yet.`,
@@ -100,6 +103,76 @@ export async function pollOnce({ now = Date.now(), list = hermes.handoff, taken 
 }
 
 let timer = null;
+const feedFile = path.join(DATA_DIR, 'hermes-inbox.json');
+
+function saveFeed(state) {
+  const tmp = feedFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  replaceFile(tmp, feedFile);
+}
+
+// Commit pending work together with the fetch time. A busy round or a restart can
+// resume it, while newer edits and removals can still cancel a queued reply.
+export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = hermes.handoff, text = hermes.itemText, now = Date.now() } = {}) {
+  let state;
+  try { state = JSON.parse(fs.readFileSync(feedFile, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const first = !state;
+  state ??= { since: 0, pending: {}, handled: {} };
+  state.pending = Object.assign(Object.create(null), state.pending);
+  state.handled = Object.assign(Object.create(null), state.handled);
+  const batch = await fetchChanges(state.since);
+  if (!Number.isSafeInteger(batch.fetchedAt) || batch.fetchedAt < state.since || !Array.isArray(batch.changes)) {
+    throw new Error('Invalid Hermes inbox changes');
+  }
+  // On upgrade, respect receipts issued by the previous reader, even for deleted Hestia threads.
+  const unclaimed = first ? new Set((await legacy()).map(item => item.id)) : null;
+  const cutoff = getState().handoffSince || now - LOOK_BACK_MS;
+  for (const change of batch.changes) {
+    if (change.type === 'removed') {
+      delete state.pending[change.id];
+      delete state.handled[change.id];
+      continue;
+    }
+    const item = change.item;
+    if (!item?.id || !item.conversationId || !Array.isArray(item.messageIds)) throw new Error('Invalid Hermes inbox item');
+    const key = JSON.stringify([item.id, item.messageIds.at(-1)]);
+    if (first && item.replyNeeded) {
+      const alreadyOpen = item.source === 'whatsapp'
+        ? store.listThreads().some(thread => thread.waItem === item.id)
+        : hasReplyThread(item.conversationId, now);
+      if (!unclaimed.has(item.id) || item.date < cutoff || alreadyOpen) state.handled[item.id] = key;
+    }
+    if (item.replyNeeded && !item.unsorted && item.state !== 'answered' && state.handled[item.id] !== key) {
+      state.pending[item.id] = { item, key };
+    } else delete state.pending[item.id];
+  }
+  if (first || batch.changes.length || state.since !== batch.fetchedAt) {
+    state.since = batch.fetchedAt;
+    saveFeed(state);
+  }
+  const opened = [];
+  for (const { item, key } of Object.values(state.pending).sort((a, b) => a.item.date - b.item.date)) {
+    if (opened.length >= AT_MOST) break;
+    const existing = store.listThreads().find(thread => thread.feedKey === key);
+    if (!existing || !store.readMessages(existing.id).length) {
+      const why = [item.summary, item.deadline && 'deadline ' + item.deadline, item.project && 'project ' + item.project].filter(Boolean).join('; ') || 'Hermes marked it as needing a reply';
+      let thread;
+      if (item.source === 'whatsapp') {
+        const detail = await text(item.id);
+        thread = openWhatsAppThread({ item: { ...item, chat: item.conversationId, text: detail.text }, why, feedKey: key, existing });
+      } else {
+        thread = openReplyThread({ threadId: item.conversationId, subject: item.subject, from: [item.fromName, item.fromEmail].filter(Boolean).join(' '), why, source: 'Hermes', feedKey: key, existing });
+      }
+      opened.push(thread.id);
+    }
+    state.handled[item.id] = key;
+    delete state.pending[item.id];
+    saveFeed(state);
+  }
+  return opened;
+}
+
 let busy = false;
 let saidDown = false;
 
@@ -110,7 +183,12 @@ export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes 
     if (busy || !enabled() || !mayRunHere()) return;
     busy = true;
     try {
-      await pollOnce();
+      try { await pollFeed(); }
+      catch (error) {
+        // During rollout the previous Hermes version only serves the original handoff.
+        if (error.status !== 404 || !error.route?.startsWith('/api/mail/changes?')) throw error;
+        await pollOnce();
+      }
       if (saidDown) log('handoff: Hermes answers again');
       saidDown = false;
     } catch (err) {

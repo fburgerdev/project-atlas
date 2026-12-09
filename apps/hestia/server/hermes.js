@@ -29,7 +29,7 @@ async function get(route, timeoutMs = 60_000) {
     throw new Error(`Hermes not reachable at ${hermesUrl()} (${err.name === 'TimeoutError' ? 'no answer in time' : err.message}). Atlas runs it; see whether Hermes is up in Atlas.`);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Hermes answered ${res.status}: ${data.error || 'no detail'}`);
+  if (!res.ok) throw Object.assign(new Error(`Hermes answered ${res.status}: ${data.error || 'no detail'}`), { status: res.status, route });
   return data;
 }
 
@@ -45,6 +45,8 @@ export const readThread = ({ threadId }) => get(`/api/mail/thread/${encodeURICom
 
 // The mails Hermes marked "reply needed" that Hestia has not taken yet (handoff.js).
 export const handoff = () => get('/api/mail/handoff');
+export const inboxChanges = since => get('/api/mail/changes?since=' + since);
+export const itemText = id => get('/api/text/' + encodeURIComponent(id));
 
 async function post(route, body) {
   const key = cfg.hermes?.key || process.env.HERMES_KEY || '';
