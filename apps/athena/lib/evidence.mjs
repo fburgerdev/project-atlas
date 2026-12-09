@@ -75,14 +75,14 @@ async function originals(item, fetcher) {
   const base = await service('hermes', 4950, fetcher);
   const headers = process.env.HERMES_KEY ? { 'x-hermes-key': process.env.HERMES_KEY } : {};
   const messages = [];
+  const provider = item.provider || (item.source === 'mail' ? 'gmail' : item.source);
+  const mailbox = item.mailbox || item.mailboxId;
+  if (!provider || (provider === 'outlook' && !mailbox)) throw new Error('Missing evidence provider or mailbox');
   for (const id of ids) {
-    let m;
-    if (item.source === 'mail') {
-      m = await read(fetcher, base, '/api/mail/message/' + encodeURIComponent(id), headers);
-      if (m?.conversationId !== chat) throw new Error('Original mail conversation mismatch');
-    } else if (item.source === 'whatsapp') {
-      m = await read(fetcher, base, '/api/mail/whatsapp/message?' + new URLSearchParams({ chat, id }), headers);
-    } else throw new Error('Unknown message source');
+    const query = new URLSearchParams({ provider, conversationId: chat, messageId: id });
+    if (mailbox) query.set('mailbox', mailbox);
+    const m = await read(fetcher, base, '/api/mail/evidence?' + query, headers);
+    if (m?.provider !== provider || m.conversationId !== chat || (mailbox && m.mailbox !== mailbox)) throw new Error('Original message identity mismatch');
     if (m?.messageId !== id || typeof m.text !== 'string' || (!m.text.trim() && !m.attachments?.length)) throw new Error('Original message evidence is incomplete');
     messages.push(m);
   }

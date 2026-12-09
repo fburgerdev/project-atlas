@@ -37,7 +37,7 @@ const nameOfChat = (chats, rec) => rec.chatName || chats.data.names[rec.chat] ||
 export function exactMessage(chats, chat, id) {
   const rec = chats.data.messages[id];
   if (!chat || !id || rec?.chat !== chat || rec.fromMe || rec.id !== id) return null;
-  return { messageId: rec.id, from: rec.from, date: rec.date, text: rec.text };
+  return { messageId: rec.id, conversationId: rec.chat, from: rec.from, date: rec.date, text: rec.text };
 }
 
 // One message in. Returns what happened: 'dup', 'own', 'joined' or 'new'.

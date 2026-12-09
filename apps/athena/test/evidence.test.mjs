@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEvidence } from '../lib/evidence.mjs';
 import { exactMessage } from '../../hermes/lib/chats.mjs';
+import { readEvidence } from '../../hermes/lib/evidence.mjs';
 
 const item = { source: 'mail', conversationId: 'thread', messageIds: ['a'], summary: 'Plan arrived' };
 const rows = [{ id: 'r1', person: 'Sam', waitingOn: 'Signed plan' }];
@@ -18,9 +19,9 @@ test('exact mail, authenticated via discovered Hermes, metadata available on fir
       fetcher: async (url, opts) => {
         if (url.pathname === '/api/discovery/hermes') return reply({ url: 'http://hermes.local' });
         assert.equal(url.host, 'hermes.local');
-        assert.equal(url.pathname, '/api/mail/message/a');
+        assert.equal(url.pathname, '/api/mail/evidence');
         assert.equal(opts.headers['x-hermes-key'], 'test-key');
-        return reply({ ...(await source())[0], conversationId: 'thread' });
+        return reply(await readEvidence(url.searchParams, { gmail: async () => ({ ...(await source())[0], conversationId: 'thread' }) }));
       },
       context: () => assert.fail('Clear decision fetched notes'),
       model: async (_, data) => {
@@ -55,8 +56,8 @@ test('WhatsApp reads only published burst IDs, in order, and checks chat members
   assert.equal(exactMessage(chats, 'wrong', 'a'), null);
   const adapter = createEvidence({ fetcher: async url => {
     if (url.pathname.startsWith('/api/discovery')) return reply({ url: 'http://hermes.local' });
-    assert.equal(url.pathname, '/api/mail/whatsapp/message');
-    return reply(exactMessage(chats, url.searchParams.get('chat'), url.searchParams.get('id')));
+    assert.equal(url.pathname, '/api/mail/evidence');
+    return reply(await readEvidence(url.searchParams, { whatsapp: ({ conversationId, messageId }) => exactMessage(chats, conversationId, messageId) }));
   }, model: (_, data) => {
     assert.deepEqual(data.messages.map(m => m.text), ['a','b']);
     return [delivered];
@@ -72,6 +73,24 @@ test('unavailable originals, unavailable context and invalid decisions reject', 
     { source, model: () => [] },
     { source, model: () => [{ ...ambiguous, question: '' }] },
   ]) await assert.rejects(createEvidence(options).assessMessage({ item, rows }));
+});
+
+test('Outlook reads are scoped to the primary or delegated mailbox, including opaque IDs', async () => {
+  for (const mailbox of ['me', 'team@example.org']) {
+    const identity = { mailbox, conversationId: 'convo/+=', messageId: 'id/+=&' };
+    const item = { source: 'mail', provider: 'outlook', mailbox, conversationId: identity.conversationId, messageIds: [identity.messageId] };
+    const adapter = createEvidence({ fetcher: async url => {
+      if (url.pathname.startsWith('/api/discovery')) return reply({ url: 'http://hermes.local' });
+      assert.equal(url.pathname, '/api/mail/evidence');
+      return reply(await readEvidence(url.searchParams, { outlook: args => {
+        assert.deepEqual(args, identity);
+        return { ...identity, text: 'It arrived.' };
+      } }));
+    }, model: () => [delivered] });
+    assert.deepEqual(await adapter.assessMessage({ item, rows }), [delivered]);
+    const query = new URLSearchParams({ provider: 'outlook', ...identity });
+    await assert.rejects(readEvidence(query, { outlook: () => ({ ...identity, mailbox: 'other' }) }), /matching message/);
+  }
 });
 
 test('login codes never enter the assessment, including in an ordinary burst', async () => {

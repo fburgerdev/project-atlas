@@ -17,6 +17,7 @@ import { extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import { createWhatsApp } from './lib/whatsapp.mjs';
 import * as mail from './lib/mailread.mjs';
+import { readEvidence } from './lib/evidence.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -113,6 +114,13 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/mail/')) {
       if (KEY && req.headers['x-hermes-key'] !== KEY) return send(res, 401, { error: 'Hermes wants its key (x-hermes-key).' });
       const q = url.searchParams;
+      if (p === '/api/mail/evidence') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
+        return send(res, 200, await readEvidence(q, {
+          gmail: ({ messageId }) => mail.readMessage(messageId),
+          whatsapp: ({ conversationId, messageId }) => exactMessage(chats, conversationId, messageId),
+        }));
+      }
       if (p === '/api/mail/whatsapp/message') {
         if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
         const message = exactMessage(chats, q.get('chat'), q.get('id'));
