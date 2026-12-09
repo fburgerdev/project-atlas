@@ -23,6 +23,7 @@ import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
+import { discoveryRoute, localDirectory } from './discovery.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 
@@ -786,6 +787,11 @@ const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
+    return discoveryRoute(req, res, p, async () => ({
+      apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port), cached: false,
+    }));
+  }
 
   if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
   if (p === '/api/brain/areas' && req.method === 'GET') {
@@ -998,6 +1004,7 @@ async function startRunner() {
 }
 
 server.listen(PORT, '127.0.0.1', () => {
+  if (process.send) process.send({ listening: server.address().port });
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
   startRunner().catch((e) => log('run:', e.message));
   liveState().then(() => checkContracts()).catch(() => {});

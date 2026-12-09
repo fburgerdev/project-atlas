@@ -2,6 +2,12 @@
 
 Atlas is the workspace: one place for every **device**, every **connection** (an LLM provider, Google, Spotify, Tailscale, GitHub), every **app** and where it runs, and every ground-truth place in a **registry**.
 
+## App discovery on one device
+
+The regular Atlas process is the laptop coordinator. Apps can GET `/api/discovery/hermes` on their local Atlas to receive `{ "name": "hermes", "url": "...", "cached": false }`. The URL comes from this device's installation in the existing registry. Use the app's folder name (for example `hestia` for the older registry ID `dot`). GET `/api/discovery` returns the full `apps` name-to-URL map and the same cache indicator. Unknown names return 404. Registered URLs describe installation locations, regardless of current service health.
+
+The headless discovery test runs a second, read-only Atlas discovery process on loopback with a temporary data directory. It fetches the directory at lookup time and persists successful responses. A coordinator outage returns the last saved response with `cached: true`, including after restarting the reader. A reader without a usable snapshot returns 503 during an outage. Only the test launches this extra instance. The coordinator and the service URLs in this first deployment are local to the laptop.
+
 ## What is live and what is recorded
 
 | | Source |
