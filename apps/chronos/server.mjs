@@ -1,121 +1,181 @@
-// Chronos: the calendar that owns Florian's entries. Zero dependencies, Node 20+.
-//
-//   GET    /api/health
-//   GET    /api/entries?from=YYYY-MM-DD&to=YYYY-MM-DD   entries overlapping [from, to)
-//   POST   /api/entries                                 add one
-//   GET    /api/entries/:id
-//   PATCH  /api/entries/:id                             change fields
-//   DELETE /api/entries/:id
-//   GET    /api/projects                                areas and projects from the brain, plus names used on entries
-//   POST   /api/import/google  { from?, to? }           bring Google Calendar's entries in (default: 6 months back, 18 ahead)
-//   GET    /calendar.ics                                every entry as an iCalendar feed
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { createStore } from './lib/store.mjs';
-import { inRange, parseProjectsIndex, toICS, validDate, addDays } from './lib/model.mjs';
-import { fetchGoogle } from './lib/google.mjs';
+import { calendarService, fail } from './lib/service.mjs';
+import { googleProvider } from './lib/google.mjs';
+import { inRange, parseProjectsIndex, toICS, validDate } from './lib/model.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC = path.join(HERE, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json' };
-
-const DEFAULTS = {
-  dataDir: process.env.CHRONOS_DATA || path.join(os.homedir(), '.local', 'share', 'chronos'),
-  // From Atlas ({brain}/Core/…: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
-  // without Atlas, the Projects Index in Hestia's old clone of fburgerdev/brain.
-  projectsFile: process.env.CHRONOS_PROJECTS_INDEX || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain', 'Core', 'Projects', 'Projects Index.md'),
+const here = path.dirname(fileURLToPath(import.meta.url));
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json',
 };
-
-const send = (res, code, body, type = 'application/json') => {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-  res.end(type === 'application/json' ? JSON.stringify(body) : body);
-};
-const readBody = (req) => new Promise((resolve, reject) => {
-  let s = '';
-  req.on('data', (c) => { s += c; if (s.length > 1e6) { reject(new Error('too large')); req.destroy(); } });
-  req.on('end', () => resolve(s));
-  req.on('error', reject);
-});
-const json = async (req) => { const s = await readBody(req); return s ? JSON.parse(s) : {}; };
-
+const keyFile = () =>
+  process.env.CHRONOS_KEY_FILE || path.join(os.homedir(), '.config', 'atlas', 'chronos.key');
+async function key() {
+  if (process.env.CHRONOS_SERVICE_KEY) return process.env.CHRONOS_SERVICE_KEY;
+  try {
+    return (await fs.readFile(keyFile(), 'utf8')).trim();
+  } catch (e) {
+    if (e.code === 'ENOENT') return '';
+    throw e;
+  }
+}
+async function provisionKey() {
+  if (await key()) return;
+  const file = keyFile(),
+    tmp = file + '.' + randomUUID();
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await fs.writeFile(tmp, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+  try {
+    await fs.link(tmp, file);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  } finally {
+    await fs.unlink(tmp);
+  }
+}
+const digest = (s) => createHash('sha256').update(s).digest();
 export function createServer(opts = {}) {
-  const o = { ...DEFAULTS, ...opts };
-  const store = opts.store || createStore(o.dataDir);
-  const google = opts.fetchGoogle || fetchGoogle;
-
-  async function projects() {
-    let list = [];
-    try { list = parseProjectsIndex(await fs.readFile(o.projectsFile, 'utf8')); } catch { /* no brain on this device */ }
-    const known = new Set(list.map((p) => p.name));
-    for (const e of await store.all()) if (e.project && !known.has(e.project)) { known.add(e.project); list.push({ name: e.project, area: '', kind: 'other' }); }
-    return list;
+  const dir =
+    opts.dataDir || process.env.CHRONOS_DATA || path.join(os.homedir(), '.local', 'share', 'chronos');
+  const projectsFile = opts.projectsFile || process.env.CHRONOS_PROJECTS_INDEX;
+  const core =
+    opts.core ||
+    path.join(
+      process.env.CHRONOS_BRAIN ||
+        (projectsFile
+          ? path.dirname(path.dirname(path.dirname(projectsFile)))
+          : path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain')),
+      'Core',
+    );
+  const secret = () => opts.serviceKey ?? key();
+  async function writeCalendar(body) {
+    const origin = new URL(process.env.HESTIA_URL || 'http://127.0.0.1:4317');
+    if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))
+      throw fail(503, 'Local Hestia writer required');
+    const token = await secret();
+    if (!token) throw fail(503, 'Vault writer credential unavailable');
+    const res = await fetch(new URL('/api/chronos/calendar-write', origin), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(90000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw fail(res.status, 'Hestia calendar write failed');
   }
-
-  async function handle(req, res) {
-    const url = new URL(req.url, 'http://x');
-    const p = url.pathname;
-    const m = req.method;
-
-    if (p === '/api/health') return send(res, 200, { ok: true, app: 'chronos' });
-
-    if (p === '/api/entries' && m === 'GET') {
-      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
-      const all = await store.all();
-      if (!from && !to) return send(res, 200, { entries: all });
-      if (!validDate(from) || !validDate(to)) return send(res, 400, { error: 'from and to are dates (YYYY-MM-DD)' });
-      return send(res, 200, { entries: inRange(all, from, to) });
-    }
-    if (p === '/api/entries' && m === 'POST') {
-      try { return send(res, 201, { entry: await store.add(await json(req)) }); }
-      catch (e) { return send(res, 400, { error: e.message }); }
-    }
-    const one = p.match(/^\/api\/entries\/([\w-]{1,80})$/);
-    if (one) {
-      const id = one[1];
-      if (m === 'GET') { const e = await store.get(id); return e ? send(res, 200, { entry: e }) : send(res, 404, { error: 'no such entry' }); }
-      if (m === 'PATCH' || m === 'PUT') {
-        try { const e = await store.update(id, await json(req)); return e ? send(res, 200, { entry: e }) : send(res, 404, { error: 'no such entry' }); }
-        catch (e) { return send(res, 400, { error: e.message }); }
-      }
-      if (m === 'DELETE') return (await store.remove(id)) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such entry' });
-    }
-    if (p === '/api/projects' && m === 'GET') return send(res, 200, { projects: await projects() });
-
-    if (p === '/api/import/google' && m === 'POST') {
-      let body = {};
-      try { body = await json(req); } catch { return send(res, 400, { error: 'not JSON' }); }
-      const today = new Date().toISOString().slice(0, 10);
-      const from = new Date((body.from || addDays(today, -183)) + 'T00:00:00Z').toISOString();
-      const to = new Date((body.to || addDays(today, 548)) + 'T00:00:00Z').toISOString();
-      try {
-        const items = await google({ from, to });
-        return send(res, 200, { fetched: items.length, ...(await store.upsertGoogle(items)) });
-      } catch (e) { return send(res, 502, { error: e.message }); }
-    }
-
-    if (p === '/calendar.ics' && m === 'GET') return send(res, 200, toICS(await store.all()), 'text/calendar; charset=utf-8');
-
-    if (m !== 'GET') return send(res, 405, { error: 'method not allowed' });
-    const rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
-    const file = path.normalize(path.join(PUBLIC, rel));
-    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
+  const service = calendarService({
+    dir,
+    core,
+    provider: opts.provider || googleProvider(),
+    writeCalendar: opts.writeCalendar || writeCalendar,
+    lookups: opts.lookups,
+  });
+  return http.createServer(async (req, res) => {
+    const send = (status, value, type = 'application/json') => {
+      res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      res.end(type === 'application/json' ? JSON.stringify(value) : value);
+    };
     try {
-      const body = await fs.readFile(file);
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
-      return res.end(body);
-    } catch { return send(res, 404, 'not found', 'text/plain'); }
-  }
-
-  return http.createServer((req, res) => {
-    handle(req, res).catch((e) => { console.error(e); if (!res.headersSent) send(res, 500, { error: 'internal error' }); });
+      const url = new URL(req.url, 'http://localhost'),
+        p = url.pathname;
+      if (p === '/api/health') return send(200, { ok: true, app: 'chronos' });
+      if (['/api/refresh', '/api/mutate', '/api/conflicts'].includes(p)) {
+        const token = await secret();
+        if (!token || !timingSafeEqual(digest(req.headers.authorization || ''), digest('Bearer ' + token)))
+          return send(403, { error: 'Trusted service required' });
+        if (req.method === 'GET' && p === '/api/conflicts')
+          return send(200, { conflicts: await service.conflicts() });
+        if (req.method === 'POST' && p === '/api/refresh') return send(200, await service.refresh());
+        if (req.method === 'POST' && p === '/api/mutate') {
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > 65536) throw fail(413, 'Request too large');
+            chunks.push(chunk);
+          }
+          let reqBody;
+          try {
+            reqBody = JSON.parse(Buffer.concat(chunks).toString());
+          } catch {
+            throw fail(400, 'Invalid JSON');
+          }
+          const result = await service.mutate(reqBody);
+          return send(result.conflict ? 409 : result.queued ? 202 : 200, result);
+        }
+        throw fail(405, 'Method not allowed');
+      }
+      if (req.method !== 'GET') throw fail(405, 'Read-only calendar');
+      if (p === '/api/status') return send(200, await service.status());
+      if (p === '/api/lookups') return send(200, await service.lookups());
+      if (p === '/api/projects') {
+        const md = await fs
+          .readFile(projectsFile || path.join(core, 'Projects', 'Projects Index.md'), 'utf8')
+          .catch(() => '');
+        return send(200, { projects: parseProjectsIndex(md) });
+      }
+      if (p === '/api/events') {
+        const from = url.searchParams.get('from'),
+          to = url.searchParams.get('to');
+        if (
+          !Number.isFinite(Date.parse(from)) ||
+          !Number.isFinite(Date.parse(to)) ||
+          Date.parse(from) >= Date.parse(to)
+        )
+          throw fail(400, 'Expected event time window');
+        const query = (url.searchParams.get('query') || '').toLowerCase();
+        const events = inRange(await service.entries(), from, to)
+          .filter((e) => e.kind !== 'task' && (e.title + ' ' + (e.notes || '')).toLowerCase().includes(query))
+          .slice(0, Math.max(1, Math.min(250, Number(url.searchParams.get('max')) || 100)))
+          .map((e) => ({
+            id: e.source?.google || e.id,
+            chronosId: e.id,
+            title: e.title,
+            start: e.start,
+            end: e.end,
+            allDay: e.allDay,
+            location: e.location,
+            description: e.notes,
+            with: e.guests || [],
+            meet: e.meet || undefined,
+          }));
+        return send(200, { events });
+      }
+      if (p === '/api/entries' || p.startsWith('/api/entries/') || p === '/calendar.ics') {
+        const entries = await service.entries(url.searchParams.get('chase') === '1');
+        if (p === '/calendar.ics')
+          return send(200, toICS(entries.filter((e) => e.start && e.end)), 'text/calendar; charset=utf-8');
+        if (p !== '/api/entries') {
+          const entry = entries.find((e) => e.id === p.slice(13));
+          return send(entry ? 200 : 404, entry ? { entry } : { error: 'Unknown entry' });
+        }
+        const from = url.searchParams.get('from'),
+          to = url.searchParams.get('to');
+        if ((from || to) && (!validDate(from) || !validDate(to)))
+          throw fail(400, 'Expected YYYY-MM-DD range');
+        return send(200, { entries: from ? inRange(entries, from, to) : entries });
+      }
+      const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
+      if (rel.includes('..') || rel.includes('\\')) throw fail(404, 'File not found');
+      const body = await fs.readFile(path.join(here, 'public', rel));
+      return send(200, body, types[path.extname(rel)] || 'application/octet-stream');
+    } catch (e) {
+      send(e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.message });
+    }
   });
 }
-
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT) || 4720;
-  const host = process.env.HOST || '127.0.0.1';
-  createServer().listen(port, host, () => console.log(`Chronos on http://${host}:${port}/`));
+  await provisionKey();
+  createServer().listen(
+    Number(process.env.CHRONOS_PORT || process.env.PORT) || 4720,
+    process.env.HOST || '127.0.0.1',
+  );
 }

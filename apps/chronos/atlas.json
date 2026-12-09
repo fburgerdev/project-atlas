@@ -5,7 +5,7 @@
   "port": 4720,
   "health": "/api/health",
   "serve": true,
-  "env": {},
+  "env": {"CHRONOS_PORT":"{port}"},
   "linux": {
     "install": [],
     "start": "node server.mjs"
@@ -17,6 +17,7 @@
     ],
     "dataEnv": "CHRONOS_DATA",
     "env": {
+      "CHRONOS_BRAIN": "{brain}",
       "CHRONOS_PROJECTS_INDEX": "{brain}/Core/Projects/Projects Index.md"
     }
   }

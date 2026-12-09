@@ -4,91 +4,250 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.mjs';
+import { calendarService } from '../lib/service.mjs';
+import { document, hash } from '../lib/calendar.mjs';
 
-async function start(extra = {}) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-'));
-  const projectsFile = path.join(dir, 'Projects Index.md');
-  await fs.writeFile(projectsFile, '# Projects Index\n\n## [[KStW]]\n\n- [[Veganuary 2027]] — x\n\n## Other\n');
-  const server = createServer({ dataDir: dir, projectsFile, ...extra });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const call = async (p, method = 'GET', body) => {
-    const res = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-    const type = res.headers.get('content-type') || '';
-    return { status: res.status, type, body: type.includes('json') ? await res.json() : await res.text() };
+const markdown =
+  '# Calendar\r\n\r\n| When | What | Unknown | Project |\r\n| --- | --- | --- | --- |\r\n| early 02-2027 | Call [[A|alias]] | leave this alone | [[Moon]] |\r\n\r\nProse.\r\n';
+const remoteEntry = {
+  title: 'Call',
+  start: '2026-12-10',
+  end: '2026-12-11',
+  allDay: true,
+  location: '',
+  notes: '',
+  guests: [],
+  source: { google: 'abc' },
+};
+async function setup(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-')),
+    file = path.join(dir, 'Calendar.md');
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(file, markdown);
+  const remote = new Map(),
+    writes = [];
+  const provider = {
+    online: true,
+    connected() {
+      return this.online;
+    },
+    async list() {
+      return structuredClone([...remote.values()]);
+    },
+    async get(id) {
+      return structuredClone(remote.get(id));
+    },
+    async write(id, patch, etag, create) {
+      writes.push({ id, patch, etag, create });
+      const old = remote.get(id);
+      assert.equal(etag, old?.etag);
+      if (!patch) return remote.delete(id);
+      const entry = { ...old?.entry, ...patch, ...patch.schedule, source: { google: id } };
+      delete entry.schedule;
+      remote.set(id, { id, entry, etag: 'v' + (writes.length + 2) });
+    },
   };
-  return { dir, call, close: () => server.close() };
+  const opts = {
+    dataDir: dir,
+    core: dir,
+    dir,
+    provider,
+    serviceKey: 'unit-test-secret',
+    async writeCalendar({ beforeHash, text }) {
+      assert.equal(hash(await fs.readFile(file, 'utf8')), beforeHash);
+      await fs.writeFile(file, text);
+    },
+  };
+  return { opts, service: calendarService(opts), dir, file, remote, writes, provider };
 }
 
-test('health, page, icon, no path traversal', async () => {
-  const s = await start();
-  try {
-    assert.deepEqual((await s.call('/api/health')).body, { ok: true, app: 'chronos' });
-    assert.match((await s.call('/')).body, /Chronos/);
-    assert.equal((await s.call('/icon.svg')).type, 'image/svg+xml');
-    assert.notEqual((await s.call('/%2e%2e/server.mjs')).status, 200);
-  } finally { s.close(); }
+test('row edit preserves unknown cells, loose dates, wiki aliases and CRLF', async (t) => {
+  const { service, file } = await setup(t);
+  const [row] = await service.entries();
+  assert.equal(row.start, '');
+  assert.equal(row.project, 'Moon');
+  assert.equal(row.title, 'Call [[A|alias]]');
+  await service.mutate({
+    op: 'update',
+    requestId: 'rename',
+    id: row.id,
+    changes: { title: 'Later | maybe' },
+  });
+  const after = await fs.readFile(file, 'utf8');
+  assert.equal(after.replace(/Later \\\| maybe <!--chronos:.*?-->/, 'Call [[A|alias]]'), markdown);
+  assert.equal(document(after).entries[0].id, row.id);
+  assert.equal(document(after).entries[0].title, 'Later | maybe');
 });
 
-test('entries: add, list by range, change, delete, kept on disk', async () => {
-  const s = await start();
-  try {
-    const a = await s.call('/api/entries', 'POST', { title: 'Call Jörg', start: '2026-12-08T10:00:00+01:00', end: '2026-12-08T10:30:00+01:00', project: 'Veganuary 2027', kind: 'action' });
-    assert.equal(a.status, 201);
-    const id = a.body.entry.id;
-    await s.call('/api/entries', 'POST', { title: 'Holiday', allDay: true, start: '2026-12-24', end: '2026-12-27' });
-    assert.equal((await s.call('/api/entries', 'POST', { title: '', start: '2026-12-08T10:00:00+01:00' })).status, 400);
-
-    const week = (await s.call('/api/entries?from=2026-12-07&to=2026-12-14')).body.entries;
-    assert.deepEqual(week.map((e) => e.title), ['Call Jörg']);
-    const xmas = (await s.call('/api/entries?from=2026-12-26&to=2026-12-27')).body.entries;
-    assert.deepEqual(xmas.map((e) => e.title), ['Holiday']);
-
-    const p = await s.call(`/api/entries/${id}`, 'PATCH', { title: 'Call Jörg Junker' });
-    assert.equal(p.body.entry.title, 'Call Jörg Junker');
-    assert.equal(p.body.entry.project, 'Veganuary 2027');
-
-    const saved = JSON.parse(await fs.readFile(path.join(s.dir, 'entries.json'), 'utf8'));
-    assert.equal(saved.entries.length, 2);
-
-    assert.equal((await s.call(`/api/entries/${id}`, 'DELETE')).status, 200);
-    assert.equal((await s.call(`/api/entries/${id}`)).status, 404);
-  } finally { s.close(); }
+test('public calendar is read only and trusted service controls mutations', async (t) => {
+  const { opts, dir } = await setup(t);
+  await fs.writeFile(
+    path.join(dir, 'Waiting For.md'),
+    '## Project\n| Person | Waiting on | Chase by |\n|---|---|---|\n| A | Reply | 12-12-2026 |\n',
+  );
+  const server = createServer(opts);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const call = (route, method = 'GET', auth = false, body) =>
+    fetch('http://127.0.0.1:' + server.address().port + route, {
+      method,
+      headers: auth ? { Authorization: 'Bearer unit-test-secret' } : {},
+      body: body && JSON.stringify(body),
+    });
+  assert.equal((await call('/api/entries', 'POST')).status, 405);
+  assert.equal((await call('/api/refresh', 'POST')).status, 403);
+  assert.equal((await call('/api/mutate', 'POST')).status, 403);
+  assert.equal((await call('/api/conflicts')).status, 403);
+  const { entries } = await (await call('/api/entries?chase=1')).json();
+  assert.equal(entries.length, 2);
+  assert.equal(entries[1].readOnly, true);
+  assert.equal(
+    (
+      await call('/api/mutate', 'POST', true, {
+        op: 'update',
+        id: entries[1].id,
+        requestId: 'x',
+        changes: { title: 'No' },
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await call('/api/entries/' + entries[0].id)).status, 200);
+  const created = await call('/api/mutate', 'POST', true, {
+    op: 'create',
+    requestId: 'meeting',
+    changes: { title: 'Meeting', start: '2026-12-10', allDay: true },
+  });
+  assert.equal(created.status, 200);
+  const feed = await (await call('/api/events?from=2026-12-09&to=2026-12-11')).json();
+  assert.equal(feed.events[0].chronosId, (await created.json()).id);
 });
 
-test('projects come from the brain, plus names used on entries', async () => {
-  const s = await start();
-  try {
-    await s.call('/api/entries', 'POST', { title: 'x', start: '2026-12-08T10:00:00+01:00', project: 'Chronos' });
-    const names = (await s.call('/api/projects')).body.projects.map((p) => `${p.name}/${p.kind}/${p.area}`);
-    assert.deepEqual(names, ['KStW/area/', 'Veganuary 2027/project/KStW', 'Chronos/other/']);
-  } finally { s.close(); }
+test('provider move and trusted rename merge with a minimal conditional patch', async (t) => {
+  const { service, remote, writes } = await setup(t);
+  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
+  await service.refresh();
+  const id = (await service.entries()).find((e) => e.source.google).id;
+  remote.set('abc', {
+    id: 'abc',
+    etag: 'v2',
+    entry: { ...remoteEntry, start: '2026-12-14', end: '2026-12-15' },
+  });
+  const req = { op: 'update', id, requestId: 'rename', changes: { title: 'New name' } };
+  const result = await service.mutate(req);
+  assert.equal(result.entry.start, '2026-12-14');
+  assert.equal(result.entry.title, 'New name');
+  assert.deepEqual(writes, [{ id: 'abc', etag: 'v2', create: false, patch: { title: 'New name' } }]);
+  assert.equal((await service.mutate(req)).replayed, true);
 });
 
-test('Google import adds once, refreshes after, keeps the project set in Chronos', async () => {
-  let title = 'EuroTier';
-  const fetchGoogle = async () => [{ title, allDay: false, start: '2026-12-10T09:00:00+01:00', end: '2026-12-10T17:00:00+01:00', source: { google: 'g1' } }];
-  const s = await start({ fetchGoogle });
-  try {
-    assert.deepEqual((await s.call('/api/import/google', 'POST', {})).body, { fetched: 1, added: 1, updated: 0, skipped: 0 });
-    const [e] = (await s.call('/api/entries')).body.entries;
-    await s.call(`/api/entries/${e.id}`, 'PATCH', { project: 'Flagship Farm' });
-    title = 'EuroTier Hannover';
-    assert.equal((await s.call('/api/import/google', 'POST', {})).body.updated, 1);
-    const [after] = (await s.call('/api/entries')).body.entries;
-    assert.equal(after.title, 'EuroTier Hannover');
-    assert.equal(after.project, 'Flagship Farm');
-    assert.equal(after.id, e.id);
-  } finally { s.close(); }
+test('same-field conflict persists across restart including original request and resolves conditionally', async (t) => {
+  const { opts, service, remote, writes } = await setup(t);
+  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
+  await service.refresh();
+  const id = (await service.entries()).find((e) => e.source.google).id;
+  remote.set('abc', { id: 'abc', etag: 'v2', entry: { ...remoteEntry, title: 'Their edit' } });
+  const req = {
+    op: 'update',
+    id,
+    requestId: 'rename',
+    changes: { title: 'Our edit' },
+    reason: 'Requested in the call',
+  };
+  assert.deepEqual((await service.mutate(req)).conflict.fields, ['title']);
+  const restarted = calendarService(opts);
+  assert.deepEqual((await restarted.conflicts())[0].request, req);
+  assert.equal(writes.length, 0);
+  assert.equal(
+    (
+      await restarted.mutate({
+        op: 'resolve',
+        resolution: 'update',
+        requestId: 'resolution',
+        id,
+        changes: { title: 'Together' },
+      })
+    ).entry.title,
+    'Together',
+  );
+  assert.equal(writes[0].etag, 'v2');
 });
 
-test('the .ics feed lists entries', async () => {
-  const s = await start();
-  try {
-    await s.call('/api/entries', 'POST', { title: 'Plenum, KStW', start: '2026-12-08T18:00:00+01:00', project: 'KStW' });
-    const r = await s.call('/calendar.ics');
-    assert.match(r.type, /text\/calendar/);
-    assert.match(r.body, /SUMMARY:Plenum\\, KStW/);
-    assert.match(r.body, /DTSTART:20261208T170000Z/);
-  } finally { s.close(); }
+test('offline create and failure after provider write recover using the same identity, then delete', async (t) => {
+  const { opts, service, provider, writes, remote } = await setup(t);
+  provider.online = false;
+  const req = {
+    op: 'create',
+    google: true,
+    requestId: 'create',
+    changes: { title: 'Meeting', start: '2026-12-09', allDay: true },
+  };
+  const { id, queued } = await service.mutate(req);
+  assert.equal(queued, true);
+  provider.online = true;
+  const get = provider.get;
+  let once = true;
+  provider.get = async (gid) => {
+    if (once && remote.has(gid)) {
+      once = false;
+      throw Error('offline');
+    }
+    return get(gid);
+  };
+  await assert.rejects(service.refresh(), /offline/);
+  const restored = calendarService(opts);
+  await restored.refresh();
+  assert.equal(writes.length, 1);
+  assert.equal(remote.size, 1);
+  assert.equal((await restored.entries()).find((e) => e.id === id).title, 'Meeting');
+  await restored.mutate({ op: 'delete', requestId: 'drop', id });
+  assert.equal(remote.size, 0);
+  assert.equal(
+    (await restored.entries()).some((e) => e.id === id),
+    false,
+  );
+});
+
+test('legacy JSON survives migration, repeat pulls and remote cancellation', async (t) => {
+  const { service, dir, remote } = await setup(t);
+  const legacy = JSON.stringify({
+    entries: [{ ...remoteEntry, kind: 'action', project: 'Moon', id: 'legacy-local' }],
+  });
+  const file = path.join(dir, 'entries.json');
+  await fs.writeFile(file, legacy);
+  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
+  assert.equal((await service.entries()).find((e) => e.id === 'legacy-local').legacy, true);
+  await service.refresh();
+  await service.refresh();
+  const linked = (await service.entries()).filter((e) => e.source?.google === 'abc');
+  assert.equal(linked.length, 1);
+  assert.equal(linked[0].kind, 'task');
+  assert.equal(linked[0].id, 'legacy-local');
+  remote.set('abc', { id: 'abc', etag: 'v2', entry: null, cancelled: true });
+  await service.refresh();
+  assert.equal(
+    (await service.entries()).some((e) => e.id === 'legacy-local'),
+    false,
+  );
+  assert.equal(await fs.readFile(file, 'utf8'), legacy);
+});
+
+test('concurrent provider change after list retries the conditional patch against fresh state', async (t) => {
+  const { service, remote, provider, writes } = await setup(t);
+  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
+  await service.refresh();
+  const id = (await service.entries()).find((e) => e.source.google).id;
+  const write = provider.write;
+  let attempts = 0;
+  provider.write = async (...args) => {
+    if (attempts++ === 0) {
+      remote.set('abc', { id: 'abc', etag: 'v2', entry: { ...remoteEntry, location: 'Room 4' } });
+      throw Object.assign(Error('Changed'), { status: 412 });
+    }
+    return write(...args);
+  };
+  const result = await service.mutate({ op: 'update', id, requestId: 'rename', changes: { title: 'New' } });
+  assert.equal(result.entry.location, 'Room 4');
+  assert.equal(writes[0].etag, 'v2');
+  assert.equal(attempts, 2);
 });
