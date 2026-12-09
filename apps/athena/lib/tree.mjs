@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export class CommandError extends Error {
@@ -97,6 +97,9 @@ export function treeStore(directory, definitions = new URL('../workflows/', impo
     return { definition, ...tree };
   }
   return {
+    workflows: () => readdirSync(definitions, { withFileTypes: true })
+      .filter(f => f.isFile() && /^[a-z0-9][a-z0-9-]*\.json$/.test(f.name))
+      .map(f => f.name.slice(0, -5)).sort(),
     read,
     apply(workflow, command) {
       const { nodes, revision, definition } = read(workflow);

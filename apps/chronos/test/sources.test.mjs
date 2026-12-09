@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { createServer } from '../server.mjs';
+import { createServer as agoraServer } from '../../agora/server.mjs';
+import { waitingServer } from '../../athena/lib/http.mjs';
+import { treeStore } from '../../athena/lib/tree.mjs';
+import { assignEntries } from '../lib/sources.mjs';
+
+async function listen(t, server) {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+test('default server discovers real sources, assigns reads/mutations, filters memberships and refreshes Google', async t => {
+  const brain = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-sources-'));
+  t.after(() => fs.rm(brain, { recursive: true, force: true }));
+  const core = path.join(brain, 'Core'), people = path.join(core, 'People');
+  await fs.mkdir(people, { recursive: true });
+  await fs.writeFile(path.join(people, 'People Index.md'), '## Field team\n- [[Taylor Example (Lead)]]\n## Site team\n- [[Taylor Example (Lead)]]\n');
+  await fs.writeFile(path.join(people, 'Taylor Example (Lead).md'), '- **Email:** taylor@example.org\n');
+  const file = path.join(core, 'Calendar.md');
+  await fs.writeFile(file, '| When | What | Project |\n|---|---|---|\n| 12-12-2026 | Pilot visit with Taylor Example | [[Growth]] |\n');
+  await fs.writeFile(path.join(core, 'Waiting For.md'), '## Pilot\n| Person | Waiting on | Chase by |\n|---|---|---|\n| Taylor Example | Reply | 13-12-2026 |\n');
+  const trees = treeStore(path.join(brain, 'trees')), add = (type, title, parent) => trees.apply('gtd', {
+    op: 'add', type, title, parent, revision: trees.read('gtd').revision,
+  }).id;
+  const area = add('area', 'Growth'), project = add('project', 'Pilot', area);
+  const apps = {
+    athena: await listen(t, waitingServer({}, trees)), agora: await listen(t, agoraServer({ brain })),
+  };
+  const atlas = await listen(t, http.createServer((req, res) => {
+    assert.equal(req.url, '/api/discovery');
+    res.end(JSON.stringify({ apps, cached: false }));
+  }));
+  let pulls = 0, failGoogle = false;
+  const provider = {
+    connected: () => true,
+    list: async () => {
+      pulls++;
+      if (failGoogle) throw Error('Google unavailable');
+      return [{ id: 'remote', entry: { title: 'Coffee', start: '2026-12-10', end: '2026-12-11',
+        allDay: true, guests: ['taylor@example.org'], notes: '', location: '' } }];
+    },
+  };
+  const url = await listen(t, createServer({
+    core, dataDir: brain, atlas, provider, serviceKey: 'key', writeCalendar: ({ text }) => fs.writeFile(file, text),
+  }));
+  const get = async route => {
+    const res = await fetch(url + route);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const post = (route, headers, body) => fetch(url + route, { method: 'POST', headers, body });
+  const refresh = () => post('/api/view/refresh', { origin: url });
+  const mutate = changes => post('/api/mutate', { authorization: 'Bearer key' },
+    JSON.stringify({ op: 'update', requestId: 'explicit', id: row.id, changes }));
+  const lookups = await get('/api/lookups');
+  assert.equal(lookups.athena.enabled, true);
+  assert.equal(lookups.athena.nodes.find(n => n.id === project).parentId, area);
+  assert.equal(lookups.agora.enabled, true);
+  const person = lookups.agora.nodes.find(n => n.type === 'person');
+  assert.equal(person.parentIds.length, 2);
+  assert.equal(person.emails, undefined);
+  const { entries: [row, chase] } = await get('/api/entries?chase=1');
+  for (const e of [row, chase]) assert.deepEqual(e.assignments, { athena: project, agora: person.id });
+  for (const group of person.parentIds) {
+    const { entries } = await get('/api/entries?athena=' + area + '&agora=' + group);
+    assert.equal(entries.length, 1);
+  }
+  for (const headers of [{}, { origin: 'https://other.invalid' }, { origin: url, 'sec-fetch-site': 'cross-site' },
+    { origin: url, 'x-forwarded-for': '192.0.2.1' }, { origin: url, authorization: 'Bearer key' }])
+    assert.equal((await post('/api/view/refresh', headers)).status, 403);
+  assert.equal(pulls, 0);
+  assert.equal((await refresh()).status, 200);
+  assert.equal(pulls, 1);
+  const google = (await get('/api/entries')).entries.find(e => e.source.google);
+  assert.equal(google.assignments.agora, person.id);
+  const changed = await mutate({ assignments: { athena: area } });
+  assert.equal(changed.status, 200);
+  assert.deepEqual((await changed.json()).entry.assignments, { athena: area, agora: person.id });
+  trees.apply('gtd', { op: 'rename', id: area, title: 'Development', revision: trees.read('gtd').revision });
+  assert.equal((await refresh()).status, 200);
+  const status = await get('/api/status');
+  for (const s of Object.values(status.sources)) {
+    assert.ok(Date.parse(s.refreshedAt));
+    assert.equal(s.error, null);
+    assert.ok(s.manageUrl.startsWith(atlas + '/#'));
+  }
+  await fs.rename(path.join(people, 'People Index.md'), path.join(people, 'index.offline'));
+  delete apps.athena;
+  assert.equal((await refresh()).status, 200);
+  const stale = await get('/api/lookups');
+  assert.equal(stale.athena.enabled, false);
+  assert.equal(stale.agora.enabled, true);
+  assert.ok(stale.agora.error);
+  assert.equal(stale.agora.refreshedAt, status.sources.agora.refreshedAt);
+  assert.deepEqual((await get('/api/entries/' + row.id)).entry.assignments, { athena: area, agora: person.id });
+  failGoogle = true;
+  assert.equal((await refresh()).ok, false);
+  assert.equal((await get('/api/status')).sources.google.error, 'Google unavailable');
+  assert.equal((await get('/api/entries')).entries.length, 2);
+  apps.agora = url;
+  failGoogle = false;
+  assert.equal((await refresh()).status, 200);
+  assert.equal((await get('/api/lookups')).agora.nodes.length, 0);
+  const restarted = await listen(t, createServer({ core, dataDir: brain, atlas, provider }));
+  const afterRestart = await (await fetch(restarted + '/api/status')).json();
+  assert.equal(afterRestart.sources.agora.refreshedAt, status.sources.agora.refreshedAt);
+  assert.ok(afterRestart.sources.agora.error);
+});
+
+test('generic workflow depth, ambiguous labels, independent guests and explicit choices', () => {
+  const node = (id, title, parentId, type) => ({ id, parentId, title, type });
+  const lookups = {
+    athena: { enabled: true, nodes: [node('p', 'Orders', null, 'process'), node('c', 'North Park', 'p', 'case'),
+      node('x', 'Sign off', 'c', 'custom'), node('b', 'Park', null, 'custom'), node('y', 'Sign off', 'b', 'custom')] },
+    agora: { enabled: true, nodes: [{ ...node('a', 'Robin', null, 'person'), emails: ['a@example.org'] },
+      { ...node('b', 'Robin', null, 'person'), emails: ['b@example.org'] }] },
+  };
+  const assignments = entry => assignEntries([entry], lookups)[0].assignments;
+  assert.deepEqual(assignments({ title: 'Sign off with Robin' }), {});
+  assert.deepEqual(assignments({ title: 'Sign off for North Park', project: 'Orders' }), { athena: 'x' });
+  assert.deepEqual(assignments({ title: 'North Park visit' }), { athena: 'c' });
+  assert.deepEqual(assignments({ title: 'North Park or Park', project: 'Orders' }), { athena: 'c' });
+  assert.deepEqual(assignments({ title: 'Robin', guests: ['a@example.org', 'b@example.org'] }), { agora: ['a', 'b'] });
+  assert.deepEqual(assignments({ title: 'North Park', assignments: { athena: 'p' } }), { athena: 'p' });
+});
