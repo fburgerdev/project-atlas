@@ -504,11 +504,23 @@ function stackCount(lead) {
   const tasks = stackTasks(lead).filter((x) => x.taskState !== 'dropped');
   return { tasks, done: tasks.filter((x) => x.taskState === 'merged' || x.taskState === 'done').length };
 }
+function stackActivity(lead, tasks = stackTasks(lead)) {
+  if (lead?.stack?.state === 'merging') return 'merging';
+  return ['running', 'queued', 'stuck'].map(state => {
+    const count = tasks.filter(task => task.taskState === state).length;
+    return count ? `${count} ${state}` : '';
+  }).filter(Boolean).join(', ');
+}
+function stackDoneReason(lead) {
+  if (!lead?.stack) return '';
+  const activity = stackActivity(lead);
+  return activity ? `Done is unavailable while the stack has work pending (${activity}).` : '';
+}
 // One line under the head: the stack's state, and a chip per subthread that opens it.
 function stackStrip(lead, here = '') {
   const { tasks, done } = stackCount(lead);
   if (!tasks.length) return null;
-  const state = { building: `${done} of ${tasks.length} in`, merging: 'going into main', merged: `in ${lead.stack.main || 'main'}`, stuck: 'could not go into main' }[lead.stack.state] || lead.stack.state;
+  const state = { building: [`${done} of ${tasks.length} in`, stackActivity(lead, tasks)].filter(Boolean).join(' · '), merging: 'going into main', merged: `in ${lead.stack.main || 'main'}`, stuck: 'could not go into main' }[lead.stack.state] || lead.stack.state;
   return h('div', { class: 'stack-strip', role: 'list', 'aria-label': 'The stack' },
     h('button', { class: `stack-lead${here === lead.id ? ' is-here' : ''}`, type: 'button', title: `The lead thread. Its stack works on the branch ${lead.stack.branch}.`, onclick: () => openThread(lead.id) }, `Stack · ${state}`),
     ...tasks.map((x) => h('button', {
@@ -545,7 +557,7 @@ function railItem(t) {
     h('span', { class: 'item-mark', 'aria-hidden': 'true' }),
     h('span', { class: 'item-text' },
       h('span', { class: 'item-title' }, t.title),
-      h('span', { class: 'item-sub' }, label ? h('span', { class: 'tag' }, label) : null, stack?.tasks.length ? h('span', { class: 'tag tag-stack', title: 'A stack: this thread leads subthreads that build in parallel' }, `Stack ${stack.done}/${stack.tasks.length}`) : null, t.kind === 'mail-reply' && t.pressing && t.state !== 'done' ? h('span', { class: 'tag tag-today', title: `Has to go out today${t.pressingWhy ? `: ${t.pressingWhy}` : ''}. Reaches you in Focus too.` }, 'Today') : null, t.project ? `${t.project}, ` : '', sub),
+      h('span', { class: 'item-sub' }, label ? h('span', { class: 'tag' }, label) : null, stack?.tasks.length ? h('span', { class: 'tag tag-stack', title: 'A stack: this thread leads subthreads that build in parallel' }, [`Stack ${stack.done}/${stack.tasks.length}`, stackActivity(t, stack.tasks)].filter(Boolean).join(' · ')) : null, t.kind === 'mail-reply' && t.pressing && t.state !== 'done' ? h('span', { class: 'tag tag-today', title: `Has to go out today${t.pressingWhy ? `: ${t.pressingWhy}` : ''}. Reaches you in Focus too.` }, 'Today') : null, t.project ? `${t.project}, ` : '', sub),
     ),
   );
 }
@@ -1301,7 +1313,7 @@ function dropAt(x, y) {
     return { kind, zone, index, others };
   }
   if (kind === 'later') return t.state !== 'done' && !isLater(t) ? { kind, zone } : null;
-  if (kind === 'done') return t.state === 'ready' && t.kind !== 'card' ? { kind, zone } : null;
+  if (kind === 'done') return t.state === 'ready' && t.kind !== 'card' && !stackDoneReason(t) ? { kind, zone } : null;
   if (kind === 'folder') return t.kind !== 'card' && (t.project || '') !== zone.dataset.project ? { kind, zone, project: zone.dataset.project } : null;
   return null;
 }
@@ -1382,6 +1394,8 @@ async function endDrag(drop) {
         if (isPinned(t)) S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/pin`, { pinned: false })).thread);
         S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/later`, { later: true })).thread);
       } else if (target.kind === 'done') {
+        const reason = stackDoneReason(t);
+        if (reason) throw new Error(reason);
         S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/state`, { state: 'done' })).thread);
       } else if (target.kind === 'folder') {
         S.threads.set(t.id, (await api('POST', `/api/threads/${t.id}/project`, { project: target.project })).thread);
@@ -2088,12 +2102,13 @@ function renderComposer() {
   els.spin.hidden = !t;
   // Both wordings; the styles show the short one where the thread's column is narrow.
   if (!els.spin.firstElementChild) els.spin.replaceChildren(h('span', { class: 'spin-long' }, 'Send into spin-off'), h('span', { class: 'spin-short' }, 'Spin off'));
+  const provider = composerProviderLabel(t);
   let verb = 'Send';
   if (!t) {
-    els.input.placeholder = 'What should Claude work on?';
+    els.input.placeholder = `What should ${provider} work on?`;
     verb = 'Start';
   } else if (t.state === 'working') {
-    els.input.placeholder = t.held ? (t.held.kind === 'gate' ? 'Add to it. It goes along when it starts.' : t.held.kind && t.held.kind !== 'limit' ? 'Reply. Claude starts on it at once.' : 'Add to this thread. Claude gets it when the limit lifts.') : 'Add to this thread. Then pick: Claude reads it now, or it runs next.';
+    els.input.placeholder = t.held ? (t.held.kind === 'gate' ? 'Add to it. It goes along when it starts.' : t.held.kind && t.held.kind !== 'limit' ? `Reply. ${provider} starts on it at once.` : `Add to this thread. ${provider} gets it when the limit lifts.`) : `Add to this thread. Then pick: ${provider} reads it now, or it runs next.`;
     verb = t.held?.kind && t.held.kind !== 'limit' ? 'Send' : 'Add';
   } else {
     els.input.placeholder = t.state === 'done' ? 'Reply to reopen this thread.'
@@ -2156,6 +2171,9 @@ const chatProvider = () => {
   const selected = S.settings.quickByProvider && (chat ? chat.preferredProvider : newChatProvider);
   return selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
 };
+function composerProviderLabel(t) {
+  return PROVIDER_LABELS[t?.runningTier?.provider || chatProvider()];
+}
 const quickList = (provider = chatProvider()) => S.settings.quickByProvider && S.settings.providerQuickNames?.[provider]
   || (S.settings.quickNames?.length ? S.settings.quickNames : S.settings.tierNames || []);
 const askDefault = (names = quickList()) => {
@@ -2226,10 +2244,11 @@ function askTier(go) {
   };
 }
 function askWhen(go) {
+  const provider = composerProviderLabel(S.threads.get(S.current));
   askChoice({
-    label: 'When?', aria: 'When should Claude get this?',
+    label: 'When?', aria: `When should ${provider} get this?`,
     items: [
-      { key: 'add', label: 'Add now', about: 'Claude reads it at its next step, in the work that is running.' },
+      { key: 'add', label: 'Add now', about: `${provider} reads it at its next step in the current turn.` },
       { key: 'next', label: 'Next', about: 'Runs after this turn, as a new command. The supervisor holds it if the reply asks you something first.' },
     ],
     def: 'add',
@@ -2254,7 +2273,9 @@ function renderDoneButton() {
   const t = S.current ? S.threads.get(S.current) : null;
   const empty = !els.input.value.trim() && !attachedNow().length;
   els.sendDone.textContent = 'Done';
-  els.sendDone.disabled = empty && (!t || t.state !== 'ready');
+  const reason = stackDoneReason(t);
+  els.sendDone.title = reason || 'Keep any message for the brain update and close the thread without a reply. (Ctrl Enter, or Alt X)';
+  els.sendDone.disabled = Boolean(reason) || empty && (!t || t.state !== 'ready');
   renderPicks();
 }
 
@@ -2343,10 +2364,10 @@ function renderEmpty() {
   const ready = inbox().length;
   const busy = working().length;
   let line = 'Nothing is waiting for you.';
-  if (busy) line += ` Claude is working on ${busy} ${busy === 1 ? 'thread' : 'threads'}; the first one to finish opens here.`;
+  if (busy) line += ` Work is underway in ${plural(busy, 'thread', 'threads')}. The first one to finish opens here.`;
   els.messages.replaceChildren(h('div', { class: 'empty' },
-    h('p', { class: 'empty-lead' }, S.newProject ? `Start a thread on ${S.newProject}. Claude begins with the project’s notes loaded.` : ready ? 'Start something new here, or pick a thread from the inbox.' : line),
-    h('p', { class: 'empty-sub' }, 'Each thread is its own conversation. Claude reads your brain before answering, and nothing reaches the brain until you update it.'),
+    h('p', { class: 'empty-lead' }, S.newProject ? `Start a thread on ${S.newProject} with the project’s notes loaded.` : ready ? 'Start something new here, or pick a thread from the inbox.' : line),
+    h('p', { class: 'empty-sub' }, 'Each thread uses your brain for context. Nothing reaches the brain until you update it.'),
   ));
 }
 
@@ -2732,6 +2753,10 @@ async function send(done = false, tier = '', mode = '', say = '') {
   }
   const text = say || els.input.value.trim();
   if (S.pad || sending) return; // a second Enter while the first is on its way sends nothing twice
+  if (done) {
+    const reason = stackDoneReason(S.threads.get(S.current));
+    if (reason) return toast(reason);
+  }
   const files = filesToSend();
   const answers = S.current ? answersToSend() : [];
   // "Done" with an empty box closes the thread. A Yes or No on a proposed line is recorded
@@ -2774,7 +2799,7 @@ async function send(done = false, tier = '', mode = '', say = '') {
       forgetDraft(from || 'new');
     }
     S.attach.delete(from || 'new');
-    if (done) toast(from && S.threads.get(from)?.state === 'working' ? 'Kept. The thread closes when this turn ends; Claude does not answer it.' : 'Kept for the brain update. Done, with no answer.');
+    if (done) toast(from && S.threads.get(from)?.state === 'working' ? 'Kept. The thread closes when this turn ends, without a reply.' : 'Kept for the brain update. Done, with no answer.');
     // An event's thread is a session, and so is a pin (offline mode): it stays open while Claude answers.
     if (!still || (!done && from && (S.threads.get(from)?.kind === 'event' || isPinned(S.threads.get(from))))) { renderRail(); return; }
     advance(from);
@@ -2852,6 +2877,8 @@ async function requeue() {
 async function markDone() {
   const t = S.current && S.threads.get(S.current);
   if (!t || t.state !== 'ready' || t.kind === 'card') return;
+  const reason = stackDoneReason(t);
+  if (reason) return toast(reason);
   try {
     const out = await api('POST', `/api/threads/${t.id}/state`, { state: 'done' });
     S.threads.set(t.id, out.thread);
@@ -3275,7 +3302,7 @@ function backgroundFields() {
   const pick = h('select', { class: 'select', 'aria-label': 'AI for new chats and automatic tasks', onchange: async (e) => {
     const value = e.target.value;
     try { Object.assign(S.settings, await api('PUT', '/api/settings', { followChat: value === 'follow', background: value })); } catch (err) { toast(err.message); }
-    renderSettings();
+    renderComposer();
     checkUsage();
     check();
   } },
@@ -3852,7 +3879,7 @@ function fillKeys(body) {
     Writing: [
       ['Enter', 'Send, then open what the queue puts next'],
       ['Shift Enter', 'New line'],
-      ['Ctrl Enter', 'Send and done: the message is kept for the brain update and the thread closes, with no answer from Claude'],
+      ['Ctrl Enter', 'Send and done: the message is kept for the brain update and the thread closes, without a reply'],
       ['Alt Enter', 'Send into a spin-off: a new thread that starts as a copy of this one'],
     ],
     Threads: [['Y / N', 'On a card: accept / decline (Alt Y, Alt N or Ctrl Enter while typing)']],
@@ -4017,7 +4044,7 @@ function paletteCommands() {
   return [
     { title: 'New thread', hint: keyHint('new'), run: () => openNew() },
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
-    t?.state === 'ready' && t.kind !== 'card' ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
+    t?.state === 'ready' && t.kind !== 'card' && !stackDoneReason(t) ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
     { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() },
     { title: 'Daily reports', run: () => $('open-reports').click() },
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
@@ -4803,7 +4830,7 @@ function renderSettings() {
       } else newChatProvider = other;
       if ((t?.id || null) === (S.current || null)) {
         tierAsk?.refreshProvider?.();
-        renderSettings();
+        renderComposer();
         checkUsage();
       }
     } catch (err) { toast(err.message); } finally { switchAI.disabled = false; }
@@ -4978,7 +5005,7 @@ function renderPicks() {
   const verb = els.send.dataset.verb || 'Send';
   els.send.textContent = list.length ? `${verb} ${plural(list.length, 'answer', 'answers')}${text ? ' + text' : ''}` : verb;
   // An answer picked in an empty box can close the thread with Done, kept for the brain update.
-  if (list.length && t.state === 'ready') els.sendDone.disabled = false;
+  if (list.length && t.state === 'ready' && !stackDoneReason(t)) els.sendDone.disabled = false;
   const last = ready ? S.view.messages.filter((m) => !m.event).at(-1) : null;
   const lastEl = last?.role === 'assistant' ? els.messages.querySelector(`.msg-claude[data-mid="${CSS.escape(last.id || '')}"]`) : null;
   els.agree.hidden = !(lastEl && !last.error && !last.stopped && t.state === 'ready' && !list.length && !text && !attachedNow().length && !lastEl.querySelector('.ask-line, .confirm-line'));
@@ -5344,7 +5371,7 @@ function connect() {
   on('state', (s) => {
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
-    applyParts(); applyCustom(); renderSettings(); renderFocus(); renderRail(); renderTree(); checkSleep(); checkPomodoro();
+    applyParts(); applyCustom(); renderComposer(); renderFocus(); renderRail(); renderTree(); checkSleep(); checkPomodoro();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();
   });
