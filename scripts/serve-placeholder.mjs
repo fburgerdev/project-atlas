@@ -1,8 +1,12 @@
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { pwaAssets } from '../packages/lib-ui/pwa-assets.mjs';
 
 const app = JSON.parse(readFileSync('atlas.json', 'utf8'));
 const assets = new Map([
+  ...(existsSync('public/manifest.webmanifest') ? pwaAssets(pathToFileURL(resolve('public') + '/')) : []),
   ['/', ['text/html; charset=utf-8', readFileSync('public/index.html')]],
   ['/icon.svg', ['image/svg+xml', readFileSync('public/icon.svg')]],
   ['/packages/lib-ui/tokens.css', ['text/css', readFileSync('../../packages/lib-ui/tokens.css')]],
