@@ -169,6 +169,10 @@ function promptFor(threadId, text, files) {
 export function sendMessage(threadId, text, { auto = false, files = [], doneAfter = false, tier = '', mode = '', answers = [], typed = '' } = {}) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
+  if (doneAfter && !auto) {
+    const blocked = store.stackClosureError(thread);
+    if (blocked) throw new Error(blocked);
+  }
   // Claude is on it right here: "Add" goes into the running turn, "Next" waits for its end.
   if (!auto && !doneAfter) {
     const choice = tier || thread.keepTier;
@@ -519,6 +523,18 @@ export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
   // Oldest first, so what waited for the lock (gate.js) starts in the order it came.
   for (const t of store.listThreads().filter((x) => x.held).sort((a, b) => (a.held.at || 0) - (b.held.at || 0))) {
     if (!t.held || t.held.kind === 'repo' || t.state !== 'working' || isRunning(t.id)) continue;
+    // Older versions parked idle leads for 30 days. Keep any pending input when releasing one.
+    if (t.held.kind === 'stack') {
+      if (!mayRun()) return started;
+      if (t.pending?.length) {
+        if (!gate.allows(t)) continue;
+        startHeld(t, now);
+        started += 1;
+      } else {
+        store.updateThread(t.id, { state: 'ready', held: null, activity: '', queuedAt: now });
+      }
+      continue;
+    }
     if (t.held.kind === 'night' ? detached(now) : now < t.held.until) continue;
     if (!mayRun()) return started;
     if (!gate.allows(t)) continue;
@@ -610,7 +626,8 @@ export function releaseStaleHold() {
   const owner = gate.holder();
   if (!owner || isRunning(owner)) return false;
   const t = store.getThread(owner);
-  if (t && t.state === 'working') return false;
+  if (t?.state === 'working' || t?.stack?.state === 'merging') return false;
+  if (t?.stack && stack.busy(owner)) return false;
   return holdAll.turnEnded(owner);
 }
 
@@ -950,7 +967,7 @@ async function runTurn(threadId, prompt) {
     wait: async () => {
       if (!stack.busy(threadId)) return 'Nothing in the stack is at work or waiting, so there is nothing to wait for.';
       run.stackWait = true;
-      return 'End this turn now, with one line at most, unless you have a question for Florian. The thread stays at work until a subthread finishes; then the app starts a turn here with its report.';
+      return 'End this turn with one line. The lead returns to the inbox. Each finished subthread sends its report and the lead continues automatically.';
     },
   };
 
@@ -1300,12 +1317,7 @@ async function runTurn(threadId, prompt) {
     // With a follow-up the slot stays taken until the cleanup hands it over, so a message
     // sent meanwhile is added to it rather than starting a second turn.
     const followsUp = pending.length && !result.aborted;
-    // A lead that waits for its stack stays at work until a subthread finishes (stack.js).
-    if (!followsUp && run.stackWait && !result.aborted && !result.error && stack.busy(threadId)) {
-      running.delete(threadId);
-      holdAuto(threadId, { kind: 'stack', until: Date.now() + 30 * 24 * 60 * 60_000, reason: stack.busyLine(threadId), prompt, tier: tier.name, tries: 0 });
-      return;
-    }
+    // Child reports start a new turn through sendMessage when the lead is ready.
     if (!followsUp) running.delete(threadId);
     if (followsUp) {
       // What he added while Claude was working belongs to that work: it runs on the
@@ -1316,7 +1328,8 @@ async function runTurn(threadId, prompt) {
       const lastText = parts.filter((p) => p.type === 'text').at(-1)?.text || '';
       // "Send and done": the thread closes with Claude's answer in it. If the turn went
       // wrong or was stopped, it comes back to the inbox instead, so he sees it.
-      const close = fresh.doneAfter && !result.error && !result.aborted && !fresh.queued?.length;
+      if (!result.error && !result.aborted) stack.leadEnded(threadId);
+      const close = fresh.doneAfter && !result.error && !result.aborted && !fresh.queued?.length && !store.stackClosureError(fresh);
       // A pin of his own: the reply reaches Next up as one acknowledge-only line (pings.js).
       const ping = !close && !result.aborted && isOwnPin(fresh) ? { at: Date.now(), text: pingLine(lastText, { error: result.error }) } : null;
       store.updateThread(threadId, {
@@ -1333,8 +1346,6 @@ async function runTurn(threadId, prompt) {
       });
       // Named and sorted after the first answer, and once more when it closes.
       if (!result.error && !result.aborted) sign(threadId, { again: close }).catch(() => {});
-      // All of its stack is in: it goes into main by itself (stack.js).
-      if (!result.error && !result.aborted) stack.leadEnded(threadId);
       if (close || stack.isPart(fresh)) return;
       const walking = Date.now() - voiceActivity.at < 2 * 60 * 60_000;
       if (config.voice.enabled || walking) spokenDigest(threadId, walking ? voiceActivity.lang : 'en').catch(() => {});
