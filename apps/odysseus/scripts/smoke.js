@@ -75,7 +75,6 @@ module.exports = function smoke({ app, getWindow, run, paths }) {
       await shoot('find');
       await offscreen('sidebar', 'index.html', null);
       // Spaces on a slide: a sideways swipe over the sidebar goes to the next space.
-      run('newSpace');
       run('switchFirst');
       await wait(500);
       const base = getWindow().webContents;

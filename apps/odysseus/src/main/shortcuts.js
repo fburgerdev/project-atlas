@@ -13,7 +13,6 @@ function shortcutFor(input) {
     if (key === 'c') return 'copyUrl';
     if (key === 's') return 'toggleSplit';
     if (key === 'tab') return 'prevTab';
-    if (key === 'n') return 'newSpace';
     if (key === 'i') return 'devTools';
     return null;
   }

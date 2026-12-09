@@ -25,7 +25,7 @@ function sample() {
   const b = S.openTab(state, 'https://b.org', { title: 'B', now: 3 });
   S.setSplit(state, a.id, b.id);
   S.closeTab(state, S.openTab(state, 'https://gone.org', { now: 4 }).id, 5);
-  const work = S.addSpace(state, 'Work');
+  const work = S.getSpace(state, 'hestia');
   const docs = S.openTab(state, 'https://docs.org', { spaceId: work.id, title: 'Docs', now: 6 });
   S.pinTab(state, docs.id);
   S.openTab(state, 'https://ticket.org', { spaceId: work.id, now: 7 });
@@ -57,17 +57,16 @@ test('the state splits into shared items and this device\'s session, and joins b
   assert.deepEqual(S.joinState(items, session), S.loadState(S.serialize(state)));
 });
 
-test('joining: a space gone elsewhere takes its open tabs to the archive; a new one arrives with its pins', () => {
+test('joining retains device tabs and migrates legacy shared pins into Home', () => {
   const { state, work } = sample();
   const { items, session } = S.splitState(state);
   delete items[`space/${work.id}`];
   items['space/sNew'] = { name: 'Reading', color: S.COLORS[2], order: 5, pinned: [{ id: 'tP', url: 'https://read.org', title: 'Read' }] };
   const joined = S.joinState(items, session, 99);
-  assert.deepEqual(joined.spaces.map((s) => s.name), ['Home', 'Reading']);
-  assert.equal(joined.archive[0].url, 'https://ticket.org');
-  assert.equal(joined.archive[0].closedAt, 99);
-  const reading = joined.spaces[1];
-  assert.deepEqual(reading.pinned, ['tP']);
+  assert.deepEqual(joined.spaces.map((s) => s.name), ['Home', 'Hestia']);
+  assert.ok(joined.spaces[1].tabs.some(id => joined.tabs[id].url === 'https://ticket.org'));
+  assert.ok(joined.spaces[0].pinned.includes('tP'));
+  assert.equal(joined.tabs.tP.legacySpace.name, 'Reading');
   assert.equal(joined.tabs.tP.url, 'https://read.org');
   assert.equal(joined.tabs.tP.pinnedUrl, 'https://read.org');
 });
@@ -129,7 +128,7 @@ test('the laptop pushes what it has; a new phone takes it instead of its default
 
     const phone = device('phone', at.url, now, { fresh: true });
     await phone.sync.sync();
-    assert.deepEqual(phone.state.spaces.map((s) => s.name), ['Home', 'Work']);
+    assert.deepEqual(phone.state.spaces.map((s) => s.name), ['Home', 'Hestia']);
     assert.deepEqual(phone.state.spaces.map((s) => s.id), laptop.state.spaces.map((s) => s.id));
     assert.equal(phone.state.settings.archiveAfterHours, 24);
     assert.equal(phone.state.settings.sidebarWidth, 260); // the laptop's own width stays the laptop's
@@ -160,13 +159,13 @@ test('the newer change wins, whichever device syncs first', async () => {
     await phone.sync.sync();
 
     // Laptop first, then the phone's later rename.
-    laptop.change((s) => S.renameSpace(s, laptop.space('Work').id, 'Job'));
-    phone.change((s) => S.renameSpace(s, phone.space('Work').id, 'Office'));
+    laptop.change((s) => S.setSpaceColor(s, 'hestia', S.COLORS[1]));
+    phone.change((s) => S.setSpaceColor(s, 'hestia', S.COLORS[2]));
     await laptop.sync.sync();
     await phone.sync.sync();
     await laptop.sync.sync();
-    assert.equal(laptop.state.spaces[1].name, 'Office');
-    assert.equal(phone.state.spaces[1].name, 'Office');
+    assert.equal(laptop.state.spaces[1].color, S.COLORS[2]);
+    assert.equal(phone.state.spaces[1].color, S.COLORS[2]);
 
     // The newer change syncs first: the older one is answered with the winner.
     laptop.change((s) => S.setSpaceColor(s, s.spaces[0].id, S.COLORS[3]));
@@ -179,36 +178,32 @@ test('the newer change wins, whichever device syncs first', async () => {
 
     // Different items changed on each side both stay.
     laptop.change((s) => { s.settings.archiveAfterHours = 6; });
-    phone.change((s) => S.renameSpace(s, s.spaces[0].id, 'Zuhause'));
+    phone.change((s) => S.setSpaceColor(s, 'home', S.COLORS[5]));
     await laptop.sync.sync();
     await phone.sync.sync();
     await laptop.sync.sync();
     for (const d of [laptop, phone]) {
       assert.equal(d.state.settings.archiveAfterHours, 6);
-      assert.equal(d.state.spaces[0].name, 'Zuhause');
+      assert.equal(d.state.spaces[0].color, S.COLORS[5]);
     }
   } finally { await at.close(); }
 });
 
-test('a deleted space stays deleted against an older edit, and its open tabs go to the archive', async () => {
+test('handoff of a pin syncs its ownership and retains the receiving device session', async () => {
   const at = await atlas();
   try {
     const now = clock();
-    const laptop = device('laptop', at.url, now, { state: sample().state });
+    const { state, mail } = sample();
+    const laptop = device('laptop', at.url, now, { state });
     await laptop.sync.sync();
     const phone = device('phone', at.url, now, { fresh: true });
     await phone.sync.sync();
-    phone.change((s) => S.openTab(s, 'https://phone-only.org', { spaceId: phone.space('Work').id }));
-    phone.change((s) => S.renameSpace(s, phone.space('Work').id, 'Work, renamed earlier'));
-    laptop.change((s) => S.removeSpace(s, laptop.space('Work').id));
+    S.updateTab(phone.state, mail.id, { url: 'https://mail.google.com/mobile' });
+    laptop.change(s => S.handoffTab(s, mail.id));
     await laptop.sync.sync();
     await phone.sync.sync();
-    assert.deepEqual(phone.state.spaces.map((s) => s.name), ['Home']);
-    assert.ok(phone.state.archive.some((a) => a.url === 'https://phone-only.org'));
-    const tomb = JSON.parse(fs.readFileSync(path.join(at.dir, 'apps/odysseus/items/space', fs.readdirSync(path.join(at.dir, 'apps/odysseus/items/space')).find((f) => JSON.parse(fs.readFileSync(path.join(at.dir, 'apps/odysseus/items/space', f), 'utf8')).deleted)), 'utf8'));
-    assert.deepEqual([tomb.deleted, tomb.data, tomb.device], [true, null, 'laptop']);
-    await laptop.sync.sync();
-    assert.deepEqual(laptop.state.spaces.map((s) => s.name), ['Home']);
+    assert.equal(S.spaceOfTab(phone.state, mail.id).id, 'hestia');
+    assert.equal(phone.state.tabs[mail.id].url, 'https://mail.google.com/mobile');
   } finally { await at.close(); }
 });
 
@@ -221,7 +216,7 @@ test('offline: changes are kept, the browser goes on, and they are sent once Atl
     const st = await laptop.sync.sync();
     assert.match(st.error, /not reachable/);
     assert.ok(st.pending > 0);
-    laptop.change((s) => S.renameSpace(s, s.spaces[1].id, 'Offline name'));
+    laptop.change((s) => S.setSpaceColor(s, 'hestia', S.COLORS[4]));
     // sync.json keeps what waits, across a restart.
     const reread = new AtlasSync({ dir: laptop.dir, url: () => at.url, items: () => S.splitState(laptop.state).items, files: () => ({}), device: 'laptop', now });
     assert.ok(reread.pendingCount() > 0);
@@ -230,8 +225,29 @@ test('offline: changes are kept, the browser goes on, and they are sent once Atl
     assert.equal(back.error, '');
     assert.equal(back.pending, 0);
     const names = fs.readdirSync(path.join(at.dir, 'apps/odysseus/items/space'))
-      .map((f) => JSON.parse(fs.readFileSync(path.join(at.dir, 'apps/odysseus/items/space', f), 'utf8')).data.name).sort();
-    assert.deepEqual(names, ['Home', 'Offline name']);
+      .map((f) => JSON.parse(fs.readFileSync(path.join(at.dir, 'apps/odysseus/items/space', f), 'utf8')).data.color).sort();
+    assert.deepEqual(names, [S.COLORS[0], S.COLORS[4]].sort());
+  } finally { await at.close(); }
+});
+
+test('upgrade reads newer legacy pins before retiring their shared item', async () => {
+  const at = await atlas();
+  try {
+    const now = clock();
+    const legacy = { name: 'Research', pinned: [{ id: 'old', url: 'https://old.org' }] };
+    const source = new AtlasSync({ dir: tmp(), device: 'old-browser', url: at.url, now,
+      items: () => ({ 'space/area-research': legacy }) });
+    await source.sync();
+    const local = device('upgrade', at.url, now, { state: S.joinState({ 'space/area-research': legacy }) });
+    local.sync.db.known['space/area-research'] = { ...source.db.known['space/area-research'] };
+    legacy.pinned.push({ id: 'new', url: 'https://new.org' });
+    await source.sync();
+    assert.equal((await local.sync.sync()).error, '');
+    const fresh = device('fresh', at.url, now, { fresh: true });
+    assert.equal((await fresh.sync.sync()).error, '');
+    assert.deepEqual(fresh.state.spaces[0].pinned, ['old', 'new']);
+    assert.deepEqual(fresh.state.tabs.new.legacySpace, { id: 'area-research', name: 'Research' });
+    assert.equal(local.sync.db.known['space/area-research'].deleted, true);
   } finally { await at.close(); }
 });
 
