@@ -120,6 +120,32 @@ test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmai
   assert.deepEqual(await handoff.pollFeed(options), []);
   assert.equal(store.listThreads().filter(t => items.some(item => item.id === t.outlookItem)).length, 2);
 });
+test('managed replies resume the account cursor and keep identical Gmail IDs on different accounts separate', async () => {
+  const now = Date.now();
+  const times = [];
+  fs.writeFileSync(path.join(process.env.APP_AI_DATA, 'hermes-inbox.json'), JSON.stringify({ since: 4321, pending: {}, handled: {} }));
+  const poll = account => handoff.pollFeed({ scope: { account }, now,
+    legacy: async () => [{ id: 'm' }, { id: 'foreign' }],
+    fetchChanges: async (since, scope) => {
+      times.push([scope.account, since]);
+      const item = { id: 'm', messageIds: ['m'], conversationId: 'overlap', account,
+        source: 'mail', replyNeeded: true, date: now };
+      return { fetchedAt: now, changes: since === now ? [] : [
+        { type: 'added', item }, { type: 'added', item: { ...item, id: 'foreign', account: 'different' } },
+      ] };
+    },
+  });
+  const [a] = await poll('account-a');
+  const [b] = await poll('account-b');
+  store.loadThreads();
+  assert.deepEqual(await poll('account-a'), []);
+  assert.deepEqual(times, [['account-a', 4321], ['account-b', 0], ['account-a', now]]);
+  assert.equal(store.getThread(a).gmailAccount, 'account-a');
+  assert.equal(store.getThread(b).gmailAccount, 'account-b');
+  assert.notEqual(store.getThread(a).feedKey, store.getThread(b).feedKey);
+  assert.equal(store.listThreads().filter(t => t.mailThreadId === 'overlap').length, 2);
+});
+
 const item = (id, threadId, date, more = {}) => ({ id, threadId, date, subject: `Mail ${id}`, fromName: 'Sarah', fromEmail: 'sarah@stw.de', summary: 'asks for a date', ...more });
 
 test('each new mail gets one reply thread, Hermes is told, and old mail is left alone', async () => {

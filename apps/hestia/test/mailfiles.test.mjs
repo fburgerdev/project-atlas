@@ -121,6 +121,19 @@ test('a thread keeps a download on its workbench, once, and the update gets it e
   assert.match(lines.find((l) => l.startsWith('- "Antrag Förderung (2).pdf"')), /could not be fetched/, 'one Gmail no longer has is said, not hidden');
 });
 
+test('a missing download keeps its filename and account when another account has identical message IDs', () => {
+  const thread = store.createThread({ title: 'Documents' });
+  const where = { messageId: 'overlapping', part: '1' };
+  const file = { name: 'Report.pdf', data: pdf };
+  const first = store.saveMailFile(thread.id, file, { ...where, account: 'first' });
+  fs.unlinkSync(first.file);
+  const second = store.saveMailFile(thread.id, file, { ...where, account: 'second' });
+  assert.equal(first.entry.account, 'first');
+  assert.equal(second.entry.account, 'second');
+  assert.notEqual(first.file, second.file);
+  assert.equal(fs.existsSync(first.file), false);
+});
+
 test('the download tool is offered only where there is a workbench to save to', async () => {
   const names = async (opts) => {
     const server = await google.buildGoogleServer(opts);

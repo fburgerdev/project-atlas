@@ -1,51 +1,117 @@
-// Mail through Hermes, the Atlas app that holds the Gmail connection (apps/hermes,
-// docs/hestia-via-hermes.md there). With `"mail": "hermes"` in config.json, google.js
-// asks here instead of Gmail for everything it reads: the brain update's mail, search,
-// threads and attachments. Drafts, Send, archiving and the calendar still go to Google
-// directly. Hermes down is an error the caller reports ("Hermes not reachable"); there
-// is no silent fallback to Gmail.
-//
-// Where: config.hermes.url, else HERMES_URL, else http://127.0.0.1:4950 (Atlas starts
-// Hermes there on the same machine). A key, if Hermes wants one: config.hermes.key or
-// HERMES_KEY, sent as x-hermes-key.
+// Hestia's Gmail capability is used only on the local Hermes connection.
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 let cfg = {};
-let fetchFn = (...a) => globalThis.fetch(...a);
+let fetchFn = (...args) => globalThis.fetch(...args);
 
 export function initHermes(config = {}, override = {}) {
   cfg = config || {};
-  if (override.fetch) fetchFn = override.fetch;
+  fetchFn = override.fetch || ((...args) => globalThis.fetch(...args));
 }
 
 export const mailViaHermes = () => String(cfg.mail || '').toLowerCase() === 'hermes';
-export const hermesUrl = () => String(cfg.hermes?.url || process.env.HERMES_URL || 'http://127.0.0.1:4950').replace(/\/+$/, '');
+export const hermesUrl = () => cfg.hermes?.url || process.env.HERMES_URL || 'http://127.0.0.1:4950';
+const atlasUrl = () => process.env.ATLAS_URL || cfg.atlas?.url || cfg.atlasUrl || cfg.vault?.atlasUrl || 'http://127.0.0.1:4700';
 
-async function get(route, timeoutMs = 60_000) {
-  const key = cfg.hermes?.key || process.env.HERMES_KEY || '';
-  let res;
-  try {
-    res = await fetchFn(`${hermesUrl()}${route}`, { headers: key ? { 'x-hermes-key': key } : {}, signal: AbortSignal.timeout(timeoutMs) });
-  } catch (err) {
-    throw new Error(`Hermes not reachable at ${hermesUrl()} (${err.name === 'TimeoutError' ? 'no answer in time' : err.message}). Atlas runs it; see whether Hermes is up in Atlas.`);
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(`Hermes answered ${res.status}: ${data.error || 'no detail'}`), { status: res.status, route });
-  return data;
+function localOrigin(base) {
+  let url;
+  try { url = new URL(base); } catch { /* report a credential-free error */ }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('A local service URL is required');
+  return url.origin;
 }
 
+export function manageAccessUrl() {
+  try { return localOrigin(atlasUrl()) + '/#connections/gmail?app=hestia'; } catch { return ''; }
+}
+
+export async function gmailAccount() {
+  const origin = localOrigin(atlasUrl());
+  let data;
+  try {
+    const res = await fetchFn(origin + '/api/gmail-access', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (res.ok) data = await res.json();
+  } catch { /* keep diagnostics free of credentials */ }
+  const account = data?.accounts?.length === 1 && data.accounts[0];
+  const grants = Array.isArray(account?.grants) ? account.grants : [];
+  if (!/^[\w-]{1,256}$/.test(account?.account || '') || ![['hermes', 'inbox-sync'], ['hestia', 'read']].every(([app, action]) =>
+    grants.some(grant => grant?.app === app && grant.action === action && grant.allowed === true))) {
+    throw new Error('Atlas Gmail read access is unavailable');
+  }
+  return account.account;
+}
+
+async function request(route, { timeoutMs = 60_000, account, gmail = false, mixed = false, body } = {}) {
+  const origin = localOrigin(hermesUrl());
+  const headers = {};
+  if (gmail || account !== undefined) {
+    const current = await gmailAccount();
+    if (account !== undefined && account !== current) throw new Error('Atlas Gmail account changed or is unavailable');
+    account = current;
+    const dir = process.env.ATLAS_GMAIL_ACCESS_DIR || path.join(os.homedir(), '.config', 'atlas', 'gmail-access');
+    let key;
+    try { key = (await fs.readFile(path.join(dir, 'hestia.key'), 'utf8')).trim(); } catch { /* unavailable */ }
+    if (!key || !/^[a-zA-Z0-9_-]+$/.test(key)) throw new Error('Hestia Gmail service key unavailable');
+    headers.Authorization = 'Bearer ' + key;
+    headers['X-Atlas-Account'] = account;
+  }
+  const key = cfg.hermes?.key || process.env.HERMES_KEY;
+  if (key) headers['x-hermes-key'] = key;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  async function send(endpoint, options = {}) {
+    let res;
+    try {
+      res = await fetchFn(origin + endpoint, { headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs), ...options });
+    } catch { throw new Error('Hermes not reachable'); }
+    if (!res.ok) throw Object.assign(new Error('Hermes answered ' + res.status), { status: res.status });
+    return res;
+  }
+  // Old Hermes ignores the delegate headers. Confirm it runs the scoped feed
+  // before requesting Gmail or acknowledging work. This probe reads no inbox entries.
+  if (account && !mixed) {
+    const end = Number.MAX_SAFE_INTEGER;
+    const probe = await send('/api/mail/changes?since=' + end + '&gmailSince=' + end);
+    const batch = await probe.json().catch(() => null);
+    if (!batch?.gmailRead?.allowed || batch.gmailRead.account !== account) throw new Error('Hermes did not confirm the Gmail account');
+  }
+  const res = await send(route, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
+  if (mixed && account && res.headers.get('X-Atlas-Gmail-Read') !== 'allowed') throw new Error('Hermes withheld Gmail');
+  if (body === undefined) {
+    try { return await res.json(); } catch { throw new Error('Invalid Hermes response'); }
+  }
+}
+
+const get = (route, timeoutMs) => request(route, { timeoutMs });
+const gmailGet = (route, account, timeoutMs) => request(route, { gmail: true, account, timeoutMs });
+
 // The same shapes google.js returns from Gmail.
-export async function since(sinceMs) {
-  const r = await get(`/api/mail/since?t=${Math.floor(sinceMs)}`, 30 * 60_000);
+export async function since(sinceMs, account) {
+  const r = await gmailGet(`/api/mail/since?t=${Math.floor(sinceMs)}`, account, 30 * 60_000);
   return Object.assign(r.threads || [], { read: r.read, skipped: r.skipped });
 }
 
-export const search = ({ query, max = 10 }) => get(`/api/mail/search?${new URLSearchParams({ q: query, max: String(max) })}`);
+export const search = ({ query, max = 10, account }) => gmailGet(`/api/mail/search?${new URLSearchParams({ q: query, max: String(max) })}`, account);
 
-export const readThread = ({ threadId }) => get(`/api/mail/thread/${encodeURIComponent(threadId)}`);
+export const readThread = ({ threadId, account }) => gmailGet(`/api/mail/thread/${encodeURIComponent(threadId)}`, account);
 
 // The mails Hermes marked "reply needed" that Hestia has not taken yet (handoff.js).
-export const handoff = () => get('/api/mail/handoff');
-export const inboxChanges = since => get('/api/mail/changes?since=' + since);
+// A managed poll reads Gmail under one account and the other providers independently.
+function feed(route, scope) {
+  if (!scope) {
+    if (mailViaHermes()) throw new Error('A managed feed scope is required');
+    return get(route);
+  }
+  return request(route, { ...scope, mixed: true });
+}
+export const handoff = scope => feed('/api/mail/handoff', scope);
+export async function inboxChanges(since, scope) {
+  const batch = await feed('/api/mail/changes?since=' + since + (scope ? '&gmailSince=' + since : ''), scope);
+  if (!scope?.account) return batch;
+  if (batch.gmailRead?.allowed !== true || batch.gmailRead.account !== scope.account) throw new Error('Hermes withheld Gmail');
+  return { ...batch, fetchedAt: batch.gmailFetchedAt };
+}
 export const itemText = id => get('/api/text/' + encodeURIComponent(id));
 export async function outlookMessage(item, messageId) {
   const { conversationId, mailbox, account } = item;
@@ -59,16 +125,7 @@ export async function outlookMessage(item, messageId) {
   return m;
 }
 
-async function post(route, body) {
-  const key = cfg.hermes?.key || process.env.HERMES_KEY || '';
-  const res = await fetchFn(`${hermesUrl()}${route}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { 'x-hermes-key': key } : {}) },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`Hermes answered ${res.status}`);
-}
+const post = (route, body, account) => request(route, { body, account, timeoutMs: 30_000 });
 
 export const handoffTaken = (id, thread = '') => post(`/api/mail/handoff/${encodeURIComponent(id)}/taken`, { thread });
 
@@ -77,10 +134,10 @@ export const handoffTaken = (id, thread = '') => post(`/api/mail/handoff/${encod
 export const whatsappSince = (sinceMs) => get(`/api/mail/whatsapp/since?t=${Math.floor(sinceMs)}`);
 
 // Waiting For events Hermes found (waitingfor.js): rows a message answered, rows to add.
-export const waiting = () => get('/api/mail/waiting');
-export const waitingDone = (id, result) => post(`/api/mail/waiting/${encodeURIComponent(id)}/done`, { result });
+export const waiting = scope => feed('/api/mail/waiting', scope);
+export const waitingDone = (id, result, account) => post(`/api/mail/waiting/${encodeURIComponent(id)}/done`, { result }, account);
 
-export async function attachment({ messageId, part }) {
-  const r = await get(`/api/mail/attachment/${encodeURIComponent(messageId)}/${encodeURIComponent(part)}`, 5 * 60_000);
+export async function attachment({ messageId, part, account }) {
+  const r = await gmailGet(`/api/mail/attachment/${encodeURIComponent(messageId)}/${encodeURIComponent(part)}`, account, 5 * 60_000);
   return { ...r, data: Buffer.from(r.data || '', 'base64') };
 }

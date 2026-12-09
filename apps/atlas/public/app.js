@@ -2,6 +2,7 @@
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
 import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
 import { reposView, loadLeases } from './repos-view.js';
+import { gmailRoute, gmailSettings } from './gmail-settings.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,6 +13,9 @@ let con = null;   // contracts: { written, contracts, results, checkedAt }
 const ui = { repoFilter: '', sel: null, histApp: '' };
 let data = null;  // the data home and the apps run here: { home, apps, deploy, repo }
 let hist = null;  // { app, rows } once asked for
+const gmail = gmailSettings(() => { if (gmailRoute(location.hash)) render(); });
+let focusGmailGrant = true;
+let lastGmailHtml = '';
 
 async function loadData() {
   const res = await fetch('/api/data');
@@ -134,6 +138,7 @@ const views = {
           ${unmet.length ? `<div class="card-about danger-text">Won't start: no working connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
           <div class="row foot">
             <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
+            ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
             ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
           </div>
         </article>`;
@@ -199,7 +204,7 @@ const views = {
     return `
       <header class="view">
         <div><h1>Connections</h1><p class="sub">Accounts and services. Each provides one capability; apps take whichever provider works. Credentials are stored encrypted in data-atlas and handed to the devices that need them.</p>${live.secrets && !live.secrets.available ? `<p class="sub danger-text">Credentials are off: ${esc(live.secrets.reason)}</p>` : ''}</div>
-        <button class="ui-primary" data-add-conn>Add connection</button>
+        <div class="row"><a href="#connections/gmail">Personal Gmail</a><button class="ui-primary" data-add-conn>Add connection</button></div>
       </header>
       <table>
         <thead><tr><th>Connection</th><th>Provides</th><th>Status</th><th>Used by</th><th>Credential</th><th></th></tr></thead>
@@ -472,16 +477,37 @@ function currentView() {
 }
 
 function render() {
-  if (!reg) return;
-  const view = currentView();
+  const route = gmailRoute(location.hash);
+  if (!reg && !route) return;
+  const view = route ? (route.appView ? 'apps' : 'connections') : currentView();
   const focused = document.activeElement?.id;
   const scroll = $('#view').scrollTop;
-  $('#view').innerHTML = views[view]();
+  const html = route ? gmail.view(route, reg, live) : views[view]();
+  if (route && lastGmailHtml === html) return;
+  lastGmailHtml = route ? html : '';
+  $('#view').innerHTML = html;
   $('#view').scrollTop = scroll;
-  document.querySelectorAll('.rail nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === view));
-  if (focused === 'repo-filter') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  document.querySelectorAll('.rail nav a').forEach((a) => {
+    a.classList.toggle('on', a.dataset.view === view);
+    if (a.dataset.view === view) a.setAttribute('aria-current', route ? 'location' : 'page');
+    else a.removeAttribute('aria-current');
+  });
+  if (route && !dlg.open) {
+    const target = focusGmailGrant && (document.getElementById('gmail-' + (route.appView ? 'hestia' : route.from)) || $('#gmail-help'));
+    if (target) { target.focus(); focusGmailGrant = false; }
+    else if (focused?.startsWith('gmail-')) document.getElementById(focused)?.focus({ preventScroll: true });
+  }
+  if (focused === 'repo-filter' && view === 'repos') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
-window.addEventListener('hashchange', () => { $('#view').scrollTop = 0; render(); });
+window.addEventListener('hashchange', () => {
+  $('#view').scrollTop = 0;
+  focusGmailGrant = true;
+  if (gmailRoute(location.hash)) gmail.refresh();
+  render();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted && gmailRoute(location.hash)) gmail.refresh();
+});
 
 /* ---------- Repos: the lease table (repos-view.js) ---------- */
 views.repos = reposView;
@@ -670,6 +696,7 @@ function showJob(id, title) {
       ? '<div class="check"><span class="ui-chip ui-sea">done</span></div>'
       : `<div class="check"><span class="ui-chip ui-danger">failed</span> <span class="card-about">${esc(job.error || '')}</span></div>`);
     load().catch(() => {});
+    if (gmailRoute(location.hash)) gmail.refresh();
   };
   tick();
 }
@@ -713,7 +740,11 @@ function editCredential(conn) {
       $('#cred-note').innerHTML = `<div class="check"><div class="card-about">${conn.secret ? 'Replaces the stored credential. ' : ''}Stored encrypted with your age key in data-atlas; never shown again. Hand it to devices with "Devices".${v.source === 'signin' ? ' Google needs http://127.0.0.1:4700/api/conn/google/callback as an allowed redirect URI of the client.' : ''}</div></div>`;
     },
     onSave(v) {
-      if (v.source === 'signin') { location.href = '/api/conn/google/start?id=' + encodeURIComponent(conn.id); return; }
+      if (v.source === 'signin') {
+        if (gmailRoute(location.hash)) sessionStorage.setItem('gmail-signin-return', location.hash);
+        location.href = '/api/conn/google/start?id=' + encodeURIComponent(conn.id);
+        return;
+      }
       const body = v.source === 'paste' ? null : { source: v.source, name: v.name };
       (v.source === 'paste' ? post(`/api/conn/${conn.id}/key`, { key: v.key }) : post(`/api/conn/${conn.id}/import`, body))
         .then(() => { toast(`${conn.name}: credential stored`); load(); })
@@ -727,18 +758,19 @@ function editCredential(conn) {
 }
 
 // Hand a stored credential to a device, or take it back.
-function connectionDevices(conn) {
+function connectionDevices(conn, handOverHere = false) {
   const devices = knownDevices().filter((d) => !d.missing);
+  const initial = (handOverHere && devices.find(d => d.self)) || devices[0];
   openDialog({
     title: `${conn.name} on devices`,
     okText: 'Do it',
     fields: [
-      { name: 'device', label: 'Device', type: 'select', options: devices.map((d) => [d.id, deviceName(d.id) + ((conn.handedTo || []).includes(d.id) ? ' · has it' : '')]), value: devices[0]?.id },
+      { name: 'device', label: 'Device', type: 'select', options: devices.map((d) => [d.id, deviceName(d.id) + ((conn.handedTo || []).includes(d.id) ? ' · has it' : '')]), value: initial?.id },
       { name: 'action', label: 'Action', type: 'select', options: [['handover', 'Hand over'], ['takeback', 'Take back']], value: 'handover' },
       { name: 'dev-note', type: 'html' },
     ],
     onChange(v, form, target) {
-      if (target?.name === 'device' || !target) form.elements.action.value = (conn.handedTo || []).includes(v.device) ? 'takeback' : 'handover';
+      if (target?.name === 'device' || !target) form.elements.action.value = !target && handOverHere ? 'handover' : (conn.handedTo || []).includes(v.device) ? 'takeback' : 'handover';
       const self = live.devices.find((d) => d.self)?.id;
       $('#dev-note').innerHTML = `<div class="check"><div class="card-about">${v.device === self ? 'This machine: written directly' : 'Over SSH (' + esc(reg.deviceSsh?.[v.device] || 'no SSH target yet') + ')'} into ~/.config/atlas/connections/${esc(conn.id)}.json, readable only by your user.</div></div>`;
     },
@@ -800,7 +832,10 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
-  if (d.installApp !== undefined) install(d.installApp || null, null);
+  if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }
+  else if (d.gmailApp) gmail.toggle(d.account, d.gmailApp);
+  else if (d.gmailDevice !== undefined) connectionDevices(reg.connections.find(c => c.id === 'google'), true);
+  else if (d.installApp !== undefined) install(d.installApp || null, null);
   else if (d.installDevice) install(null, d.installDevice);
   else if (d.addApp !== undefined) editApp(null);
   else if (d.editApp) editApp(appById(d.editApp));
@@ -881,6 +916,7 @@ document.addEventListener('click', (e) => {
       .finally(() => loadData().catch(() => {}));
   } else if (b.id === 'refresh') {
     b.disabled = true;
+    if (gmailRoute(location.hash)) gmail.refresh();
     load(true).then(() => toast('Checked again')).finally(() => { b.disabled = false; });
   }
 });
@@ -902,5 +938,10 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'repo-filter') { ui.repoFilter = e.target.value; render(); }
 });
 
-load().then(() => Promise.all([loadContracts(), loadData()])).catch((e) => { $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+const signinReturn = sessionStorage.getItem('gmail-signin-return');
+sessionStorage.removeItem('gmail-signin-return');
+if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
+  history.replaceState(null, '', signinReturn);
+if (gmailRoute(location.hash)) gmail.refresh();
+load().then(() => Promise.all([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
 setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);

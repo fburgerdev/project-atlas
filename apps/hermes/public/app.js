@@ -7,7 +7,8 @@ const openText = new Set();
 const textCache = new Map();
 
 const api = async (url, body) => {
-  const r = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const headers = { 'X-Hermes-UI': '1' };
+  const r = await fetch(url, body === undefined ? { headers } : { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
@@ -70,7 +71,7 @@ function render() {
   $('#status').textContent = state.syncing ? 'syncing…' : `synced ${ago(state.lastSync)}${state.spam ? ` · ${state.spam} spam this week` : ''}`;
 
   const c = state.connected;
-  const warn = [!c.google && 'Atlas has not handed the Google connection to this device.', !c.ai && 'No Claude connection: sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
+  const warn = [!c.google && 'Personal Gmail sync is unavailable. Check Personal Gmail settings.', !c.ai && 'No Claude connection: sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
   $('#warn').hidden = !warn.length;
   $('#warn').innerHTML = warn.map(esc).join('<br>');
 

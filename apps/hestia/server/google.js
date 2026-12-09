@@ -65,6 +65,7 @@ export const googleConnected = () => googleStatus().connected;
 // Whether mail can be read: through Hermes when config.json says `"mail": "hermes"`,
 // else with this app's own Google sign-in. Drafts, Send and the calendar always need the latter.
 export const mailViaHermes = () => hermes.mailViaHermes();
+export const manageAccessUrl = () => mailViaHermes() ? hermes.manageAccessUrl() : '';
 export const mailConnected = () => hermes.mailViaHermes() || googleConnected();
 
 // ---------- signing in ----------
@@ -245,8 +246,8 @@ function bodyText(payload) {
     .trim();
 }
 
-export async function gmailSearch({ query, max = 10 }) {
-  if (hermes.mailViaHermes()) return hermes.search({ query, max });
+export async function gmailSearch({ query, max = 10, account }) {
+  if (hermes.mailViaHermes() || account !== undefined) return hermes.search({ query, max, account });
   const n = Math.min(Math.max(Number(max) || 10, 1), 25);
   const list = await api(`${GMAIL}/messages?${new URLSearchParams({ q: query, maxResults: String(n) })}`);
   const out = [];
@@ -293,8 +294,8 @@ export function attachmentsOf(payload) {
   return out;
 }
 
-export async function gmailReadThread({ threadId }) {
-  if (hermes.mailViaHermes()) return hermes.readThread({ threadId });
+export async function gmailReadThread({ threadId, account }) {
+  if (hermes.mailViaHermes() || account !== undefined) return hermes.readThread({ threadId, account });
   const thread = await api(`${GMAIL}/threads/${encodeURIComponent(threadId)}?format=full`);
   return (thread.messages || []).map((m) => {
     let text = bodyText(m.payload);
@@ -317,8 +318,8 @@ export async function gmailReadThread({ threadId }) {
 // One attachment of a message, whole: { name, type, data (a Buffer), mail }. Fetched by
 // the message and the part, so it can be fetched again later (on another computer, by
 // the brain update) without anything stored but those two.
-export async function gmailAttachment({ messageId, part }) {
-  if (hermes.mailViaHermes()) return hermes.attachment({ messageId, part });
+export async function gmailAttachment({ messageId, part, account }) {
+  if (hermes.mailViaHermes() || account !== undefined) return hermes.attachment({ messageId, part, account });
   const m = await api(`${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`);
   let found = null;
   walkParts(m.payload, (p) => { if (!found && p.filename && String(p.partId) === String(part)) found = p; });
@@ -398,8 +399,8 @@ export function isAutomated(headers, labels = []) {
 // counts everything up to its start as read). Left out on purpose: drafts, spam, trash,
 // Gmail's Promotions and Social tabs, and automated mail (judged from the headers, so
 // skipping it costs one small request each). Returns the threads and what was skipped.
-export async function gmailSince(sinceMs) {
-  if (hermes.mailViaHermes()) return hermes.since(sinceMs);
+export async function gmailSince(sinceMs, account) {
+  if (hermes.mailViaHermes() || account !== undefined) return hermes.since(sinceMs, account);
   const q = `after:${Math.floor(sinceMs / 1000)} -in:drafts -in:spam -in:trash -category:promotions -category:social`;
   const ids = [];
   let pageToken = '';
@@ -500,7 +501,20 @@ export async function calendarCreate({ title, start, end, allDay, location, desc
 // `onInvite({ title, start, invited })` is told when an entry went out with guests.
 // `saveAttachment(file, { messageId, part })` keeps a downloaded attachment on the
 // thread's workbench and says where; without it there is no download tool.
-export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly = false } = {}) {
+// Pin once per job. Rediscover only after an unsuccessful first attempt.
+export function gmailJob({ account, onAccount } = {}) {
+  let resolving;
+  return async () => {
+    if (account !== undefined || !mailViaHermes()) return account;
+    resolving ??= hermes.gmailAccount().then(id => {
+      onAccount?.(id);
+      return account = id;
+    }).finally(() => { resolving = undefined; });
+    return resolving;
+  };
+}
+
+export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly = false, calendarEnabled = true, mailAccount = gmailJob() } = {}) {
   const { z } = await import('zod');
   const tool = defineTool;
   const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] });
@@ -517,11 +531,15 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
     instructions: calendarOnly ? 'Florian\'s Google Calendar.' : 'Florian\'s Gmail and Google Calendar. Mail can be searched and read here. A mail to send is written as a file; Florian puts it into Gmail or sends it himself with the buttons on that file.',
     tools: [
       tool('gmail_search', 'Search Florian\'s mail with Gmail search syntax (from:, to:, subject:, newer_than:7d, in:sent, is:unread …). Returns the newest matching messages with their thread ids.',
-        { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(gmailSearch)),
+        { query: z.string(), max: z.number().int().min(1).max(25).optional() }, guarded(async args => gmailSearch({ ...args, account: await mailAccount() }))),
       tool('gmail_read_thread', 'Read every message of one mail thread, oldest first. A message with files lists them under `attachments` (part, name, type, size; `inline` for pictures inside the text, like a logo).',
-        { threadId: z.string() }, guarded(gmailReadThread)),
+        { threadId: z.string() }, guarded(async args => gmailReadThread({ ...args, account: await mailAccount() }))),
       ...(saveAttachment ? [tool('gmail_download_attachment', 'Download one attachment of a mail onto this thread\'s workbench, to read it (PDFs and images with your file-reading tool, Word and Excel with a script), run a script on it, or hand it to Florian with show_file. The messageId and part come from gmail_read_thread. Download only what the task needs.',
-        { messageId: z.string(), part: z.string() }, guarded(async ({ messageId, part }) => saveAttachment(await gmailAttachment({ messageId, part }), { messageId, part })))] : []),
+        { messageId: z.string(), part: z.string() }, guarded(async ({ messageId, part }) => {
+          const account = await mailAccount();
+          const where = { messageId, part, ...(account === undefined ? {} : { account }) };
+          return saveAttachment(await gmailAttachment(where), where);
+        }))] : []),
       tool('calendar_list', 'List the entries in Florian\'s calendar between two moments (ISO 8601).',
         { from: z.string(), to: z.string(), query: z.string().optional(), max: z.number().int().min(1).max(100).optional() }, guarded(calendarList)),
       tool('calendar_create', 'Add an entry to Florian\'s own calendar. For allDay give dates (YYYY-MM-DD) with the end date being the day after the last day. With `guests`, Google sends each of them an invitation by mail at once.',
@@ -539,6 +557,6 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
           if (out.invited?.length) { try { onInvite?.({ title: args.title, start: args.start, invited: out.invited }); } catch { /* the entry is made either way */ } }
           return out;
         })),
-    ].filter(tool => !calendarOnly || tool.name.startsWith('calendar_')),
+    ].filter(tool => tool.name.startsWith('calendar_') ? calendarEnabled : !calendarOnly),
   });
 }

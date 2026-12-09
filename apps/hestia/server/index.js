@@ -276,6 +276,7 @@ function publicConfig(req) {
 function connections(req) {
   return {
     google: google.googleStatus(),
+    gmailAccessUrl: google.manageAccessUrl(),
     voice: voiceStatus(config),
     remote: { local: isLocal(req), allowedHosts: config.allowedHosts || [] },
     data: datasync.dataSyncStatus(),

@@ -152,7 +152,7 @@ export function extractionStatus() {
     notes: Boolean((readPad('notes') || '').trim()),
     cards: readCardLog().filter((e) => e.ts > state.cardsLevel && e.type !== 'prep').length,
     mail: google.mailConnected(),
-    mailLevel: state.mailLevel,
+    mailLevel: google.mailViaHermes() ? Math.max(0, ...Object.values(state.gmailLevels || {})) : state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
     brain: brain.brainStatus(),
@@ -195,7 +195,7 @@ export async function mailFileLines(thread, filesDir) {
       fs.mkdirSync(filesDir, { recursive: true });
       const src = store.mailFilePath(thread.id, f.name);
       if (src) fs.copyFileSync(src, dest);
-      else if (google.mailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part })).data);
+      else if (google.mailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part, account: f.account ?? (google.mailViaHermes() ? null : undefined) })).data);
       else throw new Error('not on this computer, and Gmail is not connected');
       lines.push(`${said}: \`${dest}\``);
     } catch (err) {
@@ -538,12 +538,16 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     let mailThreads = [];
     let mailError = '';
     let mailRead = false;
+    let mailAccount;
     if (google.mailConnected()) {
       setStep(google.mailViaHermes() ? 'Reading new mail from Hermes' : 'Reading new mail');
       // The first time, look back one day.
-      const since = state.mailLevel || pressedAt - 24 * 3600_000;
       try {
-        mailThreads = await google.gmailSince(since);
+        const pinned = store.getThread(current.threadId)?.gmailAccount;
+        mailAccount = await google.gmailJob({ account: pinned, onAccount: gmailAccount => store.updateThread(current.threadId, { gmailAccount }) })();
+        const level = mailAccount ? state.gmailLevels?.[mailAccount] : state.mailLevel;
+        const since = level || pressedAt - 24 * 3600_000;
+        mailThreads = await google.gmailSince(since, mailAccount);
         mailRead = true;
         log(`brain update: read ${mailThreads.read ?? '?'} mail(s) since ${new Date(since).toISOString()}, skipped ${mailThreads.skipped ?? 0} automated`);
         if (mailThreads.length) {
@@ -586,7 +590,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       }
       nextActions.afterUpdate(changed);
       const levels = mailOnly ? {} : { cardsLevel: pressedAt };
-      if (mailRead) levels.mailLevel = pressedAt;
+      if (mailRead && mailAccount) levels.gmailLevels = { ...state.gmailLevels, [mailAccount]: pressedAt };
+      else if (mailRead) levels.mailLevel = pressedAt;
       if (waRead) levels.waLevel = pressedAt;
       setState(levels);
       // The notes pad is emptied of what was filed; anything typed since stays.

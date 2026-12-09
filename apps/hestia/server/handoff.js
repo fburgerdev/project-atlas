@@ -23,9 +23,9 @@ const AT_MOST = 8; // per round, as the brain update did
 const isOutlook = item => item.source === 'outlook' || item.provider === 'outlook';
 
 // One thread for one mail: Claude reads it, drafts the reply and says what it needs.
-export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update', feedKey, existing }) {
+export function openReplyThread({ threadId, subject, why, from = '', source = 'The brain update', feedKey, existing, gmailAccount }) {
   const thread = existing || store.createThread({ title: `Reply: ${subject || 'a mail'}`.slice(0, 100), kind: 'mail-reply', feedKey });
-  store.updateThread(thread.id, { mailThreadId: threadId });
+  store.updateThread(thread.id, { mailThreadId: threadId, ...(gmailAccount ? { gmailAccount } : {}) });
   runner.sendMessage(thread.id, [
     `A mail arrived that needs an answer from Florian. ${source} noticed it; he has not seen it yet.`,
     '',
@@ -66,8 +66,8 @@ export function openWhatsAppThread({ item, why, feedKey, existing }) {
 
 // A mail thread that already has a reply thread here: by its mark, or, for one a brain
 // update opened before the mark existed (last two weeks only), by its first message.
-function hasReplyThread(mailThreadId, now) {
-  return store.listThreads().some((t) => t.kind === 'mail-reply' && (t.mailThreadId === mailThreadId
+function hasReplyThread(mailThreadId, now, account) {
+  return store.listThreads().some((t) => t.kind === 'mail-reply' && t.gmailAccount === account && (t.mailThreadId === mailThreadId
     || (!t.mailThreadId && now - (t.createdAt || 0) < 14 * 864e5
       && String(store.readMessages(t.id)[0]?.text || '').includes(`Gmail thread id: ${mailThreadId}`))));
 }
@@ -107,10 +107,10 @@ let timer = null;
 let loggedFeedPolls = 0;
 const feedFile = path.join(DATA_DIR, 'hermes-inbox.json');
 
-function saveFeed(state) {
-  const tmp = feedFile + '.tmp';
+function saveFeed(state, file) {
+  const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state));
-  replaceFile(tmp, feedFile);
+  replaceFile(tmp, file);
 }
 
 async function openOutlookThread(item, feedKey, existing) {
@@ -132,23 +132,44 @@ async function openOutlookThread(item, feedKey, existing) {
 
 // Commit pending work together with the fetch time. A busy round or a restart can
 // resume it, while newer edits and removals can still cancel a queued reply.
-export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = hermes.handoff, text = hermes.itemText, now = Date.now() } = {}) {
+export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = hermes.handoff, text = hermes.itemText, now = Date.now(), scope, limit = AT_MOST } = {}) {
+  const account = scope?.account;
+  const file = scope ? path.join(DATA_DIR, account ? 'hermes-inbox-gmail-' + account + '.json' : 'hermes-inbox-other.json') : feedFile;
+  const inScope = item => !scope || (isOutlook(item) || item.source === 'whatsapp' ? !account : Boolean(account && item.account === account));
   let state;
-  try { state = JSON.parse(fs.readFileSync(feedFile, 'utf8')); }
+  try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const newCheckpoint = !state;
+  let previous;
+  let replay;
+  if (!state && scope) {
+    // All providers share Hermes publication time. Start from the old cursor.
+    // Where it still had pending Gmail work, recover only those IDs from a
+    // freshly authorized replay, never from their unbound cached payloads.
+    try { previous = JSON.parse(fs.readFileSync(feedFile, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (previous && !account) state = previous;
+    if (previous && account && !fs.readdirSync(DATA_DIR).some(name => /^hermes-inbox-gmail-.*\.json$/.test(name))) {
+      replay = new Set(Object.values(previous.pending || {}).filter(({ item }) => !isOutlook(item) && item.source !== 'whatsapp').map(({ item }) => item.id));
+      state = { since: replay.size ? 0 : previous.since, pending: {}, handled: {} };
+    }
+  }
   const first = !state;
   state ??= { since: 0, pending: {}, handled: {} };
   const requestedSince = state.since;
   state.pending = Object.assign(Object.create(null), state.pending);
   state.handled = Object.assign(Object.create(null), state.handled);
-  const batch = await fetchChanges(state.since);
+  // Legacy pending Gmail jobs have no account. A fresh scoped feed supplies their identity.
+  for (const [id, entry] of Object.entries(state.pending)) if (!inScope(entry.item)) delete state.pending[id];
+  const batch = await fetchChanges(state.since, scope);
   if (!Number.isSafeInteger(batch.fetchedAt) || batch.fetchedAt < state.since || !Array.isArray(batch.changes)) {
     throw new Error('Invalid Hermes inbox changes');
   }
   // On upgrade, respect receipts issued by the previous reader, even for deleted Hestia threads.
-  const unclaimed = first ? new Set((await legacy()).map(item => item.id)) : null;
+  const unclaimed = first ? new Set((await legacy(scope)).map(item => item.id)) : null;
   const cutoff = getState().handoffSince || now - LOOK_BACK_MS;
   for (const change of batch.changes) {
+    if (replay && change.changedAt <= previous.since && !replay.has(change.item?.id ?? change.id)) continue;
     if (change.type === 'removed') {
       delete state.pending[change.id];
       delete state.handled[change.id];
@@ -156,25 +177,26 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
     }
     const item = change.item;
     if (!item?.id || !item.conversationId || !Array.isArray(item.messageIds)) throw new Error('Invalid Hermes inbox item');
-    const key = JSON.stringify([item.id, item.messageIds.at(-1)]);
+    if (!inScope(item)) continue;
+    const key = JSON.stringify([...(account ? [account] : []), item.id, item.messageIds.at(-1)]);
     if (first && item.replyNeeded) {
       const alreadyOpen = item.source === 'whatsapp'
         ? store.listThreads().some(thread => thread.waItem === item.id)
-        : hasReplyThread(item.conversationId, now);
+        : hasReplyThread(item.conversationId, now, account);
       if ((!isOutlook(item) && (!unclaimed.has(item.id) || alreadyOpen)) || item.date < cutoff) state.handled[item.id] = key;
     }
     if (item.replyNeeded && !item.unsorted && item.state !== 'answered' && state.handled[item.id] !== key) {
       state.pending[item.id] = { item, key };
     } else delete state.pending[item.id];
   }
-  if (first || batch.changes.length || state.since !== batch.fetchedAt) {
+  if (newCheckpoint || batch.changes.length || state.since !== batch.fetchedAt) {
     state.since = batch.fetchedAt;
-    saveFeed(state);
+    saveFeed(state, file);
   }
   const opened = [];
   let outlookError;
   for (const { item, key } of Object.values(state.pending).sort((a, b) => a.item.date - b.item.date)) {
-    if (opened.length >= AT_MOST) break;
+    if (opened.length >= limit) break;
     const existing = store.listThreads().find(thread => thread.feedKey === key);
     if (!existing || !store.readMessages(existing.id).length) {
       const why = [item.summary, item.deadline && 'deadline ' + item.deadline, item.project && 'project ' + item.project].filter(Boolean).join('; ') || 'Hermes marked it as needing a reply';
@@ -186,13 +208,13 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
         const detail = await text(item.id);
         thread = openWhatsAppThread({ item: { ...item, chat: item.conversationId, text: detail.text }, why, feedKey: key, existing });
       } else {
-        thread = openReplyThread({ threadId: item.conversationId, subject: item.subject, from: [item.fromName, item.fromEmail].filter(Boolean).join(' '), why, source: 'Hermes', feedKey: key, existing });
+        thread = openReplyThread({ threadId: item.conversationId, subject: item.subject, from: [item.fromName, item.fromEmail].filter(Boolean).join(' '), why, source: 'Hermes', feedKey: key, existing, gmailAccount: account });
       }
       opened.push(thread.id);
     }
     state.handled[item.id] = key;
     delete state.pending[item.id];
-    saveFeed(state);
+    saveFeed(state, file);
   }
   if (outlookError) throw outlookError;
   if (loggedFeedPolls < 2) {
@@ -200,6 +222,26 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
     loggedFeedPolls++;
   }
   return opened;
+}
+
+let gmailFirst = false;
+
+export async function pollManagedFeeds() {
+  let remaining = AT_MOST;
+  let failure;
+  const poll = async gmail => {
+    try {
+      const scope = gmail ? { account: await hermes.gmailAccount() } : {};
+      const opened = await pollFeed({ scope, limit: remaining });
+      remaining -= opened.length;
+    } catch (error) { failure = error; }
+  };
+  // Share the existing eight-reply limit and let each provider group go first
+  // on alternate rounds when both backlogs are full.
+  await poll(gmailFirst);
+  await poll(!gmailFirst);
+  gmailFirst = !gmailFirst;
+  if (failure) throw failure;
 }
 
 let busy = false;
@@ -212,12 +254,7 @@ export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes 
     if (busy || !enabled() || !mayRunHere()) return;
     busy = true;
     try {
-      try { await pollFeed(); }
-      catch (error) {
-        // During rollout the previous Hermes version only serves the original handoff.
-        if (error.status !== 404 || !error.route?.startsWith('/api/mail/changes?')) throw error;
-        await pollOnce();
-      }
+      await pollManagedFeeds();
       if (saidDown) log('handoff: Hermes answers again');
       saidDown = false;
     } catch (err) {
