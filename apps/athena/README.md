@@ -1,5 +1,13 @@
 # Athena
 
+## Ordered workflow trees
+
+Local clients read `GET /api/trees/gtd` or `/api/trees/oater`. The response contains the workflow definition, current revision and nodes in sibling order. POST JSON to the same URL with the revision from that read. A successful edit returns the affected ID and new revision. On HTTP 409, reread before retrying.
+
+Commands are `add` (type, title, optional parent and zero-based sibling index), `rename` (id, title), `move` (id, optional parent and index), `remove` (leaf id), and `transition` (id, state, optional condition). Omitting parent on move keeps the current parent. Explicit null moves to the root. Omitting index appends to the siblings.
+
+Definitions and workflow instructions are JSON files in `workflows/`. Set `ATHENA_WORKFLOWS` to an editable directory to supply other definitions. Keep type and state keys compatible with saved nodes when editing a definition. Each workflow has a separate tree under Athena's data directory. These trees start empty. The existing Waiting For integration continues to use its canonical Markdown.
+
 Athena assesses incoming Hermes messages against the person tables in Mnemo's `Core/Waiting For.md`. Hestia presents open questions and applies exact-row resolutions to the canonical markdown. Hestia continues to add rows for outgoing requests.
 
 ## Start on the active Hestia background host
