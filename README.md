@@ -39,6 +39,10 @@ The apps below are in alphabetical order. Every app is named after a figure from
     <td><b>Hestia</b> · <i>goddess of the hearth, the centre of the home</i><br>The inbox for working with AI. Agents work on many threads in parallel, and Hestia shows only the next thing that needs you. Behind it sits the brain, a git vault of notes.<br><sub><code>apps/hestia</code> · in daily use, on the laptop with a handover to the Pi</sub></td>
   </tr>
   <tr>
+    <td align="center"><img src="apps/dio/public/icon.svg" width="88" alt="Dio icon"></td>
+    <td><b>Dio</b> · <i>Dionysos, patron of theatre</i><br>Films, series and videos.<br><sub><code>apps/dio</code> · placeholder</sub></td>
+  </tr>
+  <tr>
     <td align="center"><img src="apps/lyra/public/icon.svg" width="88" alt="Lyra icon"></td>
     <td><b>Lyra</b> · <i>the lyre of Orpheus, set among the stars</i><br>Music discovery. Every morning a Spotify playlist gets 30 songs you don't know yet, and Lyra learns from what you save, skip and swipe.<br><sub><code>apps/lyra</code> · runs on the Pi</sub></td>
   </tr>

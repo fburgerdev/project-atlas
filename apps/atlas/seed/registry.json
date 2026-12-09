@@ -109,6 +109,16 @@
       "path": "apps/hestia"
     },
     {
+      "id": "dio",
+      "name": "Dio",
+      "about": "Films, series and videos",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/dio",
+      "requires": [],
+      "optional": [],
+      "installs": []
+    },
+    {
       "id": "echo",
       "name": "Lyra",
       "about": "Music",
