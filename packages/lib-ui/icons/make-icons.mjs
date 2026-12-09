@@ -24,6 +24,9 @@ const FIG = {
   hestia: { box: [12, 12, 52, 52],
     paths: ['M37.18,12.68 A20,20 0 0 1 51.32,37.18', 'M46.14,46.14 A20,20 0 0 1 17.86,46.14', 'M12.68,37.18 A20,20 0 0 1 26.82,12.68'],
     stars: [[32,12,'moon'], [49.3,42,'sea'], [14.7,42,'moon'], [32,32,'amber']] },
+  dio: { box: [19.5, 22, 75.5, 78], optical: 0.8,
+    lines: [[24,22,24,78], [24,78,76,50], [76,50,24,22]],
+    stars: [[24,22,'moon'], [24,78,'sea'], [76,50,'amber']] },
   lyra: {
     lines: [[31,75.5,35,29], [35,29,72.5,18], [72.5,18,68.5,64.5]],
     stars: [[31,75.5,'amber'], [35,29,'moon'], [72.5,18,'moon'], [68.5,64.5,'sea']] },
@@ -52,7 +55,7 @@ function draw(fig, { tile = 'rx="22.5" ', open = '<svg xmlns="http://www.w3.org/
     + `<g fill="none" ${bare ? `style="stroke:var(--mark-moon, ${C.moon})"` : `stroke="${C.moon}"`} stroke-width="${k(G.line)}" stroke-linecap="round" stroke-linejoin="round">${lines}</g>${stars}</g></svg>`;
 }
 
-for (const app of ['atlas', 'hestia', 'lyra', 'browser']) fs.writeFileSync(`./${app}.svg`, draw(FIG[app]) + '\n');
+for (const app of ['atlas', 'hestia', 'lyra', 'browser', 'dio']) fs.writeFileSync(`./${app}.svg`, draw(FIG[app]) + '\n');
 // The brain mark sits inside Hestia's buttons with no tile: lines and halos take the button's colours (--mark-moon, --mark-ground).
 fs.writeFileSync('./brain-mark.txt', draw(FIG.brain, { bare: true, open: '<svg class="mark" viewBox="0 0 100 100" aria-hidden="true">' }));
 fs.writeFileSync('./brain.svg', draw(FIG.brain) + '\n');
