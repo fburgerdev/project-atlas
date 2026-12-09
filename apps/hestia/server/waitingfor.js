@@ -1,18 +1,12 @@
-// Waiting For, kept current by Hermes (Florian, 07-12-2026: "auto update the brain for waiting
-// for rows", both ways). Hermes's sorting finds a mail or WhatsApp message that answers an
-// open row, and a mail or message of his that asks for something; this takes those events
-// every few minutes, changes `Core/Waiting For.md`, commits as its own small `thinking:`
-// commit, and tells Hermes. Only that file is touched; the content of an answer is still
-// filed by the brain update.
-//
-// Only on the computer that does the background work, only while mail goes through Hermes,
-// and never while something else writes the brain or holds the vault: then it waits for the
-// next round.
+// The active background host projects provider decisions into Core/Waiting For.md
+// under the shared vault writer lock. After the first successful Athena refresh,
+// Athena owns resolutions and Hermes continues supplying outgoing requests.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import * as brain from './brain.js';
 import * as hermes from './hermes.js';
+import * as athena from './athena.js';
 import * as repos from './repos.js';
 import { log } from './config.js';
 import { dateDMY } from './util.js';
@@ -30,7 +24,21 @@ export function applyEvents(text, events) {
   let lines = text.split(/\r?\n/);
   const results = {};
   for (const e of events) {
-    if (e.kind === 'answered') {
+    if (e.kind === 'resolution') {
+      let personTable = false;
+      let section = '';
+      const matches = [];
+      for (const [i, line] of lines.entries()) {
+        if (/^#\s/.test(line)) { personTable = /^#\s+waiting on a person\s*$/i.test(line); section = ''; }
+        else if (/^##\s/.test(line)) section = line.replace(/^##\s+/, '').trim();
+        else if (personTable && section && section === e.section && isRow(line) && line === e.line) {
+          const [person, waitingOn] = cellsOf(line);
+          if (person === e.person && waitingOn === e.waitingOn && !/^person$/i.test(person)) matches.push(i);
+        }
+      }
+      if (matches.length === 1) lines.splice(matches[0], 1);
+      results[e.id] = matches.length > 1 ? 'ambiguous' : matches.length ? 'removed' : 'gone';
+    } else if (e.kind === 'answered') {
       let i = lines.findIndex((l) => l.trimEnd() === String(e.line || '').trimEnd());
       if (i < 0) {
         // The row was edited since Hermes read it: the same person and the same start.
@@ -69,17 +77,18 @@ export function applyEvents(text, events) {
 const short = (e) => String(e.person || '').replace(/\[\[|\]\]/g, '').split(' (')[0].slice(0, 40);
 
 // One round: take Hermes's open events, file them, tell Hermes. Returns the results.
-export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDone, brainRepo = '' } = {}) {
-  const events = (await list()).filter((e) => e && e.id && e.state !== 'done');
+export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDone, brainRepo = '', source = 'Hermes' } = {}) {
+  const events = (await list()).filter((e) => e && e.id && e.state !== 'done' && !(source === 'Hermes' && e.kind === 'answered' && athena.active()));
   if (!events.length) return {};
   if (!brain.brainStatus().ready) return {};
   const vault = repos.vaultRepo(brainRepo);
   if (vault && repos.holder(vault)) return {}; // a thread changes the vault: next round
-  const job = repos.jobHolder('Waiting For from Hermes');
+  const writer = 'Waiting For from ' + source;
+  const job = repos.jobHolder(writer);
   if (vault) await repos.acquire(vault, job);
   let results;
   try {
-    results = await brain.withWriter('Waiting For from Hermes', async () => {
+    results = await brain.withWriter(writer, async () => {
       try {
         await brain.pullForWriting();
         const file = path.join(brain.brainDir(), ...brain.corePath('Waiting For.md').split('/'));
@@ -90,10 +99,11 @@ export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDon
           const removed = events.filter((e) => out.results[e.id] === 'removed').map(short);
           const added = events.filter((e) => out.results[e.id] === 'added').map(short);
           const what = [removed.length && `answered: ${removed.join(', ')}`, added.length && `waiting on: ${added.join(', ')}`].filter(Boolean).join('; ');
-          await brain.commitAndPush({
-            subject: `thinking: Waiting For kept by Hermes (${what}), ${dateDMY()}`.slice(0, 200),
-            body: 'Co-Authored-By: Claude Haiku <noreply@anthropic.com>\nClaude-Session: app-ai, Waiting For from Hermes',
+          const commit = await brain.commitAndPush({
+            subject: `thinking: Waiting For kept by ${source} (${what}), ${dateDMY()}`.slice(0, 200),
+            body: '',
           });
+          if (!commit?.commit) throw new Error('Waiting For change was not committed');
         }
         return out.results;
       } catch (err) {
@@ -108,25 +118,32 @@ export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDon
     if (vault) repos.release(vault, job);
   }
   for (const e of events) {
-    await done(e.id, results[e.id] || 'skipped').catch((err) => log(`waiting for: Hermes was not told about ${e.id}: ${err.message}`));
+    await done(e.id, results[e.id] || 'skipped').catch((err) => log(`waiting for: ${source} was not told about ${e.id}: ${err.message}`));
   }
   const n = Object.values(results).filter((r) => r === 'removed' || r === 'added').length;
-  if (n) log(`waiting for: ${n} row(s) changed from Hermes (${Object.entries(results).map(([id, r]) => `${id} ${r}`).join(', ')})`);
+  if (n) log(`waiting for: ${n} row(s) changed from ${source}`);
   return results;
 }
 
 let timer = null;
+let firstRound = null;
 let busy = false;
 let saidDown = false;
 
 // index.js: `mayRunHere` is link.mayRunBackground; `enabled` is whether mail goes through Hermes.
-export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes, brainRepo = '' } = {}) {
+export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes, brainRepo = '', config = {} } = {}) {
   stop();
   const round = async () => {
-    if (busy || !enabled() || !mayRunHere()) return;
+    if (busy || !mayRunHere()) return;
     busy = true;
     try {
-      await fileOnce({ brainRepo });
+      try {
+        const work = await athena.refresh(config);
+        await fileOnce({ brainRepo, ...work, source: 'Athena' });
+      } catch (err) {
+        if (athena.active()) log('waiting for: ' + err.message);
+      }
+      if (enabled() && mayRunHere()) await fileOnce({ brainRepo });
       saidDown = false;
     } catch (err) {
       if (!saidDown) log(`waiting for: ${err.message}`);
@@ -135,10 +152,13 @@ export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes,
   };
   timer = setInterval(round, EVERY_MS);
   timer.unref?.();
-  setTimeout(round, 60_000).unref?.();
+  firstRound = setTimeout(round, 60_000);
+  firstRound.unref?.();
 }
 
 export function stop() {
   if (timer) clearInterval(timer);
+  if (firstRound) clearTimeout(firstRound);
+  firstRound = null;
   timer = null;
 }

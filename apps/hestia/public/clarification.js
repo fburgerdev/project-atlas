@@ -1,0 +1,21 @@
+export function clarificationCard(h, card, submit, report) {
+  const field = h('textarea', { class: 'card-text', rows: 2, placeholder: 'Write your own answer', 'aria-label': 'Your answer' });
+  let busy = false;
+  const choose = async choice => {
+    if (busy) return;
+    const text = field.value.trim();
+    if (choice === 'text' && !text) { field.focus(); return; }
+    busy = true;
+    try { await submit({ choice, ...(choice === 'text' && { text }) }); }
+    catch (err) { report(err.message); }
+    finally { busy = false; }
+  };
+  const button = (label, choice) => h('button', { type: 'button', class: 'btn', onclick: () => choose(choice) }, label);
+  return h('div', { class: 'card' },
+    h('h2', {}, card.question),
+    h('p', { class: 'card-to' }, [card.person, card.waitingOn].filter(Boolean).join(' · ')),
+    h('p', { class: 'card-why' }, card.reason || ''),
+    ...(card.answer ? [h('p', {}, card.answer.text || (card.answer.choice === 'keep' ? 'Keep waiting' : 'Fulfilled'))] :
+      [h('div', { class: 'card-actions' }, button('Mark fulfilled', 'fulfilled'), button('Keep waiting', 'keep')),
+        field, button('Submit answer', 'text')]));
+}
