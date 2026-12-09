@@ -155,11 +155,6 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
       continue;
     }
     const item = change.item;
-    // Outlook mail is read-only in Hermes. Hestia's mail draft path requires Gmail.
-    if (item?.provider === 'outlook' || item?.source === 'outlook') {
-      delete state.pending[item.id];
-      continue;
-    }
     if (!item?.id || !item.conversationId || !Array.isArray(item.messageIds)) throw new Error('Invalid Hermes inbox item');
     const key = JSON.stringify([item.id, item.messageIds.at(-1)]);
     if (first && item.replyNeeded) {
