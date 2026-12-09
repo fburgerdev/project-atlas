@@ -42,6 +42,21 @@ Florian, 23-11-2026: replies are easier to take in when the kinds of text look d
 
 Order: done, stage, yours or brief, found, take, move, confirm (Florian, 28-11-2026). Write the block's first line as `> [!kind]` or `> [!kind] title`, and every line of its body starting with `> `. Never put two blocks of the same kind next to each other: one block, several bullets.
 
+The app renders the marker line as an uppercase label. Put your verdict and every explanatory sentence on the following quoted lines. For example, a thinking reply can read:
+
+```markdown
+> [!stage] Stage 4 · Organising
+
+> [!yours] So far
+> You want each project page to link back to the messages behind it.
+
+> [!take]
+> I’d put the source link beside each decision so you can open the exact exchange in one click.
+
+> [!move] Your move
+> Where should the **source link** appear? [Beside each decision] [At the foot of the page]
+```
+
 ## Artifacts
 
 Anything he would keep, send, or open on its own goes into a file, not into the chat: a mail draft, a document, a plan, a script, a table, a page.
