@@ -793,6 +793,10 @@ function threadInstructions(thread) {
       ].join('\n')
     : (thread.project ? projectFilesNote(thread.project).join('\n').trim() : '');
   const g = google.googleStatus();
+  const connection = google.mailViaHermes()
+    ? 'Gmail searches, threads and attachments use Hermes and the Gmail grants in Atlas. ' +
+      (g.connected ? 'Calendar tools and the user-click Gmail buttons use the separate Google connection.' : 'Calendar tools and the Gmail buttons require a separate Google sign-in.')
+    : `Gmail and Google Calendar are connected (${g.email || 'his Gmail account'}), through the google tools. You can search and read mail, download its attachments, read the calendar and add entries to it, with guests when he asks for that. You cannot send mail or save drafts.`;
   const repo = thread.repo
     ? `This thread's repo is ${thread.repo}${thread.repoBranch ? `; its work so far is on the branch \`${thread.repoBranch}\`` : ''}. Call \`open_repo\` before you read or change its code in this turn.`
     : 'This thread has no repo yet.';
@@ -801,7 +805,7 @@ function threadInstructions(thread) {
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
-    mail: g.connected ? readPrompt('mail-connected.md', { email: g.email || 'his Gmail account' }) : readPrompt('mail-offline.md').trim(),
+    mail: google.mailConnected() ? readPrompt('mail-connected.md', { connection }) : readPrompt('mail-offline.md').trim(),
     preload: [projectText, preloadText].filter(Boolean).join('\n\n'),
   });
 }
@@ -1135,8 +1139,13 @@ async function runTurn(threadId, prompt) {
       // His secrets reach a script on the workbench as APP_SECRET_<NAME>, and his
       // encrypted documents through use_document. Only when this computer has the key.
       ...(secrets.secretsEnabled() ? { secretsKey: threadId, useDocument } : {}),
-      mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer({
+      mcpServers: !config.fake && (thread.outlookItem ? google.googleConnected() : google.mailConnected()) ? { google: await google.buildGoogleServer({
         calendarOnly: Boolean(thread.outlookItem),
+        calendarEnabled: google.googleConnected(),
+        mailAccount: google.gmailJob({
+          account: thread.gmailAccount ?? (google.mailViaHermes() && (thread.mailThreadId || thread.event?.mailThreads?.length || thread.mailFiles?.length) ? null : undefined),
+          onAccount: gmailAccount => store.updateThread(threadId, { gmailAccount }),
+        }),
         // An invitation went out to other people: the thread says so, for him and for the brain update.
         onInvite: ({ title, start, invited }) => store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude added "${title}" (${String(start).slice(0, 16).replace('T', ' ')}) to the calendar on ${dateTimeDMY(Date.now())}, and Google sent an invitation to: ${invited.join(', ')}.]` }),
         // A mail attachment goes onto this thread's workbench, never into the vault.

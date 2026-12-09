@@ -33,7 +33,7 @@ const LEAD = (t) => `This is the thread for an entry in Florian's calendar: ${t.
 
 How the briefing is written (Florian, 23-11-2026): it goes into a file, and the file holds everything; he reads it beside the chat during the entry. The file starts with an "Abstract" of three to five lines: what the entry is (when, where, who), what he wants out of it, what is open with the people there, and what to have on screen. The rest follows below it. Your reply does not retell the file: one line naming it, then only the \`> [!move]\` block with the first question of the preparation session, and a folded \`> [!done]\` line for what you checked; what you found goes into the briefing, not into the reply. On a new version of the briefing, the same: one line on what changed, then the move. During the entry he types notes into a notes field under the briefing (Enter makes a new line); they come to you when he sends them for the debrief, as his message.`;
 
-export function createEvent(card) {
+export function createEvent(card, gmailAccount) {
   const start = Date.parse(card.start);
   if (!Number.isFinite(start)) return null;
   const end = Number.isFinite(Date.parse(card.end)) ? Date.parse(card.end) : start + 3600_000;
@@ -45,6 +45,7 @@ export function createEvent(card) {
   });
   // Waiting, unseen, until it is time.
   store.updateThread(thread.id, {
+    ...(gmailAccount ? { gmailAccount } : {}),
     event: { key: card.key, start, end, important, where: String(card.where || '').slice(0, 120), showAt: showAtFor(start, important), brief: card.text.trim(), mailThreads: mailThreadIds(card.mailThreads), started: false },
     state: 'done', doneAt: 0, hidden: true, projectGuessed: true,
   });
@@ -62,7 +63,9 @@ function open(t, now = Date.now()) {
   let fetchable = false;
   try { fetchable = ids.length > 0 && google.mailConnected(); } catch { /* Google not set up */ }
   if (fetchable) {
-    writeMailHistory(t.id, t.title, ids).then(
+    writeMailHistory(t.id, t.title, ids, args => google.gmailReadThread({
+      ...args, account: t.gmailAccount ?? (google.mailViaHermes() ? null : undefined),
+    })).then(
       (file) => brief(t, { file }),
       (err) => { log(`events: the mails for "${t.title}" could not be fetched: ${err.message}`); brief(t, { failed: err.message }); },
     );

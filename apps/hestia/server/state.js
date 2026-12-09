@@ -304,6 +304,8 @@ export function setState(patch) {
       next.providerDefaults = { ...next.providerDefaults, [provider]: patch.askDefault };
     } else next.askDefault = patch.askDefault;
   }
+  if (patch.gmailLevels) next.gmailLevels = Object.fromEntries(Object.entries(patch.gmailLevels).filter(([id, ts]) =>
+    /^[\w-]{1,256}$/.test(id) && Number.isFinite(ts)));
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
   if (Number.isFinite(patch.waLevel)) next.waLevel = patch.waLevel;
   if (Number.isFinite(patch.handoffSince)) next.handoffSince = patch.handoffSince; // handoff.js: Hermes's hand-off took mail from here on
