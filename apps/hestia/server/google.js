@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
 import { defineServer, defineTool } from './mcptools.js';
 import * as hermes from './hermes.js';
+import * as chronos from './chronos.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -61,6 +62,7 @@ export function googleStatus() {
 }
 
 export const googleConnected = () => googleStatus().connected;
+export const calendarConnected = () => chronos.enabled() || googleConnected();
 
 // Whether mail can be read: through Hermes when config.json says `"mail": "hermes"`,
 // else with this app's own Google sign-in. Drafts, Send and the calendar always need the latter.
@@ -454,6 +456,7 @@ const eventLine = (e) => ({
 });
 
 export async function calendarList({ from, to, query, max = 50 }) {
+  if (chronos.enabled()) return chronos.events({ from, to, query, max });
   const params = new URLSearchParams({
     timeMin: new Date(from).toISOString(),
     timeMax: new Date(to).toISOString(),
@@ -474,13 +477,23 @@ const CLAUDE_COLOR = '6';
 // guests (plain mail addresses), Google sends each of them an invitation at once; without,
 // nobody hears of the entry and Florian passes the link on himself.
 const ADDRESS = /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+$/;
-export async function calendarCreate({ title, start, end, allDay, location, description, meet, guests }) {
+export async function calendarCreate({ title, start, end, allDay, location, description, meet, guests }, context) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const when = (v) => (allDay ? { date: String(v).slice(0, 10) } : { dateTime: new Date(v).toISOString(), timeZone: zone });
   const invited = [...new Set((Array.isArray(guests) ? guests : []).map((g) => String(g).trim().toLowerCase()).filter(Boolean))];
   const wrong = invited.filter((g) => !ADDRESS.test(g));
   if (wrong.length) throw new Error(`Not a mail address: ${wrong.join(', ')}. Give each guest as a plain address (name@example.org). Nothing was added to the calendar.`);
   if (invited.length > 20) throw new Error('At most 20 guests. Nothing was added to the calendar.');
+  if (chronos.enabled()) {
+    const changes = { title, start, end, ...(allDay !== undefined && { allDay }), ...(location && { location }), ...(description && { notes: description }) };
+    const body = chronos.request(context?.threadId ? { ...context, scope: context.threadId } : context,
+      { op: 'create', google: true, changes, guests: [...invited].sort(), meet: Boolean(meet) });
+    const out = context?.filing ? chronos.enqueue(body) : await chronos.mutate(body);
+    if (out.conflict || out.queued) return out;
+    const entry = out.entry || (out.replayed && (await chronos.entries()).find(e => e.id === out.id));
+    return { id: out.id, link: entry?.link, meet: entry?.meet || undefined, replayed: out.replayed,
+      ...(invited.length && invited.every(email => entry?.guests?.some(g => g.toLowerCase() === email)) && { invited }) };
+  }
   const body = { summary: title, start: when(start), end: when(end), location, description, colorId: CLAUDE_COLOR };
   if (meet) body.conferenceData = { createRequest: { requestId: crypto.randomUUID(), conferenceSolutionKey: { type: 'hangoutsMeet' } } };
   if (invited.length) body.attendees = invited.map((email) => ({ email }));
@@ -514,7 +527,7 @@ export function gmailJob({ account, onAccount } = {}) {
   };
 }
 
-export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly = false, calendarEnabled = true, mailAccount = gmailJob() } = {}) {
+export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly = false, calendarEnabled = true, calendarContext, calendarReadOnly = false, mailAccount = gmailJob() } = {}) {
   const { z } = await import('zod');
   const tool = defineTool;
   const reply = (value) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 1) }] });
@@ -525,6 +538,7 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }
   };
+  const calendarTools = chronos.enabled() && !calendarReadOnly ? await chronosTools(z, guarded, calendarContext) : [];
   return defineServer({
     name: 'google',
     version: '1.0.0',
@@ -553,10 +567,40 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
           meet: z.boolean().optional().describe('true to attach a Google Meet link'),
           guests: z.array(z.string()).max(20).optional().describe('Mail addresses to invite. Google mails each an invitation at once and it cannot be taken back: only people Florian named, or agreed to, as guests of this entry in this thread. Leave out otherwise.'),
         }, guarded(async (args) => {
-          const out = await calendarCreate(args);
-          if (out.invited?.length) { try { onInvite?.({ title: args.title, start: args.start, invited: out.invited }); } catch { /* the entry is made either way */ } }
+          const out = await calendarCreate(args, calendarContext);
+          if (!out.replayed && out.invited?.length) { try { onInvite?.({ title: args.title, start: args.start, invited: out.invited }); } catch { /* the entry is made either way */ } }
           return out;
         })),
-    ].filter(tool => tool.name.startsWith('calendar_') ? calendarEnabled : !calendarOnly),
+      ...calendarTools,
+    ].filter(tool => tool.name.startsWith('calendar_') ? calendarEnabled && !(tool.name === 'calendar_create' && (calendarReadOnly || calendarContext?.filing)) : !calendarOnly),
   });
+}
+
+async function chronosTools(z, guarded, context = {}) {
+  const changes = z.object({
+    title: z.string().optional(), start: z.string().optional(), end: z.string().optional(), allDay: z.boolean().optional(),
+    when: z.string().optional(), kind: z.enum(['task', 'commitment', 'landscape']).optional(),
+    relation: z.enum(['on', 'by', 'from']).optional(), project: z.string().optional(), location: z.string().optional(), notes: z.string().optional(),
+  });
+  const tools = [
+    defineTool('calendar_entries', 'Read canonical calendar rows, including tasks and flexible dates. Use their Chronos id to update or delete.', {}, guarded(chronos.entries)),
+    defineTool('calendar_file', 'File an authorized calendar row, update its changed fields or delete a specific confirmed row. Creates a vault-only row. Bound Google events sync automatically. Use calendar_create for a new Google event. Check calendar_entries first to avoid filing a date twice.',
+      { op: z.enum(['create', 'update', 'delete']), id: z.string().optional(), changes: changes.optional(),
+        source: z.string().describe('Stable source message id or thread and decision date for this request') },
+      guarded(async ({ source, op, id, changes: edits }) => {
+        if (!['create', 'update', 'delete'].includes(op) || !source?.trim()) throw Error('Provide op and the original source');
+        if (op !== 'create' && !id) throw Error('Identify the canonical row before changing it');
+        if (op === 'create' && (!edits?.title || !(edits?.start || edits?.when))) throw Error('A calendar row needs a title and date');
+        const mutation = { op, ...(id && { id }), ...(edits && { changes: changes.parse(edits) }) };
+        const body = chronos.request(context.filing ? { scope: source, source: context.source + ' / ' + source } : context, mutation);
+        return context.filing ? chronos.enqueue(body) : chronos.mutate(body);
+      })),
+  ];
+  if (context.conflict) {
+    const { applyAnswer } = await import('./calendarconflicts.js');
+    tools.push(defineTool('calendar_resolve', 'Apply the settled answer to this thread’s calendar conflict. Supply only the fields needed to settle it.', {
+      resolution: z.enum(['update', 'create', 'delete']), changes: changes.optional(),
+    }, guarded(({ resolution, changes }) => applyAnswer(context.conflict, resolution, changes))));
+  }
+  return tools;
 }

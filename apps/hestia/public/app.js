@@ -3571,16 +3571,18 @@ async function fillConnections(body, token) {
   if (c.gmailAccessUrl) body.append(block('Gmail reads through Hermes', { text: 'Atlas grants' },
     h('a', { class: 'btn', href: c.gmailAccessUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Manage access in Atlas')));
   const g = c.google;
-  const direct = c.gmailAccessUrl ? 'Gmail buttons and Calendar' : 'Gmail and Calendar';
+  const chronos = c.calendarProvider === 'chronos';
+  if (chronos) body.append(block('Calendar', { text: 'Managed by Chronos' }));
+  const direct = chronos ? (c.gmailAccessUrl ? 'Gmail buttons' : 'Gmail') : (c.gmailAccessUrl ? 'Gmail buttons and Calendar' : 'Gmail and Calendar');
   if (g.connected) {
     body.append(block(direct, { on: true, text: 'connected' },
-      note(`Signed in${g.email ? ` as ${g.email}` : ''}. ${c.gmailAccessUrl ? 'Threads can read your calendar and add entries.' : 'Threads can search and read your mail, read your calendar and add entries.'} Only the buttons on a mail put it into Gmail or send it, and only when you press them.`),
+      note(`Signed in${g.email ? ` as ${g.email}` : ''}. Only the buttons on a mail put it into Gmail or send it, and only when you press them.`),
       g.canArchive ? null : h('p', { class: 'panel-note is-error' }, 'Connect again to let Send archive a reply’s conversation in Gmail: press “Connect Google again” and allow all permissions.'),
       g.canArchive ? null : h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google again'),
       h('button', { class: 'btn', type: 'button', onclick: async () => { await api('POST', '/api/google/disconnect', {}); toast('Disconnected.'); openSettings('connections'); } }, 'Disconnect')));
   } else if (g.configured) {
     body.append(block(direct, { text: 'not connected' },
-      note(c.gmailAccessUrl ? 'Sign in with Google to use the calendar and the buttons on a mail.' : 'Sign in with Google once. Threads can then read your mail and calendar, "Update brain" takes in new mail, and the buttons on a mail work.'),
+      note(chronos ? 'Sign in with Google to use the buttons on a mail.' : c.gmailAccessUrl ? 'Sign in with Google to use the calendar and the buttons on a mail.' : 'Sign in with Google once. Threads can then read your mail and calendar, "Update brain" takes in new mail, and the buttons on a mail work.'),
       h('a', { class: 'btn btn-brain', href: '/auth/google' }, 'Connect Google')));
   } else {
     body.append(block(direct, { text: 'not set up' },

@@ -328,7 +328,7 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
   const moveAsk = moveEvent && /MOVE-TEST (.*?) TO (\S+)/.exec(newest);
   if (moveAsk) {
     onEvent?.({ type: 'tool', name: 'mcp__app__move_event', summary: `Moved the event "${moveAsk[1]}" in Events` });
-    try { moveEvent({ event: moveAsk[1], start: moveAsk[2] }); } catch (err) { onEvent?.({ type: 'activity', text: err.message }); }
+    try { await moveEvent({ event: moveAsk[1], start: moveAsk[2] }); } catch (err) { onEvent?.({ type: 'activity', text: err.message }); }
   }
   // A brain update's thread: "RETRY-BRAIN" runs the update again; anything else is filed.
   if (rerunBrain && /RETRY-BRAIN/.test(newest)) {

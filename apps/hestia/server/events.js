@@ -14,6 +14,7 @@ import * as runner from './runner.js';
 import { log } from './config.js';
 import { isKnownProject } from './projects.js';
 import * as google from './google.js';
+import * as chronos from './chronos.js';
 import { gmailLink, historyFileName, mailThreadIds, writeMailHistory } from './mailhistory.js';
 
 let mayRun = () => true;
@@ -46,7 +47,8 @@ export function createEvent(card, gmailAccount) {
   // Waiting, unseen, until it is time.
   store.updateThread(thread.id, {
     ...(gmailAccount ? { gmailAccount } : {}),
-    event: { key: card.key, start, end, important, where: String(card.where || '').slice(0, 120), showAt: showAtFor(start, important), brief: card.text.trim(), mailThreads: mailThreadIds(card.mailThreads), started: false },
+    event: { key: card.key, ...(card.chronosId && { chronosId: card.chronosId }), ...(card.calendarId && { calendarId: card.calendarId }),
+      start, end, important, where: String(card.where || '').slice(0, 120), showAt: showAtFor(start, important), brief: card.text.trim(), mailThreads: mailThreadIds(card.mailThreads), started: false },
     state: 'done', doneAt: 0, hidden: true, projectGuessed: true,
   });
   tick();
@@ -173,14 +175,31 @@ export function findEvent(ref, fromThreadId) {
 // An entry moved (postponed, brought forward): the event thread follows at once, in
 // Events and in when its briefing opens. Its thread gets a note, so the brain update and
 // its preparation know. Times are ISO 8601; without an end it keeps its length.
-export function moveEvent({ ref, start, end, where, fromThreadId, now = Date.now() }) {
+export async function moveEvent({ ref, start, end, where, fromThreadId, calendarContext, now = Date.now() }) {
   const t = findEvent(ref, fromThreadId);
   const s = Date.parse(start);
   if (!Number.isFinite(s)) throw new Error(`"${start}" is not a time. Give it in ISO 8601 with the offset, e.g. 2026-11-19T12:00:00+01:00.`);
   const e = end ? Date.parse(end) : s + (t.event.end - t.event.start);
   if (!Number.isFinite(e) || e <= s) throw new Error('The end has to be a time after the start.');
   const before = t.event;
-  const event = { ...before, start: s, end: e, showAt: showAtFor(s, before.important), ...(where != null ? { where: String(where).slice(0, 120) } : {}) };
+  let chronosId = before.chronosId;
+  let status = 'This moves the event in the app only; the entry in Google Calendar is not changed by it.';
+  if (chronos.enabled()) {
+    if (!chronosId) {
+      const rows = await chronos.events({ from: new Date(before.start - 86400000).toISOString(), to: new Date(before.end + 86400000).toISOString(), max: 250 });
+      const matches = rows.filter(row => before.calendarId ? row.id === before.calendarId :
+        row.title === t.title && Date.parse(row.start) === before.start);
+      if (matches.length !== 1) throw Error('Could not identify the original calendar row uniquely. Use calendar_entries to identify the row before moving it.');
+      chronosId = matches[0].chronosId;
+      store.updateThread(t.id, { event: { ...before, chronosId } });
+    }
+    const body = chronos.request(calendarContext, { op: 'update', id: chronosId, changes: { start, end: end || new Date(e).toISOString(), ...(where != null && { location: where }) } });
+    const result = calendarContext?.filing ? chronos.enqueue(body) : await chronos.mutate(body);
+    if (result.conflict) return 'Calendar conflict recorded. The event thread will follow the resolved date.';
+    if (result.queued && !result.entry) return 'Calendar move queued. The event thread will follow the confirmed date.';
+    status = result.queued ? 'Chronos recorded the move. Google sync is queued.' : 'Chronos applied the move.';
+  }
+  const event = { ...before, ...(chronosId && { chronosId }), start: s, end: e, showAt: showAtFor(s, before.important), ...(where != null ? { where: String(where).slice(0, 120) } : {}) };
   store.updateThread(t.id, { event });
   const by = fromThreadId && fromThreadId !== t.id ? ` (said in the thread "${store.getThread(fromThreadId)?.title || ''}")` : '';
   store.appendMessage(t.id, { role: 'user', event: true, auto: true, text: `[The entry moved from ${when(before.start)} to ${when(s)}–${when(e).slice(11)}${event.where && event.where !== before.where ? `, ${event.where}` : ''}, on ${when(now)}${by}.]` });
@@ -188,7 +207,29 @@ export function moveEvent({ ref, start, end, where, fromThreadId, now = Date.now
   // Not opened yet: it opens by the new time (at once, if that has come).
   if (!before.started) tick();
   const after = store.getThread(t.id);
-  return `Moved "${t.title}" to ${when(s)}–${when(e).slice(11)}. ${after.event.started ? 'Its thread is open in Events.' : `It opens by itself on ${when(after.event.showAt)}.`} This moves the event in the app only; the entry in Google Calendar is not changed by it.`;
+  return `Moved "${t.title}" to ${when(s)}–${when(e).slice(11)}. ${after.event.started ? 'Its thread is open in Events.' : `It opens by itself on ${when(after.event.showAt)}.`} ${status}`;
+}
+
+// A Google edit or a conflict answer may have moved an already prepared entry.
+export async function syncCalendarThreads() {
+  const linked = store.listThreads().filter(t => t.kind === 'event' && t.event?.chronosId && !t.archived);
+  if (!linked.length) return;
+  const rows = new Map((await chronos.entries()).map(row => [row.id, row]));
+  for (const t of linked) {
+    const row = rows.get(t.event.chronosId);
+    if (!row || row.kind === 'task' || !row.start) {
+      // Keep any notes or discussion. The removed appointment no longer opens a briefing.
+      store.updateThread(t.id, { kind: 'chat', pinned: false, ...(t.event.started ? {} : { state: 'done', archived: true }) });
+      continue;
+    }
+    const start = Date.parse(row.allDay ? row.start.slice(0, 10) + 'T09:00:00' : row.start);
+    const lastDay = row.allDay && new Date(Date.parse(row.end) - 86400000).toISOString().slice(0, 10);
+    const end = Date.parse(row.allDay ? lastDay + 'T18:00:00' : row.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const where = row.location || '';
+    if (t.event.start === start && t.event.end === end && t.event.where === where) continue;
+    store.updateThread(t.id, { event: { ...t.event, start, end, where, showAt: showAtFor(start, t.event.important) } });
+  }
 }
 
 export function initEvents({ mayRunHere, mailConnected }) {

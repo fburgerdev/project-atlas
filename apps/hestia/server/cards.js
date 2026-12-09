@@ -130,7 +130,7 @@ function valid(card) {
     && typeof card.key === 'string' && card.key.trim();
 }
 
-const calendarOn = () => config.fake || google.googleConnected();
+const calendarOn = () => config.fake || google.calendarConnected();
 // Chases do not fill the stock: a few unanswered chases used to stop every run, and with
 // them the opportunities (seen 20-11 to 03-12-2026: 26 chases, 10 opportunities).
 export const stockCount = (threads) => threads.filter((t) => t.card?.type !== 'chase').length;
@@ -218,7 +218,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       shell: false,
       title: `Cards ${id}`,
       fake: config.fake,
-      mcpServers: !config.fake && google.mailConnected() ? { google: await google.buildGoogleServer({ calendarEnabled: google.googleConnected(), mailAccount }) } : undefined,
+      mcpServers: !config.fake && (google.mailConnected() || calendarOn()) ? { google: await google.buildGoogleServer({ calendarEnabled: calendarOn(), calendarOnly: !google.mailConnected(), calendarReadOnly: true, mailAccount }) } : undefined,
     });
     if (result.error) throw new Error(result.error);
     const known = new Set([...readCardLog().filter((e) => !oldPrep(e)).map((e) => e.key), ...openCards().map((t) => t.card.key), ...store.listThreads().filter((t) => t.event?.key).map((t) => t.event.key)]);
@@ -250,7 +250,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       lastOpp = picked.filter((c) => c.type === 'opportunity').length;
     }
     // What the run has looked at in the calendar is not looked at again.
-    if (!config.fake && google.googleConnected()) seenEntries = await upcomingEntries().catch(() => seenEntries);
+    if (!config.fake && calendarOn()) seenEntries = await upcomingEntries().catch(() => seenEntries);
     log(`cards: made ${count}${wantCards ? ` (${lastOpp} opportunit${lastOpp === 1 ? 'y' : 'ies'})` : ''}${preps ? `, ${preps} event${preps === 1 ? '' : 's'} to prepare` : ''}`);
   } catch (err) {
     // The network being away or the usage limit is nothing to tell him about: the next round runs.
