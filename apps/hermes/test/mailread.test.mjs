@@ -53,3 +53,11 @@ test('search returns thread ids and the labels that matter', async () => {
   const r = await mail.search({ query: 'from:sarah', max: 5 });
   assert.deepEqual(r, [{ threadId: 't1', date: 'Mon', from: 'Sarah <sarah@stw.de>', to: 'me@x', subject: 'Pilot', snippet: 'snip', labels: ['INBOX'] }]);
 });
+
+test('one original mail has its thread identity, text and attachment metadata', async () => {
+  const m = await mail.readMessage('m1');
+  assert.equal(m.conversationId, 't1');
+  assert.equal(m.messageId, 'm1');
+  assert.equal(m.text, 'Hallo Florian');
+  assert.deepEqual(m.attachments, [{ part: '1', name: 'Plan.pdf', type: 'application/pdf', size: 5 }]);
+});
