@@ -103,6 +103,7 @@ export async function pollOnce({ now = Date.now(), list = hermes.handoff, taken 
 }
 
 let timer = null;
+let loggedFeedPolls = 0;
 const feedFile = path.join(DATA_DIR, 'hermes-inbox.json');
 
 function saveFeed(state) {
@@ -119,6 +120,7 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const first = !state;
   state ??= { since: 0, pending: {}, handled: {} };
+  const requestedSince = state.since;
   state.pending = Object.assign(Object.create(null), state.pending);
   state.handled = Object.assign(Object.create(null), state.handled);
   const batch = await fetchChanges(state.since);
@@ -169,6 +171,10 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
     state.handled[item.id] = key;
     delete state.pending[item.id];
     saveFeed(state);
+  }
+  if (loggedFeedPolls < 2) {
+    log(`Hermes feed: since=${requestedSince} fetchedAt=${batch.fetchedAt} changes=${batch.changes.length}`);
+    loggedFeedPolls++;
   }
   return opened;
 }
