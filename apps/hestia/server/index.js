@@ -567,9 +567,10 @@ app.post('/api/threads/:id/messages', (req, res) => {
   if (!text && !waitingFiles.length) return res.status(400).json({ error: 'Write a message first.' });
   if (answers.length && !typed && !waitingFiles.length && answers.every((a) => a.confirm) && !runner.unsentConfirms(thread).length) return res.status(400).json({ error: 'These answers have gone to Claude already.' });
   if (thread.kind === 'card') return res.status(409).json({ error: 'A card takes no reply. Edit its text, then accept or decline.' });
-  if (thread.state === 'done') store.updateThread(thread.id, { state: 'ready' });
-  // "Send and done": the message is kept and the thread closes, with no answer.
   const done = req.body.done === true;
+  const blocked = done && store.stackClosureError(thread);
+  if (blocked) return res.status(409).json({ error: blocked });
+  if (thread.state === 'done') store.updateThread(thread.id, { state: 'ready' });
   queue.recordDecision(done ? 'replied and closed' : 'replied', thread);
   // While Claude works: "add" (read at its next step) or "next" (runs after the turn).
   const mode = req.body.mode === 'next' ? 'next' : 'add';
@@ -614,8 +615,10 @@ app.post('/api/threads/:id/state', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
-  if (thread.state === 'working') return res.status(409).json({ error: 'Claude is still working on this thread.' });
   const { state } = req.body;
+  const blocked = state === 'done' && store.stackClosureError(thread);
+  if (blocked) return res.status(409).json({ error: blocked });
+  if (thread.state === 'working') return res.status(409).json({ error: 'Claude is still working on this thread.' });
   if (state === 'done') {
     queue.recordDecision('done', thread);
     store.updateThread(thread.id, { state: 'done', doneAt: Date.now(), error: '' });
@@ -642,6 +645,8 @@ app.post('/api/threads/:id/defer', (req, res) => {
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
   try {
+    const blocked = store.stackClosureError(thread);
+    if (blocked) return res.status(409).json({ error: blocked });
     queue.recordDecision('requeued', thread);
     res.json({ thread: nextActions.defer(thread.id, String(req.body?.text || '')) });
     drafts.clearDraft(thread.id); // what was in the box went along as where he left off
@@ -1105,7 +1110,7 @@ app.post('/api/threads/:id/mail/draft', async (req, res) => {
     if (config.fake) await fakeGmail();
     const out = config.fake ? { draftId: m.info.mail?.draftId || 'stand-in-draft' } : await google.gmailSaveDraft({ draftId: m.info.mail?.draftId, ...m.mail });
     store.setMailInfo(m.thread.id, m.name, { draftId: out.draftId, draftVersion: m.version, draftAt: Date.now() });
-    if (m.thread.kind === 'card' && m.thread.state === 'ready') cards.decideCard(m.thread, 'accepted', 'put in Gmail as a draft', req.body.reason);
+    if (m.thread.kind === 'card' && m.thread.state === 'ready' && !store.stackClosureError(m.thread)) cards.decideCard(m.thread, 'accepted', 'put in Gmail as a draft', req.body.reason);
     res.json({ ok: true, thread: store.getThread(m.thread.id) });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -1124,7 +1129,7 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
     const sentAt = Date.now();
     store.setMailInfo(m.thread.id, m.name, { sentAt, sentVersion: m.version, messageId: out.messageId, draftId: null });
     if (m.thread.kind === 'card') {
-      if (m.thread.state === 'ready') cards.decideCard(m.thread, 'accepted', 'sent', req.body.reason);
+      if (m.thread.state === 'ready' && !store.stackClosureError(m.thread)) cards.decideCard(m.thread, 'accepted', 'sent', req.body.reason);
     } else {
       // A note in the thread, so Claude and the next brain update know it went out.
       store.appendMessage(m.thread.id, {
@@ -1135,7 +1140,8 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
     }
     // A reply sent from a mail thread finishes that thread: it leaves the inbox, as if he
     // had marked it done (Florian, 17-11-2026). The next brain update files and archives it.
-    const closed = closesOnSend(store.getThread(m.thread.id), m.mail);
+    const candidate = closesOnSend(store.getThread(m.thread.id), m.mail);
+    const closed = candidate && !store.stackClosureError(candidate) ? candidate : null;
     if (closed) {
       queue.recordDecision('done', closed);
       store.updateThread(closed.id, { state: 'done', doneAt: Date.now(), error: '' });
@@ -1201,6 +1207,8 @@ app.post('/api/threads/:id/card', (req, res) => {
   if (thread.kind !== 'card' || thread.state !== 'ready') return res.status(409).json({ error: 'This card has already been decided.' });
   const outcome = req.body.outcome === 'accepted' ? 'accepted' : req.body.outcome === 'declined' ? 'declined' : null;
   if (!outcome) return res.status(400).json({ error: 'Accept or decline.' });
+  const blocked = store.stackClosureError(thread);
+  if (blocked) return res.status(409).json({ error: blocked });
   const entry = cards.decideCard(thread, outcome, outcome === 'accepted' ? 'copied' : '', req.body.reason);
   res.json({ thread: store.getThread(thread.id), started: entry.started ? store.getThread(entry.started.id) : null });
 });

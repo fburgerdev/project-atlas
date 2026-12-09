@@ -395,10 +395,26 @@ export function redactThreadsInMemory(clean) {
   return n;
 }
 
+// A lead stays open while a child from its current round still needs work.
+export function stackClosureError(lead) {
+  if (!lead?.stack) return '';
+  if (lead.stack.state === 'merging') return 'The stack is merging into main. Close this thread after the merge finishes.';
+  for (const t of threads.values()) {
+    if (t.stackOf === lead.id && t.round === lead.stack.round && t.kind === 'stack-task' && ['queued', 'running', 'stuck'].includes(t.taskState)) {
+      return `The stack has unfinished tasks. "${t.title}" is ${t.taskState}. Finish or drop unfinished tasks before closing this thread.`;
+    }
+  }
+  return '';
+}
+
 // `quiet` skips the disk write and is for fast-changing display fields only.
 export function updateThread(id, patch, { quiet = false } = {}) {
   const meta = threads.get(id);
   if (!meta) return null;
+  if (patch.state === 'done') {
+    const blocked = stackClosureError(meta);
+    if (blocked) throw new Error(blocked);
+  }
   Object.assign(meta, patch);
   // When this state was last changed, on whichever computer: tells two copies of a thread apart (datasync.pickThread).
   meta.changedAt = Date.now();
