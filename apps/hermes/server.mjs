@@ -1,5 +1,5 @@
 // Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
-// Google and Claude come from Atlas (lib/atlas-connect.mjs); the look from lib-ui.
+// Atlas brokers Gmail requests and provides the sorting model connection.
 
 import http from 'node:http';
 import { createOutlook } from './lib/outlook.mjs';
@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
 import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
 import { loadBrain } from './lib/brain.mjs';
@@ -35,7 +36,14 @@ const KEY = process.env.HERMES_KEY || '';
 const store = openStore(DATA);
 const chats = openChats(DATA);
 const outlook = createOutlook({ dir: DATA, store, clientId: process.env.HERMES_MICROSOFT_CLIENT_ID || connection('microsoft-client-id')?.key });
-const readOriginal = id => id.startsWith('outlook-m-') ? outlook.original(id) : gmail.getMessage(id);
+const otherProvider = item => item?.source === 'whatsapp' || item?.provider === 'outlook' || item?.source === 'outlook';
+const visibleTo = (item, account) => otherProvider(item) || Boolean(account && item?.provider === 'gmail' && item.account === account);
+async function localMessage(id, action) {
+  const item = store.data.items[id];
+  if (!item || item.provider !== 'gmail' || !item.account || !item.messageId) throw denied();
+  return withGmail(syncScope(item.account), () => action(item.messageId));
+}
+const readOriginal = id => id.startsWith('outlook-m-') ? outlook.original(id) : localMessage(id, gmail.getMessage);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // WhatsApp, receive only; starts once he has linked it (button on the page). Every message
@@ -69,7 +77,8 @@ async function sync(reason) {
       const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) };
       await outlook.sync(deps);
       let r = { unread: 0, added: 0 };
-      if (connection('google') || !outlook.status().account) r = await syncOnce(store, deps, log);
+      const account = await currentAccount();
+      if (account) r = await withGmail(syncScope(account), () => syncOnce(store, { ...deps, account }, log));
       else {
         store.data.lastSync = Date.now();
         store.data.lastError = '';
@@ -102,6 +111,13 @@ export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
+    const serviceRequest = ['authorization', 'x-atlas-account', 'x-atlas-delegate', 'x-atlas-athena'].some(h => req.headers[h] !== undefined);
+    // The browser identifies its local UI calls explicitly. A service request with
+    // missing credentials must never acquire sync authority on a UI route.
+    const localUI = req.headers['x-hermes-ui'] === '1' && !serviceRequest && !req.headers['x-hermes-key'] &&
+      req.headers['sec-fetch-site'] !== 'cross-site' &&
+      (!req.headers.origin || new URL(req.headers.origin).host === req.headers.host);
+    if (serviceRequest && !p.startsWith('/api/mail/') && !decodeURIComponent(p).startsWith('/api/text/wa:')) throw denied();
     if (p === '/api/health') return send(res, 200, { ok: true });
     if (p.startsWith('/api/outlook/')) {
       if (p === '/api/outlook/status') return send(res, 200, outlook.status());
@@ -116,20 +132,34 @@ export const server = http.createServer(async (req, res) => {
       return send(res, 404, { error: 'Unknown Outlook action.' });
     }
     if (p === '/api/state') {
+      const account = localUI && await currentAccount().catch(() => null);
+      const allowed = account && await check(syncScope(account)).then(() => true, () => false);
       return send(res, 200, {
-        ...view(store), nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
+        ...view(store, item => visibleTo(item, allowed && account)),
+        spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
         whatsapp: whatsapp.state(),
-        connected: { google: Boolean(connection('google')), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
+        connected: { google: Boolean(allowed), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
       });
     }
     if (p === '/api/whatsapp/link' && req.method === 'POST') { whatsapp.link(); return send(res, 200, { ok: true }); }
-    if (p === '/api/sync' && req.method === 'POST') { await sync('by hand'); return send(res, 200, { ok: true }); }
+    if (p === '/api/sync' && req.method === 'POST') {
+      if (!localUI) throw denied();
+      await sync('by hand'); return send(res, 200, { ok: true });
+    }
     if (p === '/api/ack' && req.method === 'POST') {
       let ids; try { ids = JSON.parse(await readBody(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids missing' });
-      const done = acknowledge(store, ids.map(String));
-      const failed = [];
-      for (const id of done.filter((i) => !i.startsWith('wa:') && !i.startsWith('outlook-m-'))) { try { await gmail.markRead(id); } catch (e) { failed.push(id); log('mark read failed:', e.message); } }
+      const marked = [], failed = [];
+      for (const id of ids.map(String)) {
+        const item = store.data.items[id];
+        if (!item || item.state !== 'new') continue;
+        if (!otherProvider(item)) {
+          if (!localUI) { failed.push(id); continue; }
+          try { await localMessage(id, gmail.markRead); } catch { failed.push(id); continue; }
+        }
+        marked.push(id);
+      }
+      const done = acknowledge(store, marked);
       return send(res, 200, { done, failed });
     }
     // Mail for the other apps (Hestia): read live from Gmail, never stored. With HERMES_KEY
@@ -137,6 +167,22 @@ export const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/mail/')) {
       if (KEY && req.headers['x-hermes-key'] !== KEY) return send(res, 401, { error: 'Hermes wants its key (x-hermes-key).' });
       const q = url.searchParams;
+      const athenaKey = req.headers['x-atlas-athena'];
+      if (req.headers['x-atlas-delegate'] !== undefined) throw denied();
+      let scope = readScope(req.headers);
+      if (athenaKey !== undefined) {
+        if (req.headers.authorization !== undefined || req.headers['x-atlas-account'] !== undefined ||
+            !['/api/mail/changes', '/api/mail/evidence'].includes(p)) throw denied();
+        scope = { ...syncScope(p.endsWith('/evidence') ? q.get('account') : await currentAccount().catch(() => null)), athena: athenaKey };
+      }
+      const managed = work => withGmail(scope, work);
+      const readableAccount = async () => {
+        try { await check(scope); return scope.account; } catch { return null; }
+      };
+      const report = account => {
+        res.setHeader('X-Atlas-Gmail-Read', account ? 'allowed' : 'denied');
+        return { allowed: Boolean(account), account: account || null };
+      };
       if (p === '/api/mail/evidence') {
         if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
         return send(res, 200, await readEvidence(q, {
@@ -145,7 +191,15 @@ export const server = http.createServer(async (req, res) => {
             return { mailbox: m.scope.mailboxKey, conversationId: m.threadId, messageId: m.id,
               text: m.text, from: m.from, to: m.to, date: m.date, subject: m.subject, attachments: m.attachments };
           },
-          gmail: ({ messageId }) => mail.readMessage(messageId),
+          gmail: ({ messageId, conversationId }) => {
+            if (q.has('account') && q.get('account') !== scope.account) throw denied();
+            if (athenaKey !== undefined) {
+              const item = store.data.items['gmail-' + scope.account + '-' + messageId];
+              if (!item || item.account !== scope.account || item.threadId !== conversationId)
+                throw Object.assign(new Error('No matching published Gmail message'), { status: 404 });
+            }
+            return managed(async () => ({ ...await mail.readMessage(messageId), account: scope.account }));
+          },
           whatsapp: ({ conversationId, messageId }) => exactMessage(chats, conversationId, messageId),
         }));
       }
@@ -160,18 +214,38 @@ export const server = http.createServer(async (req, res) => {
         if (!/^\d+$/.test(since || '') || !Number.isSafeInteger(Number(since))) {
           return send(res, 400, { error: 'since must be a nonnegative timestamp in milliseconds' });
         }
-        return send(res, 200, store.changesSince(Number(since)));
+        const gmailSince = q.get('gmailSince') ?? since;
+        if (!/^\d+$/.test(gmailSince) || !Number.isSafeInteger(Number(gmailSince))) return send(res, 400, { error: 'Invalid Gmail cursor' });
+        const batch = store.changesSince(Math.min(Number(since), Number(gmailSince)));
+        const account = await readableAccount();
+        const gmailRead = report(account);
+        let withheld = false;
+        const changes = batch.changes.filter(change => {
+          const item = change.item || change;
+          if (otherProvider(item) || (change.type === 'removed' && /^(wa:|outlook-m-)/.test(item.id)))
+            return change.changedAt > Number(since);
+          if (!account && item.provider === 'gmail') withheld = true;
+          return visibleTo(item, account) && change.changedAt > Number(gmailSince);
+        });
+        return send(res, 200, { changes, gmailRead,
+          fetchedAt: !withheld || q.has('gmailSince') ? Math.max(Number(since), batch.fetchedAt) : Number(since),
+          gmailFetchedAt: account ? Math.max(Number(gmailSince), batch.fetchedAt) : Number(gmailSince) });
       }
       if (p === '/api/mail/since') {
         const t = Number(q.get('t'));
         if (!Number.isFinite(t) || t <= 0) return send(res, 400, { error: 't (a moment in ms) missing' });
-        return send(res, 200, await mail.since(t));
+        return send(res, 200, await managed(() => mail.since(t)));
       }
       if (p === '/api/mail/search') {
         if (!q.get('q')) return send(res, 400, { error: 'q missing' });
-        return send(res, 200, await mail.search({ query: q.get('q'), max: q.get('max') }));
+        return send(res, 200, await managed(() => mail.search({ query: q.get('q'), max: q.get('max') })));
       }
-      if (p === '/api/mail/handoff') return send(res, 200, handoffList(store, chats));
+      if (p === '/api/mail/handoff' || p === '/api/mail/waiting') {
+        const account = await readableAccount();
+        report(account);
+        const visible = item => visibleTo(item, account);
+        return send(res, 200, p.endsWith('/waiting') ? waitingOpen(store).filter(visible) : handoffList(store, chats, visible));
+      }
       // WhatsApp since a moment, for the brain update (chats.mjs: one-to-one in full, groups where it mattered).
       if (p === '/api/mail/whatsapp/since') {
         const t = Number(q.get('t'));
@@ -179,10 +253,11 @@ export const server = http.createServer(async (req, res) => {
         return send(res, 200, { chats: chatsSince(store, chats, t), linked: whatsapp.state().status === 'open' });
       }
       // Waiting For events: rows answered, rows to add. Hestia files them and says done.
-      if (p === '/api/mail/waiting') return send(res, 200, waitingOpen(store));
       let mw = /^\/api\/mail\/waiting\/([\w-]+)\/done$/.exec(p);
       if (mw && req.method === 'POST') {
         let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        const event = store.data.waiting.find(e => e.id === mw[1]);
+        if (event && !otherProvider(event) && !visibleTo(event, await readableAccount())) throw denied();
         if (!waitingDone(store, mw[1], body.result)) return send(res, 404, { error: 'no such event' });
         log(`waiting for: ${mw[1]} filed by Hestia (${body.result || 'done'})`);
         return send(res, 200, { ok: true });
@@ -191,37 +266,42 @@ export const server = http.createServer(async (req, res) => {
       let mm = /^\/api\/mail\/handoff\/((?:wa:)?[\w-]+)\/taken$/.exec(decodeURIComponent(p));
       if (mm && req.method === 'POST') {
         let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        const item = store.data.items[mm[1]];
+        if (item && !otherProvider(item) && !visibleTo(item, await readableAccount())) throw denied();
         if (!markHanded(store, mm[1], { thread: body.thread })) return send(res, 404, { error: 'no such item' });
         log(`handoff: ${mm[1]} taken by Hestia${body.thread ? ` (thread ${body.thread})` : ''}`);
         return send(res, 200, { ok: true });
       }
       mm = /^\/api\/mail\/thread\/([\w-]+)$/.exec(p);
-      if (mm) return send(res, 200, await mail.readThread({ threadId: mm[1] }));
+      if (mm) return send(res, 200, await managed(() => mail.readThread({ threadId: mm[1] })));
       mm = /^\/api\/mail\/message\/([\w-]+)$/.exec(p);
       if (mm) {
         if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
-        return send(res, 200, await mail.readMessage(mm[1]));
+        return send(res, 200, await managed(() => mail.readMessage(mm[1])));
       }
       mm = /^\/api\/mail\/attachment\/([\w-]+)\/([\w.-]+)$/.exec(p);
-      if (mm) return send(res, 200, await mail.attachment({ messageId: mm[1], part: mm[2] }));
+      if (mm) return send(res, 200, await managed(() => mail.attachment({ messageId: mm[1], part: mm[2] })));
       return send(res, 404, { error: 'no such mail route' });
     }
     let m = /^\/api\/code\/([\w-]+)$/.exec(p);
     if (m) {
       // Read live from Gmail, never stored.
+      if (!m[1].startsWith('outlook-m-') && !localUI) throw denied();
       const msg = await readOriginal(m[1]);
       return send(res, 200, { code: extractCode(msg.subject, msg.text) || '' });
     }
     m = /^\/api\/code\/([\w-]+)\/copied$/.exec(p);
     if (m && req.method === 'POST') {
       if (m[1].startsWith('outlook-m-')) { acknowledge(store, [m[1]]); return send(res, 200, { ok: true }); }
-      await gmail.trash(m[1]);
+      if (!localUI) throw denied();
+      await localMessage(m[1], gmail.trash);
       delete store.data.items[m[1]];
       store.save();
       return send(res, 200, { ok: true });
     }
     m = /^\/api\/text\/(wa:[\w-]+)$/.exec(decodeURIComponent(p));
     if (m) {
+      if (serviceRequest && KEY && req.headers['x-hermes-key'] !== KEY) throw denied();
       const it = store.data.items[m[1]];
       if (!it) return send(res, 404, { error: 'gone' });
       const text = it.chat ? conversationText(chats, it.chat, { mark: it.messages, until: it.date }) : '';
@@ -229,9 +309,11 @@ export const server = http.createServer(async (req, res) => {
     }
     m = /^\/api\/text\/([\w-]+)$/.exec(p);
     if (m) {
+      if (!m[1].startsWith('outlook-m-') && !localUI) throw denied();
       const msg = await readOriginal(m[1]);
       return send(res, 200, { from: msg.from, to: msg.to, subject: msg.subject, text: msg.text.slice(0, 50_000), files: msg.files });
     }
+    if (p === '/settings/gmail') { res.writeHead(302, { Location: settingsURL() }); return res.end(); }
     if (p === '/tokens.css') {
       const file = existsSync(TOKENS_CACHE) ? TOKENS_CACHE : path.join(PUBLIC, 'tokens.css');
       res.writeHead(200, { 'Content-Type': 'text/css' });

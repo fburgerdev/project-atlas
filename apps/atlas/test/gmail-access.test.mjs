@@ -28,7 +28,7 @@ function fixture(t, connected = true, onRefresh) {
   const hermes = { authorization: key('hermes') };
   const both = { ...hermes, 'x-atlas-delegate': key('hestia') };
   const account = access.status().accounts[0]?.account;
-  return { access, account, hermes, both, calls, connect, start, connections };
+  return { access, account, hermes, both, calls, connect, start, connections, key };
 }
 
 test('existing handover keeps both workloads, secrets stay server-side and scopes stay intact', async t => {
@@ -104,4 +104,19 @@ test('UI grant mutation requires matching loopback Host, Origin and JSON', async
   assert.equal(await run({ ...local, origin: undefined }), 403);
   assert.equal(await run({ ...local, 'content-type': 'text/plain' }), 400);
   assert.equal(await run(local), 200);
+});
+
+test('Athena proof is valid only for Hermes checks and exact GET message evidence', async t => {
+  const { access, account, hermes, both, calls, key } = fixture(t);
+  const proof = { ...hermes, 'x-atlas-athena': key('athena').slice('Bearer '.length) };
+  const input = { account, action: 'inbox-sync', path: '/messages/m1?format=full' };
+  await access.operation(input, proof);
+  const before = calls.length;
+  for (const path of ['/messages', '/threads/t1', '/messages/m1/attachments/part']) {
+    await assert.rejects(access.operation({ ...input, path }, proof), { status: 403 });
+  }
+  await assert.rejects(access.operation({ ...input, method: 'POST', path: '/messages/m1/trash' }, proof), { status: 403 });
+  await assert.rejects(access.operation({ ...input, action: 'read' }, { ...proof, ...both }), { status: 403 });
+  await assert.rejects(access.operation(input, { ...hermes, 'x-atlas-athena': 'wrong' }), { status: 403 });
+  assert.equal(calls.length, before);
 });

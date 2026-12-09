@@ -134,7 +134,7 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   if (!server.listening) await once(server,'listening');
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base='http://127.0.0.1:'+server.address().port;
-  const call=(route,data)=>httpFetch(base+route,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','x-hermes-key':'test-key'},body:data && JSON.stringify(data)});
+  const call=(route,data)=>httpFetch(base+route,{method:data?'POST':'GET',headers:{'Content-Type':'application/json',...(route.startsWith('/api/mail/') ? {'x-hermes-key':'test-key'} : {'x-hermes-ui':'1'})},body:data && JSON.stringify(data)});
   assert.match(await (await call('/')).text(),/Outlook settings/);
   assert.equal((await call('/api/outlook/connect',{kind:'work'})).status,200);
   assert.equal((await call('/api/outlook/finish',{})).status,200);

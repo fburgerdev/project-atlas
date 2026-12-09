@@ -40,7 +40,7 @@ export function createGmailAccess({ directory, connections, request = fetch }) {
     const existing = current();
     atomic(stateFile, existing ? { [existing.account]: { hermes: true, hestia: true } } : {});
   }
-  for (const app of Object.keys(actions)) {
+  for (const app of [...Object.keys(actions), 'athena']) {
     const file = path.join(directory, app + '.key');
     if (!fs.existsSync(file)) fs.writeFileSync(file, randomBytes(32).toString('base64url'), { flag: 'wx', mode: 0o600 });
   }
@@ -57,7 +57,10 @@ export function createGmailAccess({ directory, connections, request = fetch }) {
     if (!Object.hasOwn(actions, app) || actions[app] !== action || typeof allowed !== 'boolean') throw fail(400, 'Invalid grant');
     if (current()?.account !== account || !account) throw fail(409, 'Account changed');
     const state = read(stateFile);
-    state[account] = { ...state[account], [app]: allowed };
+    const prior = state[account] || {};
+    if ((prior[app] === true) !== allowed) {
+      state[account] = { ...prior, [app]: allowed, revisions: { ...prior.revisions, [app]: randomUUID() } };
+    }
     atomic(stateFile, state);
     return status();
   }
@@ -67,17 +70,23 @@ export function createGmailAccess({ directory, connections, request = fetch }) {
     const supplied = Buffer.from(header || '');
     if (key.length !== 43 || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw denied();
   }
-  function authorize({ account, action }, headers) {
+  function authorize({ account, action, revision }, headers) {
     authenticate('hermes', headers.authorization);
     const a = current();
     if (!a || a.account !== account) throw denied();
     const g = grants(account);
     if (g.hermes !== true) throw denied();
+    if (headers['x-atlas-athena'] !== undefined) {
+      if (action !== actions.hermes) throw denied();
+      authenticate('athena', 'Bearer ' + headers['x-atlas-athena']);
+    }
     if (action === actions.hestia) {
       authenticate('hestia', headers['x-atlas-delegate']);
       if (g.hestia !== true) throw denied();
     } else if (action !== actions.hermes || headers['x-atlas-delegate'] !== undefined) throw denied();
-    return a;
+    const stamp = [g.revisions?.hermes || 'initial', ...(action === actions.hestia ? [g.revisions?.hestia || 'initial'] : [])].join('/');
+    if (revision !== undefined && stamp !== revision) throw denied();
+    return { ...a, revision: stamp };
   }
 
   let cache;
@@ -90,6 +99,7 @@ export function createGmailAccess({ directory, connections, request = fetch }) {
     const allowedParams = ['q', 'maxResults', 'pageToken', 'format', 'metadataHeaders'];
     if ([...query.keys()].some((key) => !allowedParams.includes(key))) throw denied();
     const get = method === 'GET' && body === undefined && (/^\/messages(?:\/[\w-]+(?:\/attachments\/[\w-]+)?)?$/.test(endpoint) || /^\/threads\/[\w-]+$/.test(endpoint));
+    if (headers['x-atlas-athena'] !== undefined && !(get && /^\/messages\/[\w-]+$/.test(endpoint))) throw denied();
     const post = input.action === actions.hermes && method === 'POST' && !target.includes('?');
     const mark = post && /^\/messages\/[\w-]+\/modify$/.test(endpoint) && JSON.stringify(body) === '{"removeLabelIds":["UNREAD"]}';
     const trash = post && /^\/messages\/[\w-]+\/trash$/.test(endpoint) && body === undefined;
@@ -102,12 +112,12 @@ export function createGmailAccess({ directory, connections, request = fetch }) {
       if (!token?.access_token) throw fail(502, 'Google credential refresh failed');
       cache = { account: a.account, token: token.access_token, expires: Date.now() + (Number(token.expires_in) || 3600) * 1000 };
     }
-    authorize(input, headers); // The handover or grants may have changed during refresh.
+    authorize({ ...input, revision: a.revision }, headers); // The handover or grants may have changed during refresh.
     const res = await request(gmail + target, { method, redirect: 'error', headers: { Authorization: 'Bearer ' + cache.token,
       ...(mark ? { 'Content-Type': 'application/json' } : {}) }, ...(mark ? { body: JSON.stringify(body) } : {}) });
     if (!res.ok) throw fail(res.status, 'Google Gmail operation failed');
     const result = res.status === 204 ? {} : await res.json();
-    authorize(input, headers);
+    authorize({ ...input, revision: a.revision }, headers);
     return result;
   }
   return { status, setGrant, authorize, operation };
@@ -129,7 +139,10 @@ export async function gmailAccessRoute(access, req, res, p, port, readBody, send
       if (req.headers.origin !== 'http://' + host || req.headers.authorization) return send(res, 403, { error: 'Atlas UI origin required' });
       return send(res, 200, access.setGrant(input));
     }
-    if (p === '/api/gmail-access/check') { access.authorize(input, req.headers); return send(res, 200, { allowed: true }); }
+    if (p === '/api/gmail-access/check') {
+      const { revision } = access.authorize(input, req.headers);
+      return send(res, 200, { allowed: true, ...(input.versioned && { revision }) });
+    }
     if (p === '/api/gmail-access/request') return send(res, 200, await access.operation(input, req.headers));
     return send(res, 404, { error: 'Unknown Gmail access route' });
   } catch (e) {
