@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const view = $('viewport');
 const index = new Map(), children = new Map();
-let selected = null, page = 0, matchPage = 0, bounds, scale = 1, x = 0, y = 0;
+let selected = null, matchPage = 0, scale = 1, x = 0, y = 0;
 const button = (label, action) => {
   const b = document.createElement('button');
   b.textContent = label;
@@ -22,11 +22,14 @@ function pathTo(id) {
 }
 function choose(id) {
   selected = id;
-  page = matchPage = 0;
+  matchPage = 0;
   $('search').value = '';
   search();
-  draw();
-  document.querySelector('.current')?.focus({preventScroll:true});
+  updateTrail();
+  const p = points.get(id);
+  if (p) { autoFit = false; scale = Math.max(scale, 1); x = view.clientWidth/2 - p.x*scale; y = view.clientHeight/2 - p.y*scale; paint(); }
+  else fit();
+  view.focus({preventScroll:true});
 }
 function paginate(el, count, size, offset, change) {
   const pages = Math.ceil(count / size);
@@ -58,72 +61,145 @@ function search() {
   paginate(pager, results.length, 8, matchPage, i => { matchPage = i; search(); });
   el.append(list, pager);
 }
-function transform() { $('world').style.transform = 'translate('+x+'px,'+y+'px) scale('+scale+')'; }
-function fit() {
-  if (!bounds) return;
-  scale = Math.min(1.25, (view.clientWidth - 24) / bounds.w, (view.clientHeight - 24) / bounds.h);
-  x = view.clientWidth/2 - bounds.cx * scale;
-  y = view.clientHeight/2 - bounds.cy * scale;
-  transform();
-}
-function zoom(factor, cx = view.clientWidth/2, cy = view.clientHeight/2) {
-  const next = Math.max(.25, Math.min(3, scale * factor));
-  x = cx - (cx - x) * next / scale;
-  y = cy - (cy - y) * next / scale;
-  scale = next;
-  transform();
-}
-function draw() {
-  const active = index.get(selected);
+const canvas = $('graph');
+const ctx = canvas.getContext('2d');
+const points = new Map();
+let links = [], heat = 0, frame = 0, held = null, autoFit = true;
+const palette = getComputedStyle(document.documentElement);
+const color = (key, fallback) => palette.getPropertyValue('--'+key).trim() || fallback;
+const colors = {line:color('faint','#646780'),text:color('moon','#c9cde0'),hub:color('amber','#f5b75c'),branch:color('sea','#2fbfb0')};
+
+function updateTrail() {
   const trail = $('trail');
   trail.replaceChildren(button('GTD brain', () => choose(null)));
   for (const n of pathTo(selected)) trail.append('›', button(n.title, () => choose(n.id)));
-  const compact = view.clientWidth < 620;
-  const size = compact ? 3 : 6;
-  const items = children.get(selected) || [];
-  page = Math.max(0, Math.min(page, Math.ceil(items.length/size)-1));
-  const visible = items.slice(page*size,(page+1)*size);
-  const origin = {id:selected, title:active?.title ?? 'GTD brain', meta:active ? kind(active) : index.size+' items', role:'current', x:0, y:0};
-  const points = [origin];
-  if (active && !compact) {
-    const p = index.get(active.parent);
-    points.push({id:p?.id ?? null,title:p?.title ?? 'GTD brain',meta:'Parent',role:'parent',x:-240,y:0});
+}
+function layout() {
+  const previous = new Map(points);
+  points.clear(); links = [];
+  // Allocate each branch an angular sector proportional to its leaf count.
+  const weights = new Map();
+  function weight(n) {
+    const w = Math.max(1,(children.get(n.id)||[]).reduce((sum,c)=>sum+weight(c),0));
+    weights.set(n.id,w); return w;
   }
-  visible.forEach((n,i) => points.push({id:n.id,title:n.title,meta:kind(n),role:'child',
-    x:compact ? 35 : 250, y:compact ? 104+i*80 : (i-(visible.length-1)/2)*82}));
-  $('nodes').replaceChildren();
-  $('edges').replaceChildren();
-  for (const p of points) {
-    const b = button('', () => choose(p.id));
-    b.className = 'node '+p.role;
-    b.style.left = p.x+'px'; b.style.top = p.y+'px';
-    b.title = p.title;
-    const title = document.createElement('strong'), meta = document.createElement('small');
-    title.textContent = p.title; meta.textContent = p.meta;
-    b.append(title,meta);
-    $('nodes').append(b);
-    if (p === origin) continue;
-    const line = document.createElementNS('http://www.w3.org/2000/svg','path');
-    line.setAttribute('d',compact ? 'M -80 0 H -88 V '+p.y+' H '+p.x : 'M 0 0 C '+p.x/2+' 0 '+p.x/2+' '+p.y+' '+p.x+' '+p.y);
-    $('edges').append(line);
+  const roots = children.get(null)||[];
+  roots.forEach(weight);
+  function seed(group, start, end, depth, parent) {
+    const step = (end-start)/group.reduce((sum,n)=>sum+weights.get(n.id),0);
+    for (const n of group) {
+      const stop = start + step*weights.get(n.id), angle = (start+stop)/2;
+      const radius = depth * Math.max(85, Math.sqrt(index.size)*8);
+      const old = previous.get(n.id);
+      const p = {n,x:old?.x ?? Math.cos(angle)*radius,y:old?.y ?? Math.sin(angle)*radius,vx:0,vy:0,
+        hub:children.has(n.id),r:children.has(n.id)?7:4};
+      points.set(n.id,p);
+      if(parent) links.push([parent,p]);
+      seed(children.get(n.id)||[],start,stop,depth+1,p);
+      start = stop;
+    }
   }
-  const xs = points.map(p=>p.x), ys = points.map(p=>p.y);
-  bounds = {w:Math.max(...xs)-Math.min(...xs)+184,h:Math.max(...ys)-Math.min(...ys)+66,
-    cx:(Math.max(...xs)+Math.min(...xs))/2,cy:(Math.max(...ys)+Math.min(...ys))/2};
-  fit();
-  paginate($('pages'),items.length,size,page,i=>{page=i;draw();});
+  seed(roots,0,Math.PI*2,1,null);
+  updateTrail();
+  wake();
+}
+function physics() {
+  const cells = new Map(), reach = 95;
+  for (const p of points.values()) {
+    const i=Math.floor(p.x/reach), j=Math.floor(p.y/reach);
+    for(let u=i-1;u<=i+1;u++) for(let v=j-1;v<=j+1;v++) {
+      for(const q of cells.get(u+','+v)||[]) {
+        const dx=p.x-q.x || .02, dy=p.y-q.y || .01, d=Math.hypot(dx,dy);
+        if(d>=reach) continue;
+        const f=Math.min(3, (reach-d)*.09)/d*heat;
+        p.vx+=dx*f; p.vy+=dy*f; q.vx-=dx*f; q.vy-=dy*f;
+      }
+    }
+    const key=i+','+j;
+    if(!cells.has(key)) cells.set(key,[]);
+    cells.get(key).push(p);
+  }
+  for(const [a,b] of links) {
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
+    const f=(d-(b.hub?110:52))*.035*heat/d;
+    a.vx+=dx*f; a.vy+=dy*f; b.vx-=dx*f; b.vy-=dy*f;
+  }
+  for(const p of points.values()) {
+    if(p===held){p.vx=p.vy=0;continue;}
+    p.vx=(p.vx-p.x*.0009*heat)*.75; p.vy=(p.vy-p.y*.0009*heat)*.75;
+    p.x+=p.vx; p.y+=p.vy;
+  }
+}
+function wake() {
+  heat=1;
+  if(!frame) frame=requestAnimationFrame(tick);
+}
+function tick() {
+  frame=0; physics(); heat*=.954;
+  if(autoFit) fitCamera();
+  paint();
+  if(heat>.012) frame=requestAnimationFrame(tick);
+}
+function fitCamera() {
+  if(!points.size)return;
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const p of points.values()){left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);}
+  scale=Math.min(2,Math.max(1,view.clientWidth-48)/Math.max(40,right-left),Math.max(1,view.clientHeight-48)/Math.max(40,bottom-top));
+  x=view.clientWidth/2-(left+right)*scale/2; y=view.clientHeight/2-(top+bottom)*scale/2;
+}
+function fit(){autoFit=true;fitCamera();paint();}
+function zoom(factor,cx=view.clientWidth/2,cy=view.clientHeight/2){
+  autoFit=false;
+  const next=Math.max(Math.min(scale,.025),Math.min(8,scale*factor));
+  x=cx-(cx-x)*next/scale; y=cy-(cy-y)*next/scale; scale=next; paint();
+}
+function paint(){
+  const w=view.clientWidth,h=view.clientHeight,dpr=Math.min(devicePixelRatio||1,2);
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle=colors.line;ctx.beginPath();
+  for(const [a,b] of links){ctx.moveTo(x+a.x*scale,y+a.y*scale);ctx.lineTo(x+b.x*scale,y+b.y*scale);}
+  ctx.stroke();
+  const labels=[];
+  for(const p of points.values()){
+    const px=x+p.x*scale,py=y+p.y*scale;
+    if(px<0||py<0||px>w||py>h)continue;
+    ctx.fillStyle=p.n.id===selected||!p.n.parent?colors.hub:p.hub?colors.branch:colors.text;
+    const r=Math.max(2,Math.min(14,p.r*Math.sqrt(scale)));
+    ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();
+    if(p.n.id===selected||scale>1.3||p.hub)labels.push({p,px:px+r+3,py});
+  }
+  ctx.font='12px system-ui';ctx.textBaseline='middle';ctx.fillStyle=colors.text;
+  labels.sort((a,b)=>Number(b.p.n.id===selected)-Number(a.p.n.id===selected));
+  const used=[];
+  for(const {p,px,py} of labels){
+    const title=p.n.title.length>32?p.n.title.slice(0,31)+'…':p.n.title;
+    const end=px+ctx.measureText(title).width;
+    if(used.some(l=>Math.abs(l.py-py)<14 && l.end>px && end>l.px))continue;
+    used.push({px,py,end});ctx.fillText(title,px,py);
+  }
+}
+function hit(cx,cy){
+  const rect=view.getBoundingClientRect();
+  let closest=null, distance=13;
+  for(const p of points.values()){
+    const d=Math.hypot(cx-rect.left-x-p.x*scale,cy-rect.top-y-p.y*scale);
+    if(d<distance){closest=p;distance=d;}
+  }
+  return closest;
 }
 const pointers = new Map();
 let dragged = false, start;
 view.onpointerdown = e => {
   if (e.button !== 0) return;
-  if (!pointers.size) { dragged = false; start = [e.clientX,e.clientY]; }
+  if (!pointers.size) { held=hit(e.clientX,e.clientY); dragged = false; start = [e.clientX,e.clientY]; }
+  else held=null;
   pointers.set(e.pointerId,[e.clientX,e.clientY]);
   e.target.setPointerCapture(e.pointerId);
 };
 view.onpointermove = e => {
   const old = pointers.get(e.pointerId);
-  if (!old) return;
+  if (!old) {canvas.title=hit(e.clientX,e.clientY)?.n.title||'';return;}
   const other = [...pointers.entries()].find(([id])=>id !== e.pointerId)?.[1];
   dragged ||= Math.hypot(e.clientX-start[0], e.clientY-start[1]) > 4 || !!other;
   if (other) {
@@ -132,19 +208,27 @@ view.onpointermove = e => {
     const r = view.getBoundingClientRect();
     if (before && after) zoom(after/before,(old[0]+other[0])/2-r.left,(old[1]+other[1])/2-r.top);
   }
-  if (dragged) {
+  if (dragged && held) {
+    autoFit=false; held.x+=(e.clientX-old[0])/scale; held.y+=(e.clientY-old[1])/scale; wake(); paint();
+  } else if (dragged) {
+    autoFit=false;
     x += (e.clientX-old[0])/(other ? 2 : 1);
     y += (e.clientY-old[1])/(other ? 2 : 1);
-    transform();
+    paint();
   }
   pointers.set(e.pointerId,[e.clientX,e.clientY]);
 };
-view.onpointerup = view.onpointercancel = e => pointers.delete(e.pointerId);
+view.onpointerup = view.onpointercancel = e => {
+  pointers.delete(e.pointerId);
+  if(held && !dragged && e.type==='pointerup'){selected=held.n.id;updateTrail();paint();}
+  held=null;
+};
 view.addEventListener('click', e => { if (dragged && e.detail) e.stopPropagation(); },true);
 view.addEventListener('wheel',e=>{
   e.preventDefault();
   const r = view.getBoundingClientRect();
-  zoom(Math.exp(-Math.sign(e.deltaY)*.12),e.clientX-r.left,e.clientY-r.top);
+  const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?view.clientHeight:1);
+  zoom(Math.exp(-Math.max(-180,Math.min(180,pixels))*(e.ctrlKey?.009:.0025)),e.clientX-r.left,e.clientY-r.top);
 },{passive:false});
 $('search').oninput = () => { matchPage=0; search(); };
 $('fit').onclick = fit;
@@ -153,16 +237,17 @@ $('in').onclick = () => zoom(1.2);
 view.onkeydown = e => {
   const shifts = {ArrowLeft:[60,0],ArrowRight:[-60,0],ArrowUp:[0,60],ArrowDown:[0,-60]};
   if (Object.hasOwn(shifts,e.key)) {
+    autoFit=false;
     x += shifts[e.key][0];
     y += shifts[e.key][1];
-    transform();
+    paint();
   } else if (e.key === 'Home') fit();
   else if (e.key === '+' || e.key === '=') zoom(1.2);
   else if (e.key === '-') zoom(1/1.2);
   else return;
   e.preventDefault();
 };
-new ResizeObserver(draw).observe(view);
+new ResizeObserver(()=>{if(autoFit)fitCamera();paint();}).observe(view);
 function rows(id, values, empty) {
   $(id).replaceChildren(...(values.length ? values : [empty]).map(value=>{
     const li = document.createElement('li');
@@ -190,7 +275,7 @@ function render(data) {
     const url = new URL(data.settingsUrl,location.href);
     if (['http:','https:'].includes(url.protocol)) {link.href=url.href;link.hidden=false;}
   }
-  matchPage=0; search(); draw();
+  matchPage=0; search(); layout(); if(autoFit)fitCamera();paint();
 }
 async function load(refresh) {
   const control = $('refresh'), status = $('status');
