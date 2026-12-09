@@ -54,6 +54,26 @@
   ],
   "apps": [
     {
+      "id": "athena",
+      "name": "Athena",
+      "about": "GTD productivity management",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/athena",
+      "requires": [],
+      "optional": [],
+      "installs": []
+    },
+    {
+      "id": "deadalus",
+      "name": "Deadalus",
+      "about": "Artifact improvement",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/deadalus",
+      "requires": [],
+      "optional": [],
+      "installs": []
+    },
+    {
       "id": "atlas",
       "name": "Atlas",
       "about": "This workspace",

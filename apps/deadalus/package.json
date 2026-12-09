@@ -1,0 +1,7 @@
+{
+  "name": "deadalus",
+  "private": true,
+  "scripts": {
+    "start": "node ../../scripts/serve-placeholder.mjs"
+  }
+}
