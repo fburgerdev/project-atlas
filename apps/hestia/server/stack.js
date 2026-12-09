@@ -15,8 +15,7 @@
 //
 // At most three run at once (`stack.maxRunning`); the rest wait their turn. When one has
 // finished, the lead hears of it with a message from the app, and works on: it reads the
-// report, starts the next tasks, or tells Florian. A lead that called stack_wait stays
-// "working" meanwhile, so it reaches the inbox only when it has something for him.
+// report, starts the next tasks, or tells Florian. Between turns the lead is ready for input.
 //
 // When every task is in (none waiting, running or stuck) and a turn of the lead ends, the
 // stack's branch goes into main by itself (Florian, 29-11-2026: "Yes, by itself"), through a
@@ -54,7 +53,6 @@ const mergerOf = (leadId) => store.listThreads().find((t) => t.stackOf === leadI
 const OPEN = new Set(['queued', 'running']);
 const busyTasks = (leadId) => tasksOf(leadId).filter((t) => OPEN.has(t.taskState));
 export const busy = (leadId) => busyTasks(leadId).length > 0;
-
 // "2 of 3 in", for the lead's line and the inbox.
 export function progress(leadId) {
   const all = tasksOf(leadId).filter((t) => t.taskState !== 'dropped');
@@ -253,7 +251,7 @@ export async function settle(id) {
 
 // ---------- into main ----------
 
-// At the end of a lead's turn that does not wait: the stack goes into main once all is in.
+// At the end of a lead's turn, the stack goes into main once all tasks are in.
 export function leadEnded(leadId) {
   const lead = store.getThread(leadId);
   const stack = lead?.stack;

@@ -310,7 +310,7 @@ ${out}` };
         note(repair
           ? `The app ${tested} merged the fix into ${base} of ${full} and pushed it, on ${dateTimeDMY(Date.now())}. The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.`
           : `The app ${tested} merged the branch ${branch} into ${base} of ${full}${via === 'atlas' ? ' through Atlas, which pushed it (the vault on Mnemo, in the data repo)' : ' and pushed it'}, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.${full.toLowerCase() === (config?.repair?.repo || 'fburgerdev/project-atlas').toLowerCase() ? ' The app takes it as soon as nothing is running; while Claude works, the line at the top of the page offers to lock for the update.' : ''}`);
-        if (repair) store.updateThread(threadId, { state: 'done', doneAt: Date.now() });
+        if (repair && !store.stackClosureError(now)) store.updateThread(threadId, { state: 'done', doneAt: Date.now() });
         log(`ship: merged ${branch} into ${full} ${base}${result.ran ? ` after its tests passed${onGithub ? ' on GitHub' : ''}` : ' (no tests)'}`);
       };
       await (parallel ? repos.withMergeLock(full, step) : step());
