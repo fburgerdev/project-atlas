@@ -1,0 +1,32 @@
+import os from 'node:os';
+import path from 'node:path';
+import { waitingServer } from './lib/http.mjs';
+import { waitingService } from './lib/waiting.mjs';
+import { assessMessage, assessAnswer } from './lib/evidence.mjs';
+
+const env = process.env;
+async function get(base, route, headers) {
+  const res = await fetch(new URL(route, base), { headers, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(route + ' returned HTTP ' + res.status);
+  return res.json();
+}
+const service = waitingService({
+  dir: env.ATHENA_DATA || env.ATLAS_APP_DATA || path.join(os.homedir(), '.local', 'share', 'athena'),
+  note: () => get(env.MNEMO_URL || 'http://127.0.0.1:4730', '/api/note?path=Core/Waiting%20For.md'),
+  changes: since => get(env.HERMES_URL || 'http://127.0.0.1:4950', '/api/mail/changes?since=' + since,
+    env.HERMES_KEY ? { 'x-hermes-key': env.HERMES_KEY } : {}),
+  answers: () => get(env.HESTIA_URL || 'http://127.0.0.1:4317', '/api/clarifications/answers?source=athena'),
+  assessMessage, assessAnswer,
+});
+const server = waitingServer(service);
+server.listen(Number(env.PORT || 4760), '127.0.0.1', async () => {
+  async function round() {
+    try { await service.poll(); }
+    catch (e) { console.error('Athena feed:', e.message); }
+    try { await service.pullAnswers(); }
+    catch (e) { console.error('Athena answers:', e.message); }
+    setTimeout(round, 3 * 60_000).unref();
+  }
+  await round();
+});
+
