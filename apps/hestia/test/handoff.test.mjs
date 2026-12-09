@@ -19,8 +19,50 @@ const { getState } = await import('../server/state.js');
 const handoff = await import('../server/handoff.js');
 const runner = await import('../server/runner.js');
 runner.initRunner(config);
+// Exercise the real durable thread queue without launching background agents.
+(await import('../server/gate.js')).lockFor('update');
 
 test.after(() => { handoff.stop(); cleanup(root); });
+
+test('feed reader saves the returned time, drains overflow, cancels stale replies and retries a failed detail read', async () => {
+  const { openStore } = await import('../../hermes/lib/sync.mjs');
+  const { initHermes } = await import('../server/hermes.js');
+  const publisher = openStore(path.join(root, 'hermes'));
+  const now = Date.now();
+  for (let i = 0; i < 10; i++) publisher.data.items['msg' + i] = {
+    id: 'msg' + i, threadId: 'one-conversation', source: 'mail', date: now + i, replyNeeded: true, state: 'new',
+  };
+  publisher.save();
+  const times = [];
+  let detailAvailable = false;
+  initHermes({}, { fetch: async url => {
+    const request = new URL(url);
+    if (request.pathname === '/api/mail/handoff') return Response.json(Object.values(publisher.data.items));
+    if (request.pathname.startsWith('/api/text/')) return detailAvailable
+      ? Response.json({ text: 'chat context' }) : Response.json({}, { status: 503 });
+    assert.equal(request.pathname, '/api/mail/changes');
+    const time = Number(request.searchParams.get('since'));
+    times.push(time);
+    return Response.json(publisher.changesSince(time));
+  } });
+  const firstTime = publisher.changesSince(0).fetchedAt;
+  assert.equal((await handoff.pollFeed()).length, 8);
+  delete publisher.data.items.msg8;
+  publisher.save();
+  assert.equal((await handoff.pollFeed()).length, 1);
+  assert.deepEqual(times, [0, firstTime]);
+  publisher.data.items.msg0.state = 'read-elsewhere';
+  publisher.data.items['wa:new'] = { id: 'wa:new', chat: 'test-chat', source: 'whatsapp', date: now, replyNeeded: true, state: 'new' };
+  publisher.save();
+  await assert.rejects(handoff.pollFeed(), /503/);
+  const saved = publisher.changesSince(0).fetchedAt;
+  detailAvailable = true;
+  const [thread] = await handoff.pollFeed();
+  assert.equal(times.at(-1), saved);
+  assert.equal(store.getThread(thread).waItem, 'wa:new');
+  assert.match(store.readMessages(thread)[0].text, /chat context/);
+  assert.deepEqual(await handoff.pollFeed(), []);
+});
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const item = (id, threadId, date, more = {}) => ({ id, threadId, date, subject: `Mail ${id}`, fromName: 'Sarah', fromEmail: 'sarah@stw.de', summary: 'asks for a date', ...more });

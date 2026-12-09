@@ -226,13 +226,14 @@ export function copyThread(sourceId, { title }) {
   return updateThread(copy.id, { messageCount: count, extractedCount: count, spunFrom: sourceId, spunTitle: source.title, spunAt: count });
 }
 
-export function createThread({ title, kind = 'chat', sessionId = null, project = '', card = null }) {
+export function createThread({ title, kind = 'chat', sessionId = null, project = '', card = null, feedKey }) {
   const id = newId();
   const now = Date.now();
   const meta = {
     id,
     title: title || 'New thread',
     kind,
+    ...(feedKey && { feedKey }),
     state: 'ready', // working | ready | done
     sessionId,
     createdAt: now,
