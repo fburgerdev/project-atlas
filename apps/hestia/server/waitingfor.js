@@ -21,7 +21,12 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 // answered → 'removed' | 'gone' (already not there); asked → 'added' | 'exists' | 'no-section'.
 export function applyEvents(text, events) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
-  let lines = text.split(/\r?\n/);
+  const lines = text.split(/\r?\n/);
+  const endings = text.match(/\r?\n/g) || [];
+  function spliceLines(index, count, ...added) {
+    lines.splice(index, count, ...added);
+    endings.splice(index, count, ...added.map(() => nl));
+  }
   const results = {};
   for (const e of events) {
     if (e.kind === 'resolution') {
@@ -32,11 +37,10 @@ export function applyEvents(text, events) {
         if (/^#\s/.test(line)) { personTable = /^#\s+waiting on a person\s*$/i.test(line); section = ''; }
         else if (/^##\s/.test(line)) section = line.replace(/^##\s+/, '').trim();
         else if (personTable && section && section === e.section && isRow(line) && line === e.line) {
-          const [person, waitingOn] = cellsOf(line);
-          if (person === e.person && waitingOn === e.waitingOn && !/^person$/i.test(person)) matches.push(i);
+          matches.push(i);
         }
       }
-      if (matches.length === 1) lines.splice(matches[0], 1);
+      if (matches.length === 1) spliceLines(matches[0], 1);
       results[e.id] = matches.length > 1 ? 'ambiguous' : matches.length ? 'removed' : 'gone';
     } else if (e.kind === 'answered') {
       let i = lines.findIndex((l) => l.trimEnd() === String(e.line || '').trimEnd());
@@ -49,7 +53,7 @@ export function applyEvents(text, events) {
         });
       }
       if (i < 0) { results[e.id] = 'gone'; continue; }
-      lines.splice(i, 1);
+      spliceLines(i, 1);
       results[e.id] = 'removed';
     } else if (e.kind === 'asked') {
       const person = String(e.person || '').replace(/\|/g, '/').trim();
@@ -64,14 +68,14 @@ export function applyEvents(text, events) {
       // The section's table: its last line that starts with "|", before the next heading.
       let last = -1;
       for (let k = head + 1; k < end && !/^#{1,2}\s/.test(lines[k]); k++) if (lines[k].startsWith('|')) last = k;
-      if (last >= 0) lines.splice(last + 1, 0, row);
-      else lines.splice(head + 1, 0, '', '| Person | Waiting on | Chase by |', '|---|---|---|', row);
+      if (last >= 0) spliceLines(last + 1, 0, row);
+      else spliceLines(head + 1, 0, '', '| Person | Waiting on | Chase by |', '|---|---|---|', row);
       results[e.id] = 'added';
     } else {
       results[e.id] = 'unknown';
     }
   }
-  return { text: lines.join(nl), results };
+  return { text: lines.map((line, i) => line + (endings[i] ?? (i < lines.length - 1 ? nl : ''))).join(''), results };
 }
 
 const short = (e) => String(e.person || '').replace(/\[\[|\]\]/g, '').split(' (')[0].slice(0, 40);

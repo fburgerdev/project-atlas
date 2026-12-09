@@ -15,6 +15,8 @@ import { clarificationCard } from '../public/clarification.js';
 const request = { id: 'one', question: 'Did the document arrive?', person: 'Sam', waitingOn: 'Document', reason: 'Sam offered to send it' };
 const line = '| Sam | Document | Friday |';
 const resolution = { id: 'decision', section: 'Office', person: 'Sam', waitingOn: 'Document', line };
+const linked = { ...resolution, person: '[[Sam Example|Sam]]', waitingOn: 'Document A \\| B',
+  line: '| [[Sam Example|Sam]] | Document A \\| B | Friday |  ' };
 
 test('one question per source and ID, immutable answers after reload, stale cards withdrawn', () => {
   reconcile('alpha', [request, request]);
@@ -52,13 +54,24 @@ test('resolution removes only one exact row in its section, including on replay'
   assert.equal(apply(duplicate).results.decision, 'ambiguous');
 });
 
+test('Markdown pipe syntax, exact sections and mixed line endings survive resolution', () => {
+  const apply = text => applyEvents(text, [{ ...linked, kind: 'resolution' }]);
+  const prefix = '# Waiting on a person\r\n## Other\n' + linked.line + '\r\n## Office\n';
+  const edited = linked.line.replace('Friday', 'Tuesday');
+  const suffix = edited + '\r\n# Waiting on a trigger\n## Office\r\n' + linked.line;
+  assert.deepEqual(apply(prefix + linked.line + '\r\n' + suffix), { text: prefix + suffix, results: { decision: 'removed' } });
+  assert.deepEqual(apply(prefix + suffix), { text: prefix + suffix, results: { decision: 'gone' } });
+  const duplicates = prefix + linked.line + '\n' + linked.line + '\r\n' + suffix;
+  assert.deepEqual(apply(duplicates), { text: duplicates, results: { decision: 'ambiguous' } });
+});
+
 test('provider outage preserves cards and cutover, failed acknowledgement replays the committed result', async t => {
   let outage = false;
   let failAck = true;
   const applied = [];
   const server = http.createServer(async (req, res) => {
     if (outage) { res.writeHead(503).end(); return; }
-    if (req.url === '/api/waiting/work') { res.end(JSON.stringify({ requests: [request], resolutions: [resolution] })); return; }
+    if (req.url === '/api/waiting/work') { res.end(JSON.stringify({ requests: [request], resolutions: [linked] })); return; }
     if (req.url === '/api/waiting/applied') {
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -78,7 +91,7 @@ test('provider outage preserves cards and cutover, failed acknowledgement replay
   git(DATA_DIR, 'init', '--bare', '-q', '-b', 'main', remote);
   git(DATA_DIR, 'init', '-q', '-b', 'main', seed);
   fs.mkdirSync(path.join(seed, 'Core'));
-  fs.writeFileSync(path.join(seed, 'Core', 'Waiting For.md'), '# Waiting on a person\n## Office\n| Person | Waiting on | Chase by |\n|---|---|---|\n' + line + '\n');
+  fs.writeFileSync(path.join(seed, 'Core', 'Waiting For.md'), '# Waiting on a person\n## Office\n| Person | Waiting on | Chase by |\n|---|---|---|\n' + linked.line + '\n');
   git(seed, 'add', '.');
   git(seed, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'seed');
   git(seed, 'push', '-q', remote, 'main');
@@ -91,7 +104,7 @@ test('provider outage preserves cards and cutover, failed acknowledgement replay
     assert.equal(applied.length, 0);
   });
   const results = await fileOnce({ ...work, source: 'Athena', done: async (id, result) => {
-    if (git(remote, 'show', 'main:Core/Waiting For.md').includes(line)) throw new Error('row still present');
+    if (git(remote, 'show', 'main:Core/Waiting For.md').includes(linked.person)) throw new Error('row still present');
     await work.done(id, result);
   } });
   assert.deepEqual(results, { decision: 'removed' });

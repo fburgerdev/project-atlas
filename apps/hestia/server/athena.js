@@ -29,8 +29,12 @@ export async function refresh(config) {
   const pending = new Map();
   for (const r of resolutions) {
     if (!r || ['id', 'section', 'person', 'waitingOn', 'line'].some(k => typeof r[k] !== 'string' || !r[k])) throw new Error('Invalid Athena resolution');
-    const cells = r.line.split('|').slice(1, -1).map(s => s.trim());
-    if (!r.line.startsWith('|') || cells.length < 3 || cells[0] !== r.person || cells[1] !== r.waitingOn || /^person$/i.test(cells[0])) throw new Error('Invalid Athena row');
+    // Same cell boundaries as Athena's parseRows. Its raw line (including
+    // trailing whitespace) remains the identifier the writer must find.
+    const cells = r.line.trimEnd().slice(1).match(/(?:\[\[[^\]]*\]\]|\\.|[^|\\])*\|/g);
+    if (!r.line.startsWith('|') || /[\r\n]/.test(r.line) || !cells || cells.length < 3
+      || cells[0].slice(0, -1).trim() !== r.person || cells[1].slice(0, -1).trim() !== r.waitingOn
+      || /^(person|[-:\s]+)$/i.test(r.person)) throw new Error('Invalid Athena row');
     if (pending.has(r.id) && pending.get(r.id).line !== r.line) throw new Error('Conflicting Athena resolutions');
     if (pending.has(r.id) && pending.get(r.id).section !== r.section) throw new Error('Conflicting Athena sections');
     pending.set(r.id, r);
