@@ -1,0 +1,105 @@
+{
+  "instructions": "Place each item under the applicable horizon, area or project. Standalone projects and actions are allowed. Record what will reactivate a paused item. Reactivate someday items on an explicit decision.",
+  "types": {
+    "horizon-50000": {
+      "parents": [
+        null
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": []
+      }
+    },
+    "horizon-40000": {
+      "parents": [
+        null,
+        "horizon-50000"
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": []
+      }
+    },
+    "horizon-30000": {
+      "parents": [
+        null,
+        "horizon-40000"
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": []
+      }
+    },
+    "area": {
+      "parents": [
+        null,
+        "horizon-30000"
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": []
+      }
+    },
+    "project": {
+      "parents": [
+        null,
+        "area"
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": [
+          "paused",
+          "someday",
+          "done"
+        ],
+        "paused": [
+          "active"
+        ],
+        "someday": [
+          "active"
+        ],
+        "done": []
+      },
+      "requiresCondition": [
+        "paused"
+      ]
+    },
+    "next-action": {
+      "parents": [
+        null,
+        "project"
+      ],
+      "initial": "active",
+      "transitions": {
+        "active": [
+          "paused",
+          "someday",
+          "done"
+        ],
+        "paused": [
+          "active"
+        ],
+        "someday": [
+          "active"
+        ],
+        "done": []
+      },
+      "requiresCondition": [
+        "paused"
+      ]
+    },
+    "waiting-for": {
+      "parents": [
+        null,
+        "project"
+      ],
+      "initial": "waiting",
+      "transitions": {
+        "waiting": [
+          "resolved"
+        ],
+        "resolved": []
+      }
+    }
+  }
+}
