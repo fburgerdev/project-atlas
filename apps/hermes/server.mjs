@@ -113,6 +113,14 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/mail/')) {
       if (KEY && req.headers['x-hermes-key'] !== KEY) return send(res, 401, { error: 'Hermes wants its key (x-hermes-key).' });
       const q = url.searchParams;
+      if (p === '/api/mail/changes') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
+        const since = q.get('since');
+        if (!/^\d+$/.test(since || '') || !Number.isSafeInteger(Number(since))) {
+          return send(res, 400, { error: 'since must be a nonnegative timestamp in milliseconds' });
+        }
+        return send(res, 200, store.changesSince(Number(since)));
+      }
       if (p === '/api/mail/since') {
         const t = Number(q.get('t'));
         if (!Number.isFinite(t) || t <= 0) return send(res, 400, { error: 't (a moment in ms) missing' });

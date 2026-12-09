@@ -1,0 +1,11 @@
+# Categorized inbox changes
+
+Readers fetch `GET /api/mail/changes?since=0` for the first read. Use the existing `x-hermes-key` header when configured. The response has a `changes` array and a numeric `fetchedAt`. After processing the entire response, save that value locally and pass it as `since` on the next request. Each app keeps its own time. Reading leaves the feed available to every reader.
+
+`since` is an exclusive Unix millisecond timestamp. Hermes assigns the publication time when it saves an inbox change, including a late-arriving message. Changes from a single save share a time and are returned together. `fetchedAt` marks the latest included publication and stays at the same value on an empty poll. Use this returned time so differences between device clocks cannot skip changes. After an interrupted batch, retry with the previous time and apply each item version idempotently.
+
+`added` and `updated` carry the full published item version, including its stable ID, source, conversation ID, individual message IDs and available classification fields. `removed` carries the item ID. Each entry has a `changedAt`. Gmail items represent individual messages. A WhatsApp item represents a burst in a chat and lists the constituent messages. Inbox state includes acknowledgements and answers. The private Hestia handoff receipt belongs to the separate handoff endpoint.
+
+On upgrade Hermes publishes its existing inbox items as a starting snapshot. History begins there. Later updates and removals remain replayable after ordinary inbox cleanup. The scope is what Hermes records in its categorized inbox.
+
+Hestia polls every three minutes while Hermes mail is enabled on the device running background work. It saves the returned time together with pending replies, then opens up to eight reply threads per round. During its first read it checks the old handoff receipts and existing threads. Later reads use message identity, so a new request in an existing Gmail conversation can surface again. Each poll also reconciles pending work with newer classifications and removals before opening threads.

@@ -10,6 +10,7 @@
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { inboxFeed } from './feed.mjs';
 import { rulesFor, parseFrom, isGrey } from './classify.mjs';
 import { whoIs, whoIsNamed, notesAbout } from './brain.mjs';
 import { conversationText, dueForSorting, dueAsks, doneAsks } from './chats.mjs';
@@ -22,15 +23,22 @@ export function openStore(dir) {
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'items.json');
   let data = { items: {}, lastSync: 0, lastError: '', spam: 0, waiting: [], sentAfter: 0, sentSeen: {} };
-  try { data = { ...data, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch {}
-  return {
+  try { data = { ...data, ...JSON.parse(readFileSync(file, 'utf8')) }; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const journal = inboxFeed(dir, data);
+  const store = {
     data,
+    changesSince: journal.since,
     save() {
+      const update = journal.prepare();
       const tmp = file + '.tmp';
-      writeFileSync(tmp, JSON.stringify(data, null, 1));
+      writeFileSync(tmp, JSON.stringify({ ...data, feed: update.feed }, null, 1));
       renameSync(tmp, file);
+      journal.commit(update);
     },
   };
+  if (!data.feed) store.save();
+  return store;
 }
 
 const dmy = (ms) => {
