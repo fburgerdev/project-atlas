@@ -139,7 +139,11 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   assert.equal((await call('/api/outlook/connect',{kind:'work'})).status,200);
   assert.equal((await call('/api/outlook/finish',{})).status,200);
   await call('/api/outlook/add',{mailbox:'shared@example.org'});
-  await call('/api/sync',{});
+  ms.fail(true);
+  const partial = await (await call('/api/sync',{})).json();
+  assert.equal(partial.ok, false);
+  assert.match(partial.errors.join(' '), /Outlook/);
+  ms.fail(false);
   const feed=await (await call('/api/mail/changes?since=0')).json();
   const i=feed.changes.map(c=>c.item).find(i=>i.mailboxName==='shared@example.org');
   assert.equal(i.category,'invoice');
@@ -148,7 +152,12 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   q.set('mailbox','me'); assert.equal((await call('/api/mail/evidence?'+q)).status,404);
   assert.equal((await (await call('/api/text/'+i.id)).json()).text,'exact body');
   assert.deepEqual(await (await call('/api/ack',{ids:[i.id]})).json(),{done:[i.id],failed:[]});
+  const changelog = async () => (await (await call('/api/changelog')).json()).changes;
+  assert.ok((await changelog()).some(c => c.item?.id === i.id));
+  await call('/api/outlook/remove',{mailbox:i.mailboxName});
+  assert.ok(!(await changelog()).some(c => (c.item || c).id === i.id));
   await call('/api/outlook/disconnect',{});
+  assert.deepEqual(await changelog(), []);
   ms.identity('second-account');
   await call('/api/outlook/connect',{kind:'work'}); await call('/api/outlook/finish',{});
   await call('/api/outlook/add',{mailbox:i.mailboxName}); await call('/api/sync',{});

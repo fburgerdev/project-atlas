@@ -1,6 +1,6 @@
 # Hermes
 
-The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only), sorts every message, and shows what it read. Florian only acknowledges. Hestia reads mail and WhatsApp through it, takes what needs an answer as threads, and keeps Waiting For current from what it finds. Concept in [docs/concept.md](docs/concept.md); how Hestia uses it in [docs/hestia-via-hermes.md](docs/hestia-via-hermes.md).
+Hermes reads Gmail, Outlook and WhatsApp and shows messages in chronological order. Hestia consumes reply and Waiting For handoffs. [Inbox feed contract](docs/inbox-feed.md) · [Hestia integration](docs/hestia-via-hermes.md).
 
 Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook settings**. [Microsoft registration and setup](docs/outlook.md).
 
@@ -11,7 +11,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 - **Claude Haiku decides** (`lib/ai.mjs`, `claude-haiku-5-5`, medium effort), for every mail but a login code and for every WhatsApp burst (Florian, 07-12-2026: it should actually think, not go by whether a known name appears). It gets the sender's lines from the brain, the projects and areas with their goals, the open Waiting For rows, and what Florian last wrote in the conversation. It gives the category, project, important, reply needed, a one-line reason shown on the item, a summary, a deadline, and which Waiting For rows the message answers. Without a Claude connection, the rules alone sort.
 - **Waiting For** (Florian, 07-12-2026, both ways): a message that answers an open row, and a mail or WhatsApp of his that asks for something (Haiku writes the row in the vault's style, chase date ten days on, marked \*), become events at `/api/mail/waiting`. Hestia changes `Core/Waiting For.md`, commits, and marks them done. Hermes never writes the brain.
 - **The brain** (`lib/brain.mjs`): projects and areas with their `goal:` lines, which Core file mentions a sender's address or domain (or a WhatsApp name), those files' field lines, and the rows of `Waiting For.md`. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`). Never written.
-- **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail and chats for him with the reason Haiku gave, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists the Waiting For changes and what he finished, or what was read elsewhere, for 30 days.
+- **The view** shows processed messages, including grey, read and acknowledged items, the published changelog, and the instructions used for sorting and Waiting For. Opening the dashboard leaves mailbox state intact. Manual sync runs mail catch-up and sorts eligible WhatsApp bursts already on the device.
 
 ## WhatsApp (receive only)
 

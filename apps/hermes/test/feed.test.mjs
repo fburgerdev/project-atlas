@@ -59,3 +59,32 @@ test('full journal segments remain replayable after the inbox is cleared', t => 
   assert.equal(reader.changesSince(0).changes.length, 600);
   assert.equal(reader.changesSince(first.fetchedAt).changes.filter(c => c.type === 'removed').length, 300);
 });
+
+test('reverse paging matches visible published history across concurrent rollover and restart', t => {
+  const dir = directory(t), store = openStore(dir);
+  const visible = c => (c.item || c).account === 'allowed';
+  for (let n = 0; n < 160; n++) store.data.items[n] = {
+    id: String(n), provider: 'gmail', account: n % 3 ? 'allowed' : 'hidden',
+  };
+  store.save();
+  store.data.items[1].state = 'acknowledged';
+  delete store.data.items[2];
+  store.save();
+  const expected = store.changesSince(0).changes.filter(visible).reverse();
+  const first = store.changelog(null, visible);
+  assert.ok(first.nextBefore);
+  store.data.items = {};
+  store.save();
+  const reader = openStore(dir);
+  const seen = [...first.changes];
+  let cursor = first.nextBefore;
+  while (cursor) {
+    const page = reader.changelog(cursor, visible);
+    seen.push(...page.changes);
+    cursor = page.nextBefore;
+  }
+  assert.deepEqual(seen, expected);
+  assert.throws(() => reader.changelog('invalid', visible), { status: 400 });
+  rmSync(path.join(dir, 'inbox-feed', reader.data.feed.segments[0] + '.json'));
+  assert.throws(() => reader.changelog(null, visible), { status: 503, message: 'Changelog segment unavailable' });
+});
