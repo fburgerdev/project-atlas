@@ -8,12 +8,13 @@
   "env": {},
   "linux": {
     "install": [],
-    "start": "node ../../scripts/serve-placeholder.mjs"
+    "start": "node server.mjs"
   },
   "local": {
     "start": [
       "node",
-      "../../scripts/serve-placeholder.mjs"
-    ]
+      "server.mjs"
+    ],
+    "dataEnv": "ATHENA_DATA"
   }
 }
