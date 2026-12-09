@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import express from 'express';
+import { openBrowserLink } from './odysseus.js';
 import { loadConfig, log, DATA_DIR } from './config.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
@@ -159,6 +160,11 @@ const pruner = createPruner({
 const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
 app.get('/api/link', (req, res) => res.json(link.status()));
+app.post('/api/browser/open', express.json({ limit: '16kb' }), async (req, res) => {
+  if (!isLocal(req)) return res.status(403).json({ error: 'Open Odysseus on the local computer.' });
+  try { res.json(await openBrowserLink(req.body?.url)); }
+  catch { res.status(503).json({ error: 'Could not open this link in Odysseus.' }); }
+});
 app.post('/api/link', express.json(), async (req, res) => res.json(await link.choose(req.body?.choice)));
 // The other computer hands over: take in what it saved, or save what is here.
 app.post('/api/sync/pull', async (req, res) => {
@@ -1262,7 +1268,7 @@ app.use((err, req, res, next) => {
 
 // ---------- start ----------
 function openBrowser() {
-  if (process.platform === 'win32') execFile('cmd', ['/c', 'start', '', url], { windowsHide: true }, () => {});
+  if (process.platform === 'win32') openBrowserLink(url).catch(() => execFile('cmd', ['/c', 'start', '', url], { windowsHide: true }, () => {}));
   else if (process.platform === 'darwin') execFile('open', [url], () => {});
   else execFile('xdg-open', [url], () => {});
 }
