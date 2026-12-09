@@ -67,7 +67,7 @@ test('one laptop coordinator; isolated reader keeps routes across an offline res
   coordinator = await launch('server.mjs', data, coordinator.port);
   const second = await publish('second');
   const result = await fetch(coordinator.url + '/api/registry', { method: 'PUT', body: JSON.stringify(registry(second)) });
-  assert.equal(result.status, 200);
+  assert.equal(result.status, 200, await result.text());
   await check(second, 'second', false);
   assert.equal((await fetch(reader.url + '/api/discovery/absent')).status, 404);
 });

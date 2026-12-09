@@ -23,6 +23,7 @@ import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
 import os from 'node:os';
+import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
@@ -32,6 +33,14 @@ const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/project-atlas';
+const CONNECTIONS = process.env.ATLAS_CONNECTIONS_DIR || path.join(os.homedir(), '.config', 'atlas', 'connections');
+const gmailAccessOptions = {
+  connections: CONNECTIONS,
+  directory: process.env.ATLAS_GMAIL_ACCESS_DIR || path.join(os.homedir(), '.config', 'atlas', 'gmail-access'),
+};
+let gmailAccess;
+try { gmailAccess = createGmailAccess(gmailAccessOptions); }
+catch { console.error('Atlas Gmail access unavailable. Check the local handover and private Gmail access directory.'); }
 const LIB_UI_DIR = process.env.ATLAS_LIB_UI_DIR ?? (process.env.ATLAS_LIB_UI ? '' : 'packages/lib-ui');
 // No default repo any more: data-atlas is read only (07-12-2026); without a data home Atlas works on a local file.
 const DATA_REPO = process.env.ATLAS_DATA_REPO ?? '';
@@ -333,7 +342,7 @@ async function handOver(deviceId, { put = [], take = [] }, onLine = () => {}) {
   }
   const index = deviceIndex(reg, deviceId);
   if (deviceId === self) {
-    const dir = path.join(os.homedir(), '.config', 'atlas', 'connections');
+    const dir = CONNECTIONS;
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     for (const f of files) { await fs.writeFile(path.join(dir, f.id + '.json'), JSON.stringify(f.file, null, 2) + '\n', { mode: 0o600 }); onLine(`${f.id}: handed over`); }
     for (const id of take) { await fs.rm(path.join(dir, id + '.json'), { force: true }); onLine(`${id}: taken back`); }
@@ -787,6 +796,10 @@ const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  if (p === '/api/gmail-access' || p.startsWith('/api/gmail-access/')) {
+    if (!gmailAccess) return send(res, 503, { error: 'Local Gmail access unavailable' });
+    return gmailAccessRoute(gmailAccess, req, res, p, server.address().port, readBody, send);
+  }
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
     return discoveryRoute(req, res, p, async () => ({
       apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port), cached: false,

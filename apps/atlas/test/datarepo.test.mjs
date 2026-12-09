@@ -1,12 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createStore } from '../datarepo.mjs';
 
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+test('a transient Windows registry lock keeps the old file readable until replacement', { skip: process.platform !== 'win32' }, async t => {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'atlas-registry-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = createStore({ dataDir: dir, repo: '', seedFile: seed });
+  await store.init();
+  const original = await store.read();
+  const rename = fs.rename;
+  let attempts = 0;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    assert.deepEqual(await store.read(), original);
+    if (++attempts === 1) throw Object.assign(new Error('sharing violation'), { code: 'EPERM' });
+    await rename(from, to);
+  });
+  await store.write({ revision: 2 });
+  assert.equal(attempts, 2);
+  assert.deepEqual(await store.read(), { revision: 2 });
+});
 
 function remote() {
   const root = mkdtempSync(path.join(tmpdir(), 'atlas-data-'));

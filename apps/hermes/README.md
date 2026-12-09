@@ -33,7 +33,7 @@ All under `/api/mail/`, with `x-hermes-key` when `HERMES_KEY` is set: `since`, `
 
 ## Connections
 
-Google and Claude come from Atlas (`lib/atlas-connect.mjs`): Atlas hands them to the device. The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
+Open **Personal Gmail settings** for the Atlas grants. Start the updated local Atlas before Hermes, Athena and Hestia. Atlas adopts the existing Google handover on first startup. Hermes syncs and reclassifies unread mail under the opaque account ID. Old summaries, waiting events and feed entries without verified account identity stay hidden. Claude uses the Atlas handover in `lib/atlas-connect.mjs`. [Broker setup and credentials](../atlas/docs/gmail-access.md). The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
 
 ## Run
 

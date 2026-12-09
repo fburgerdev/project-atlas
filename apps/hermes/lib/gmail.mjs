@@ -1,26 +1,9 @@
-// Gmail through its API, with the Google sign-in Atlas handed to this device.
+// Gmail operations in the broker scope pinned to this job or request.
 // Only what Hermes needs: unread inbox mail, one message, its thread's labels and what
 // Florian last wrote in it, the mail he sent, mark read, move to the bin.
 
-import { accessToken } from './atlas-connect.mjs';
-
-const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
-let tokenFn = () => accessToken('google');
-export const setTokenFn = (fn) => { tokenFn = fn; };
-
-export async function api(url, { method = 'GET', body } = {}) {
-  const token = await tokenFn();
-  const res = await fetch(url.startsWith('http') ? url : GMAIL + url, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Gmail ${res.status}: ${detail.slice(0, 200)}`);
-  }
-  return res.status === 204 ? {} : res.json();
-}
+import { api } from './gmail-access.mjs';
+export { api };
 
 const fromB64url = (s) => Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 

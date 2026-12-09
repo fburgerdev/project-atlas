@@ -195,6 +195,8 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     const made = [...readCardLog().filter((e) => !oldPrep(e)).map((e) => `- ${e.key} (${e.outcome}${e.reason ? `; he wrote: ${e.reason}` : ''}): ${e.title}`), ...openCards().map((t) => `- ${t.card.key} (waiting for him now): ${t.title}`)];
     const profile = (readPad('profile') || '').trim();
     const state = getState();
+    let gmailAccount;
+    const mailAccount = google.gmailJob({ onAccount: account => { gmailAccount = account; } });
     const result = await runAgent({
       prompt: readPrompt('cards.md', {
         today: todayLine(),
@@ -216,7 +218,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
       shell: false,
       title: `Cards ${id}`,
       fake: config.fake,
-      mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer() } : undefined,
+      mcpServers: !config.fake && google.mailConnected() ? { google: await google.buildGoogleServer({ calendarEnabled: google.googleConnected(), mailAccount }) } : undefined,
     });
     if (result.error) throw new Error(result.error);
     const known = new Set([...readCardLog().filter((e) => !oldPrep(e)).map((e) => e.key), ...openCards().map((t) => t.card.key), ...store.listThreads().filter((t) => t.event?.key).map((t) => t.event.key)]);
@@ -232,7 +234,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
         // Something coming up in the calendar: an event thread, outside the inbox, that
         // opens when it is time.
         if (preps >= 4) continue;
-        const thread = createEvent(card);
+        const thread = createEvent(card, gmailAccount);
         if (!thread) { log(`cards: an event without a usable start time was left out: ${card.title} (${card.start})`); continue; }
         preps += 1;
         fs.appendFileSync(LOG, JSON.stringify({ ts: Date.now(), key: card.key, type: 'prep', channel: 'thread', title: thread.title, project: thread.project, to: '', outcome: 'started', how: 'by itself, from the calendar, as an event', edited: false, mood: getState().mood.trim(), proposed: card.text }) + '\n');

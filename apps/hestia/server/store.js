@@ -223,7 +223,8 @@ export function copyThread(sourceId, { title }) {
     if (fs.existsSync(from)) fs.cpSync(from, path.join(threadDir(copy.id), dir), { recursive: true });
   }
   const count = readMessages(copy.id).length;
-  return updateThread(copy.id, { messageCount: count, extractedCount: count, spunFrom: sourceId, spunTitle: source.title, spunAt: count });
+  return updateThread(copy.id, { messageCount: count, extractedCount: count, spunFrom: sourceId, spunTitle: source.title, spunAt: count,
+    ...(source.gmailAccount ? { gmailAccount: source.gmailAccount } : {}) });
 }
 
 export function createThread({ title, kind = 'chat', sessionId = null, project = '', card = null, feedKey }) {
@@ -300,19 +301,22 @@ export function mailFilePath(id, name) {
 }
 
 // Saves one downloaded attachment. The same one asked for again is not stored twice.
-export function saveMailFile(id, { name, data, mail = {} }, { messageId, part }) {
+export function saveMailFile(id, { name, data, mail = {} }, { messageId, part, account }) {
   if (!threads.has(id)) throw new Error('This thread is gone.');
   const list = threads.get(id).mailFiles || [];
-  const known = list.find((f) => f.messageId === messageId && f.part === String(part));
+  const known = list.find((f) => f.messageId === messageId && f.part === String(part) && f.account === account);
   if (known && mailFilePath(id, known.name)) return { file: path.join(mailDir(id), known.name), entry: known, again: true };
   fs.mkdirSync(mailDir(id), { recursive: true });
   const clean = fileNameOf(name);
   const ext = path.extname(clean);
   const stem = clean.slice(0, clean.length - ext.length);
   let final = known?.name || clean;
-  if (!known) for (let n = 2; fs.existsSync(path.join(mailDir(id), final)); n += 1) final = `${stem} (${n})${ext}`;
+  if (!known) {
+    const reserved = new Set(list.map(f => f.name.toLowerCase()));
+    for (let n = 2; reserved.has(final.toLowerCase()) || fs.existsSync(path.join(mailDir(id), final)); n += 1) final = `${stem} (${n})${ext}`;
+  }
   fs.writeFileSync(path.join(mailDir(id), final), data);
-  const entry = { name: final, messageId, part: String(part), subject: mail.subject || '', from: mail.from || '', date: mail.date || '', at: Date.now() };
+  const entry = { name: final, ...(account ? { account } : {}), messageId, part: String(part), subject: mail.subject || '', from: mail.from || '', date: mail.date || '', at: Date.now() };
   updateThread(id, { mailFiles: [...list.filter((f) => f !== known), entry] });
   return { file: path.join(mailDir(id), final), entry, again: false };
 }
