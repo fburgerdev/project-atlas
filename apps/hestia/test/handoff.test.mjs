@@ -48,6 +48,10 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   const firstTime = publisher.changesSince(0).fetchedAt;
   assert.equal((await handoff.pollFeed()).length, 8);
   delete publisher.data.items.msg8;
+  publisher.data.items.outlook = {
+    id: 'outlook', threadId: 'outlook-c-inbox', provider: 'outlook', source: 'outlook',
+    account: 'account', mailbox: 'me', replyNeeded: true, state: 'new', date: now,
+  };
   publisher.save();
   assert.equal((await handoff.pollFeed()).length, 1);
   assert.deepEqual(times, [0, firstTime]);
