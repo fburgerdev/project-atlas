@@ -25,6 +25,7 @@ import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScrip
 import os from 'node:os';
 import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
+import { discoverCatalog, addMissingApps } from './catalog.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 
@@ -103,6 +104,11 @@ function run(cmd, args, timeout = 15000) {
 /* ---------- Registry ---------- */
 
 const readRegistry = () => store.read();
+async function refreshCatalog() {
+  const dir = PROJECT_REPO ? path.join(PROJECT_REPO, 'apps') : path.resolve(ROOT, '..');
+  const entries = await discoverCatalog(dir, log);
+  return store.write(reg => addMissingApps(reg, entries), 'atlas: register new apps');
+}
 const writeRegistry = (reg, message) => store.write(reg, message);
 
 /* ---------- Installing over SSH ---------- */
@@ -750,6 +756,7 @@ async function dataRoute(p, url, req, res) {
     if (p === '/api/run/deploy' && req.method === 'POST') {
       if (!runner) return send(res, 404, { error: 'nothing is run by Atlas here' });
       const result = await runner.deploy();
+      await refreshCatalog();
       updateDesktopApps().catch((e) => log('desktop:', e.message)); // a build takes minutes: not awaited
       return send(res, 200, { result, deploy: runner.status.deploy, desktop: desktopStatus });
     }
@@ -822,7 +829,7 @@ async function handle(req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
-    const [registry, live] = await Promise.all([readRegistry(), liveState(force)]);
+    const [registry, live] = await Promise.all([refreshCatalog(), liveState(force)]);
     return send(res, 200, { registry, live });
   }
   if (p === '/api/registry' && req.method === 'PUT') {
@@ -987,6 +994,7 @@ server.on('error', (e) => {
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
 await store.init().catch((e) => log('data-atlas:', e.message));
+await refreshCatalog().catch(e => log('catalog:', e.message));
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
 if (store.status.mode === 'git') setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
 
@@ -1011,6 +1019,7 @@ async function startRunner() {
   setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
   const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
+    .then(() => refreshCatalog()).catch(e => log('catalog:', e.message))
     .then(() => updateDesktopApps()).catch((e) => log('desktop:', e.message));
   setInterval(deployAll, 5 * 60_000).unref();
   setTimeout(deployAll, 60_000).unref();
