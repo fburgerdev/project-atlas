@@ -47,6 +47,17 @@ export const readThread = ({ threadId }) => get(`/api/mail/thread/${encodeURICom
 export const handoff = () => get('/api/mail/handoff');
 export const inboxChanges = since => get('/api/mail/changes?since=' + since);
 export const itemText = id => get('/api/text/' + encodeURIComponent(id));
+export async function outlookMessage(item, messageId) {
+  const { conversationId, mailbox, account } = item;
+  if (!messageId || !conversationId || !mailbox) throw new Error('Outlook message identity is incomplete');
+  const query = new URLSearchParams({ provider: 'outlook', conversationId, messageId, mailbox });
+  const m = await get('/api/mail/evidence?' + query);
+  if (m.provider !== 'outlook' || m.mailbox !== mailbox || m.conversationId !== conversationId || m.messageId !== messageId
+    || (m.account && account && m.account !== account) || typeof m.text !== 'string' || (!m.text.trim() && !m.attachments?.length)) {
+    throw new Error('Hermes returned incomplete or mismatched Outlook evidence');
+  }
+  return m;
+}
 
 async function post(route, body) {
   const key = cfg.hermes?.key || process.env.HERMES_KEY || '';

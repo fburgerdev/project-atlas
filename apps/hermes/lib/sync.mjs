@@ -77,6 +77,61 @@ function asked(store, { ref, source, date, out, now }) {
   return true;
 }
 
+export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.now(), log = () => {} }) {
+  const sender = parseFrom(m.from);
+  const knownAs = whoIs(brain, sender.email);
+  const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: ctx.wroteBefore, knownSender: knownAs.length > 0 });
+  const item = {
+    ...m.scope,
+    id: m.id,
+    threadId: m.threadId,
+    fromName: sender.name,
+    fromEmail: sender.email,
+    // A code in the subject is masked, so the store never holds it.
+    subject: (rules.code ? String(m.subject || '').split(rules.code).join('••••') : m.subject) || '(no subject)',
+    date: m.date,
+    category: rules.category,
+    project: '',
+    knownAs,
+    important: false,
+    replyNeeded: false,
+    summary: rules.category === 'code' ? '' : (m.snippet || '').slice(0, 140),
+    reason: '',
+    deadline: '',
+    files: m.files || [],
+    sortedBy: 'rules',
+    state: 'new',
+    seenAt: now,
+  };
+  // Every mail but a login code goes to the AI when it is there, newsletters too, so one
+  // that matters is not greyed out unseen. The AI decides; the rules were only its hint.
+  if (ai && rules.category !== 'code') {
+    try {
+      const out = await ai({
+        channel: 'mail', from: m.from, subject: m.subject, text: m.text, rules,
+        notes: notesAbout(brain, knownAs), wroteBefore: ctx.wroteBefore, lastSent: ctx.lastSent,
+        ...brainInput(brain),
+      });
+      if (out) {
+        // A calendar file is a fact; everything else is the AI's call.
+        if (!(rules.category === 'invite' && m.hasCalendar)) item.category = out.category;
+        if (out.project && item.category !== 'newsletter') item.project = out.project;
+        item.important = out.important;
+        item.replyNeeded = out.replyNeeded;
+        item.summary = out.summary || item.summary;
+        item.reason = out.reason || '';
+        item.deadline = out.deadline || '';
+        item.sortedBy = 'ai';
+        if (out.answers?.length) answered(store, brain, item, out.answers, now);
+      }
+    } catch (e) { log('ai: ' + e.message); }
+  }
+  // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
+  if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
+  item.grey = isGrey(item);
+  return item;
+}
+
 // deps: { gmail, ai: aiSort|null, asks: aiAsks|null, brain, chats, now }
 export async function syncOnce(store, deps, log = () => {}) {
   const { gmail, ai, brain } = deps;
@@ -93,63 +148,13 @@ export async function syncOnce(store, deps, log = () => {}) {
     try {
       ctx = gmail.threadContext ? await gmail.threadContext(m.threadId, m.id) : { wroteBefore: await gmail.threadHasSent(m.threadId, m.id), lastSent: '' };
     } catch {}
-    const sender = parseFrom(m.from);
-    const knownAs = whoIs(brain, sender.email);
-    const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: ctx.wroteBefore, knownSender: knownAs.length > 0 });
-    const item = {
-      id: m.id,
-      threadId: m.threadId,
-      fromName: sender.name,
-      fromEmail: sender.email,
-      // A code in the subject is masked, so the store never holds it.
-      subject: (rules.code ? String(m.subject || '').split(rules.code).join('••••') : m.subject) || '(no subject)',
-      date: m.date,
-      category: rules.category,
-      project: '',
-      knownAs,
-      important: false,
-      replyNeeded: false,
-      summary: rules.category === 'code' ? '' : (m.snippet || '').slice(0, 140),
-      reason: '',
-      deadline: '',
-      files: m.files || [],
-      sortedBy: 'rules',
-      state: 'new',
-      seenAt: now,
-    };
-    // Every mail but a login code goes to the AI when it is there, newsletters too, so one
-    // that matters is not greyed out unseen. The AI decides; the rules were only its hint.
-    if (ai && rules.category !== 'code') {
-      try {
-        const out = await ai({
-          channel: 'mail', from: m.from, subject: m.subject, text: m.text, rules,
-          notes: notesAbout(brain, knownAs), wroteBefore: ctx.wroteBefore, lastSent: ctx.lastSent,
-          ...brainInput(brain),
-        });
-        if (out) {
-          // A calendar file is a fact; everything else is the AI's call.
-          if (!(rules.category === 'invite' && m.hasCalendar)) item.category = out.category;
-          if (out.project && item.category !== 'newsletter') item.project = out.project;
-          item.important = out.important;
-          item.replyNeeded = out.replyNeeded;
-          item.summary = out.summary || item.summary;
-          item.reason = out.reason || '';
-          item.deadline = out.deadline || '';
-          item.sortedBy = 'ai';
-          if (out.answers?.length) answered(store, brain, item, out.answers, now);
-        }
-      } catch (e) { log('ai: ' + e.message); }
-    }
-    // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
-    if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
-    item.grey = isGrey(item);
-    items[id] = item;
+    items[id] = await classifyMail(store, m, { ai, brain, ctx, now, log });
     added++;
   }
   // Read in Gmail, Hestia or elsewhere: no longer unread there.
   if (complete) {
     for (const item of Object.values(items)) {
-      if (item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
+      if (!item.provider && item.source !== 'whatsapp' && item.state === 'new' && !unread.has(item.id) && now - item.date < 29 * 864e5) { item.state = 'read-elsewhere'; item.doneAt = now; }
     }
   }
   if (deps.asks && gmail.sentIds) {
@@ -274,7 +279,7 @@ export function view(store) {
 // carries the chat as text, since Hestia cannot read WhatsApp itself.
 export function handoffList(store, chats = null) {
   return Object.values(store.data.items)
-    .filter((i) => i.replyNeeded && !i.handedAt && i.state !== 'answered')
+    .filter((i) => i.provider !== 'outlook' && i.replyNeeded && !i.handedAt && i.state !== 'answered')
     .sort((a, b) => a.date - b.date)
     .map(({ id, source, threadId, chat, group, messages, fromName, fromEmail, subject, date, project, summary, deadline, important }) => (source === 'whatsapp'
       ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, text: chats ? conversationText(chats, chat, { mark: messages, until: date }) : '' }

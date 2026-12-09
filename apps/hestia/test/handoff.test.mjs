@@ -26,6 +26,7 @@ test.after(() => { handoff.stop(); cleanup(root); });
 
 test('feed reader saves the returned time, drains overflow, cancels stale replies and retries a failed detail read', async () => {
   const { openStore } = await import('../../hermes/lib/sync.mjs');
+  const { readEvidence } = await import('../../hermes/lib/evidence.mjs');
   const { initHermes } = await import('../server/hermes.js');
   const publisher = openStore(path.join(root, 'hermes'));
   const now = Date.now();
@@ -38,6 +39,9 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   initHermes({}, { fetch: async url => {
     const request = new URL(url);
     if (request.pathname === '/api/mail/handoff') return Response.json(Object.values(publisher.data.items));
+    if (request.pathname === '/api/mail/evidence') return Response.json(await readEvidence(request.searchParams, {
+      outlook: async () => ({ mailbox: 'account-scoped-mailbox', conversationId: 'outlook-c-inbox', messageId: 'outlook', text: 'Original Outlook question' }),
+    }));
     if (request.pathname.startsWith('/api/text/')) return detailAvailable
       ? Response.json({ text: 'chat context' }) : Response.json({}, { status: 503 });
     assert.equal(request.pathname, '/api/mail/changes');
@@ -48,8 +52,18 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   const firstTime = publisher.changesSince(0).fetchedAt;
   assert.equal((await handoff.pollFeed()).length, 8);
   delete publisher.data.items.msg8;
+  publisher.data.items.outlook = {
+    id: 'outlook', threadId: 'outlook-c-inbox', provider: 'outlook', source: 'outlook',
+    account: 'account', mailbox: 'me', mailboxKey: 'account-scoped-mailbox', replyNeeded: true, state: 'new', date: now,
+  };
   publisher.save();
-  assert.equal((await handoff.pollFeed()).length, 1);
+  const mixed = (await handoff.pollFeed()).map(id => store.getThread(id));
+  assert.equal(mixed.length, 2);
+  const outlook = mixed.find(t => t.outlookItem === 'outlook');
+  assert.equal(outlook.mailThreadId, undefined);
+  assert.equal(outlook.mailSource.mailbox, 'account-scoped-mailbox');
+  assert.match(store.readMessages(outlook.id)[0].text, /Original Outlook question/);
+  assert.ok(mixed.some(t => t.mailThreadId === 'one-conversation'));
   assert.deepEqual(times, [0, firstTime]);
   publisher.data.items.msg0.state = 'read-elsewhere';
   publisher.data.items['wa:new'] = { id: 'wa:new', chat: 'test-chat', source: 'whatsapp', date: now, replyNeeded: true, state: 'new' };
@@ -65,6 +79,47 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
 });
 
 const NOW = Date.UTC(2026, 11, 7, 12);
+
+test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmail has the same conversation', async () => {
+  fs.rmSync(path.join(process.env.APP_AI_DATA, 'hermes-inbox.json'), { force: true });
+  const { initHermes } = await import('../server/hermes.js');
+  const now = Date.now();
+  const boxes = ['primary@example.test', 'shared@example.test'];
+  const items = boxes.map(mailbox => ({
+    id: 'outlook:user:' + mailbox + ':id/+', provider: 'outlook', source: 'outlook', account: 'user',
+    mailbox: 'b:user:' + mailbox, mailboxName: mailbox, conversationId: 'one-conversation', messageIds: ['id/+'], date: now, replyNeeded: true, subject: 'Meeting',
+  }));
+  let first = true;
+  let mismatch = true;
+  const reads = [];
+  initHermes({}, { fetch: async url => {
+    const request = new URL(url);
+    assert.equal(request.pathname, '/api/mail/evidence');
+    const identity = Object.fromEntries(request.searchParams);
+    reads.push(identity);
+    return Response.json({ ...identity, mailbox: mismatch && identity.mailbox === items[0].mailbox ? items[1].mailbox : identity.mailbox, text: 'Original for ' + identity.mailbox });
+  } });
+  const options = { now, legacy: async () => [], fetchChanges: async () => {
+    const changes = first ? items.map(item => ({ type: 'added', item })) : [];
+    first = false;
+    return { fetchedAt: now, changes };
+  } };
+  await assert.rejects(handoff.pollFeed(options), /mismatched Outlook/);
+  mismatch = false;
+  const [id] = await handoff.pollFeed(options);
+  const thread = store.getThread(id);
+  assert.equal(thread.mailThreadId, undefined);
+  assert.equal(thread.outlookItem, items[0].id);
+  assert.deepEqual(reads.map(r => r.mailbox), [items[0].mailbox, items[1].mailbox, items[0].mailbox]);
+  assert.deepEqual(reads[0], { provider: 'outlook', conversationId: 'one-conversation', messageId: 'id/+', mailbox: items[0].mailbox });
+  store.loadThreads();
+  assert.deepEqual(store.getThread(id).mailSource, { source: 'outlook', provider: 'outlook', account: 'user', mailbox: items[0].mailbox, mailboxName: boxes[0], conversationId: 'one-conversation', messageIds: ['id/+'] });
+  const prompt = store.readMessages(id)[0].text;
+  assert.match(prompt, /Original for b:user:primary@example.test/);
+  assert.match(prompt, /Outlook reply.txt/);
+  assert.deepEqual(await handoff.pollFeed(options), []);
+  assert.equal(store.listThreads().filter(t => items.some(item => item.id === t.outlookItem)).length, 2);
+});
 const item = (id, threadId, date, more = {}) => ({ id, threadId, date, subject: `Mail ${id}`, fromName: 'Sarah', fromEmail: 'sarah@stw.de', summary: 'asks for a date', ...more });
 
 test('each new mail gets one reply thread, Hermes is told, and old mail is left alone', async () => {

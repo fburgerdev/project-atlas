@@ -15,6 +15,7 @@ import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as handoff from './handoff.js';
 import * as waitingFor from './waitingfor.js';
+import * as clarifications from './clarifications.js';
 import { initReads, logRead } from './reads.js';
 import * as queue from './queue.js';
 import * as cards from './cards.js';
@@ -613,6 +614,7 @@ app.post('/api/threads/:id/spinoff', (req, res) => {
 app.post('/api/threads/:id/state', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
   const { state } = req.body;
   const blocked = state === 'done' && store.stackClosureError(thread);
   if (blocked) return res.status(409).json({ error: blocked });
@@ -641,6 +643,7 @@ store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } ca
 app.post('/api/threads/:id/defer', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
   try {
     const blocked = store.stackClosureError(thread);
     if (blocked) return res.status(409).json({ error: blocked });
@@ -901,6 +904,7 @@ app.post('/api/threads/:id/repo/merge', async (req, res) => {
 app.delete('/api/threads/:id', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'The provider manages this question.' });
   if (thread.state === 'working') runner.stopTurn(thread.id);
   log(`thread deleted: "${thread.title}"`);
   repos.forget(thread.id);
@@ -1076,6 +1080,7 @@ async function attachedFiles(threadId, names = []) {
 async function mailFor(req, res) {
   const thread = need(req, res);
   if (!thread) return null;
+  if (thread.outlookItem) { res.status(409).json({ error: 'Copy the reply into Outlook.' }); return null; }
   const name = String(req.body.name || '');
   const key = `${thread.id}\n${name}`;
   if (mailBusy.has(key)) { res.status(409).json({ error: 'This mail is already on its way to Gmail.' }); return null; }
@@ -1190,9 +1195,15 @@ app.put('/api/threads/:id/notes', (req, res) => {
 });
 
 // ---------- cards ----------
+app.get('/api/clarifications/answers', (req, res) => res.json({ answers: clarifications.answers(req.query.source) }));
+app.post('/api/threads/:id/clarification', (req, res) => {
+  try { res.json({ thread: clarifications.answer(store.getThread(req.params.id), req.body) }); }
+  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 app.post('/api/threads/:id/card', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
   if (thread.kind !== 'card' || thread.state !== 'ready') return res.status(409).json({ error: 'This card has already been decided.' });
   const outcome = req.body.outcome === 'accepted' ? 'accepted' : req.body.outcome === 'declined' ? 'declined' : null;
   if (!outcome) return res.status(400).json({ error: 'Accept or decline.' });
@@ -1294,7 +1305,7 @@ events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => conf
 // Mail Hermes marked "reply needed" becomes a reply thread within minutes (handoff.js).
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
 // Waiting For rows Hermes found answered or asked are changed in the brain within minutes (waitingfor.js).
-if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, brainRepo: config.brainRepo });
+if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, brainRepo: config.brainRepo, config });
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
 setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) runner.backfillSignatures().catch(() => {}); }, 20_000).unref?.();

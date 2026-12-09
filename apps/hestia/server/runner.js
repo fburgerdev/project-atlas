@@ -1136,6 +1136,7 @@ async function runTurn(threadId, prompt) {
       // encrypted documents through use_document. Only when this computer has the key.
       ...(secrets.secretsEnabled() ? { secretsKey: threadId, useDocument } : {}),
       mcpServers: !config.fake && google.googleConnected() ? { google: await google.buildGoogleServer({
+        calendarOnly: Boolean(thread.outlookItem),
         // An invitation went out to other people: the thread says so, for him and for the brain update.
         onInvite: ({ title, start, invited }) => store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude added "${title}" (${String(start).slice(0, 16).replace('T', ' ')}) to the calendar on ${dateTimeDMY(Date.now())}, and Google sent an invitation to: ${invited.join(', ')}.]` }),
         // A mail attachment goes onto this thread's workbench, never into the vault.

@@ -3,6 +3,7 @@
 
 import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
+import { clarificationCard } from '/clarification.js';
 import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { parseMail, serializeMail } from '/mail.js';
 
@@ -488,7 +489,7 @@ const KIND = { event: 'Event', repair: 'Repair', 'next-action': 'Next action', '
 // What kind of work a thread he started himself is; the app works it out with the name.
 const TYPE = { thinking: 'Thinking', mail: 'Mail', build: 'Build', document: 'Document', question: 'Question' };
 function kindLabel(t) {
-  if (t.kind === 'card') return { chase: 'Chase', proposal: 'Proposal' }[t.card?.type] || 'Opportunity';
+  if (t.kind === 'card') return { chase: 'Chase', proposal: 'Proposal', clarification: 'Clarification' }[t.card?.type] || 'Opportunity';
   return KIND[t.kind] || TYPE[t.type] || '';
 }
 
@@ -1644,7 +1645,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
 // Turns the last mention of each mail file in the thread into a live mail card.
 async function upgradeMailCards() {
   const threadId = S.current;
-  if (!threadId || !S.view) return;
+  if (!threadId || !S.view || S.threads.get(threadId)?.outlookItem) return;
   const last = new Map();
   for (const el of els.messages.querySelectorAll('.artifact-card[data-name], .mail[data-name]')) last.set(el.dataset.name, el);
   for (const [name, el] of last) {
@@ -2488,6 +2489,15 @@ function briefMarkdown(text) {
 }
 
 async function renderCard(t) {
+  if (t.card?.type === 'clarification') {
+    S.cardDecide = null;
+    els.messages.replaceChildren(clarificationCard(h, t.card, async input => {
+      const { thread } = await api('POST', `/api/threads/${t.id}/clarification`, { ...input, revision: t.clarificationRevision || 0 });
+      S.threads.set(thread.id, thread);
+      if (S.current === thread.id) advance(thread.id);
+    }, toast));
+    return;
+  }
   const info = S.view.artifacts.find((a) => a.name === 'Message.md');
   const raw = await (await fetch(`/api/threads/${t.id}/artifact?name=Message.md`)).text();
   if (t.id !== S.current) return;
@@ -5217,6 +5227,7 @@ function onThread(t) {
       if (!editing) renderHead();
     }
     if (S.panel?.kind === 'repo' && S.panel.threadId === t.id && before && (before.state !== t.state || before.repo !== t.repo || before.repoBranch !== t.repoBranch)) showRepo(S.panel);
+    if (t.card?.type === 'clarification' && (before?.clarificationRevision !== t.clarificationRevision || before?.state !== t.state)) renderCard(t);
     if (t.kind !== 'card') {
       if (t.state === 'working' && !S.live) { S.live = []; scheduleLive(); }
       if (t.state === 'working' && S.live) scheduleLive();
