@@ -2,7 +2,7 @@
   "name": "athena",
   "private": true,
   "scripts": {
-    "test": "node --test ../../scripts/placeholder-page.test.mjs",
-    "start": "node ../../scripts/serve-placeholder.mjs"
+    "test": "node --test ../../scripts/placeholder-page.test.mjs \"test/*.test.mjs\"",
+    "start": "node server.mjs"
   }
 }
