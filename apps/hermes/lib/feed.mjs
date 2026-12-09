@@ -9,7 +9,7 @@ function snapshot(item) {
   const whatsapp = item.source === 'whatsapp';
   const value = {
     id: item.id, source: item.source || 'mail',
-    ...(item.provider ? { provider: item.provider, account: item.account, mailbox: item.mailbox } : {}),
+    ...(item.provider ? { provider: item.provider, account: item.account, mailbox: item.mailboxKey, mailboxName: item.mailbox } : {}),
     conversationId: whatsapp ? item.chat : item.threadId,
     messageIds: whatsapp ? item.messages || [item.id.slice(3)] : [item.id],
   };

@@ -126,17 +126,18 @@ export function createOutlook({ dir, store, clientId, request = fetch, now = Dat
     }
     const from = format(m.from);
     const files = attachments.map(a=>a.name);
-    return { scope:{ provider:'outlook', source:'outlook', account:auth.id, mailbox:box, attachments }, id:scoped('m',auth.id,box,m.id),
+    return { scope:{ provider:'outlook', source:'outlook', account:auth.id, mailbox:box, mailboxKey:scoped('b',auth.id,box), attachments }, id:scoped('m',auth.id,box,m.id),
       threadId:scoped('c',auth.id,box,m.conversationId || m.id), date:Date.parse(m.receivedDateTime), from,
       to:(m.toRecipients || []).map(format).join(', '), cc:(m.ccRecipients || []).map(format).join(', '),
       subject:m.subject || '', text:m.body?.content || '', headers:[{name:'From',value:from},...(m.internetMessageHeaders || [])],
       attachments, files, hasCalendar:files.some(n=>/\.ics$/i.test(n)) };
   }
-  async function original(id) {
+  async function original(id, mailboxKey) {
     let parts;
     try { parts = JSON.parse(Buffer.from(id.slice(10),'base64url')); } catch {}
     if (!id.startsWith('outlook-m-') || !Array.isArray(parts) || parts.length !== 3 || parts.some(p=>typeof p !== 'string') ||
         !auth || parts[0] !== auth.id || scoped('m',...parts) !== id) throw error(404,'Unknown Outlook message.');
+    if (mailboxKey !== undefined && mailboxKey !== scoped('b',parts[0],parts[1])) throw error(404,'Unknown Outlook mailbox.');
     return message(parts[1],parts[2]);
   }
   async function sync(deps) {

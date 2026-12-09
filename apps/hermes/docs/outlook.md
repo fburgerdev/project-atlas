@@ -8,4 +8,6 @@ In Hermes, open **Outlook settings**, choose the account type, open Microsoft si
 
 Sync now or wait for the next poll. Unread Inbox messages enter the Hermes feed. Each Inbox has its own saved Graph delta or continuation link. Per-mailbox errors appear in settings. Acknowledging a message or copying a login code marks it handled locally. Removing a mailbox or disconnecting removes current items and stops original reads. Feed history retains previously published classifications. Revoke the application's grant at Microsoft to withdraw consent there.
 
+For Outlook evidence, copy `provider`, `mailbox`, `conversationId` and one ID from `messageIds` out of the feed into the evidence query. The mailbox key includes the signed-in account. `mailboxName` is the address or `me` for display. Hermes retains the native immutable Graph ID inside each scoped message ID.
+
 Microsoft documents the [device authorization flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code), [delegated mail permissions](https://learn.microsoft.com/en-us/graph/permissions-reference#mailreadshared), [shared folder access](https://learn.microsoft.com/en-us/graph/outlook-share-messages-folders), [message delta](https://learn.microsoft.com/en-us/graph/api/message-delta) and [immutable IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id).
