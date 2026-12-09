@@ -1,0 +1,5 @@
+{
+  "name": "dio",
+  "private": true,
+  "scripts": { "start": "node server.mjs", "test": "node --check server.mjs" }
+}

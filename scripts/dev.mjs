@@ -106,6 +106,12 @@ const APPS = {
     env: () => ({ PORT: '5730', MNEMO_VAULT: liveBrain }),
     health: '/api/health',
   },
+  dio: {
+    port: 5740,
+    cmd: ['server.mjs'],
+    env: () => ({ PORT: '5740' }),
+    health: '/',
+  },
   lyra: {
     port: 5800,
     cmd: ['server/index.js'],
