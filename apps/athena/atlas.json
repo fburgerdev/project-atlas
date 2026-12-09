@@ -2,7 +2,7 @@
   "atlas": 1,
   "name": "Athena",
   "about": "GTD productivity management",
-  "port": 4740,
+  "port": 4760,
   "health": "/api/health",
   "serve": true,
   "env": {},

@@ -72,9 +72,9 @@ const sync = process.argv.includes('--sync');
 
 const APPS = {
   athena: {
-    port: 5740,
+    port: 5760,
     cmd: ['../../scripts/serve-placeholder.mjs'],
-    env: () => ({ PORT: '5740' }),
+    env: () => ({ PORT: '5760' }),
     health: '/api/health',
   },
   deadalus: {
@@ -117,6 +117,12 @@ const APPS = {
     cmd: ['server.mjs'],
     env: () => ({ PORT: '5730', MNEMO_VAULT: liveBrain }),
     health: '/api/health',
+  },
+  dio: {
+    port: 5740,
+    cmd: ['server.mjs'],
+    env: () => ({ PORT: '5740' }),
+    health: '/',
   },
   lyra: {
     port: 5800,

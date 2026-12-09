@@ -1,0 +1,11 @@
+{
+  "atlas": 1,
+  "name": "Dio",
+  "about": "Films, series and videos",
+  "port": 4740,
+  "health": "/",
+  "serve": true,
+  "env": {},
+  "linux": { "install": [], "start": "node server.mjs" },
+  "local": { "start": ["node", "server.mjs"] }
+}
