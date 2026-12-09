@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 function git(cwd, args, timeout = 60000) {
   return new Promise((resolve) => {
@@ -152,7 +153,17 @@ export function createStore({ dataDir, repo, seedFile, folder = null, log = () =
         try { await fs.copyFile(target, path.join(dataDir, 'registry.prev.json')); } catch {}
         const tmp = target + '.tmp';
         await fs.writeFile(tmp, JSON.stringify(reg, null, 2) + '\n');
-        await fs.rename(tmp, target);
+        // A Windows reader can briefly hold the destination without delete sharing.
+        // Keep the previous registry intact until the atomic replacement succeeds.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await fs.rename(tmp, target);
+            break;
+          } catch (error) {
+            if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 6) throw error;
+            await delay(25 * 2 ** attempt);
+          }
+        }
         if (status.mode === 'git') await commit(message);
       });
     },
