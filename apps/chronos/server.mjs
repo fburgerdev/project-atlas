@@ -6,6 +6,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { calendarService, fail } from './lib/service.mjs';
 import { googleProvider } from './lib/google.mjs';
+import { atlasBase, atlasSources, sourceNames } from './lib/sources.mjs';
 import { inRange, parseProjectsIndex, toICS, validDate } from './lib/model.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +57,7 @@ export function createServer(opts = {}) {
       'Core',
     );
   const secret = () => opts.serviceKey ?? key();
+  const atlas = opts.atlas || atlasBase();
   async function writeCalendar(body) {
     const origin = new URL(process.env.HESTIA_URL || 'http://127.0.0.1:4317');
     if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))
@@ -76,7 +78,8 @@ export function createServer(opts = {}) {
     core,
     provider: opts.provider || googleProvider(),
     writeCalendar: opts.writeCalendar || writeCalendar,
-    lookups: opts.lookups,
+    atlas,
+    lookups: opts.lookups || atlasSources(atlas),
   });
   return http.createServer(async (req, res) => {
     const send = (status, value, type = 'application/json') => {
@@ -87,6 +90,19 @@ export function createServer(opts = {}) {
       const url = new URL(req.url, 'http://localhost'),
         p = url.pathname;
       if (p === '/api/health') return send(200, { ok: true, app: 'chronos' });
+      if (p === '/api/view/refresh' && req.method === 'POST') {
+        const host = req.headers.host, port = req.socket.localPort;
+        const origin = req.headers.origin;
+        const loopback = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+        const local = loopback && !req.headers.forwarded && !req.headers['x-forwarded-for'] &&
+          ['127.0.0.1:', 'localhost:', '[::1]:'].some(prefix => host === prefix + port);
+        const configured = process.env.CHRONOS_PUBLIC_ORIGIN;
+        const trusted = (local && origin === 'http://' + host) ||
+          (loopback && configured && origin === configured && new URL(configured).host === host);
+        if (!trusted || req.headers.authorization || req.headers['sec-fetch-site'] === 'cross-site')
+          throw fail(403, 'Chronos UI origin required');
+        return send(200, await service.refresh());
+      }
       if (['/api/refresh', '/api/mutate', '/api/conflicts'].includes(p)) {
         const token = await secret();
         if (!token || !timingSafeEqual(digest(req.headers.authorization || ''), digest('Bearer ' + token)))
@@ -115,7 +131,11 @@ export function createServer(opts = {}) {
       }
       if (req.method !== 'GET') throw fail(405, 'Read-only calendar');
       if (p === '/api/status') return send(200, await service.status());
-      if (p === '/api/lookups') return send(200, await service.lookups());
+      if (p === '/api/lookups') {
+        const snapshot = await service.lookups();
+        return send(200, Object.fromEntries(Object.entries(snapshot).map(([name, info]) =>
+          [name, { ...info, nodes: info.nodes.map(({ aliases, emails, ...node }) => node) }])));
+      }
       if (p === '/api/projects') {
         const md = await fs
           .readFile(projectsFile || path.join(core, 'Projects', 'Projects Index.md'), 'utf8')
@@ -150,7 +170,9 @@ export function createServer(opts = {}) {
         return send(200, { events });
       }
       if (p === '/api/entries' || p.startsWith('/api/entries/') || p === '/calendar.ics') {
-        const entries = await service.entries(url.searchParams.get('chase') === '1');
+        const filters = p === '/api/entries'
+          ? Object.fromEntries(sourceNames.map(name => [name, url.searchParams.get(name)])) : {};
+        const entries = await service.entries(url.searchParams.get('chase') === '1', filters);
         if (p === '/calendar.ics')
           return send(200, toICS(entries.filter((e) => e.start && e.end)), 'text/calendar; charset=utf-8');
         if (p !== '/api/entries') {

@@ -25,6 +25,7 @@ export function waitingServer(service, trees) {
       if (!['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host) ||
         req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return json(403, { error: 'Local clients only' });
       if (req.method === 'GET' && pathname === '/api/waiting/work') return json(200, await service.work());
+      if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
       if (tree && req.method === 'GET') return json(200, trees.read(tree[1]));
       if (req.method === 'POST' && (tree || pathname === '/api/waiting/applied')) {
