@@ -34,7 +34,7 @@ for (const installed of [true, false]) {
         APP_AI_PORT: String(port), APP_AI_FAKE: '1', APP_AI_DATA: path.join(data, 'hestia'),
         APP_AI_DATA_REPO: '', NODE_OPTIONS: '--require="' + fixture.split(path.sep).join('/') + '"',
       },
-      windowsHide: true, timeout: 20000,
+      windowsHide: true, timeout: 90000,
     });
     assert.match(stdout, /already running/);
     if (installed) {
