@@ -1,0 +1,21 @@
+{
+  "atlas": 1,
+  "name": "Ktesios",
+  "about": "Private server files and their versions",
+  "port": 4780,
+  "health": "/api/health",
+  "serve": true,
+  "env": {
+    "KTESIOS_PORT": "{port}"
+  },
+  "linux": {
+    "install": [],
+    "start": "node server.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server.mjs"
+    ]
+  }
+}

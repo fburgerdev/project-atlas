@@ -102,7 +102,14 @@ function run(cmd, args, timeout = 15000) {
 
 /* ---------- Registry ---------- */
 
-const readRegistry = () => store.read();
+const readRegistry = async () => {
+  const registry = await store.read();
+  if (!registry.apps.some(app => app.id === 'ktesios')) {
+    const seed = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8'));
+    registry.apps.push(seed.apps.find(app => app.id === 'ktesios'));
+  }
+  return registry;
+};
 const writeRegistry = (reg, message) => store.write(reg, message);
 
 /* ---------- Installing over SSH ---------- */
