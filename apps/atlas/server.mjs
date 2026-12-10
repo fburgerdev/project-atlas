@@ -25,18 +25,26 @@ import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScrip
 import os from 'node:os';
 import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
+import { identity, portFor, belongsToWorkspace } from './workspace.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.ATLAS_PORT || 4700);
 const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
+const configFile = path.join(DATA, 'config.json');
+const CONFIG = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')) : {};
+const workspace = CONFIG.workspace;
+if (workspace && !workspace.name?.trim()) throw Error('workspace.name is required');
+const workspaceName = workspace?.name.trim() || 'Private';
+const workspaceKey = workspace ? createHash('sha256').update(path.resolve(DATA)).digest('hex') : '';
+const PORT = Number(process.env.ATLAS_PORT ?? workspace?.port ?? 4700);
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/project-atlas';
-const CONNECTIONS = process.env.ATLAS_CONNECTIONS_DIR || path.join(os.homedir(), '.config', 'atlas', 'connections');
+const privateConfig = workspace ? DATA : path.join(os.homedir(), '.config', 'atlas');
+const CONNECTIONS = process.env.ATLAS_CONNECTIONS_DIR || path.join(privateConfig, 'connections');
 const gmailAccessOptions = {
   connections: CONNECTIONS,
-  directory: process.env.ATLAS_GMAIL_ACCESS_DIR || path.join(os.homedir(), '.config', 'atlas', 'gmail-access'),
+  directory: process.env.ATLAS_GMAIL_ACCESS_DIR || path.join(privateConfig, 'gmail-access'),
 };
 let gmailAccess;
 try { gmailAccess = createGmailAccess(gmailAccessOptions); }
@@ -56,14 +64,13 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 // "brain" is "mnemo" (the brain's copy in the data home, <data home>/apps/mnemo) or a folder; without
 // it, Hestia's old clone of fburgerdev/brain. ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma
 // list) and ATLAS_BRAIN override it.
-const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch { return {}; } })();
 const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
 const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 const BRAIN_AT = resolveBrain({
   env: process.env.ATLAS_BRAIN, config: CONFIG.brain, homeDir: HOME_REPO ? HOME_DIR : '',
-  fallback: path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain'),
+  fallback: workspace ? path.resolve(DATA, workspace.echoFolder || 'mnemo-echo') : path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain'),
 });
 const BRAIN = BRAIN_AT.dir;
 if (BRAIN_AT.mnemo && !BRAIN) log('brain: "mnemo" needs a data home (dataHome in config.json); the apps get no brain');
@@ -87,6 +94,8 @@ const store = createStore({
 
 const runner = PROJECT_REPO ? createRunner({
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
+  workspace, childEnv: { ATLAS_WORKSPACE_NAME: workspaceName, ATLAS_WORKSPACE_KEY: workspaceKey,
+    ATLAS_CONNECTIONS_DIR: CONNECTIONS, get ATLAS_URL() { return `http://127.0.0.1:${server.address().port}`; } },
   dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
   onSelfChanged: () => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE); },
@@ -102,8 +111,15 @@ function run(cmd, args, timeout = 15000) {
 
 /* ---------- Registry ---------- */
 
-const readRegistry = () => store.read();
-const writeRegistry = (reg, message) => store.write(reg, message);
+const readRegistry = async () => belongsToWorkspace(await store.read(), workspaceKey);
+async function writeRegistry(reg, message) {
+  const raw = await store.read();
+  const apps = reg.apps.map(a => ({ ...a, installs: [
+    ...(raw.apps.find(old => old.id === a.id)?.installs || []).filter(i => (i.workspace || '') !== workspaceKey),
+    ...(a.installs || []).map(({ workspace: ignored, ...i }) => workspaceKey ? { ...i, workspace: workspaceKey } : i),
+  ] }));
+  return store.write({ ...reg, apps }, message);
+}
 
 /* ---------- Installing over SSH ---------- */
 
@@ -175,7 +191,11 @@ const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app
 function localManifest(app) {
   const folder = folderOf(app);
   if (!PROJECT_REPO || !folder) return null;
-  try { return JSON.parse(readFileSync(path.join(PROJECT_REPO, app.path, 'atlas.json'), 'utf8')); } catch { return null; }
+  try {
+    const m = JSON.parse(readFileSync(path.join(PROJECT_REPO, app.path, 'atlas.json'), 'utf8'));
+    if (m.local?.start) m.port = portFor(m, folder, workspace);
+    return m;
+  } catch { return null; }
 }
 // The apps run here are this machine's config "run" list; an install or removal from Atlas changes it.
 function saveRunList() {
@@ -200,12 +220,12 @@ async function recordLocalInstalls() {
     const entry = { device: here, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port };
     const i = app.installs.findIndex((x) => x.device === here);
     if (i < 0) { app.installs.push(entry); changed = true; }
-    else if (!app.installs[i].local) { app.installs[i] = entry; changed = true; }
+    else if (!app.installs[i].local || app.installs[i].url !== entry.url) { app.installs[i] = entry; changed = true; }
   }
   // A desktop app already installed here (its atlas.json "local.installed" path exists) counts too.
   for (const app of reg.apps) {
     const m = localManifest(app);
-    if (!m?.local?.installed || app.installs?.some((x) => x.device === here)) continue;
+    if (workspace || !m?.local?.installed || app.installs?.some((x) => x.device === here)) continue;
     if (!existsSync(expandEnv(m.local.installed))) continue;
     (app.installs ||= []).push({ device: here, url: '', managed: true, local: true, desktop: true });
     changed = true;
@@ -285,11 +305,13 @@ async function installPlan(appId, deviceId) {
     else if (!m) out.reason = 'the app has no atlas.json in project-atlas';
     else if (folderOf(app) === 'atlas') out.reason = 'Atlas already runs here';
     else if (m.local?.start) { out.manifest = m; out.installable = true; }
+    else if (workspace && m.local?.install) out.reason = 'This desktop app uses a shared device installation';
     else if (m.local?.install) { out.manifest = m; out.kind = 'desktop'; out.installable = true; }
     else out.reason = 'it starts itself on this machine (no "local" section in its atlas.json)';
     return out;
   }
   const target = reg.deviceSsh?.[deviceId];
+  if (workspace) return { app, installable: false, reason: 'Workspace installs run on this Atlas server' };
   const dev = (await tailscale()).devices.find((d) => d.id === deviceId);
   const out = { app, target, dev, reg, installable: false, reason: '' };
   if (!app.repo) out.reason = 'the app has no repo';
@@ -435,7 +457,7 @@ async function probe(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
-      if (res.status < 500) return 'up';
+      if (res.status < 500 && (res.headers.get('x-atlas-workspace') || '') === workspaceKey) return 'up';
     } catch {}
   }
   return 'down';
@@ -458,6 +480,8 @@ const probes = cached(20_000, async () => {
 async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
+    workspacePort: server.address()?.port,
+    scoped: !!workspaceKey,
     devices: ts.devices,
     selfDevice: ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
     repos: gh.repos,
@@ -811,14 +835,37 @@ const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
+  if (workspaceKey) res.setHeader('X-Atlas-Workspace', workspaceKey);
+  if (p === '/open' && req.method === 'GET') {
+    const app = (await readRegistry()).apps.find(a => a.id === url.searchParams.get('app'));
+    if (app?.id === 'atlas') { res.writeHead(302, { Location: '/' }); return res.end(); }
+    const target = app?.installs?.find(i => i.device === url.searchParams.get('device'))?.url;
+    if (!target || !/^https?:\/\//i.test(target) || await probe(target) !== 'up')
+      return send(res, 409, 'This app is unavailable in this workspace. Return to Apps to check its status.', 'text/plain');
+    res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  if (p === '/api/workspace' && req.method === 'GET') return send(res, 200, await identity({
+    name: workspaceName, root: DATA, port: server.address().port, serverFolder: ROOT, app: PROJECT_REPO || path.resolve(ROOT, '../..'),
+    data: home ? HOME_DIR : store.status.mode === 'git' ? path.join(DATA, 'data-atlas') : DATA,
+    echo: workspace?.echoFolder ? path.resolve(DATA, workspace.echoFolder) : BRAIN_AT.mnemo ? null : BRAIN,
+    appRepo: workspace?.appRepo, dataRepo: HOME_REPO || DATA_REPO, echoRepo: workspace?.echoRepo,
+  }));
   if (p === '/api/gmail-access' || p.startsWith('/api/gmail-access/')) {
     if (!gmailAccess) return send(res, 503, { error: 'Local Gmail access unavailable' });
     return gmailAccessRoute(gmailAccess, req, res, p, server.address().port, readBody, send);
   }
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
-    return discoveryRoute(req, res, p, async () => ({
-      apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port), cached: false,
-    }));
+    return discoveryRoute(req, res, p, async () => {
+      const apps = localDirectory(await readRegistry(), await selfDevice(), server.address().port);
+      if (workspaceKey) {
+        const requested = p.split('/')[3];
+        await Promise.all(Object.entries(apps).map(async ([name, target]) => {
+          if (name !== 'atlas' && (!requested || requested === name) && await probe(target) !== 'up') delete apps[name];
+        }));
+      }
+      return { apps, cached: false };
+    });
   }
 
   if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
@@ -987,6 +1034,15 @@ async function handle(req, res) {
   try { body = await fs.readFile(file); }
   catch { return send(res, 404, 'not found', 'text/plain'); }
   if (rel === 'index.html' || rel === 'manifest.webmanifest') body = await versionIcon(body);
+  if (rel === 'index.html') {
+    const label = workspaceName.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    body = body.toString().replace('<title>Atlas</title>', () => `<title>Atlas (${label})</title>`)
+      .replace('title="This workspace">This workspace</a>', () => `title="This workspace">${label}</a>`);
+  }
+  if (rel === 'manifest.webmanifest') {
+    const manifest = JSON.parse(body);
+    body = JSON.stringify({ ...manifest, name: 'Atlas (' + workspaceName + ')', short_name: 'Atlas (' + workspaceName + ')' });
+  }
   return send(res, 200, body, TYPES[path.extname(file)] || 'application/octet-stream');
 }
 

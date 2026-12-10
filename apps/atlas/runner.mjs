@@ -15,6 +15,7 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { portFor } from './workspace.mjs';
 
 export const RESTART_CODE = 75;
 
@@ -82,7 +83,7 @@ function commandLine(pid) {
   });
 }
 
-export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', log = () => {}, onSelfChanged = () => {} }) {
+export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', workspace, childEnv = {}, log = () => {}, onSelfChanged = () => {} }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
@@ -121,7 +122,9 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   }
 
   function manifestOf(name) {
-    return JSON.parse(fs.readFileSync(path.join(repo, 'apps', name, 'atlas.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'apps', name, 'atlas.json'), 'utf8'));
+    manifest.port = portFor(manifest, name, workspace);
+    return manifest;
   }
 
   function npm(cwd, args) {
@@ -150,7 +153,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     if (!local.start) { a.state = 'broken'; a.error = 'atlas.json has no local.start'; return; }
     a.port = manifest.port;
     const data = dataFor(name);
-    const env = { ...process.env, ...envFor(manifest, { port: a.port, data, brain, repo }) };
+    const env = { ...process.env, ...childEnv, ...envFor(manifest, { port: a.port, data, brain, repo }) };
     const [bin, ...args] = local.start;
     fs.mkdirSync(logDir, { recursive: true });
     const out = fs.openSync(path.join(logDir, `${name}.log`), 'a');
@@ -204,7 +207,8 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const a = apps.get(name);
     if (!a?.child || !a.port) return false;
     const h = a.manifest?.health || '/';
-    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) }).then((r) => r.status < 500, () => false);
+    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) })
+      .then(r => r.status < 500 && (r.headers.get('x-atlas-workspace') || '') === (childEnv.ATLAS_WORKSPACE_KEY || ''), () => false);
     if (a.child) a.state = ok ? 'up' : (Date.now() - a.since < 60_000 ? 'starting' : 'not answering');
     return ok;
   }

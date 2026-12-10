@@ -3,18 +3,24 @@
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $run = Join-Path $repo 'deploy\windows\run.cmd'
-$url = 'http://127.0.0.1:4700/'
+. "$PSScriptRoot\workspace.ps1"
 
 # Start at login, without a window
 $startup = [Environment]::GetFolderPath('Startup')
-$vbs = Join-Path $startup 'Atlas.vbs'
-Set-Content -Encoding ASCII -Path $vbs -Value "CreateObject(""WScript.Shell"").Run """"""$run"""""", 0, False"
+$vbs = Join-Path $startup $startupName
+$vbsData = $data.Replace('"', '""')
+Set-Content -Encoding Unicode -LiteralPath $vbs -Value @"
+Set sh = CreateObject("WScript.Shell")
+sh.Environment("PROCESS")("ATLAS_DATA") = "$vbsData"
+sh.Environment("PROCESS")("ATLAS_PORT") = "$port"
+sh.Run """$run""", 0, False
+"@
 
 # Shortcuts that open Atlas in its own Edge window
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $shell = New-Object -ComObject WScript.Shell
 foreach ($dir in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))) {
-  $lnk = $shell.CreateShortcut((Join-Path $dir 'Atlas.lnk'))
+  $lnk = $shell.CreateShortcut((Join-Path $dir $shortcutName))
   $lnk.TargetPath = $edge
   $lnk.Arguments = "--app=$url"
   $lnk.Description = 'Atlas: devices, connections and apps'

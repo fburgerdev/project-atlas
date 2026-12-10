@@ -17,6 +17,21 @@ let hist = null;  // { app, rows } once asked for
 const gmail = gmailSettings(() => { if (gmailRoute(location.hash)) render(); });
 let focusGmailGrant = true;
 let lastGmailHtml = '';
+let workspaceInfo;
+let workspaceError = '';
+async function loadWorkspace() {
+  try {
+    const res = await fetch('/api/workspace');
+    if (!res.ok) throw Error('Could not read the workspace configuration');
+    const info = await res.json();
+    if (!info.name || !info.repositories) throw Error('Workspace identity unavailable');
+    workspaceInfo = info;
+    document.title = `Atlas (${info.name})`;
+    $('#workspace-link').textContent = info.name;
+    workspaceError = '';
+  } catch (e) { workspaceError = e.message; }
+  if (currentView() === 'workspace') render();
+}
 
 async function loadData() {
   const res = await fetch('/api/data');
@@ -95,6 +110,10 @@ function capChip(cap, required) {
   return `<span class="ui-chip ${TONE[cls]}" title="${esc(title)}">${esc(cap)}${required ? '' : '?'}</span>`;
 }
 
+function openUrl(app, device, url) {
+  return live.scoped ? '/open?' + new URLSearchParams({ app: app.id, device }) : url;
+}
+
 // Atlas's meanings onto lib-ui's colours: met or up = Sea, optional = Lilac, unmet = Soft Red, without = off.
 const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui-off', '': '' };
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
@@ -109,19 +128,29 @@ function installRow(app, i, label, extra = '') {
     <span>${esc(label)}</span>
     <span class="row">
       <span class="ui-chip ${TONE[STATE_CHIP[st]]}">${st}</span>${note}
-      ${i.url && st === 'up' ? `<a class="open" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>` : ''}${extra}
+      ${i.url && st === 'up' ? `<a class="open" href="${esc(openUrl(app, i.device, i.url))}" target="_blank" rel="noopener">Open</a>` : ''}${extra}
     </span></div>`;
 }
 
 /* ---------- Views ---------- */
 
 const views = {
+  workspace() {
+    if (!workspaceInfo) return `<h1>This workspace</h1><p>${esc(workspaceError || 'Reading configuration…')}</p>`;
+    const { name, root, port, serverFolder, repositories } = workspaceInfo;
+    const link = repo => repo ? `<a href="https://github.com/${esc(repo)}" target="_blank" rel="noopener">${esc(repo)}</a>` : '—';
+    const rows = Object.entries(repositories).map(([role, r]) => `<tr><th>${esc(role)}</th>
+      <td>${link(r.configured)}</td><td>${link(r.origin)}${r.mismatch ? ' · differs from configuration' : ''}</td>
+      <td class="mono">${esc(r.folder || 'No folder configured')}</td></tr>`).join('');
+    return `<header class="view"><div><h1>${esc(name)}</h1><p class="sub">Workspace folder · ${esc(root)}<br>Atlas server · ${esc(serverFolder)}<br>Atlas port · ${esc(port)}</p></div></header>
+      <table><thead><tr><th>Role</th><th>Configured repo</th><th>Checkout origin</th><th>Local folder</th></tr></thead><tbody>${rows}</tbody></table>`;
+  },
   apps() {
     const tiles = sortedApps(reg.apps).map(app => {
       const action = launcherAction(app, live, data?.apps);
       const details = '#app/' + encodeURIComponent(app.id);
       let primary;
-      if (action.url) primary = `<a class="launch-action" href="${esc(action.url)}" target="_blank" rel="noopener">Open</a>`;
+      if (action.url) primary = `<a class="launch-action" href="${esc(openUrl(app, action.device, action.url))}" target="_blank" rel="noopener">Open</a>`;
       else if (action.desktop) primary = `<button data-open-desktop="${esc(app.id)}">Open</button>`;
       else if (action.runner) primary = `<button data-start-app="${esc(action.runner)}">Start</button>`;
       else if (action.label === 'Install') primary = `<button data-install-app="${esc(app.id)}" data-device="${esc(action.device)}">Install</button>`;
@@ -510,7 +539,7 @@ function currentView() {
 
 function render() {
   const route = gmailRoute(location.hash);
-  if (!reg && !route) return;
+  if (!reg && !route && currentView() !== 'workspace') return;
   const view = route ? (route.appView ? 'apps' : 'connections') : currentView();
   const focused = document.activeElement?.id;
   const scroll = $('#view').scrollTop;
@@ -956,6 +985,7 @@ document.addEventListener('click', (e) => {
     post('/api/data/restore', { app: hist.app, commit: d.restore }).then(() => { toast(`${hist.app} restored`); hist = null; }).catch((e) => toast(e.message, true))
       .finally(() => loadData().catch(() => {}));
   } else if (b.id === 'refresh') {
+    loadWorkspace();
     b.disabled = true;
     if (gmailRoute(location.hash)) gmail.refresh();
     load(true).then(() => toast('Checked again')).finally(() => { b.disabled = false; });
@@ -984,5 +1014,6 @@ sessionStorage.removeItem('gmail-signin-return');
 if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
   history.replaceState(null, '', signinReturn);
 if (gmailRoute(location.hash)) gmail.refresh();
+loadWorkspace();
 load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
 setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);

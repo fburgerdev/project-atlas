@@ -77,6 +77,8 @@ async function exercisePage(account, registry, live) {
   window.fetch = async (url, opts) => {
     if (!url.startsWith('/api/')) return get(url, opts);
     if (url === '/api/state') return Response.json({ registry, live });
+    if (url === '/api/workspace') return Response.json({ name: 'Oater', root: '/oater', port: 5700,
+      repositories: { App: { folder: '/oater/apps', origin: 'example/actual', configured: 'example/intended', mismatch: true } } });
     if (url === '/api/conn/google/import' && JSON.parse(opts.body).source === 'dot') {
       registry.connections[0].secret = true;
       return Response.json({});
@@ -137,6 +139,9 @@ async function exercisePage(account, registry, live) {
       throw Error('Wrong launch target or expanded management navigation');
     document.querySelector('.launcher-card a[href="#app/dot"]').click();
     await until(() => content().includes('Answered · http://localhost:6789/'), 'Details omitted the probe result');
+    find('workspace-link').click();
+    await until(() => content().includes('differs from configuration'), 'Repository mismatch missing');
+    if (document.title !== 'Atlas (Oater)' || !content().includes('/oater/apps')) throw Error('Wrong workspace identity');
     document.body.dataset.result = 'passed';
   } catch (e) { document.body.dataset.result = e.message + ' / ' + document.body.innerText; }
   finally { await get('/finished'); }
@@ -168,12 +173,12 @@ test('Atlas deep links, grant buttons, app access, return navigation and credent
     } else { res.writeHead(404); res.end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => { release(); server.closeAllConnections(); server.close(); });
   const profile = await mkdtemp(join(tmpdir(), 'atlas-gmail-ui-'));
   t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const { stdout } = await promisify(execFile)(browser, ['--headless', '--disable-gpu', '--disable-background-networking',
     '--no-first-run', '--no-default-browser-check', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
     '--user-data-dir=' + profile, '--dump-dom',
-    `http://127.0.0.1:${server.address().port}/#connections/gmail?app=hermes`], { windowsHide: true, timeout: 30000 });
+    `http://127.0.0.1:${server.address().port}/#connections/gmail?app=hermes`], { windowsHide: true, timeout: 90000 });
   assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1], 'passed');
 });

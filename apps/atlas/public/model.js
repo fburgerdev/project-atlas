@@ -30,6 +30,8 @@ export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 export function launcherAction(app, live, runners = []) {
   const installs = app.installs || [];
   const here = live.selfDevice || live.devices.find(d => d.self)?.id;
+  if (app.id === 'atlas' && live.workspacePort)
+    return { label: 'Open', url: `http://127.0.0.1:${live.workspacePort}/`, device: here };
   const local = installs.find(i => i.device === here);
   const runner = runners.find(r => app.path === 'apps/' + r.name);
   const probe = i => live.probes?.[installKey(app.id, i.device)];

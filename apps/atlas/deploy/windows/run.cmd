@@ -3,6 +3,7 @@ rem Starts Atlas without a window; run at login by "Atlas.vbs" in the Startup fo
 rem Takes the newest version from GitHub first. What it prints goes to atlas.log in the data folder.
 cd /d "%~dp0..\.."
 set "DATA=%LOCALAPPDATA%\atlas"
+if defined ATLAS_DATA set "DATA=%ATLAS_DATA%"
 if not exist "%DATA%" mkdir "%DATA%"
 set "OUT=%DATA%\atlas.log"
 echo %date% %time% starting > "%OUT%"

@@ -55,6 +55,7 @@ export function createServer(opts = {}) {
   }
 
   async function handle(req, res) {
+    if (process.env.ATLAS_WORKSPACE_KEY) res.setHeader('X-Atlas-Workspace', process.env.ATLAS_WORKSPACE_KEY);
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     const m = req.method;
@@ -103,7 +104,17 @@ export function createServer(opts = {}) {
     const file = path.normalize(path.join(PUBLIC, rel));
     if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
     try {
-      const body = await fs.readFile(file);
+      let body = await fs.readFile(file);
+      const workspace = process.env.ATLAS_WORKSPACE_NAME;
+      if (workspace && rel === 'index.html') {
+        const label = workspace.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+        body = body.toString().replace('<title>Chronos</title>', () => `<title>Chronos (${label})</title>`)
+          .replace('<h1>Chronos</h1>', () => `<h1>Chronos <small>${label}</small></h1>`);
+      }
+      if (workspace && rel === 'manifest.webmanifest') {
+        const name = `Chronos (${workspace})`;
+        body = JSON.stringify({ ...JSON.parse(body), name, short_name: name });
+      }
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
       return res.end(body);
     } catch { return send(res, 404, 'not found', 'text/plain'); }

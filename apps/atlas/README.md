@@ -4,6 +4,33 @@ Atlas is the workspace: one place for every **device**, every **connection** (an
 
 ## App discovery on one device
 
+### Workspace identity
+
+The workspace name in the launcher opens the instance's root folder, listening port and repository mappings. The App row describes the configured runner checkout (or the Atlas source checkout without a runner). Data shows the data home or registry folder. Mnemo Echo shows the separate checkout when configured. If Mnemo lives inside the data home, configure `echoFolder` only if a separate echo checkout exists. The panel reads Git remotes locally and marks differences from configured GitHub names.
+
+An existing installation appears as **Private**. To run a second instance, start Atlas with its own `ATLAS_DATA` folder. For example, that folder's `config.json` can contain:
+
+```json
+{
+  "repo": "/srv/oater/project-atlas",
+  "run": ["chronos"],
+  "workspace": {
+    "name": "Oater",
+    "port": 5700,
+    "ports": { "chronos": 5720 },
+    "appRepo": "example/project-atlas",
+    "echoFolder": "/srv/oater/mnemo-echo",
+    "echoRepo": "example/mnemo-echo"
+  }
+}
+```
+
+Give each instance its own writable checkouts and ports, including its own `dataHome` repository when enabling data sync. Without a data home its apps write below `ATLAS_DATA/apps`. Configured repo names in the identity panel describe expected origins. They do not clone or change remotes. Set `brain` separately if the apps should read a different Mnemo folder.
+
+In explicit workspaces Atlas records installations against that instance and checks the workspace identifier on app responses. Copied and older unlabelled installs do not populate the new launcher. Chronos is the first app with this check, a named header, and matching browser and installed web-app titles. Other apps need to return their runner-provided identity before an explicit workspace can verify them. Desktop and SSH installations still use the original single-workspace flow. For Windows shortcuts run the installer with the intended `ATLAS_DATA` in the environment.
+
+### Local discovery
+
 The regular Atlas process is the laptop coordinator. Apps can GET `/api/discovery/hermes` on their local Atlas to receive `{ "name": "hermes", "url": "...", "cached": false }`. The URL comes from this device's installation in the existing registry. Use the app's folder name (for example `hestia` for the older registry ID `dot`). GET `/api/discovery` returns the full `apps` name-to-URL map and the same cache indicator. Unknown names return 404. Registered URLs describe installation locations, regardless of current service health.
 
 The headless discovery test runs a second, read-only Atlas discovery process on loopback with a temporary data directory. It fetches the directory at lookup time and persists successful responses. A coordinator outage returns the last saved response with `cached: true`, including after restarting the reader. A reader without a usable snapshot returns 503 during an outage. Only the test launches this extra instance. The coordinator and the service URLs in this first deployment are local to the laptop.
