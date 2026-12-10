@@ -3,6 +3,7 @@ import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installSta
 import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
 import { reposView, loadLeases } from './repos-view.js';
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
+import { launcherAction } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,9 +64,12 @@ const checks = () => live.checks || {};
 const appById = (id) => reg.apps.find((a) => a.id === id);
 const deviceName = (id) => reg.deviceNames?.[id] || live.devices.find((d) => d.id === id)?.hostname || id;
 const knownDevices = () => {
-  const ids = new Set(live.devices.map((d) => d.id));
+  const devices = [...live.devices];
+  if (live.selfDevice && !devices.some(d => d.id === live.selfDevice))
+    devices.unshift({ id: live.selfDevice, hostname: live.selfDevice, self: true, online: true });
+  const ids = new Set(devices.map((d) => d.id));
   const extra = reg.apps.flatMap((a) => (a.installs || []).map((i) => i.device)).filter((id) => !ids.has(id));
-  return [...live.devices, ...[...new Set(extra)].map((id) => ({ id, hostname: id, os: '', online: false, missing: true }))];
+  return [...devices, ...[...new Set(extra)].map((id) => ({ id, hostname: id, os: '', online: false, missing: true }))];
 };
 
 function toast(text, bad = false) {
@@ -113,42 +117,69 @@ function installRow(app, i, label, extra = '') {
 
 const views = {
   apps() {
-    const tiles = sortedApps(reg.apps).map((app, n) => {
-      const unmet = unmetRequired(app, reg, checks());
-      const me = isSelfApp(app);
-      const here = live.devices.find((d) => d.self)?.id;
-      const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
-        me && i.device === here
-          ? '<span class="ui-label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
-          : `<button class="ui-quiet ui-small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
-        || '<div class="card-about">Not on any device yet.</div>';
-      return `
-        <article class="ui-card card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
-          <div class="card-head">
-            <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
-            <div class="grow"><div class="card-title"><span class="num">${n + 1}</span>${esc(app.name)}${me ? ' <span class="ui-label">this workspace</span>' : ''}</div><div class="card-about">${esc(app.about)}</div></div>
-            <button class="ui-quiet ui-small" data-edit-app="${esc(app.id)}">Edit</button>
-          </div>
-          <div><div class="ui-label">Needs</div><div class="row">
-            ${(app.requires || []).map((c) => capChip(c, true)).join('')}
-            ${(app.optional || []).map((c) => capChip(c, false)).join('')}
-            ${(app.requires || []).length + (app.optional || []).length ? '' : '<span class="ui-chip">nothing</span>'}
-          </div></div>
-          <div><div class="ui-label">Runs on</div><div class="installs">${installs}</div></div>
-          ${unmet.length ? `<div class="card-about danger-text">Won't start: no working connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
-          <div class="row foot">
-            <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
-            ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
-            ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
-          </div>
-        </article>`;
+    const tiles = sortedApps(reg.apps).map(app => {
+      const action = launcherAction(app, live, data?.apps);
+      const details = '#app/' + encodeURIComponent(app.id);
+      let primary;
+      if (action.url) primary = `<a class="launch-action" href="${esc(action.url)}" target="_blank" rel="noopener">Open</a>`;
+      else if (action.desktop) primary = `<button data-open-desktop="${esc(app.id)}">Open</button>`;
+      else if (action.runner) primary = `<button data-start-app="${esc(action.runner)}">Start</button>`;
+      else if (action.label === 'Install') primary = `<button data-install-app="${esc(app.id)}" data-device="${esc(action.device)}">Install</button>`;
+      else primary = `<a href="${esc(details)}">Details</a>`;
+      return `<article class="ui-card card launcher-card"><div class="card-head">
+        <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
+        <div class="grow"><h2>${esc(app.name)}</h2><div class="card-about">${esc(app.about)}</div></div></div>
+        <div class="row foot">${primary}${action.device ? `<span class="card-about">${esc(deviceName(action.device))}</span>` : ''}
+        ${action.label !== 'Details' ? `<a class="repo" href="${esc(details)}">Details</a>` : ''}</div></article>`;
     }).join('');
+    return `<header class="view"><h1>Apps</h1><button class="ui-quiet" data-add-app>Add app</button></header>
+      <div class="grid">${tiles || '<p>No apps yet.</p>'}</div>`;
+  },
+
+  app() {
+    const app = reg.apps.find(a => '#app/' + encodeURIComponent(a.id) === location.hash);
+    if (!app) return '<a href="#apps">Apps</a><p>App not found.</p>';
+    const runner = data?.apps?.find(r => app.path === 'apps/' + r.name);
+    const unmet = unmetRequired(app, reg, checks());
+    const me = isSelfApp(app);
+    const here = live.selfDevice || live.devices.find((d) => d.self)?.id;
+    const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
+      me && i.device === here
+        ? '<span class="ui-label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
+        : `<button class="ui-quiet ui-small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
+      || '<div class="card-about">Not on any device yet.</div>';
+    const tile = `
+      <article class="ui-card card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
+        <div class="card-head">
+          <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
+          <div class="grow"><div class="card-title">${esc(app.name)}</div><div class="card-about">${esc(app.about)}</div></div>
+          <button class="ui-quiet ui-small" data-edit-app="${esc(app.id)}">Edit</button>
+        </div>
+        <div><div class="ui-label">Needs</div><div class="row">
+          ${(app.requires || []).map((c) => capChip(c, true)).join('')}
+          ${(app.optional || []).map((c) => capChip(c, false)).join('')}
+          ${(app.requires || []).length + (app.optional || []).length ? '' : '<span class="ui-chip">nothing</span>'}
+        </div></div>
+        <div><div class="ui-label">Runs on</div><div class="installs">${installs}</div></div>
+        ${runner ? `<div class="card-about">Local runner · ${esc(runner.state)}${runner.error ? ' · ' + esc(runner.error) : ''}</div>` : ''}
+        ${(app.installs || []).map(i => {
+          const result = live.probes?.[app.id + '@' + i.device];
+          const check = i.desktop ? (result === 'up' ? 'Program installed' : result === 'down' ? 'Program missing' : 'Program not checked')
+            : i.url ? (result === 'up' ? 'Answered' : result === 'down' ? 'Did not answer' : 'No result yet') + ' · ' + i.url : 'No address recorded';
+          return `<div class="card-about">${esc(deviceName(i.device))} · ${esc(check)}</div>`;
+        }).join('')}
+        ${unmet.length ? `<div class="card-about danger-text">Missing connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
+        <div class="row foot">
+          <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
+          ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
+          ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
+        </div>
+      </article>`;
     return `
       <header class="view">
-        <div><h1>Apps</h1><p class="sub">Each app needs capabilities, not providers. <span class="ui-chip ui-sea">met</span> <span class="ui-chip ui-lilac">optional?</span> <span class="ui-chip ui-danger">unmet</span></p></div>
-        <div class="row"><button class="ui-quiet" data-add-app>Add app</button><button class="ui-primary" data-install-app="">Install on device</button></div>
+        <div><a href="#apps">← Apps</a><h1>App details</h1></div>
       </header>
-      <div class="grid">${tiles}</div>`;
+      ${tile}`;
   },
 
   devices() {
@@ -472,6 +503,7 @@ async function saveContracts(list, message) {
 /* ---------- Render ---------- */
 
 function currentView() {
+  if (location.hash.startsWith('#app/')) return 'app';
   const name = location.hash.slice(1);
   return views[name] ? name : 'apps';
 }
@@ -488,8 +520,10 @@ function render() {
   $('#view').innerHTML = html;
   $('#view').scrollTop = scroll;
   document.querySelectorAll('.rail nav a').forEach((a) => {
-    a.classList.toggle('on', a.dataset.view === view);
-    if (a.dataset.view === view) a.setAttribute('aria-current', route ? 'location' : 'page');
+    const active = a.dataset.view === (view === 'app' ? 'apps' : view);
+    a.classList.toggle('on', active);
+    if (active && a.closest('#manage')) $('#manage').open = true;
+    if (active) a.setAttribute('aria-current', route ? 'location' : 'page');
     else a.removeAttribute('aria-current');
   });
   if (route && !dlg.open) {
@@ -500,6 +534,7 @@ function render() {
   if (focused === 'repo-filter' && view === 'repos') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
 window.addEventListener('hashchange', () => {
+  if (currentView() === 'apps' && !gmailRoute(location.hash)) $('#manage').open = false;
   $('#view').scrollTop = 0;
   focusGmailGrant = true;
   if (gmailRoute(location.hash)) gmail.refresh();
@@ -835,7 +870,13 @@ document.addEventListener('click', (e) => {
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }
   else if (d.gmailApp) gmail.toggle(d.account, d.gmailApp);
   else if (d.gmailDevice !== undefined) connectionDevices(reg.connections.find(c => c.id === 'google'), true);
-  else if (d.installApp !== undefined) install(d.installApp || null, null);
+  else if (d.installApp !== undefined) install(d.installApp || null, d.device || null);
+  else if (d.openDesktop || d.startApp) {
+    b.disabled = true;
+    const request = d.openDesktop ? post('/api/run/open-desktop', { id: d.openDesktop }) : post(`/api/run/${encodeURIComponent(d.startApp)}/start`);
+    request.then(() => toast(d.openDesktop ? 'Opened' : 'Start requested')).catch(e => toast(e.message, true))
+      .finally(() => { b.disabled = false; if (d.startApp) Promise.allSettled([load(true), loadData()]); });
+  }
   else if (d.installDevice) install(null, d.installDevice);
   else if (d.addApp !== undefined) editApp(null);
   else if (d.editApp) editApp(appById(d.editApp));
@@ -943,5 +984,5 @@ sessionStorage.removeItem('gmail-signin-return');
 if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
   history.replaceState(null, '', signinReturn);
 if (gmailRoute(location.hash)) gmail.refresh();
-load().then(() => Promise.all([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
 setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);

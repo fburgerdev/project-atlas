@@ -71,6 +71,7 @@ test('late reads cannot replace a newer snapshot and an unconfirmed write is rec
 
 // Runs inside headless Chromium against the real Atlas page and its hash/click handlers.
 async function exercisePage(account, registry, live) {
+  live.probes = { 'dot@local': 'up' };
   let accounts = [account];
   const get = window.fetch.bind(window);
   window.fetch = async (url, opts) => {
@@ -130,6 +131,12 @@ async function exercisePage(account, registry, live) {
     find('dlg-ok').click();
     await until(() => find('gmail-change-hermes')?.dataset.account === 'new-handover', 'Handover did not reload grants');
     if (['hermes', 'hestia'].some(app => find('gmail-change-' + app).textContent !== 'Enable')) throw Error('New account inherited old grants');
+    location.hash = 'apps';
+    await until(() => document.querySelector('.launcher-card .launch-action'), 'Launcher did not open');
+    if (find('manage').open || document.querySelector('.launch-action').href !== 'http://localhost:6789/')
+      throw Error('Wrong launch target or expanded management navigation');
+    document.querySelector('.launcher-card a[href="#app/dot"]').click();
+    await until(() => content().includes('Answered · http://localhost:6789/'), 'Details omitted the probe result');
     document.body.dataset.result = 'passed';
   } catch (e) { document.body.dataset.result = e.message + ' / ' + document.body.innerText; }
   finally { await get('/finished'); }
