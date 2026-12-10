@@ -7,13 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  folders:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: list
+        run: echo "matrix=$(node scripts/test-all.mjs --list)" >> "$GITHUB_OUTPUT"
   test:
+    needs: folders
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        folder: [apps/hestia, apps/atlas, apps/odysseus, apps/lyra, apps/hermes, apps/chronos, apps/mnemo, packages/lib-ui]
+        folder: ${{ fromJSON(needs.folders.outputs.matrix) }}
     defaults:
       run:
         working-directory: ${{ matrix.folder }}
@@ -26,6 +38,7 @@ jobs:
       - run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm test
+      - name: Atlas package tests
+        run: npm test
         env:
           CI: '1'
