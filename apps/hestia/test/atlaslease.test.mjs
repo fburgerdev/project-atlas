@@ -13,7 +13,7 @@ import { until } from './helpers.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A fake Atlas: the real lease rules, and a switch to make it hang.
-function fakeAtlas(port = 0) {
+function fakeAtlas(t, port = 0) {
   const table = createLeases({});
   const f = { table, hang: false, server: null, url: '' };
   f.server = http.createServer(async (req, res) => {
@@ -24,6 +24,10 @@ function fakeAtlas(port = 0) {
     res.writeHead(r?.code || 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(r?.body || {}));
   });
+  t.after(async () => {
+    atlas.stop();
+    if (f.server.listening) await close(f);
+  });
   return new Promise((done) => f.server.listen(port, '127.0.0.1', () => { f.url = `http://127.0.0.1:${f.server.address().port}`; done(f); }));
 }
 const close = (f) => new Promise((r) => { f.server.closeAllConnections?.(); f.server.close(() => r()); });
@@ -32,7 +36,7 @@ const waitingAt = (f, repo) => (f.table.list().repos.find((r) => r.repo.toLowerC
 const other = (f, repo, kind = 'exclusive') => f.table.ask({ repo, holder: { app: 'other', id: 'x', label: 'someone else' }, kind });
 
 async function connect(f, extra = {}) {
-  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 300, renewMs: 200, pollMs: 40, ...extra });
+  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 5000, renewMs: 1000, pollMs: 40, ...extra });
   await until(() => atlas.isUp(), 'the client sees Atlas', 5000);
 }
 
@@ -47,8 +51,8 @@ test('off in tests by default: the lock is what it always was, synchronously', a
   atlas.stop();
 });
 
-test('Atlas grants: Hestia holds the repo and Atlas shows the lease; released on both sides', async () => {
-  const f = await fakeAtlas();
+test('Atlas grants: Hestia holds the repo and Atlas shows the lease; released on both sides', async t => {
+  const f = await fakeAtlas(t);
   await connect(f);
   const a = jobHolder('granted');
   assert.equal(await acquire('o/one', a, { mode: 'shared' }), true);
@@ -63,12 +67,10 @@ test('Atlas grants: Hestia holds the repo and Atlas shows the lease; released on
   await until(() => heldAt(f, 'o/one')[0]?.lastSeen !== seen, 'the lease is renewed', 5000);
   release('o/one', a);
   await until(() => heldAt(f, 'o/one').length === 0, 'the lease is given back', 5000);
-  atlas.stop();
-  await close(f);
 });
 
-test('Atlas queues: the thread waits as for its own lock, and goes in once Atlas grants', async () => {
-  const f = await fakeAtlas();
+test('Atlas queues: the thread waits as for its own lock, and goes in once Atlas grants', async t => {
+  const f = await fakeAtlas(t);
   await connect(f);
   const x = other(f, 'o/two');
   assert.equal(x.granted, true);
@@ -97,12 +99,10 @@ test('Atlas queues: the thread waits as for its own lock, and goes in once Atlas
   assert.equal(heldAt(f, 'o/two').length, 2);
   release('o/two', b);
   release('o/two', jobHolder('behind'));
-  atlas.stop();
-  await close(f);
 });
 
-test('the vault: one at a time at Atlas, also against another app', async () => {
-  const f = await fakeAtlas();
+test('the vault: one at a time at Atlas, also against another app', async t => {
+  const f = await fakeAtlas(t);
   await connect(f);
   const x = other(f, 'fburgerdev/brain', 'shared');
   const job = jobHolder('brain update');
@@ -114,12 +114,10 @@ test('the vault: one at a time at Atlas, also against another app', async () => 
   await until(() => got === true, 'the brain update holds the vault', 5000);
   assert.equal(heldAt(f, 'fburgerdev/brain')[0].kind, 'exclusive');
   release('fburgerdev/brain', job);
-  atlas.stop();
-  await close(f);
 });
 
-test('Atlas down: no wait, the lock alone, logged once; registered when Atlas is back', async () => {
-  const f = await fakeAtlas();
+test('Atlas down: no wait, the lock alone, logged once; registered when Atlas is back', async t => {
+  const f = await fakeAtlas(t);
   await connect(f);
   const port = new URL(f.url).port;
   await close(f);
@@ -132,20 +130,18 @@ test('Atlas down: no wait, the lock alone, logged once; registered when Atlas is
   assert.deepEqual(holders('o/four'), [b]);
   assert.equal(await p, true);
   // Atlas comes back on the same port: what is held is registered there.
-  const g = await fakeAtlas(Number(port));
+  const g = await fakeAtlas(t, Number(port));
   await atlas.beat();
   assert.equal(atlas.isUp(), true);
   assert.equal(heldAt(g, 'o/three')[0]?.holder.id, a);
   assert.equal(heldAt(g, 'o/four')[0]?.holder.id, b);
   release('o/three', a);
   release('o/four', b);
-  atlas.stop();
-  await close(g);
 });
 
-test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', async () => {
-  const f = await fakeAtlas();
-  await connect(f);
+test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', async t => {
+  const f = await fakeAtlas(t);
+  await connect(f, { timeoutMs: 300 });
   f.hang = true;
   const a = jobHolder('hang');
   const t0 = Date.now();
@@ -153,13 +149,11 @@ test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', asyn
   assert.ok(Date.now() - t0 < 3000);
   assert.equal(atlas.isUp(), false);
   release('o/five', a);
-  atlas.stop();
-  await close(f);
 });
 
-test('Atlas falls silent while a thread waits there: the lock hands the repo on alone', async () => {
-  const f = await fakeAtlas();
-  await connect(f);
+test('Atlas falls silent while a thread waits there: the lock hands the repo on alone', async t => {
+  const f = await fakeAtlas(t);
+  await connect(f, { timeoutMs: 300 });
   other(f, 'o/six');
   const a = jobHolder('silent');
   let got = null;
@@ -168,12 +162,10 @@ test('Atlas falls silent while a thread waits there: the lock hands the repo on 
   f.hang = true;
   await until(() => got === true, 'goes on alone', 5000);
   release('o/six', a);
-  atlas.stop();
-  await close(f);
 });
 
-test('a parked turn waiting at Atlas is started the moment Atlas grants it', async () => {
-  const f = await fakeAtlas();
+test('a parked turn waiting at Atlas is started the moment Atlas grants it', async t => {
+  const f = await fakeAtlas(t);
   await connect(f);
   const x = other(f, 'o/seven');
   const started = [];
@@ -190,6 +182,4 @@ test('a parked turn waiting at Atlas is started the moment Atlas grants it', asy
   release('o/seven', a);
   await until(() => heldAt(f, 'o/seven').length === 0, 'given back', 5000);
   onGranted(null);
-  atlas.stop();
-  await close(f);
 });

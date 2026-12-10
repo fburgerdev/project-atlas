@@ -157,7 +157,9 @@ test('a message that came in from the other computer and that no turn took up is
   git(other, 'add', '-A');
   git(other, 'commit', '-q', '-m', 'state');
   git(other, ...toRemote);
-  assert.equal((await call('POST', '/api/sync/pull', {})).data.changed, true);
+  // The periodic sync can already have picked up the commit before this explicit pull.
+  assert.equal((await call('POST', '/api/sync/pull', {})).data.ok, true);
+  assert.ok((await thread(id)).messages.some(m => m.id === 'from-the-other' && m.role === 'user'));
   const t = await until(async () => { const x = await thread(id); return x.thread.state === 'ready' && x.messages.filter((m) => m.role === 'assistant').length === 2 ? x : null; }, 'the answer to the message nobody took up');
   assert.ok(t.messages.some((m) => m.event && /had not been answered; the app started the turn by itself/.test(m.text || '')), 'the thread says what happened');
   assert.equal(t.thread.error, '');
