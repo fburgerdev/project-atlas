@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const browser = process.env.CHRONOS_TEST_BROWSER || [
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium', '/usr/bin/google-chrome',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find(existsSync);
 const run = promisify(execFile);
 
@@ -48,6 +48,11 @@ async function exercise() {
     by('connections-link').click();
     await wait(() => !by('connections').hidden);
     check(by('sources').textContent.includes('Disconnected'), 'real connection state');
+    const cards = [...by('sources').querySelectorAll('article')];
+    check(cards.length === 5 && cards.some(el => el.textContent.includes('Waiting For archive unavailable')), 'source error');
+    const google = cards.find(el => el.querySelector('h2').textContent === 'Google Calendar');
+    check(google.querySelector('a').href === 'http://atlas.test:4700/#connections', 'configured Atlas destination');
+    check(google.textContent.includes('2025'), 'per-source last success');
     by('refresh').click();
     await wait(() => !by('refresh').disabled);
     check(by('notice').textContent.includes('refreshed'), 'successful refresh');
@@ -75,11 +80,15 @@ for (const width of [1150, 420]) test('read-only calendar in headless browser at
       today.setHours(10,0,0,0);
       const event = { id: 'meet', title: refreshes ? 'Updated meeting' : 'Meeting', kind: 'commitment', start: today.toISOString(),
         end: new Date(+today + 3600000).toISOString(), assignments: { athena: 'b' } };
+      const base = { enabled: true, refreshedAt: '2025-01-02T12:00:00Z', error: null, manageUrl: 'http://atlas.test:4700/#apps' };
+      const statusSources = { mnemo: base, waitingFor: { ...base, error: 'Waiting For archive unavailable' },
+        google: { ...base, enabled: false, manageUrl: 'http://atlas.test:4700/#connections' },
+        athena: base, agora: { ...base, enabled: false, refreshedAt: null } };
       const responses = {
         '/api/entries?chase=1': { entries: [event, { ...event, id: 'chase-a', kind: 'task' },
           { id: 'loose', title: 'Loose', when: 'early spring', kind: 'task' }] },
-        '/api/status': { connected: false, canonical: true, pending: 0, conflicts: 0 },
-        '/api/lookups': { athena: { enabled: true, nodes: [{ id: 'a', title: 'Parent' },{ id: 'b', title: 'Child', parentId: 'a' }] }, agora: { enabled: false } },
+        '/api/status': { connected: false, canonical: true, pending: 0, conflicts: 0, sources: statusSources },
+        '/api/lookups': { athena: { ...base, nodes: [{ id: 'a', title: 'Parent' },{ id: 'b', title: 'Child', parentId: 'a' }] }, agora: { ...statusSources.agora, nodes: [] } },
       };
       if (req.url === '/api/view/refresh') {
         refreshes++;
@@ -101,8 +110,10 @@ for (const width of [1150, 420]) test('read-only calendar in headless browser at
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const { stdout } = await run(browser, ['--headless=new','--disable-gpu','--disable-extensions','--disable-background-networking',
+    ...(process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' ? ['--no-sandbox'] : []),
     '--no-first-run','--no-default-browser-check','--user-data-dir=' + profile, '--window-size=' + width + ',800',
-    '--virtual-time-budget=7000','--dump-dom','http://127.0.0.1:' + server.address().port], { windowsHide: true, timeout: 35000 });
+    '--disable-component-update','--virtual-time-budget=7000','--dump-dom','http://127.0.0.1:' + server.address().port],
+    { windowsHide: true, timeout: 120000 });
   assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1], 'passed');
   assert.equal(stdout.match(/<body[^>]*data-view="([^"]+)"/)?.[1], width > 760 ? 'week' : 'day');
   assert.equal(refreshes, 2);

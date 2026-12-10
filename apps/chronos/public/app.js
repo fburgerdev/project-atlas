@@ -116,26 +116,28 @@ function stamp(value) {
 }
 function connections() {
   const status = state.status || {};
-  function source(name, condition, note, error) {
-    return '<article class="source"><div><h2>' + esc(name) + '</h2><p>' + esc(note) + '</p></div><b>' + esc(condition) +
-      '</b>' + (error ? '<p class="error">' + esc(error) + '</p>' : '') + '</article>';
-  }
-  const flag = (value, yes, no) => value === true ? yes : value === false ? no : 'Unknown';
-  let rows = source('Vault calendar', flag(status.canonical, 'Available', 'Unavailable'), 'Calendar.md');
-  rows += source('Google Calendar', flag(status.connected, 'Connected', 'Disconnected'), 'Last sync · ' + stamp(status.refreshedAt), status.error);
-  for (const s of sources) {
-    const info = state.lookups[s] || {};
-    const note = info.enabled ? trees[s].nodes.size + ' lookup nodes' : 'Assignment lookups';
-    const checked = info.refreshedAt || state.lookups.refreshedAt;
-    const condition = info.error ? 'Unavailable' : flag(info.enabled, 'Enabled', 'Disabled');
-    rows += source(names[s], condition, note + (checked ? ' · Last refresh ' + stamp(checked) : ''), info.error);
-  }
+  const labels = [
+    ['mnemo', 'Vault calendar', 'Available', 'Unavailable'],
+    ['waitingFor', 'Waiting For', 'Available', 'Unavailable'],
+    ['google', 'Google Calendar', 'Connected', 'Disconnected'],
+    ...sources.map(id => [id, names[id], 'Enabled', 'Disabled']),
+  ];
+  const rows = labels.map(([id, name, yes, no]) => {
+    const info = status.sources?.[id] || state.lookups[id] || {};
+    const condition = info.error ? 'Unavailable' : info.enabled === true ? yes : info.enabled === false ? no : 'Unknown';
+    const note = info.refreshedAt ? 'Last success · ' + stamp(info.refreshedAt) : 'No refresh recorded';
+    const link = /^https?:\/\//i.test(info.manageUrl || '') ?
+      '<p><a href="' + esc(info.manageUrl) + '" aria-label="Manage ' + esc(name) + ' in Atlas">Manage in Atlas ↗</a></p>' : '';
+    return '<article class="source"><div><h2>' + esc(name) + '</h2><p>' + esc(note) + '</p>' + link +
+      '</div><b>' + esc(condition) + '</b>' + (info.error ? '<p class="error">' + esc(info.error) + '</p>' : '') + '</article>';
+  }).join('');
   const summary = [];
-  const rebuilt = status.viewRefreshedAt || state.lookups.refreshedAt || state.viewRefreshedAt;
+  const rebuilt = status.refreshedAt || state.viewRefreshedAt;
   if (rebuilt) summary.push('View refreshed ' + stamp(rebuilt));
   if (Number.isInteger(status.pending)) summary.push(status.pending + ' pending');
   if (Number.isInteger(status.conflicts)) summary.push(status.conflicts + ' conflicts');
-  $('sources').innerHTML = rows + (summary.length ? '<p class="sync-summary">' + esc(summary.join(' · ')) + '</p>' : '');
+  $('sources').innerHTML = rows + (status.error ? '<p class="error">' + esc(status.error) + '</p>' : '') +
+    (summary.length ? '<p class="sync-summary">' + esc(summary.join(' · ')) + '</p>' : '');
 }
 
 async function request(path, method = 'GET') {
@@ -193,10 +195,6 @@ function route() {
   }
   document.title = 'Chronos · ' + $(active + '-link').textContent;
 }
-const atlas = new URL(location.origin);
-atlas.port = '4700';
-atlas.hash = 'connections';
-$('manage').href = atlas.href;
 for (const s of sources) $(s).onchange = () => { state.filters[s] = $(s).value; calendar(); };
 $('color').onchange = () => { state.color = $('color').value; calendar(); };
 $('chase').onchange = () => { state.chase = $('chase').checked; calendar(); };
