@@ -20,6 +20,24 @@ body { display: grid; grid-template-columns: 200px 1fr; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 20px 24px; font: 500 18px var(--serif); color: var(--heading); }
 .brand img { width: 28px; height: 28px; border-radius: 22.5%; }
 .rail nav { padding: 0 10px; }
+.rail summary { cursor: pointer; color: var(--muted); padding: 8px 12px; }
+.rail details a { margin-left: 12px; }
+.launcher-card { position: relative; }
+.launcher-card h2 { margin: 0 0 4px; }
+.launcher-card .foot { justify-content: flex-start; }
+.launcher-card .repo { position: relative; margin-left: auto; }
+.launch-action { font-weight: 600; }
+.launch-action::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
+.launch-action:focus-visible::after { outline: 2px solid currentColor; }
+@media (max-width: 700px) {
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  body .rail { padding: 8px; border-bottom: var(--hairline); }
+  .rail .brand { display: none; }
+  .rail nav { display: flex; align-items: baseline; }
+  .rail .rail-foot { display: none; }
+  body main { padding: 18px; }
+  main .grid { grid-template-columns: minmax(0, 1fr); }
+}
 .rail nav a { display: block; padding: 8px 12px; margin-bottom: 2px; color: var(--muted); text-decoration: none; border-radius: var(--radius); }
 .rail nav a:hover { color: var(--text); background: var(--panel); text-decoration: none; }
 .rail nav a.on { color: var(--text); background: var(--raised); }

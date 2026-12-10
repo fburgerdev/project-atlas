@@ -465,6 +465,7 @@ async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
     devices: ts.devices,
+    selfDevice: ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
     repos: gh.repos,
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
@@ -747,9 +748,23 @@ async function dataRoute(p, url, req, res) {
       const sha = await home.mergeFrom(String(from), String(ref), String(message || ''));
       return send(res, 200, { ok: true, sha, same: !sha });
     }
-    const rm = /^\/api\/run\/([a-z0-9-]+)\/restart$/.exec(p);
+    if (p === '/api/run/open-desktop' && req.method === 'POST') {
+      if (req.headers['content-type'] !== 'application/json') return send(res, 415, { error: 'JSON required' });
+      const { id } = await body();
+      const app = (await readRegistry()).apps.find(a => a.id === id);
+      const here = await selfDevice();
+      const installed = app?.installs?.some(i => i.desktop && i.device === here) && localManifest(app)?.local?.installed;
+      if (!installed || !existsSync(expandEnv(installed))) return send(res, 404, { error: 'Desktop app not installed here' });
+      const child = spawn(expandEnv(installed), [], { detached: true, stdio: 'ignore' });
+      await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
+      child.unref();
+      return send(res, 200, { ok: true });
+    }
+    const rm = /^\/api\/run\/([a-z0-9-]+)\/(start|restart)$/.exec(p);
     if (rm && req.method === 'POST') {
       if (!runner?.has(rm[1])) return send(res, 404, { error: 'not run by Atlas here' });
+      if (rm[2] === 'start' && !['stopped', 'crashed'].includes(runner.list().find(a => a.name === rm[1])?.state))
+        return send(res, 409, { error: 'App state changed. Check its current status.' });
       await runner.restart(rm[1]);
       return send(res, 200, { ok: true });
     }
