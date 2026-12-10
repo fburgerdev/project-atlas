@@ -101,6 +101,9 @@ export function createServer(store, { scanMs = 30000, ownerLogin = process.env.K
       }
       throw fail(404, 'Not found.');
     } catch (error) {
+      if (error.syscall === 'link' && ['EXDEV', 'EPERM', 'EOPNOTSUPP', 'ENOTSUP', 'ENOSYS', 'EACCES'].includes(error.code)) {
+        return json(res, 422, { error: 'The working folder could not create a hard link. Ktesios needs a filesystem that supports hard links and permission to create them.' });
+      }
       json(res, Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : error.code === 'ENOENT' ? 404 : 400, { error: error.message });
     }
   });
