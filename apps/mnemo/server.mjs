@@ -29,7 +29,7 @@ const send = (res, code, body, type = 'application/json') => {
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
 
-export function createServer({ vaultDir = DEFAULT_VAULT, vault } = {}) {
+export function createServer({ vaultDir = DEFAULT_VAULT, vault, atlasUrl = process.env.ATLAS_URL || 'http://127.0.0.1:' + (process.env.ATLAS_PORT || 4700) } = {}) {
   let v = vault || null;
   let error = null;
   const get = () => {
@@ -42,6 +42,27 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault } = {}) {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     const q = (k) => url.searchParams.get(k) || '';
+    if (p.startsWith('/api/echo/')) {
+      const methods = { tree: ['GET'], file: ['GET'], status: ['GET'], update: ['POST'], settings: ['GET', 'PUT'] };
+      const op = p.slice('/api/echo/'.length);
+      if (!Object.hasOwn(methods, op)) return send(res, 404, { error: 'unknown Echo operation' });
+      if (!methods[op].includes(req.method)) return send(res, 405, { error: 'unsupported Echo method' });
+      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return send(res, 403, { error: 'cross-origin request' });
+      let body;
+      if (req.method === 'PUT') {
+        body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1024) return send(res, 413, { error: 'settings too large' });
+        }
+      }
+      try {
+        const upstream = await fetch(new URL(p + url.search, atlasUrl), {
+          method: req.method, headers: body ? { 'Content-Type': 'application/json' } : {}, body, redirect: 'error',
+        });
+        return send(res, upstream.status, await upstream.json());
+      } catch { return send(res, 503, { error: 'Atlas Echo is unavailable' }); }
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Mnemo only reads' });
 
     if (p === '/api/health') {

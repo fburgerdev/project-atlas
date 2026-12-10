@@ -1,0 +1,88 @@
+import { createHash } from 'node:crypto';
+import { date } from './io.mjs';
+
+const key = s => createHash('sha256').update(s).digest('hex').slice(0, 20);
+const label = s => String(s).replace(/[\r\n\[\]]/g, ' ');
+const normalize = s => s.trim().normalize('NFC').toLowerCase();
+const mdLink = path => path.split('/').map(encodeURIComponent).join('/');
+
+async function matchingNotes(io) {
+  const identities = new Map();
+  const lastRecorded = new Map();
+  function add(value, path) {
+    const id = normalize(value);
+    if (!identities.has(id)) identities.set(id, new Set());
+    identities.get(id).add(path);
+  }
+  for (const file of await io.names('apps/mnemo/Core/People')) {
+    if (!file.endsWith('.md') || /(?: Index|Community Members)\.md$/i.test(file)) continue;
+    const path = 'Core/People/' + file;
+    const content = await io.text('apps/mnemo/' + path);
+    const field = /^[-*\s]*Last contacted:\**[ \t]*([^\r\n]*)/im.exec(content);
+    if (!field) continue;
+    const previous = /\b(\d{2})-(\d{2})-(\d{4})\b/.exec(field[1]);
+    if (previous) lastRecorded.set(path, previous[3] + '-' + previous[2] + '-' + previous[1]);
+    add(file.slice(0, -3).split(' (')[0], path);
+    for (const line of content.split(/\r?\n/)) {
+      if (!/^[-*\s]*(?:e-?mail|mail|contact)\s*\**:/i.test(line)) continue;
+      for (const email of line.match(/[\w.+%-]+@[\w.-]+\.[a-z]{2,}/ig) || []) add(email, path);
+    }
+  }
+  function match(identity, name) {
+    const matches = identities.get(normalize(identity)) || identities.get(normalize(name));
+    return matches?.size === 1 ? [...matches][0] : null;
+  }
+  return { match, lastRecorded };
+}
+
+export async function collectHermes(io, out) {
+  const inbox = await io.json('apps/hermes/items.json');
+  const chats = await io.json('apps/hermes/messages.json');
+  if (!inbox && !chats) return;
+  const { match, lastRecorded } = await matchingNotes(io);
+  const contacts = new Map();
+  function contact(channel, identity, name, group) {
+    const notePath = group ? null : match(identity, name);
+    const contactKey = notePath || channel + '/' + identity;
+    if (!contacts.has(contactKey)) contacts.set(contactKey, { name, notePath, events: [] });
+    return contacts.get(contactKey);
+  }
+  for (const [chat, name] of Object.entries(chats?.names || {})) {
+    if (name) contact('WhatsApp', chat, name, chat.endsWith('@g.us'));
+  }
+  function record({ channel, id, title, content, identity, name, when, group }) {
+    const safeId = key(channel + '/' + id);
+    out.messages.push({ channel, id: safeId, title, content });
+    if (identity && name) contact(channel, identity, name, group).events.push({ when: date(when), title, channel, id: safeId });
+  }
+  for (const m of Object.values(inbox?.items || {})) {
+    // All legacy unscoped mail, as well as scoped Gmail, is withheld by Hermes.
+    if (!(m?.provider === 'outlook' || m?.source === 'outlook') || !m.id || m.category === 'code') continue;
+    const identity = normalize(m.fromEmail || '');
+    record({ channel: 'Mails', id: m.id, title: m.subject || 'Outlook mail', name: m.fromName || identity,
+      identity, when: m.date, content: [date(m.date), m.fromName, identity, m.summary && 'Hermes summary: ' + m.summary].filter(Boolean).join('\n\n') });
+  }
+  for (const m of Object.values(chats?.messages || {})) {
+    if (!m?.id || !m.chat || !m.text) continue;
+    const name = m.chatName || chats.names?.[m.chat] || (!m.fromMe && m.from) || m.chat.split('@')[0];
+    const sender = m.fromMe ? 'Florian' : m.from;
+    record({ channel: 'WhatsApp', id: m.chat + '/' + m.id, title: name, identity: m.chat, name, group: m.group,
+      when: m.date, content: [date(m.date), sender, m.text].filter(Boolean).join('\n\n') });
+  }
+
+  const index = [];
+  for (const [id, c] of [...contacts].sort((a,b) => a[1].name.localeCompare(b[1].name) || a[0].localeCompare(b[0]))) {
+    const folder = label(c.name).replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 60) || 'Contact';
+    const historyPath = 'Contacts/' + folder + '-' + key(id) + '/History.md';
+    c.events.sort((a,b) => b.when.localeCompare(a.when) || a.id.localeCompare(b.id));
+    const links = c.events.map(e => '- ' + e.when + ' [' + label(e.title) + '](../../Messages/' + e.channel + '/' + e.id + '.md)');
+    out.files.push({ path: historyPath, content: '# ' + c.name + '\n\n' + links.join('\n') + '\n' });
+    index.push('- [' + label(c.name) + '](' + mdLink(historyPath.slice('Contacts/'.length)) + ')');
+    const day = c.events[0]?.when.slice(0, 10);
+    if (c.notePath) {
+      const lastContact = day && day >= (lastRecorded.get(c.notePath) || '') ? day.split('-').reverse().join('-') : '';
+      out.people.push({ notePath: c.notePath, lastContact, historyPath });
+    }
+  }
+  out.files.push({ path: 'Contacts/Index.md', content: '# Contacts\n\n' + index.join('\n') + '\n' });
+}

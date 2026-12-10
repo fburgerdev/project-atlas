@@ -1,146 +1,150 @@
-// Mnemo's page: search on the left, the note on the right with its backlinks and history.
-// The note's address is the hash (#Core/Areas/KStW.md), so the back button works.
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const api = (p) => fetch(p).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))));
-const LAYERS = ['All', 'Core', 'Threads', 'Archive', 'Work', 'Agent', 'Artifacts'];
-let layer = 'All';
-let lastQ = '';
+import { address, renderMarkdown } from './markdown.js';
 
-function fold(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').toLowerCase(); }
-function terms(q) { return [...q.matchAll(/"([^"]+)"|(\S+)/g)].map((m) => fold(m[1] ?? m[2])).filter(Boolean); }
+const el = id => document.getElementById(id);
+let files = new Set(), sha = null, version = 0, updating = false;
+let treeRequest = null, pollSequence = 0;
+const links = new Map();
 
-// Marks the query's terms in a line of plain text.
-function mark(text, ts) {
-  const f = fold(text);
-  const spans = [];
-  for (const t of ts) { let i = -1; while ((i = f.indexOf(t, i + 1)) !== -1) spans.push([i, i + t.length]); }
-  spans.sort((a, b) => a[0] - b[0]);
-  let out = '', at = 0;
-  for (const [a, b] of spans) { if (a < at) continue; out += esc(text.slice(at, a)) + '<mark>' + esc(text.slice(a, b)) + '</mark>'; at = b; }
-  return out + esc(text.slice(at));
+async function api(route, method = 'GET', body) {
+  const options = { method, cache: 'no-store' };
+  if (body) { options.headers = { 'Content-Type': 'application/json' }; options.body = JSON.stringify(body); }
+  const response = await fetch('/api/echo/' + route, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Request failed (' + response.status + ')');
+  return data;
 }
 
-// Inline Markdown: code, bold, italics, [[wikilinks]] and [links](url).
-function inline(s, links) {
-  return esc(s)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
-    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, target, alias) => {
-      const t = target.trim();
-      const p = links.get(t);
-      return p ? `<a href="#${esc(p)}">${alias || t}</a>` : `<a class="missing" title="no such note">${alias || t}</a>`;
-    })
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+function route() {
+  try { return location.hash.slice(1).split('#').map(decodeURIComponent); }
+  catch { return ['Invalid file address']; }
 }
 
-// A small Markdown renderer: enough for the vault's notes (headings, lists, tables, quotes, code).
-function render(text, links) {
-  const lines = text.split(/\r?\n/);
-  const out = [];
-  let list = 0, code = false, table = null;
-  const closeList = () => { while (list > 0) { out.push('</ul>'); list -= 1; } };
-  const closeTable = () => { if (table) { out.push('<table>' + table.join('') + '</table>'); table = null; } };
-  for (const line of lines) {
-    if (/^```/.test(line)) { closeList(); closeTable(); out.push(code ? '</pre>' : '<pre>'); code = !code; continue; }
-    if (code) { out.push(esc(line) + '\n'); continue; }
-    if (/^\s*\|.*\|\s*$/.test(line)) {
-      closeList();
-      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
-      const cells = line.trim().slice(1, -1).split('|').map((c) => inline(c.trim(), links));
-      table = table || [];
-      const tag = table.length ? 'td' : 'th';
-      table.push('<tr>' + cells.map((c) => `<${tag}>${c}</${tag}>`).join('') + '</tr>');
-      continue;
+function tree() {
+  const expanded = new Set([...el('tree').querySelectorAll('details[open]')].map(d => d.dataset.path));
+  const root = { dirs: new Map(), leaves: [] };
+  for (const path of files) {
+    const parts = path.split('/');
+    const name = parts.pop();
+    let folder = root;
+    for (const part of parts) {
+      if (!folder.dirs.has(part)) folder.dirs.set(part, { dirs: new Map(), leaves: [] });
+      folder = folder.dirs.get(part);
     }
-    closeTable();
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (h) { closeList(); const n = Math.min(3, h[1].length + 1); out.push(`<h${n}>${inline(h[2], links)}</h${n}>`); continue; }
-    const li = /^(\s*)(?:[-*]|\d+\.)\s+(?:\[[ x]\]\s+)?(.*)$/.exec(line);
-    if (li) {
-      const depth = Math.floor(li[1].replace(/\t/g, '  ').length / 2) + 1;
-      while (list < depth) { out.push('<ul>'); list += 1; }
-      while (list > depth) { out.push('</ul>'); list -= 1; }
-      out.push(`<li>${inline(li[2], links)}</li>`);
-      continue;
-    }
-    closeList();
-    if (/^>\s?/.test(line)) { out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''), links)}</blockquote>`); continue; }
-    if (line.trim()) out.push(`<p>${inline(line, links)}</p>`);
+    folder.leaves.push({ name, path });
   }
-  closeList(); closeTable();
-  if (code) out.push('</pre>');
-  return out.join('');
+  links.clear();
+  function draw(folder, prefix) {
+    const fragment = document.createDocumentFragment();
+    for (const [name, dir] of [...folder.dirs].sort(([a],[b]) => a.localeCompare(b))) {
+      const details = document.createElement('details'), label = document.createElement('summary');
+      label.textContent = name;
+      details.dataset.path = prefix + name;
+      details.open = expanded.has(prefix + name);
+      details.append(label, draw(dir, prefix + name + '/'));
+      fragment.append(details);
+    }
+    for (const { name, path } of folder.leaves.sort((a,b) => a.name.localeCompare(b.name))) {
+      const a = document.createElement('a');
+      a.textContent = name; a.href = address(path); links.set(path, a); fragment.append(a);
+    }
+    return fragment;
+  }
+  el('tree').replaceChildren(draw(root, ''));
 }
 
-function layerButtons() {
-  $('#layers').innerHTML = LAYERS.map((l) => `<button data-l="${l}" class="${l === layer ? 'on' : ''}">${l}</button>`).join('');
-  $('#layers').onclick = (e) => { const l = e.target.dataset.l; if (!l) return; layer = l; layerButtons(); search(true); };
+async function openFile() {
+  const ticket = ++version;
+  const [path, section] = route();
+  const link = links.get(path);
+  el('tree').querySelector('[aria-current]')?.removeAttribute('aria-current');
+  link?.setAttribute('aria-current', 'page');
+  for (let folder = link?.closest('details'); folder; folder = folder.parentElement.closest('details')) folder.open = true;
+  el('path').textContent = path || '';
+  if (!files.size || !link) {
+    el('note').textContent = files.size ? 'This file is unavailable in the published Echo.' : 'The published Echo contains no Markdown files.';
+    return;
+  }
+  el('note').textContent = 'Loading file…';
+  try {
+    const data = await api('file?path=' + encodeURIComponent(path));
+    if (ticket !== version) return;
+    el('note').replaceChildren(renderMarkdown(data.text, path, files));
+    document.querySelector('main').scrollTop = 0;
+    if (section) document.getElementById('section-' + section)?.scrollIntoView();
+  } catch (error) { if (ticket === version) el('note').textContent = error.message; }
 }
 
-async function search(force = false) {
-  const q = $('#q').value.trim();
-  if (!force && q === lastQ) return;
-  lastQ = q;
-  if (!q) { $('#results').innerHTML = ''; $('#count').textContent = ''; return; }
-  const inParam = layer === 'All' ? '' : `&in=${layer}`;
-  const r = await api(`/api/search?q=${encodeURIComponent(q)}${inParam}&limit=60`);
-  if ($('#q').value.trim() !== q) return;
-  const ts = terms(q);
-  $('#count').textContent = `${r.results.length}${r.results.length === 60 ? '+' : ''} notes`;
-  $('#results').innerHTML = r.results.map((h) => `
-    <a class="hit" href="#${esc(h.path)}" data-p="${esc(h.path)}">
-      <div class="t">${mark(h.title, ts)}</div>
-      <div class="p">${esc(h.path)}</div>
-      <div class="s">${mark(h.snippet.text, ts)}</div>
-    </a>`).join('') || '<p class="faint" style="padding:14px">Nothing.</p>';
-  highlight();
+async function loadTree() {
+  const previous = files;
+  const data = await api('tree');
+  files = new Set(data.files);
+  const [path] = route();
+  if (!path || (previous.has(path) && !files.has(path))) {
+    const next = data.files.find(p => /^readme\.md$/i.test(p)) || data.files.find(p => /^core\/readme\.md$/i.test(p))
+      || data.files.find(p => p.startsWith('Core/')) || data.files[0];
+    history.replaceState(null, '', next ? address(next) : location.pathname + location.search);
+  }
+  tree();
+  sha = data.sha;
+  await openFile();
 }
 
-function highlight() {
-  const p = decodeURIComponent(location.hash.slice(1));
-  for (const a of document.querySelectorAll('.hit')) a.classList.toggle('on', a.dataset.p === p);
+function refresh() {
+  if (!treeRequest) treeRequest = loadTree().catch(error => {
+    if (!sha) { el('tree').textContent = 'Files unavailable'; el('note').textContent = error.message; }
+    throw error;
+  }).finally(() => { treeRequest = null; });
+  return treeRequest;
 }
 
-async function open() {
-  const p = decodeURIComponent(location.hash.slice(1));
-  if (!p) return;
-  highlight();
-  let n;
-  try { n = await api(`/api/note?path=${encodeURIComponent(p)}`); } catch { $('#note').innerHTML = `<p class="faint">No note at ${esc(p)}.</p>`; return; }
-  const links = new Map(n.links.filter((l) => l.path).map((l) => [l.target, l.path]));
-  const fields = Object.entries(n.fields);
-  const body = n.text.replace(/^#\s+.*\n?/m, '');
-  $('#note').innerHTML = `
-    <h1>${esc(n.title)}</h1>
-    <div class="path">${esc(n.path)}</div>
-    ${fields.length ? `<div class="fields">${fields.map(([k, v]) => `<b>${esc(k)}</b><span>${inline(v, links)}</span>`).join('')}</div>` : ''}
-    ${render(fields.length ? body.split(/\r?\n/).filter((l) => !fields.some(([k]) => l.replace(/^-\s+|\*\*/g, '').startsWith(k + ':'))).join('\n') : body, links)}
-    <div class="side"><h3>Linked from</h3><div id="back" class="faint">…</div><h3>History</h3><div id="hist" class="faint">…</div></div>`;
-  $('#note').scrollTop = 0;
-  api(`/api/backlinks?path=${encodeURIComponent(n.path)}`).then((b) => {
-    $('#back').innerHTML = b.backlinks.length ? b.backlinks.map((x) => `<div class="row"><a href="#${esc(x.path)}">${esc(x.title)}</a>${esc(x.text.slice(0, 140))}</div>`).join('') : 'Nothing links here.';
-  }).catch(() => { $('#back').textContent = ''; });
-  api(`/api/history?path=${encodeURIComponent(n.path)}`).then((h) => {
-    $('#hist').innerHTML = h.commits.length ? h.commits.map((c) => `<div class="row ver" data-sha="${c.sha}"><a>${c.date.slice(0, 10).split('-').reverse().join('-')}</a>${esc(c.subject)}</div>`).join('') : 'No history (no git here).';
-    $('#hist').onclick = async (e) => {
-      const row = e.target.closest('.ver');
-      if (!row) return;
-      const v = await api(`/api/version?path=${encodeURIComponent(n.path)}&sha=${row.dataset.sha}`).catch(() => null);
-      if (!v) { row.insertAdjacentHTML('beforeend', ' <span class="faint">(not at this path then)</span>'); return; }
-      const box = document.createElement('div');
-      box.className = 'fields';
-      box.style.display = 'block';
-      box.innerHTML = render(v.text, links);
-      row.after(box);
-    };
-  }).catch(() => { $('#hist').textContent = ''; });
+async function poll() {
+  const sequence = ++pollSequence;
+  try {
+    const s = await api('status');
+    if (sequence !== pollSequence || updating) return;
+    el('update').disabled = s.running;
+    el('status').textContent = s.running ? 'Updating Echo…' : s.error ? 'Update failed · ' + s.error :
+      s.lastSuccess ? 'Published ' + new Date(s.lastSuccess).toLocaleString() : 'Awaiting first publication';
+    if (s.sha && s.sha !== sha) await refresh();
+  } catch (error) {
+    if (sequence === pollSequence && !updating) { el('status').textContent = error.message; el('update').disabled = false; }
+  }
 }
 
-let timer;
-$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 150); });
-document.addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement !== $('#q')) { e.preventDefault(); $('#q').focus(); $('#q').select(); } });
-window.addEventListener('hashchange', open);
-layerButtons();
-open();
+el('update').onclick = async () => {
+  updating = true; ++pollSequence;
+  el('update').disabled = true;
+  el('status').textContent = 'Updating Echo…';
+  try {
+    const result = await api('update', 'POST');
+    await treeRequest?.catch(() => {});
+    await refresh();
+    el('status').textContent = result.same ? 'Echo is up to date.' : 'Echo updated.';
+  } catch (error) { el('status').textContent = 'Update failed · ' + error.message; }
+  finally { updating = false; el('update').disabled = false; }
+};
+
+el('settings').onclick = async () => {
+  el('dialog').showModal(); el('feedback').textContent = 'Loading settings…';
+  el('minutes').value = ''; el('minutes').disabled = el('save').disabled = true;
+  try {
+    const s = await api('settings');
+    el('minutes').value = s.intervalMinutes; el('minutes').disabled = el('save').disabled = false;
+    el('feedback').textContent = '';
+  } catch (error) { el('feedback').textContent = error.message; }
+};
+el('close').onclick = () => el('dialog').close();
+el('preferences').onsubmit = async event => {
+  event.preventDefault();
+  el('save').disabled = true;
+  try {
+    await api('settings', 'PUT', { intervalMinutes: el('minutes').valueAsNumber });
+    el('dialog').close();
+  } catch (error) { el('feedback').textContent = error.message; }
+  finally { el('save').disabled = false; }
+};
+
+window.addEventListener('hashchange', openFile);
+refresh().catch(() => {});
+poll();
+setInterval(() => { if (!document.hidden && !updating) poll(); }, 5000);
