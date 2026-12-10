@@ -17,7 +17,7 @@ const browser = [process.env.ATHENA_TEST_BROWSER,
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
   const root = new URL('../public/',import.meta.url);
   const nodes = [{id:'area',parent:null,type:'area',title:'Advocacy'}];
-  for (let i=0;i<1200;i++) nodes.push({id:'p'+i,parent:'area',type:'project',title:'Project '+i,state:'active'});
+  for (let i=0;i<1200;i++) nodes.push({id:'p'+i,parent:'area',type:['horizon-50000','next-action','waiting-for','calendar','someday'][i] || 'project',title:'Project '+i,state:'active'});
   const data = {graph:{nodes,source:'Fixture'},instructions:{app:'App instructions',workflow:'Workflow instructions'},
     changes:[{at:'2026-12-09',summary:'Imported'}],connections:[{name:'Mnemo',status:'Connected'}],
     settingsUrl:'http://localhost:3000/settings',errors:[]};
@@ -47,7 +47,18 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(x===before && scale===originalScale,'fit');
       get('search').value='1199';
       get('search').dispatchEvent(new Event('input'));
+      check(get('matches').querySelector('button').textContent.includes('Project 1199 · Project'),'typed result');
       get('matches').querySelector('button').click();
+      check(get('trail').textContent.includes('Project 1199 · Project'),'typed selection');
+      check(['Area','Project','Horizon','Next action','Waiting for','Calendar','Someday'].every(label=>get('legend').textContent.includes(label)),'live types');
+      const camera=[x,y,scale,selected].join();
+      for(const id of ['instructions','changelog','preferences','workspace']) {
+        document.querySelector('[data-view="'+id+'"]').click();
+        check(document.querySelectorAll('.page:not([hidden])').length===1 && !get(id).hidden,'single view '+id);
+      }
+      check(camera===[x,y,scale,selected].join(),'camera and selection restored');
+      check(document.documentElement.scrollHeight===innerHeight && document.documentElement.scrollWidth===innerWidth,'viewport fit');
+      check(get('viewport').clientHeight>innerHeight*.55 && get('graph').width===Math.round(get('viewport').clientWidth*Math.min(devicePixelRatio,2)),'canvas size');
       check(points.get(selected).n.title==='Project 1199' && get('trail').textContent.includes('Advocacy'),'search lineage');
       check(points.size===1201,'selection retains whole graph');
       check(get('workflow').textContent==='Workflow instructions' && get('changes').textContent.includes('2026-12-09'),'reference');
