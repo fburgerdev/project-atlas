@@ -22,11 +22,12 @@ test('the app\'s tools carry no SDK and turn into SDK servers with the same tool
   const app = await buildAppServer({ spinOff: async () => 'started', showFile: async () => 'shown' });
   const mail = await google.buildGoogleServer({ saveAttachment: async () => ({}) });
   assert.equal(app.kind, 'app-tools');
-  assert.deepEqual(app.tools.map((t) => t.name), ['show_file', 'spin_off']);
-  assert.equal(await app.tools[1].handler({ title: 't', task: 'x' }).then((r) => r.content[0].text), 'started');
+  const toolNames = ['browser_navigate', 'browser_tabs', 'show_file', 'spin_off'];
+  assert.deepEqual(app.tools.map((t) => t.name).sort(), toolNames);
+  assert.equal(await app.tools.find(t => t.name === 'spin_off').handler({ title: 't', task: 'x' }).then((r) => r.content[0].text), 'started');
 
   const sdk = await toSdkServers({ app, google: mail, other: { type: 'stdio', command: 'x' } });
-  assert.deepEqual(Object.keys(sdk.app.instance._registeredTools).sort(), ['show_file', 'spin_off']);
+  assert.deepEqual(Object.keys(sdk.app.instance._registeredTools).sort(), toolNames);
   assert.ok(Object.keys(sdk.google.instance._registeredTools).includes('gmail_download_attachment'));
   assert.deepEqual(sdk.other, { type: 'stdio', command: 'x' }, 'a server given in the SDK\'s own form passes through');
 });

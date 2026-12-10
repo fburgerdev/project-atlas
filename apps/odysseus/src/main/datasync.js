@@ -23,6 +23,8 @@ const DEFAULT_URL = 'http://127.0.0.1:4700';
 const APP = 'odysseus';
 const KEY = /^[a-z][a-z0-9-]{0,30}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
 
+const legacySpaceKey = (key) => key.startsWith('space/') && !['space/home', 'space/hestia'].includes(key);
+
 const hash = (data) => crypto.createHash('sha1').update(JSON.stringify(data) ?? 'undefined').digest('hex');
 
 // > 0 when a is newer than b; a tie goes to the larger device name (as Atlas decides it).
@@ -96,6 +98,8 @@ class AtlasSync {
     }
     for (const [key, k] of Object.entries(known)) {
       if (key in current || k.deleted) continue;
+      // Read the remote copy before retiring an area: it may have newer pins.
+      if (legacySpaceKey(key) && !k.retire) continue;
       known[key] = { hash: null, updatedAt: at, device: me, deleted: true, dirty: true };
       changed = true;
     }
@@ -147,7 +151,8 @@ class AtlasSync {
     for (const key of keys) {
       const k = known[key];
       if (!k) continue;
-      if (key in after) k.hash = hash(after[key]);
+      if (legacySpaceKey(key) && !k.deleted) k.retire = true;
+      else if (key in after) k.hash = hash(taken[key]);
       else if (!k.deleted) delete known[key];
     }
     return keys.length;
@@ -207,6 +212,10 @@ class AtlasSync {
     }
     for (const [key, k] of Object.entries(known)) if (!remote.has(key) && !(k.deleted && !k.dirty)) k.dirty = true;
     this.takeAll([...got, ...drop]);
+    const present = this.items();
+    for (const [key, k] of Object.entries(known)) {
+      if (legacySpaceKey(key) && !(key in present) && (!remote.has(key) || compare(k, remote.get(key)) >= 0)) k.retire = true;
+    }
 
     // Send what changed here, with the data as it is now.
     const current = this.notice();

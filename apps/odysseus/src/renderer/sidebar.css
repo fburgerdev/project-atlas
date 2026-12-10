@@ -82,8 +82,6 @@ body.peek.drawer-open #sidebar {
 .side-head { height: var(--top); flex: none; display: flex; align-items: center; gap: 9px; padding: 0 6px; }
 .space-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--space); box-shadow: 0 0 0 3px color-mix(in srgb, var(--space) 30%, transparent); flex: none; }
 #space-head { font: 620 14px/1 var(--sans); letter-spacing: -0.005em; color: var(--text); padding: 5px 6px; margin-left: -6px; border-radius: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#space-head:hover { background: var(--veil); }
-#space-head input { font: inherit; color: var(--text); background: var(--shade); border: 1px solid var(--space); border-radius: 6px; outline: none; width: 180px; padding: 3px 6px; }
 
 #lists { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px 0 12px; }
 .list { min-height: 4px; display: flex; flex-direction: column; gap: 1px; }
@@ -188,9 +186,19 @@ body.hidden-sidebar .topbar { padding-left: 12px; }
 #url-title { overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
 #url-title:not(:empty)::before { content: "·"; margin-right: 8px; }
 #urlbox.loading .lock { animation: breathe 1.4s ease-in-out infinite; color: var(--space); }
-/* The spaces as named chips, right of the address, in their colours: the areas in order,
-   Home last. When the bar gets narrow the names shorten, the dots stay. */
-#spaces { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+#handoff {
+  flex: none; height: 28px; padding: 0 9px; border-radius: 8px;
+  color: var(--text); background: var(--veil-strong);
+}
+#handoff:hover:enabled { background: var(--veil); }
+#handoff:disabled { opacity: 0.4; }
+#ownership { flex: none; font-size: 12px; color: var(--muted); }
+.read-only :is(#back, #forward, #reload, #newtab, .bottombar, #resize, .keys) { display: none; }
+@media (max-width: 1000px) {
+  #ownership { font-size: 11px; }
+}
+
+#spaces { display: flex; align-items: center; gap: 2px; min-width: 0; flex: none; overflow: hidden; }
 #spaces .chip {
   display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 9px; min-width: 27px; flex: 0 1 auto;
   border-radius: 8px; color: var(--muted); font: 550 12.5px/1 var(--sans); white-space: nowrap; overflow: hidden;

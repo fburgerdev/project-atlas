@@ -44,7 +44,7 @@ const state = S.loadState(read(stateFile));
 if (opt('--dia')) {
   const c = importDia(state, fs.readFileSync(opt('--dia'), 'utf8'));
   fs.writeFileSync(stateFile, JSON.stringify(S.serialize(state), null, 1));
-  console.log(`Dia: ${c.spaces} new spaces, ${c.pinned} pinned tabs, ${c.tabs} tabs, ${c.skipped} already there`);
+  console.log(`Dia: ${c.pinned} pinned tabs, ${c.tabs} tabs, ${c.skipped} already there`);
 }
 
 if (opt('--passwords')) {
