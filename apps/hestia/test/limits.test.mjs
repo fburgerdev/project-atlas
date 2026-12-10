@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,7 +68,17 @@ git(seed, ...toRemote);
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false }, limits: { marginMs: 150, checkMs: 100 }, leftOver: { checkMs: 150, minAgeMs: 0, slackMs: 0 } }));
 const env = { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_DATA_REPO: dataRemote, APP_AI_BRAIN_REPO: remote, APP_AI_PORT: String(port) };
-const start = () => spawn(process.execPath, [path.join(root, 'server', 'index.js')], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'a'), 'inherit'] });
+// Advance only the disposable server's clock. Its regular scheduler still has
+// to notice the reset and resume the held turn without a second user message.
+const clockFixture = path.join(dir, 'clock.cjs');
+fs.writeFileSync(clockFixture, `
+  const realNow = Date.now;
+  process.on('message', ({ offset }) => {
+    Date.now = () => realNow() + offset;
+    process.send({ offset });
+  });
+`);
+const start = () => spawn(process.execPath, ['--require', clockFixture, path.join(root, 'server', 'index.js')], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'a'), 'inherit', 'ipc'] });
 let server = start();
 test.after(() => { if (process.env.KEEP) console.log(fs.readFileSync(path.join(dir, 'server.log'), 'utf8')); return cleanup(dir, [server]); });
 
@@ -80,9 +91,9 @@ const ready = (id) => until(async () => { const t = await thread(id); return t.t
 const held = (id) => until(async () => { const t = await thread(id); return t.thread.held ? t : null; }, `thread ${id} held`);
 const brainReady = () => until(async () => { const s = (await call('GET', '/api/state')).data; return s?.brain.brain.ready ? s : null; }, 'brain ready');
 
-test('a turn cut off by the limit is held, takes what he adds, and carries on by itself', async () => {
+test('a turn cut off by the limit is held, takes what he adds, and carries on by itself', async (testContext) => {
   await brainReady();
-  const id = (await call('POST', '/api/threads', { text: 'Write the plan LIMIT-TEST=1500' })).data.thread.id;
+  const id = (await call('POST', '/api/threads', { text: 'Write the plan LIMIT-TEST=3600000' })).data.thread.id;
   const h = await held(id);
   assert.equal(h.thread.state, 'working', 'not in the inbox');
   assert.equal(h.thread.error, '');
@@ -99,6 +110,13 @@ test('a turn cut off by the limit is held, takes what he adds, and carries on by
   await call('POST', `/api/threads/${id}/messages`, { text: 'And keep it to one page.' });
   assert.ok((await thread(id)).thread.held, 'still held');
 
+  async function setOffset(offset) {
+    const changed = once(server, 'message', { signal: AbortSignal.timeout(30000) });
+    server.send({ offset });
+    assert.deepEqual((await changed)[0], { offset });
+  }
+  testContext.after(() => setOffset(0));
+  await setOffset(h.thread.held.until - Date.now() + 1);
   const t = await ready(id);
   assert.equal(t.thread.held, null);
   assert.equal(t.thread.error, '');
