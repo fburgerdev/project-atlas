@@ -12,10 +12,10 @@ const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
 const { PasswordStore } = require('./passwords');
-const { fetchAreas } = require('./areas');
 const { AtlasSync, DEFAULT_URL: ATLAS_URL } = require('./datasync');
 const { createLogins } = require('./logins');
 const { importDia } = require('./dia');
+const { startHestiaControl } = require('./hestia-control');
 
 const GAP = 8;
 const TOP = 40; // the top bar, as tall as Windows' own window buttons
@@ -37,7 +37,7 @@ const SYNC_MS = 3 * 60 * 1000;
 const ARCHIVE_CHECK_MS = 10 * 60 * 1000;
 // Test runs (scripts/smoke.js, scripts/sitecheck.js) keep the window hidden, so they do
 // not pop up on Florian's screen while he works.
-const HEADLESS = !!(process.env.APP_BROWSER_SMOKE || process.env.APP_BROWSER_SITECHECK);
+const HEADLESS = !!(process.env.APP_BROWSER_OWNERSHIP_TEST || process.env.APP_BROWSER_SMOKE || process.env.APP_BROWSER_SITECHECK);
 
 let win = null;
 let overlay = null; // WebContentsView for the command bar and find bar
@@ -47,11 +47,16 @@ let peeking = false;
 let frame = '';
 let store; // saved logins
 let sync; // the data, synced with Atlas
+let hestiaControl;
 let logins; // saving and filling logins
 let state;
 let history;
 // Whether the sidebar is hidden (shown only from the left edge) is a saved setting.
 const sidebarHidden = () => !!(state && state.settings.sidebarHidden);
+const readOnly = () => state.activeSpaceId === 'hestia';
+const ownedByHestia = (id) => S.spaceOfTab(state, id)?.id === 'hestia';
+let inputShield;
+let nativeMenu;
 let fullscreenTabId = null;
 const views = new Map(); // tabId -> WebContentsView
 const attached = new Set();
@@ -144,17 +149,6 @@ function sharedItems() {
   return items;
 }
 
-// Spaces follow the brain's areas: after every sync (and at start) the areas are fetched from Atlas
-// and the spaces made to match; a new space is an ordinary change, so it syncs like any other.
-async function alignWithBrain() {
-  const areas = await fetchAreas(atlasUrl());
-  const removed = []; // tabs of spaces that are no area: archived, their views closed
-  if (!areas || !S.alignAreas(state, areas, removed)) return;
-  removed.forEach(destroyView);
-  if (removed.length && win) afterSwitch();
-  else changed();
-}
-
 function deviceFiles() {
   return { 'session.json': S.splitState(state).session, 'history.json': history };
 }
@@ -178,7 +172,11 @@ function applyTaken(taken) {
     else items[key] = data;
   }
   if (!model) return;
-  state = S.joinState(items, session);
+  const next = S.joinState(items, session);
+  for (const id of S.orderedTabs(S.getSpace(state, 'hestia'))) {
+    if (S.spaceOfTab(next, id)?.id !== 'hestia') hestiaControl?.revoke(id);
+  }
+  state = next;
   for (const id of [...views.keys()]) if (!state.tabs[id]) destroyView(id);
   saveNow();
   if (win) afterSwitch();
@@ -214,6 +212,7 @@ function tabModel(id) {
     title: tab.title || tab.url,
     url: tab.url,
     favicon: tab.favicon || null,
+    legacySpace: tab.legacySpace || null,
     pinned: !!tab.pinnedUrl,
     loaded: views.has(id),
     loading: loading.has(id),
@@ -226,6 +225,7 @@ function viewModel() {
   const wc = activeContents();
   const activeTab = state.tabs[space.activeTabId];
   return {
+    readOnly: readOnly(),
     spaces: (() => { const numbers = S.spaceNumbers(state); return state.spaces.map((s) => ({ id: s.id, name: s.name, color: s.color, number: numbers.get(s.id) || null })); })(),
     space: {
       id: space.id,
@@ -278,6 +278,7 @@ function ensureView(tabId) {
 }
 
 function destroyView(tabId) {
+  hestiaControl?.revoke(tabId);
   const view = views.get(tabId);
   if (!view) return;
   if (attached.has(tabId)) win.contentView.removeChildView(view);
@@ -319,6 +320,23 @@ function layout() {
     }
   });
 
+  // A separate native surface receives pointer, wheel, touch, drag and IME input
+  // over the live page, including cross-origin child frames and embedded PDFs.
+  if (readOnly() && visible.length) {
+    if (!inputShield) {
+      inputShield = new WebContentsView({ webPreferences: { sandbox: true } });
+      inputShield.setBackgroundColor('#00000000');
+      inputShield.webContents.on('will-navigate', (event) => event.preventDefault());
+      inputShield.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      inputShield.webContents.on('before-input-event', onInput);
+      inputShield.webContents.loadURL('about:blank');
+    }
+    inputShield.setBounds({ x: left, y: top, width, height });
+    win.contentView.addChildView(inputShield);
+  } else if (inputShield && win.contentView.children.includes(inputShield)) {
+    win.contentView.removeChildView(inputShield);
+  }
+
   if (peeking && sidebarHidden() && !full) {
     ensurePeek().setBounds({ x: 0, y: 0, width: state.settings.sidebarWidth, height: h });
     win.contentView.addChildView(peekView); // on top of the tabs
@@ -343,7 +361,9 @@ function layout() {
 
 function focusActive() {
   const wc = activeContents();
-  if (wc && !overlayMode) wc.focus();
+  if (overlayMode) return;
+  if (readOnly()) win.webContents.focus();
+  else if (wc) wc.focus();
 }
 
 function wireContents(tabId, wc) {
@@ -399,9 +419,19 @@ function wireContents(tabId, wc) {
   wc.on('found-in-page', (_e, result) => {
     if (overlay && overlayMode === 'find') overlay.webContents.send('found', result);
   });
-  wc.on('before-input-event', (event, input) => onInput(event, input));
-  wc.on('context-menu', (_e, params) => pageMenu(tabId, wc, params).popup({ window: win }));
+  wc.on('focus', () => {
+    if (ownedByHestia(tabId) && win && !win.isDestroyed()) win.webContents.focus();
+  });
+  wc.on('before-input-event', (event, input) => {
+    if (ownedByHestia(tabId)) event.preventDefault();
+    onInput(event, input);
+  });
+  wc.on('before-mouse-event', (event) => { if (ownedByHestia(tabId)) event.preventDefault(); });
+  wc.on('context-menu', (_e, params) => {
+    if (!ownedByHestia(tabId)) showMenu(pageMenu(tabId, wc, params));
+  });
   wc.setWindowOpenHandler(({ url, disposition }) => {
+    if (ownedByHestia(tabId)) return { action: 'deny' };
     if (disposition === 'new-window') {
       // a real popup (sign-in windows and the like) keeps its opener
       return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true } };
@@ -437,6 +467,9 @@ function activateTab(tabId) {
 }
 
 function afterSwitch() {
+  nativeMenu?.closePopup(win);
+  if (readOnly()) closeOverlay();
+  layout();
   changed();
   setImmediate(focusActive);
 }
@@ -488,7 +521,9 @@ function reload() {
   else wc.reload();
 }
 
+const viewingCommands = new Set(['nextTab', 'prevTab', 'copyUrl', 'lastSpace', 'space1', 'space2', 'space9', 'toggleSidebar', 'fullscreen']);
 function runCommand(name) {
+  if (readOnly() && !viewingCommands.has(name)) return;
   const space = S.activeSpace(state);
   const wc = activeContents();
   switch (name) {
@@ -516,11 +551,6 @@ function runCommand(name) {
     case 'toggleSplit': return toggleSplit();
     case 'nextTab': return cycleTab(1);
     case 'prevTab': return cycleTab(-1);
-    case 'newSpace': {
-      S.addSpace(state);
-      changed();
-      return win.webContents.send('rename-space', S.activeSpace(state).id);
-    }
     case 'copyUrl': {
       const tab = state.tabs[space.activeTabId];
       if (tab) {
@@ -596,6 +626,7 @@ function ensureOverlay() {
 }
 
 function openOverlay(mode, data) {
+  if (readOnly()) return;
   ensureOverlay();
   overlayMode = mode;
   layout();
@@ -638,6 +669,11 @@ function chooseSuggestion(item, target) {
 }
 
 // ---------- menus ----------
+
+function showMenu(menu) {
+  nativeMenu = menu;
+  menu.popup({ window: win, callback: () => { if (nativeMenu === menu) nativeMenu = null; } });
+}
 
 function pageMenu(tabId, wc, p) {
   const items = [];
@@ -692,7 +728,7 @@ function openInEdge(url) {
 function tabMenu(tabId) {
   const space = S.spaceOfTab(state, tabId);
   const tab = state.tabs[tabId];
-  if (!space || !tab) return;
+  if (!space || !tab || ownedByHestia(tabId)) return;
   const pinned = !!tab.pinnedUrl;
   const inSplit = space.split && (space.split.left === tabId || space.split.right === tabId);
   const items = [
@@ -709,13 +745,7 @@ function tabMenu(tabId) {
   items.push({ label: 'Duplicate', click: () => openTab(tab.url, { afterTabId: tabId, spaceId: space.id }) });
   items.push({ label: 'Copy link', click: () => clipboard.writeText(tab.url) });
   items.push({ label: 'Open in Edge', click: () => openInEdge(tab.url) });
-  const others = state.spaces.filter((s) => s.id !== space.id);
-  if (others.length) {
-    items.push({
-      label: 'Move to space',
-      submenu: others.map((s) => ({ label: s.name, click: () => { S.moveTab(state, tabId, { spaceId: s.id, list: pinned ? 'pinned' : 'tabs', index: 0 }); changed(); } })),
-    });
-  }
+  items.push({ label: 'Hand off to Hestia', click: () => handoffTab(tabId) });
   items.push({ type: 'separator' });
   if (views.has(tabId) && pinned) items.push({ label: 'Unload', click: () => { destroyView(tabId); changed(); } });
   items.push({ label: pinned ? 'Close (back to pinned page)' : 'Close', click: () => closeTab(tabId) });
@@ -723,32 +753,19 @@ function tabMenu(tabId) {
     const below = space.tabs.slice(space.tabs.indexOf(tabId) + 1);
     if (below.length) items.push({ label: `Close ${below.length} tab${below.length > 1 ? 's' : ''} below`, click: () => below.forEach(closeTab) });
   }
-  Menu.buildFromTemplate(items).popup({ window: win });
+  showMenu(Menu.buildFromTemplate(items));
 }
 
-function spaceMenu(spaceId) {
-  const space = S.getSpace(state, spaceId);
-  if (!space) return;
-  const items = [
-    { label: 'Rename', click: () => win.webContents.send('rename-space', spaceId) },
-    { label: 'Colour', submenu: S.COLORS.map((c, i) => ({ label: S.COLOR_NAMES[i], type: 'radio', checked: space.color === c, click: () => { S.setSpaceColor(state, spaceId, c); changed(); } })) },
-    { label: 'New space', click: () => runCommand('newSpace') },
-  ];
-  if (state.spaces.length > 1) {
-    items.push({ type: 'separator' });
-    items.push({ label: 'Delete space…', click: async () => {
-      const count = S.orderedTabs(space).length;
-      const { response } = await dialog.showMessageBox(win, {
-        type: 'question', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1,
-        message: `Delete the space "${space.name}"?`,
-        detail: count ? `Its ${count} tab${count > 1 ? 's go' : ' goes'} to the archive.` : undefined,
-      });
-      if (response !== 0) return;
-      S.removeSpace(state, spaceId).forEach(destroyView);
-      afterSwitch();
-    } });
-  }
-  Menu.buildFromTemplate(items).popup({ window: win });
+function handoffTab(tabId) {
+  if (S.spaceOfTab(state, tabId) !== S.activeSpace(state)) return;
+  const wc = views.get(tabId)?.webContents;
+  if (wc?.isDevToolsOpened()) wc.closeDevTools();
+  if (wc && !readOnly()) wc.executeJavaScript('document.exitPointerLock()').catch(() => {});
+  if (fullscreenTabId) win.setFullScreen(false);
+  closeOverlay();
+  if (ownedByHestia(tabId)) hestiaControl?.revoke(tabId);
+  S.handoffTab(state, tabId);
+  afterSwitch();
 }
 
 // ---------- messages from the sidebar and the overlay ----------
@@ -757,11 +774,13 @@ const actions = {
   activateTab: ({ tabId }) => activateTab(tabId),
   closeTab: ({ tabId }) => closeTab(tabId),
   tabMenu: ({ tabId }) => tabMenu(tabId),
-  spaceMenu: ({ spaceId }) => spaceMenu(spaceId),
-  moveTab: ({ tabId, spaceId, list, index }) => { S.moveTab(state, tabId, { spaceId, list, index }); afterSwitch(); },
+  handoffTab: ({ tabId }) => handoffTab(tabId),
+  moveTab: ({ tabId, spaceId, list, index }) => {
+    if (spaceId !== 'home' || ownedByHestia(tabId)) return;
+    S.moveTab(state, tabId, { spaceId, list, index });
+    afterSwitch();
+  },
   switchSpace: ({ spaceId }) => switchSpace(spaceId),
-  moveSpace: ({ spaceId, index }) => { S.moveSpace(state, spaceId, index); changed(); },
-  renameSpace: ({ spaceId, name }) => { S.renameSpace(state, spaceId, name); changed(); },
   command: ({ name }) => runCommand(name),
   restoreArchived: ({ index }) => { if (S.restoreArchived(state, index)) afterSwitch(); },
   clearArchive: () => { state.archive = []; changed(); },
@@ -792,7 +811,7 @@ const actions = {
     if (canceled || !filePaths[0]) return;
     const c = importDia(state, fs.readFileSync(filePaths[0], 'utf8'));
     changed();
-    win.webContents.send('toast', `Imported ${c.spaces} spaces, ${c.pinned} pinned and ${c.tabs} tabs`);
+    win.webContents.send('toast', `Imported into Home: ${c.pinned} pinned and ${c.tabs} tabs`);
   },
   overlayChoose: ({ item, target }) => chooseSuggestion(item, target),
   find: ({ text, forward, findNext }) => {
@@ -803,9 +822,12 @@ const actions = {
   },
 };
 
+const viewingActions = new Set(['command', 'activateTab', 'switchSpace', 'handoffTab', 'window', 'peek', 'overlayClose']);
 ipcMain.on('action', (_e, type, payload = {}) => {
-  const fn = actions[type];
-  if (fn) fn(payload);
+  if (![win?.webContents, overlay?.webContents, peekView?.webContents].includes(_e.sender)) return;
+  if (readOnly() && !viewingActions.has(type)) return;
+  if (payload?.tabId && ownedByHestia(payload.tabId) && !viewingActions.has(type)) return;
+  if (Object.hasOwn(actions, type)) actions[type](payload);
 });
 ipcMain.handle('suggest', (_e, text) => suggestionsFor(text));
 ipcMain.handle('initial', () => viewModel());
@@ -917,6 +939,11 @@ function urlsFromArgs(argv) {
   return argv.slice(1).filter((a) => /^(https?|file):/i.test(a));
 }
 
+function focusWindow() {
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
 // ---------- start ----------
 
 app.setName('app-browser');
@@ -952,10 +979,16 @@ function tieShortcutsToApp() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  const pendingUrls = [];
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    if (!/^(https?|file):/i.test(url)) return;
+    if (win) openTab(url);
+    else pendingUrls.push(url);
+  });
   app.on('second-instance', (_e, argv) => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    if (!win) { pendingUrls.push(...urlsFromArgs(argv)); return; }
+    focusWindow();
     for (const url of urlsFromArgs(argv)) openTab(url);
   });
 
@@ -982,14 +1015,23 @@ if (!app.requestSingleInstanceLock()) {
     // state and goes to Atlas as it is.
     sync = new AtlasSync({ dir: dataDir(), url: atlasUrl, items: sharedItems, files: deviceFiles, apply: applyTaken, fresh, log: (m) => console.error('sync:', m) });
     sync.notice();
-    sync.sync().then(alignWithBrain).then(changed);
-    setInterval(() => { saveNow(); sync.sync().then(alignWithBrain).then(changed); }, SYNC_MS);
+    sync.sync().then(changed);
+    setInterval(() => { saveNow(); sync.sync().then(changed); }, SYNC_MS);
     S.archiveStale(state);
     setUpSession();
     Menu.setApplicationMenu(null);
     createWindow();
+    hestiaControl = startHestiaControl({
+      openHome: (url) => {
+        openTab(url, { spaceId: 'home' });
+        focusWindow();
+      },
+      listTabIds: () => S.orderedTabs(S.getSpace(state, 'hestia')),
+      contentsFor: (id) => ownedByHestia(id) ? ensureView(id).webContents : null,
+      ...(process.env.APP_BROWSER_DATA && { directory: path.join(dataDir(), 'control') }),
+    });
     ensurePeek(); // loaded ahead, so the first slide-in is as quick as the rest
-    for (const url of urlsFromArgs(process.argv)) openTab(url);
+    for (const url of [...urlsFromArgs(process.argv), ...pendingUrls.splice(0)]) openTab(url);
     if (process.env.APP_BROWSER_SITECHECK) {
       require('../../scripts/sitecheck.js')({
         app,
@@ -1010,7 +1052,6 @@ if (!app.requestSingleInstanceLock()) {
           if (what === 'closeOverlay') return closeOverlay();
           if (what === 'peek') return setPeek(arg);
           if (what === 'peekContents') return peekView.webContents;
-          if (what === 'newSpace') { S.addSpace(state, 'Second'); return changed(); }
           if (what === 'switchFirst') return switchSpace(S.spaceForNumber(state, 1).id);
           if (what === 'activeSpace') return S.activeSpace(state).name;
           if (what === 'peekState') return { peeking, hidden: sidebarHidden(), onTop: !!peekView && win.contentView.children.includes(peekView), bounds: peekView ? peekView.getBounds() : null };
@@ -1033,6 +1074,8 @@ if (!app.requestSingleInstanceLock()) {
 
   let pushedOnQuit = false;
   app.on('before-quit', (e) => {
+    hestiaControl?.close();
+    hestiaControl = null;
     saveNow();
     if (pushedOnQuit || !sync) return;
     e.preventDefault();

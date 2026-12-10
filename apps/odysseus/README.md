@@ -1,6 +1,10 @@
-# app-browser
+# Odysseus
 
-Odysseus: a fast Arc/Dia-style browser for the laptop: vertical tabs, spaces, pinned tabs, a command bar, split view and an archive. Built on Electron. How it is built: [docs/architecture/overview.md](docs/architecture/overview.md).
+Odysseus is the Atlas desktop browser. **Home** is where you browse. **Hestia** shows tabs you have handed to the assistant. New tabs and ordinary web links opened from the local Hestia inbox go to Home.
+
+Choose **Send to Hestia** above a Home tab to hand it over. You can watch the live page and switch tabs while Hestia navigates. Choose **Return to Home** to take control at the page Hestia reached. Both buttons move the same tab, preserving its history and pin. Switching spaces by itself only changes what you see.
+
+On upgrade, tabs and pins from the old area spaces appear in Home. Dia imports also go into Home. [Architecture and migration details](docs/architecture/overview.md#spaces-and-migration)
 
 ## Run and install
 
@@ -22,11 +26,9 @@ npm test
 | Ctrl+D | Pin or unpin |
 | Ctrl+Shift+S | Split view with the previous tab, or leave it |
 | Ctrl+S | Hide or show the sidebar |
-| Ctrl+1…8, Alt+1…8 | Go to the areas' spaces, in order |
-| Ctrl+9, Alt+9 | Go to Home |
-| Ctrl+Space | Back to the space before |
-| Ctrl+K, then a few letters | Jump to a space by name ('kst' is KStW) or to any tab |
-| Ctrl+Shift+N | New space |
+| Ctrl+1 or Alt+1 | Go to Home (Ctrl+9 and Alt+9 also work) |
+| Ctrl+2 or Alt+2 | Go to Hestia |
+| Ctrl+Space | Switch between the two spaces |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next, previous tab |
 | Ctrl+F | Find in page |
 | Ctrl+Shift+C | Copy the address |
@@ -35,7 +37,9 @@ npm test
 | Ctrl+plus, minus, 0 | Zoom |
 | F11, F12 | Full screen, developer tools |
 
-Right-click a tab for split, move to space, duplicate and close below; right-click a space for rename, colour and delete. Tabs drag between pinned and normal, and onto a space's square at the bottom. Middle-click closes.
+In Home, drag tabs between the pinned and normal lists, middle-click to close, or right-click for more actions, including **Hand off to Hestia**. In Hestia, you can select a tab, copy its address and switch spaces. Return the tab to Home to scroll, type, follow a link or change its pins.
+
+The assistant can list handed-off tabs and navigate one to a web address on the same computer. A remote Hestia page opens links on the device viewing it. On Windows, starting Hestia with `--open` tries Odysseus first and falls back to the system browser. A failed link click in the local inbox shows an error.
 
 ## Logins and your data
 

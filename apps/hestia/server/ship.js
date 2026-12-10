@@ -70,9 +70,20 @@ function run(cmd, args, cwd, ms) {
     const add = (d) => { out = (out + d).slice(-8000); };
     child.stdout.on('data', add);
     child.stderr.on('data', add);
-    const timer = setTimeout(() => { out += '\n(stopped: it took too long)'; child.kill(); }, ms);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      out += '\n(stopped: it took too long)';
+      if (process.platform === 'win32' && child.pid) {
+        // npm runs under cmd.exe. Killing only that shell leaves the suite running.
+        spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' })
+          .on('error', () => child.kill());
+      } else {
+        child.kill();
+      }
+    }, ms);
     child.on('error', (err) => { clearTimeout(timer); resolve({ ok: false, out: err.message }); });
-    child.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out }); });
+    child.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0 && !timedOut, timedOut, out }); });
   });
 }
 
@@ -93,10 +104,10 @@ async function test(dir) {
   const deps = Object.keys({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) }).length;
   if (fs.existsSync(path.join(dir, 'package-lock.json'))) {
     const installed = await run(npm, ['ci', '--no-audit', '--no-fund'], dir, 10 * 60_000);
-    if (!installed.ok) return { ran: true, ok: false, out: `npm ci failed:\n${installed.out}` };
+    if (!installed.ok) return { ran: true, ...installed, out: `npm ci failed:\n${installed.out}` };
   } else if (deps) {
     const installed = await run(npm, ['install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund'], dir, 10 * 60_000);
-    if (!installed.ok) return { ran: true, ok: false, out: `npm install failed:\n${installed.out}` };
+    if (!installed.ok) return { ran: true, ...installed, out: `npm install failed:\n${installed.out}` };
   }
   // The Atlas root runs every app and package serially, including cold installs.
   const aggregate = pkg.name === 'project-atlas' && testScript(pkg) === 'node scripts/test-all.mjs';
@@ -107,7 +118,7 @@ async function test(dir) {
 // so the repo stays free for other threads meanwhile. Returns { ran, ok, out, url, sha },
 // { stale: true } when the branch moved on or he answered (the next turn's end tries
 // again), or null when GitHub is not running them: then they run here.
-async function testOnGithub(threadId, full, dir, branch) {
+async function testOnGithub(threadId, full, dir, branch, required = false) {
   const ci = config?.ci || {};
   if (ci.auto === false) return null;
   const workflows = await git(dir, ['ls-tree', '-r', '--name-only', branch, '--', '.github/workflows']).catch(() => '');
@@ -126,18 +137,50 @@ async function testOnGithub(threadId, full, dir, branch) {
     if (!now || now.state === 'working' || repos.branchIn(now, full) !== branch) return { stale: true };
     let runs;
     try {
-      runs = (await repos.githubApi('GET', `/repos/${full}/commits/${sha}/check-runs?per_page=100`)).check_runs || [];
+      // Matrix jobs appear progressively. The workflow must have finished before
+      // a subset of its check runs can be interpreted as the complete result.
+      if (required) {
+        const page = await repos.githubApi('GET', `/repos/${full}/actions/workflows/tests.yml/runs?event=push&head_sha=${sha}&per_page=1`);
+        const workflow = page.workflow_runs?.[0];
+        if (!workflow || workflow.head_sha !== sha || workflow.status !== 'completed') {
+          if (Date.now() - began > (workflow ? waitMs : startMs)) throw new Error('Still waiting for the Atlas tests workflow.');
+          await sleep(ci.pollMs ?? 15_000);
+          continue;
+        }
+        if (workflow.conclusion === 'success') return { ran: true, ok: true, out: '', sha };
+        runs = (await repos.githubApi('GET', `/repos/${full}/actions/runs/${workflow.id}/jobs?per_page=100`)).jobs || [];
+        const testFailures = runs.filter(job => job.conclusion === 'failure' && job.steps?.some(
+          step => step.conclusion === 'failure' && /^(Run npm test|Atlas package tests)$/i.test(step.name)));
+        if (!testFailures.length) {
+          await repos.githubApi('POST', `/repos/${full}/actions/runs/${workflow.id}/rerun-failed-jobs`);
+          throw new Error(`The Atlas workflow ended with ${workflow.conclusion}. GitHub is retrying its checks.`);
+        }
+        runs = testFailures;
+      } else {
+        runs = (await repos.githubApi('GET', `/repos/${full}/commits/${sha}/check-runs?per_page=100`)).check_runs || [];
+      }
     } catch (err) {
+      if (required) throw err;
       log(`ship: could not ask GitHub about the tests of ${full}, testing here: ${err.message}`);
       return null;
     }
     if (!runs.length && Date.now() - began > startMs) {
+      if (required) throw new Error('GitHub has not started the required checks yet.');
       log(`ship: no GitHub run started for ${branch} of ${full}, testing here`);
       return null;
     }
     if (runs.length && runs.every((r) => r.status === 'completed')) {
       const failed = runs.filter((r) => !['success', 'skipped', 'neutral'].includes(r.conclusion));
       if (!failed.length) return { ran: true, ok: true, out: '', sha };
+      if (failed.every((r) => ['timed_out', 'cancelled', 'stale'].includes(r.conclusion))) {
+        const runIds = new Set();
+        for (const r of failed) {
+          const job = await repos.githubApi('GET', `/repos/${full}/actions/jobs/${r.id}`);
+          if (job.run_id) runIds.add(job.run_id);
+        }
+        for (const id of runIds) await repos.githubApi('POST', `/repos/${full}/actions/runs/${id}/rerun-failed-jobs`);
+        throw new Error('GitHub checks were interrupted. The merge will need another check.');
+      }
       let out = '';
       for (const r of failed.slice(0, 2)) {
         // Every line of a job's log starts with its time; the test output is what is left.
@@ -147,7 +190,7 @@ async function testOnGithub(threadId, full, dir, branch) {
       return { ran: true, ok: false, out: out || failed.map((r) => `${r.name}: ${r.conclusion}`).join('\n'), url: failed[0].html_url, sha };
     }
     if (Date.now() - began > waitMs) {
-      return { ran: true, ok: false, out: `GitHub had not finished the tests after ${Math.round(waitMs / 60_000)} minutes.`, url: runs[0]?.html_url, sha };
+      throw new Error(`GitHub had not finished the tests after ${Math.round(waitMs / 60_000)} minutes.`);
     }
     await sleep(ci.pollMs ?? 15_000);
   }
@@ -189,9 +232,17 @@ export async function afterTurn(threadId) {
   }
 }
 
-async function shipAll(threadId) {
+export async function mergeApprovedBatch(threadId) {
+  const thread=store.getThread(threadId);
+  if(thread?.kind!=='batch-builder' || !thread.batchHead || !thread.repoBranch || thread.state==='working' || shipping.has(threadId)) throw Error('The batch must finish building before merging.');
+  await shipAll(threadId,true);
+  if(store.getThread(threadId)?.repoBranch) throw Error('The batch has not merged. Check the builder thread for its test result or retry status.');
+}
+
+async function shipAll(threadId, approvedBatch=false) {
   const thread = store.getThread(threadId);
   if (!thread) return;
+  if(thread.kind==='batch-builder' && !thread.batchHead) return;
   // A repo with no branch of the thread's has nothing to merge.
   const list = [];
   for (const full of repos.shipList(thread)) {
@@ -202,7 +253,7 @@ async function shipAll(threadId) {
   // Still at the last turn's branches (GitHub may take minutes): this one goes after it.
   if (shipping.has(threadId)) { again.add(threadId); return; }
   const repair = thread.kind === 'repair';
-  if (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false) return;
+  if (!approvedBatch && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
   const note = (text) => store.appendMessage(threadId, { role: 'user', text: `[${text}]`, event: true });
   // A merge that failed: what the app does about it by itself is decided once the repo is
   // given back, so the turn that fixes it can take it.
@@ -247,7 +298,7 @@ async function shipOne(threadId, full, { repair, note }) {
     // Is there anything main does not have?
     const dir = repos.dirOf(full);
     // A repo the thread left in the same turn: its main as the repo has it.
-    const main = current ? (thread.repoMain || 'main') : ((await repos.ensure(full).catch(() => null))?.base || 'main');
+    const main = thread.stackBase || (current ? (thread.repoMain || 'main') : ((await repos.ensure(full).catch(() => null))?.base || 'main'));
     const ahead = Number((await git(dir, ['rev-list', '--count', `origin/${main}..${branch}`]).catch(() => '0')).trim());
     if (!ahead) return { done: true };
     const where = { repo: full, branch, main };
@@ -257,7 +308,8 @@ async function shipOne(threadId, full, { repair, note }) {
       return {};
     }
     // GitHub first, without holding the repo: other threads can work in it meanwhile.
-    let result = await testOnGithub(threadId, full, dir, branch);
+    const atlasCI = full.toLowerCase() === 'fburgerdev/project-atlas' && config?.ci?.auto !== false && repos.isParallel(full);
+    let result = atlasCI ? null : await testOnGithub(threadId, full, dir, branch);
     if (result?.stale) return {}; // he answered, or the branch moved on: the next turn's end tries again
     // The repo for this thread, so no other turn changes it while it is tested: alone in a
     // repo of one thread at a time; shared in a parallel one, where the merges go one at a
@@ -274,12 +326,27 @@ async function shipOne(threadId, full, { repair, note }) {
       const now = store.getThread(threadId);
       if (!now || now.state === 'working' || repos.branchIn(now, full) !== branch) return {}; // he answered: the next turn's end tries again
       const step = async () => {
+        const latest = store.getThread(threadId);
+        if (!latest || latest.state === 'working' || repos.branchIn(latest, full) !== branch) return;
         // Its branch checked out, main fetched; a repo it left stays left.
         await repos.openFor(threadId, full, { check: false, current: repos.isCurrent(now, full) });
         const here = repos.dirFor(threadId, full);
+        if(now.kind==='batch-builder' && (await git(here,['rev-parse','HEAD'])).trim()!==now.batchHead) throw Error('Finish the updated batch before merging.');
         // Main brought in: what GitHub tested is no longer what gets merged, so test here.
         const caughtUp = parallel ? await repos.catchUp(threadId, { full, base: main }) : false;
-        let onGithub = Boolean(result) && !caughtUp;
+        if(caughtUp && now.kind==='batch-builder') store.updateThread(threadId,{batchHead:(await git(here,['rev-parse','HEAD'])).trim()});
+        let checked = null;
+        if (atlasCI) {
+          const head = (await git(here, ['rev-parse', `refs/heads/${branch}`])).trim();
+          const tip = (await git(here, ['rev-parse', `origin/${main}`])).trim();
+          await git(here, ['merge-base', '--is-ancestor', tip, head]);
+          await git(here, ['push', '--quiet', 'origin', `${head}:refs/heads/${branch}`], { timeout: 180_000 });
+          result = await testOnGithub(threadId, full, here, branch, true);
+          if (result?.stale) return;
+          if (!result || result.sha !== head) throw new Error('The combined commit still needs GitHub checks.');
+          checked = { base: main, tip, head };
+        }
+        let onGithub = Boolean(result) && (!caughtUp || checked !== null);
         if (onGithub) {
           // Only what GitHub tested is merged.
           const head = (await git(here, ['rev-parse', 'HEAD']).catch(() => '')).trim();
@@ -288,6 +355,7 @@ async function shipOne(threadId, full, { repair, note }) {
           onGithub = false;
           result = await test(here);
           await tidy(here);
+          if (result.timedOut) throw new Error('The local test run timed out.');
         }
         if (!result.ok) {
           const out = tail(result.out);
@@ -303,7 +371,7 @@ ${out}` };
           return;
         }
         if (store.getThread(threadId)?.state === 'working') return;
-        const { base, via } = await repos.merge(threadId, { locked: true, full });
+        const { base, via } = await repos.merge(threadId, { locked: true, full, checked });
         done = true;
         // Into a stack's branch is not into main: nothing new for the app's own update.
         if (!now.stackBase) { try { mergedHook?.(full); } catch { /* never in the way */ } }
@@ -315,7 +383,7 @@ ${out}` };
         if (repair && !store.stackClosureError(now)) store.updateThread(threadId, { state: 'done', doneAt: Date.now() });
         log(`ship: merged ${branch} into ${full} ${base}${result.ran ? ` after its tests passed${onGithub ? ' on GitHub' : ''}` : ' (no tests)'}`);
       };
-      await (parallel ? repos.withMergeLock(full, step) : step());
+      await (parallel ? repos.withMergeLock(full, main, step) : step());
     } finally {
       repos.release(full, threadId);
     }

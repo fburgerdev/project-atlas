@@ -1,0 +1,296 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fold, threadHeader } from './vault.mjs';
+import { inspect } from '../../atlas/guard.mjs';
+
+const p = path.posix;
+const layers = new Set(['Core', 'Contacts', 'Threads', 'Work', 'Messages', 'Browsing', 'Agent', 'Artifacts', 'Files', 'Archive']);
+const legacy = new Map([['Brain', 'Core'], ['Claude', 'Agent']]);
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const key = s => s.normalize('NFC').toLowerCase();
+const isMarkdown = s => /\.md$/i.test(s);
+const markdownName = s => isMarkdown(s) ? s : s + '.md';
+
+function segment(s) {
+  if (typeof s !== 'string' || !s || /^\./.test(s) || /[. ]$|[<>:"/\\|?*\x00-\x1f\x7f]/.test(s) ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(s)) throw Error('Invalid portable path segment');
+  return s;
+}
+
+function relative(s) {
+  if (typeof s !== 'string') throw Error('Missing image path');
+  s.split('/').forEach(segment);
+  return s;
+}
+
+function restricted(s) {
+  // Encrypted originals may describe their sensitive contents in the filename.
+  if (/^Files\/.+\.age$/i.test(s)) return restricted(p.dirname(s));
+  return s.split('/').some(part => part.startsWith('.') || /^node_modules$/i.test(part) ||
+    /(?:^|[-_. ])(?:client[-_ ]?secrets?|api[-_ ]?keys?|credentials?|private[-_ ]?keys?|passwords?|secrets?|tokens?|recovery[-_ ]?codes?)(?:[-_. ]|$)/i.test(part) ||
+    /^(config|private|id_rsa|id_ed25519)([._ -]|$)/i.test(part) || /\.(pem|p12|pfx|key|sqlite3?|db|env|ini)$/i.test(part));
+}
+
+function href(from, to) {
+  return p.relative(p.dirname(from), to).split('/').map(s => encodeURIComponent(s).replace(/[()]/g, c => '%' + c.charCodeAt(0).toString(16))).join('/');
+}
+
+function link(from, label, to) {
+  return '[' + String(label).replace(/[[\]\\]/g, '\\$&') + '](' + href(from, to) + ')';
+}
+
+// Check large text records in overlapping chunks as Atlas's guard inspects buffers up to 2 MB.
+async function checkContent(rel, entry) {
+  if (/\.age$/i.test(rel)) return;
+  const handle = entry.source ? await fs.open(entry.source) : null;
+  try {
+    const bytes = handle ? null : Buffer.from(entry.content);
+    const size = handle ? (await handle.stat()).size : bytes.length;
+    const documentsOk = () => true;
+    const nameReason = inspect(rel, { size, documentsOk });
+    if (nameReason) throw Error('Cannot export ' + rel + ': ' + nameReason);
+    for (let offset = 0; offset < size; offset += 256 * 1024) {
+      const start = Math.max(0, offset - 512), end = Math.min(size,offset + 256 * 1024);
+      const chunk = bytes ? bytes.subarray(start,end) : Buffer.alloc(end-start);
+      if (handle) await handle.read(chunk,0,chunk.length,start);
+      if (handle && !offset && chunk.subarray(0,8000).includes(0)) break;
+      const reason = inspect(rel, { size:chunk.length, read:() => chunk, documentsOk });
+      if (reason || /\bsk-(?:proj-|svcacct-)?[a-zA-Z0-9_-]{32,}\b/.test(chunk.toString('utf8'))) throw Error('Credential detected in ' + rel);
+    }
+  } finally { await handle?.close(); }
+}
+
+function renderNodes(nodes, put, directory) {
+  const ids = new Map(), paths = new Map(), visiting = new Set();
+  for (const n of nodes) {
+    if (!n.id || ids.has(n.id)) throw Error('Missing or duplicate workflow id');
+    if (typeof n.terminal !== 'boolean') throw Error('Workflow terminal flag required');
+    ids.set(n.id, n);
+  }
+  function visit(n) {
+    if (paths.has(n.id)) return paths.get(n.id);
+    if (visiting.has(n.id)) throw Error('Workflow parent cycle');
+    visiting.add(n.id);
+    let rel = '', archived = false;
+    if (n.parentId != null && n.parentId !== '') {
+      const parent = ids.get(n.parentId);
+      if (!parent || parent.terminal) throw Error('Missing or terminal workflow parent');
+      ({ rel, archived } = visit(parent));
+    }
+    rel = p.join(rel, segment(n.title));
+    archived ||= Boolean(n.archived);
+    const dest = (archived ? 'Archive/Work/' : 'Work/') + rel;
+    if (n.terminal) put(markdownName(dest), n.content ?? '');
+    else directory(dest, true);
+    const result = { rel, archived };
+    paths.set(n.id, result);
+    visiting.delete(n.id);
+    return result;
+  }
+  nodes.forEach(visit);
+  const folders = new Map();
+  for (const n of nodes.filter(n => !n.terminal)) {
+    const { rel, archived } = paths.get(n.id);
+    const root = archived ? 'Archive/Work/' : 'Work/';
+    const old = root + n.title, dest = root + rel;
+    // A real top-level directory wins. An ambiguous legacy association stays as filed.
+    if (!folders.has(old) || old === dest) folders.set(old, dest);
+    else if (folders.get(old) !== old) folders.set(old, null);
+  }
+  return folders;
+}
+
+export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
+  // Restrict both ends before copying anything. The caller owns an isolated empty stage.
+  for (const root of [vaultRoot, outputDir]) {
+    const stat = await fs.lstat(root);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Expected real vault and staging directories');
+  }
+  const [vault, output] = await Promise.all([vaultRoot, outputDir].map(root => fs.realpath(root)));
+  const inside = (a, b) => { const r = path.relative(a, b); return !r || (r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r)); };
+  if (inside(vault, output) || inside(output, vault)) throw Error('Vault and output overlap');
+  if ((await fs.readdir(output)).length) throw Error('Staging directory must be empty');
+
+  const files = new Map(), slots = new Map(), explicit = new Set();
+  function reserve(rel, kind) {
+    const k = key(rel), previous = slots.get(k);
+    if (previous && (previous.rel !== rel || previous.kind !== kind || kind === 'file')) throw Error('Image path collision: ' + rel);
+    slots.set(k, { rel, kind });
+  }
+  function checkPath(rel) {
+    relative(rel);
+    if (restricted(rel)) throw Error('Restricted image path');
+  }
+  function directory(rel, owned = false) {
+    checkPath(rel);
+    let dir = '';
+    for (const part of rel.split('/')) {
+      dir = dir ? dir + '/' + part : part;
+      reserve(dir, 'dir');
+    }
+    if (owned && explicit.has(rel)) throw Error('Workflow folder collision: ' + rel);
+    if (owned) explicit.add(rel);
+  }
+  function record(rel, data) {
+    checkPath(rel);
+    if (p.dirname(rel) !== '.') directory(p.dirname(rel));
+    reserve(rel, 'file');
+    files.set(rel, data);
+  }
+  function put(rel, content) {
+    if (typeof content !== 'string' || !layers.has(rel.split('/')[0]) || !isMarkdown(rel)) throw Error('Expected published Markdown path and text');
+    record(rel, { content });
+  }
+  const folders = renderNodes(projection.nodes ?? [], put, directory);
+  function workPath(rel) {
+    const match = /^((?:Archive\/)?Work\/[^/]+)(\/.*)?$/.exec(rel);
+    return match && folders.get(match[1]) ? folders.get(match[1]) + (match[2] ?? '') : rel;
+  }
+  const protectedPaths = new Set(), originalPaths = new Map();
+  const baselineOverlays = new Set();
+  async function walk(src, dest) {
+    directory(workPath(dest));
+    const entries = await fs.readdir(src, { withFileTypes: true });
+    for (const e of entries.sort((a,b) => compare(a.name,b.name))) {
+      const original = dest + '/' + e.name, rel = workPath(original), full = path.join(src, e.name);
+      if (e.isSymbolicLink()) throw Error('Symlink in exported layer: ' + rel);
+      if (/\.age$/i.test(e.name)) protectedPaths.add(key(rel.slice(0,-4)));
+      if (restricted(rel)) continue;
+      if (e.isDirectory()) { await walk(full, original); continue; }
+      if (!e.isFile()) throw Error('Unsupported file type: ' + rel);
+      if (original !== rel) originalPaths.set(rel, original);
+      if (isMarkdown(rel)) {
+        record(rel, { content: await fs.readFile(full, 'utf8') });
+        if (original === 'Core/Calendar.md' || original.startsWith('Work/')) baselineOverlays.add(original);
+      }
+      else if (dest.split('/')[0] === 'Files' || /\.(pdf|docx?|pptx?|xlsx?|od[tps]|csv|tsv|txt|rtf|html?|png|jpe?g|gif|webp|svg|mp[34]|mov|webm|wav|age)$/i.test(rel)) {
+        if (/\.age$/i.test(rel)) {
+          const handle = await fs.open(full);
+          try {
+            const header = Buffer.alloc(40);
+            await handle.read(header, 0, header.length, 0);
+            if (!/^(age-encryption\.org\/v1\r?\n|-----BEGIN AGE ENCRYPTED FILE-----\r?\n)/.test(header.toString())) throw Error('Invalid age header');
+          } finally { await handle.close(); }
+        }
+        record(rel, { source: full });
+      }
+    }
+  }
+  for (const e of (await fs.readdir(vault, { withFileTypes: true })).sort((a,b) => compare(a.name,b.name))) {
+    const dest = legacy.get(e.name) ?? e.name;
+    if (!layers.has(dest)) continue;
+    if (!e.isDirectory() || e.isSymbolicLink()) throw Error('Expected a vault layer directory');
+    await walk(path.join(vault, e.name), dest);
+  }
+  for (const f of projection.files ?? []) {
+    checkPath(f.path);
+    const rel = workPath(f.path);
+    if (baselineOverlays.delete(f.path)) {
+      if (typeof f.content !== 'string') throw Error('Expected published Markdown text');
+      files.set(rel, { content: f.content });
+    } else put(rel, f.content);
+    if (rel !== f.path) originalPaths.set(rel, f.path);
+  }
+
+  for (const message of projection.messages ?? []) {
+    const rel = 'Messages/' + segment(message.channel) + '/' + markdownName(segment(message.id));
+    if (typeof message.content !== 'string') throw Error('Expected message text');
+    const title = String(message.title ?? '').replace(/[\r\n]+/g,' ').trim();
+    put(rel, title && !/^# /m.test(message.content) ? '# ' + title + '\n\n' + message.content : message.content);
+  }
+  for (const rel of files.keys()) if (protectedPaths.has(key(rel))) throw Error('Plain counterpart of protected file: ' + rel);
+
+  const index = 'Contacts/Index.md', histories = new Set();
+  for (const person of projection.people ?? []) {
+    const h = relative(person.historyPath);
+    if (!h.startsWith('Contacts/') || !files.has(h)) throw Error('Missing contact history: ' + h);
+    histories.add(h);
+    if (!person.notePath) continue;
+    const note = files.get(relative(person.notePath));
+    if (!person.notePath.startsWith('Core/') || typeof note?.content !== 'string') throw Error('Missing Core contact briefing');
+    if (person.lastContact) {
+      const field = /^((?:- )?(?:\*\*)?Last contacted:(?:\*\*)?[ \t]*)[^\r\n]*/im;
+      note.content = field.test(note.content) ? note.content.replace(field, (_, prefix) => prefix + person.lastContact) :
+        note.content.trimEnd() + '\n\nLast contacted: ' + person.lastContact + '\n';
+    }
+    note.content = note.content.trimEnd() + '\n\n' + link(person.notePath, 'Contact history', h) + '\n';
+  }
+  for (const rel of files.keys()) if (/^Contacts\/.+\/History\.md$/i.test(rel)) histories.add(rel);
+  if (!files.has(index)) put(index, '# Contacts\n\n' + [...histories].sort(compare).map(h => '- ' + link(index,p.basename(p.dirname(h)),h)).join('\n') + '\n');
+  directory('Core');
+
+  // Resolve by source-relative path, thread id, or a unique name (current Core wins).
+  const names = new Map(), threads = new Map();
+  for (const [rel, entry] of files) {
+    if (!isMarkdown(rel)) continue;
+    const name = fold(p.basename(rel, p.extname(rel)));
+    names.set(name, [...(names.get(name) ?? []), rel]);
+    if (rel.startsWith('Threads/')) {
+      const thread = threadHeader(entry.content);
+      if (thread) threads.set('Threads/' + thread.id, rel);
+    }
+  }
+  function resolve(from, target) {
+    const alias = target.replace(/^(Brain|Claude)\//, (_, old) => legacy.get(old) + '/');
+    if (!alias) return from;
+    for (const candid of [p.join(p.dirname(originalPaths.get(from) ?? from), alias), alias]) {
+      for (const rel of [workPath(candid), workPath(markdownName(candid))]) if (files.has(rel)) return rel;
+    }
+    if (threads.has(alias)) return threads.get(alias);
+    const options = names.get(fold(alias.replace(/\.md$/i,''))) ?? [];
+    const core = options.filter(rel => rel.startsWith('Core/'));
+    return core.length === 1 ? core[0] : options.length === 1 ? options[0] : null;
+  }
+  for (const [rel, entry] of files) {
+    if (entry.content === undefined) continue;
+    function rewrite(line) {
+      // Preserve external URLs, but keep local file references inside the image.
+      const portable = line.replace(/(!?\[[^\]\n]*\])\((?:<([^>\n]+)>|([^\s()]+))\)/g, (original, label, wrapped, bare) => {
+        const url = wrapped ?? bare;
+        if (/^(https?:|mailto:|#)/i.test(url)) return original;
+        let target;
+        const hash = url.indexOf('#'), fragment = hash < 0 ? '' : url.slice(hash);
+        try { target = decodeURIComponent(hash < 0 ? url : url.slice(0, hash)); } catch { return original; }
+        if (/^(?:[/\\]|[a-z][\w+-]*:)/i.test(target) || target.includes('\\')) return label.replace(/^!?\[|\]$/g,'');
+        const sourceTarget = p.join(p.dirname(originalPaths.get(rel) ?? rel),target);
+        const relativeTarget = workPath(sourceTarget.replace(/^(Brain|Claude)\//, (_, old) => legacy.get(old) + '/'));
+        if (relativeTarget === '..' || relativeTarget.startsWith('../')) return label.replace(/^!?\[|\]$/g,'');
+        const dest = files.has(relativeTarget) ? relativeTarget : resolve(rel, target);
+        return dest ? label + '(' + href(rel,dest) + fragment + ')' : original;
+      });
+      return portable.replace(/\[\[([^\]\n]+)\]\]/g, (_, raw) => {
+        const [reference, alias] = raw.split('|'), [target, anchor] = reference.split('#');
+        const dest = resolve(rel, target.trim()), label = alias || reference;
+        if (!dest) return label;
+        const md = link(rel, label, dest);
+        return anchor ? md.slice(0,-1) + '#' + encodeURIComponent(anchor.trim().toLowerCase().replace(/ /g,'-')) + ')' : md;
+      });
+    }
+    let fence = '';
+    entry.content = entry.content.split('\n').map(line => {
+      const marker = /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) {
+        if (marker?.startsWith(fence) && line.trim() === marker) fence = '';
+        return line;
+      }
+      if (marker) { fence = marker; return line; }
+      return rewrite(line);
+    }).join('\n');
+  }
+  const roots = [...layers].filter(layer => slots.has(key(layer)));
+  record('README.md', { content: '# Mnemo\n\nStart in [Core](Core/) for the current notes. Follow their links to the source records. The latest image commit dates this snapshot.\n\n' +
+    roots.map(layer => '- [' + layer + '](' + (layer === 'Contacts' ? index : layer + '/') + ')').join('\n') + '\n' });
+  for (const [rel, entry] of files) await checkContent(rel, entry);
+  const parents = new Set([...slots.values()].map(({ rel }) => p.dirname(rel)));
+  for (const { rel, kind } of slots.values()) {
+    if (kind !== 'dir') continue;
+    const dir = path.join(output, rel);
+    await fs.mkdir(dir, { recursive: true });
+    if (!parents.has(rel)) await fs.writeFile(path.join(dir, '.keep'), '', { flag: 'wx' });
+  }
+  for (const [rel, entry] of files) {
+    const full = path.join(output, rel);
+    if (entry.source) await fs.copyFile(entry.source, full, fs.constants.COPYFILE_EXCL);
+    else await fs.writeFile(full, entry.content, { flag: 'wx' });
+  }
+}

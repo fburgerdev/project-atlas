@@ -12,13 +12,13 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 | Window | `src/main/main.js` | One window without a title bar of its own; Windows draws minimise, maximise and close at the top right. Its own page is the sidebar and the top bar (navigation, address); each loaded tab is a `WebContentsView` with rounded corners, placed right of the sidebar and under the top bar; the overlay view sits on top. Turns clicks and keys into changes of the model, then redraws. |
 | Sidebar | `src/renderer/index.html`, `sidebar.js`, `sidebar.css` | Draws what the window sends (`state`), sends back what was clicked (`action`). Holds nothing itself. The frame around the page takes the space's colour, as in Arc. The spaces are named chips in the top bar, right of the address. The archive replaces the tab list, grouped by day, and folds away by itself once the pointer has left the sidebar or the space changes. Whether the sidebar is hidden is a saved setting (`sidebarHidden`). With the sidebar hidden, the left edge brings it in over the page in a view of its own (`index.html?peek`): Dot's inbox drawer copied, a 6 px edge, a 90 ms dwell, a 220 ms transition that turns round mid-way, gone 320 ms after the pointer leaves. |
 | Overlay | `src/renderer/overlay.*` | The command bar (Ctrl+T, Ctrl+L) and the find bar (Ctrl+F), in one transparent view. |
-| Bridge | `src/preload.js` | The only door between the browser's own pages and the main process. Web pages get no preload. |
+| Bridge | `src/preload.js` | Exposes browser controls to Odysseus's own renderer. Web tabs use the separate sandboxed tab preload. |
 | Logins | `src/main/passwords.js`, `logins.js`, `src/tab-preload.js` | The saved logins, encrypted with age; the "Save password?" bar and the Passwords panel; the script in every tab that notices a login being sent and fills a saved one in. A page gets only its own site's logins, judged from the address Chromium reports for it. |
 | Identity | `src/main/main.js` (session), `src/tab-preload.js` | The user agent without Electron, German languages, and a `window.chrome` filled as in real Chrome, so bot filters do not take it for headless Chromium. Its brand stays Chromium. `scripts/sitecheck.js` measures it. |
 | Taskbar identity | `src/main/main.js` (`tieShortcutsToApp`) | The window's app id is `fburgerdev.app-browser`. On every start the packaged app writes that id into its Start menu and pinned taskbar shortcuts, so a window opens over its pin instead of getting a second taskbar icon. |
 | Sync | `src/main/datasync.js`, `state.js` (`splitState`, `joinState`) | Syncs the data with Atlas over HTTP: shared items, newer wins; this device's own files beside them. See Saved data. |
-| Areas | `src/main/areas.js`, `state.js` (`alignAreas`) | After every sync and at start, fetches the brain's areas from Atlas (`GET /api/brain/areas`, read from `apps/mnemo/Core/Areas` in the data repo, in the order of the Projects Index) and makes the spaces match: an area gets the space of that name or a new one with the id `area-<slug>`; any other space is removed, its tabs to the archive (Florian, 07-12-2026); Home stays, last. Offline or without a brain, nothing changes. |
-| Dia import | `src/main/dia.js`, `scripts/import-data.mjs` | Spaces, pinned tabs and tabs from a Dia export; logins from a browser's CSV. |
+| Hestia connection | `src/main/hestia-control.js`, `../hestia/server/odysseus.js` | Odysseus serves local requests to open a Home tab, list handed-off tabs and navigate one of them. |
+| Dia import | `src/main/dia.js`, `scripts/import-data.mjs` | Imports pinned and normal tabs into Home and records the Dia space of origin. Accepts a separate password CSV. |
 | Typing and keys | `src/main/url.js`, `suggest.js`, `shortcuts.js`, `history.js` | What typed text means, what the command bar offers, which key does what, the visited pages. |
 
 ## How a change flows
@@ -31,10 +31,37 @@ The look is the night-desk palette and Instrument Sans font of Dot, Code Kit and
 
 - New tabs go on top of the normal tabs; a link opened from a tab goes right below it.
 - Closing a normal tab archives it. Closing a pinned tab only unloads it and brings it back to its pinned page.
-- Normal tabs not opened for `archiveAfterHours` (12 by default, 0 is never) go to the archive; checked at start and every 10 minutes. The active tab and the shown split stay.
+- Home checks for stale normal tabs at startup and every 10 minutes. The threshold is `archiveAfterHours` (12 by default, 0 disables it). The active tab, split tabs and all Hestia tabs stay open.
 - A split is two tabs of one space; both show whenever one of them is active.
-- A space is an area of Florian's; Home is the one space outside the areas. The number keys give the areas 1 to 8 in their order and Home 9; the sidebar shows the spaces as named chips in that order, and the swipe follows it. Every change of space goes through one place in the model, so Ctrl+Space can go back to the space before.
-- Tabs load only when first shown, so a start with many tabs is fast.
+- Tab views load on demand when displayed or requested through the Hestia connection.
+
+## Spaces and migration
+
+The model always has two spaces in order, `home` and `hestia`. The top-bar chips, sidebar swipe and space shortcuts select the view. Membership determines who controls each tab. Odysseus no longer queries the brain's areas.
+
+`loadState` folds every old space except the fixed Hestia space into Home. It carries across tab IDs, pins, current addresses and order within each source list. Moved tabs retain their former space ID and name in `legacySpace`. Their migration time starts a fresh auto-archive interval. The active source space supplies Home's selection and split when available. Archive entries referencing those source spaces retain their origin too.
+
+`joinState` applies the same migration to Atlas items and the device session. When an old area and a fixed space contain the same pin ID, the fixed space wins. Dia imports keep the old space name on tabs from outside Home and skip addresses already imported from the same space.
+
+## Live handoff
+
+`handoffTab` moves the tab ID to the top of the corresponding pinned or normal list in the destination and selects it. Moving one side of a split clears the original split. The Electron main process keeps the existing `WebContentsView` keyed by tab ID, so a transfer itself preserves the page, scroll position and Chromium navigation history. Live page state lasts for the lifetime of that view.
+
+In Hestia, a transparent native view covers the page and receives pointer, wheel and touch input. The main process restricts shortcuts and renderer actions to viewing, space selection and handback. **Return to Home** revokes the tab's navigation handle and stops a pending Hestia navigation before returning control.
+
+### Local IPC
+
+Odysseus publishes a random socket name and bearer token in `~/.atlas-odysseus/hestia-endpoint`. An alternate profile uses its own data directory's `control/` folder. Hestia sends authenticated JSON POST requests over a Windows named pipe or Unix-domain socket. Atlas sync carries saved browser data. The live connection requires both processes on the same machine and access to the same endpoint file.
+
+| Request | Caller | Result |
+| --- | --- | --- |
+| `open-home` | Local Hestia UI via `POST /api/browser/open` | Opens and selects a new Home tab. |
+| `list` | Thread tool `browser_tabs` | Returns each Hestia tab's HTTP(S) origin (empty when unavailable) and a temporary handle bound to its live contents. |
+| `navigate` | Thread tool `browser_navigate` | Loads an HTTP(S) URL in the tab associated with the handle. The server checks ownership and live contents before and after the load. |
+
+Both URL-taking requests reject embedded credentials. Handles live in memory and expire on handback, view destruction or browser shutdown. A new handoff requires listing again. The tools expose navigation only. They provide no page text, screenshots, clicks or typing.
+
+Local desktop Hestia intercepts external HTTP(S) links and leaves same-origin links and downloads to the browser. The open-link route runs on the laptop even when Hestia delegates work to the Pi. A Pi-hosted thread can only reach an endpoint on the Pi. Remote clients use their own browser. If the Windows endpoint is missing or refuses the connection, opening a link tries the installed `%LOCALAPPDATA%\Programs\app-browser\Odysseus.exe` and retries for about ten seconds. Hestia's `--open` launcher requests the system browser on failure. A failed local inbox link reports an error, and agent tool calls require an already running Odysseus.
 
 ## Saved data
 
@@ -61,9 +88,9 @@ Since 07-12-2026 the data goes to Atlas, the data home (`http://127.0.0.1:4700` 
 
 - Every save compares the items with `sync.json`; a changed item gets the time it changed and this device's name (its host name, lower case).
 - Every 3 minutes, on "Sync now" and when the browser closes, it asks Atlas which items it has, fetches the newer ones and sends its own. Atlas keeps the newer of two versions and answers an older one with the winner, which the browser takes (older versions stay in git history). Two devices editing different spaces both keep their change; the same space, the later edit wins.
-- Deleting a space sends a tombstone, so the delete wins against an older edit on another device. A space deleted elsewhere takes its open tabs here to the archive.
+- Migration reconciles legacy area items with Atlas before sending tombstones for their old keys. The fixed spaces hold the migrated pins, and the device session retains the normal tabs.
 - Atlas not reachable: the browser goes on, the sidebar says so, and what changed waits in `sync.json` until Atlas is back.
-- The first start after the move took the data folder as it was as the starting state and sent it. A new device (no `state.json` yet) takes what Atlas has instead of its own Home space.
+- On a new device without `state.json`, Atlas items take precedence over the default spaces.
 - Bookmarks do not exist in the browser yet; they would be items of their own.
 
 `APP_BROWSER_DATA=<folder>` starts on another profile, which is not synced, unless `APP_BROWSER_ATLAS=<url>` names an Atlas to sync with. `scripts/import-data.mjs` writes into the data folder; the browser sends it at its next start.

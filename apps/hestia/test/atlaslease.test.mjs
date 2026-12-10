@@ -13,8 +13,8 @@ import { until } from './helpers.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const servers = new Set();
 test.afterEach(async () => {
-  atlas.stop();
   onGranted(null);
+  atlas.stop();
   await Promise.all([...servers].map(close));
 });
 
@@ -39,7 +39,7 @@ const waitingAt = (f, repo) => (f.table.list().repos.find((r) => r.repo.toLowerC
 const other = (f, repo, kind = 'exclusive') => f.table.ask({ repo, holder: { app: 'other', id: 'x', label: 'someone else' }, kind });
 
 async function connect(f, extra = {}) {
-  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 2000, renewMs: 200, pollMs: 40, ...extra });
+  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 5000, renewMs: 200, pollMs: 40, ...extra });
   await until(() => atlas.isUp(), 'the client sees Atlas', 5000);
 }
 
@@ -166,7 +166,7 @@ test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', asyn
 
 test('Atlas falls silent while a thread waits there: the lock hands the repo on alone', async () => {
   const f = await fakeAtlas();
-  await connect(f);
+  await connect(f, { timeoutMs: 300 });
   other(f, 'o/six');
   const a = jobHolder('silent');
   let got = null;

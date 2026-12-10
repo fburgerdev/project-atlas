@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
 import { createDataHome } from './datahome.mjs';
+import { publishEcho, publishedEcho } from './echo-publish.mjs';
+import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
@@ -79,6 +81,12 @@ const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
+const echoCache = path.join(DATA, 'echo-published.git');
+const echo = homeReady ? createEchoJob({
+  publish: () => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache }),
+  intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
+  log,
+}) : null;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
 // local file (never the old data-atlas repo, which stays untouched once a data home is configured).
 const store = createStore({
@@ -103,12 +111,14 @@ function run(cmd, args, timeout = 15000) {
 
 /* ---------- Registry ---------- */
 
-const readRegistry = () => store.read();
-async function refreshCatalog() {
-  const dir = PROJECT_REPO ? path.join(PROJECT_REPO, 'apps') : path.resolve(ROOT, '..');
-  const entries = await discoverCatalog(dir, log);
-  return store.write(reg => addMissingApps(reg, entries), 'atlas: register new apps');
-}
+const readRegistry = async () => {
+  const registry = await store.read();
+  if (!registry.apps.some(app => app.id === 'ktesios')) {
+    const seed = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8'));
+    registry.apps.push(seed.apps.find(app => app.id === 'ktesios'));
+  }
+  return registry;
+};
 const writeRegistry = (reg, message) => store.write(reg, message);
 
 /* ---------- Installing over SSH ---------- */
@@ -715,6 +725,35 @@ async function googleRoute(p, url, res) {
 async function dataRoute(p, url, req, res) {
   const body = async () => { const t = await readBody(req); return t ? JSON.parse(t) : {}; };
   try {
+    if (p.startsWith('/api/echo/') && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return send(res, 403, { error: 'cross-origin request' });
+    if (p === '/api/echo/tree' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache));
+    if (p === '/api/echo/file' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache, url.searchParams.get('path') || ''));
+    if (p.startsWith('/api/echo/')) {
+      if (!echo) return send(res, 503, { error: 'Echo requires the Atlas data home' });
+      if (p === '/api/echo/update' && req.method === 'POST') return send(res, 200, await echo.run());
+      if (p === '/api/echo/status' && req.method === 'GET') return send(res, 200, echo.status);
+      if (p === '/api/echo/settings') {
+        if (req.method === 'PUT') {
+          if (process.env.ATLAS_ECHO_INTERVAL_MINUTES !== undefined) return send(res, 409, { error: 'interval set by ATLAS_ECHO_INTERVAL_MINUTES' });
+          const { intervalMinutes } = await body();
+          if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 35790) return send(res, 400, { error: 'intervalMinutes must be an integer from 1 to 35790' });
+          const file = path.join(DATA, 'config.json');
+          const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+          config.echoIntervalMinutes = intervalMinutes;
+          writeFileSync(file + '.tmp', JSON.stringify(config, null, 2));
+          renameSync(file + '.tmp', file);
+          echo.setIntervalMinutes(intervalMinutes);
+        } else if (req.method !== 'GET') return send(res, 405, { error: 'use GET or PUT' });
+        return send(res, 200, { intervalMinutes: echo.status.intervalMinutes });
+      }
+      return send(res, 405, { error: 'unsupported Echo operation' });
+    }
+    if (p === '/api/data/echo') {
+      if (!echo) return send(res, 503, { error: 'Echo requires the Atlas data home' });
+      if (req.method === 'GET') return send(res, 200, echo.status);
+      if (req.method === 'POST') return send(res, 200, await echo.run());
+      return send(res, 405, { error: 'use GET or POST' });
+    }
     if (p === '/api/data' && req.method === 'GET') {
       if (runner) await Promise.all(runner.list().map((a) => runner.health(a.name)));
       return send(res, 200, { home: home ? home.status : null, apps: runner ? runner.list() : [], deploy: runner ? runner.status.deploy : null, repo: PROJECT_REPO || null });
@@ -777,7 +816,7 @@ async function dataRoute(p, url, req, res) {
     }
     return send(res, 404, { error: 'not found' });
   } catch (e) {
-    return send(res, 400, { error: String(e.message || e) });
+    return send(res, e.statusCode || 400, { error: String(e.message || e) });
   }
 }
 
@@ -800,6 +839,7 @@ let shuttingDown = false;
 async function shutdown(code = 0, reason = '') {
   if (shuttingDown) return;
   shuttingDown = true;
+  echo?.stop();
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
   const force = setTimeout(() => process.exit(code), 25_000);
   try {
@@ -835,7 +875,7 @@ async function handle(req, res) {
     return areas ? send(res, 200, { areas }) : send(res, 404, { error: 'no brain in the data home (apps/mnemo)' });
   }
 
-  if (p.startsWith('/api/data') || p.startsWith('/api/run/')) return dataRoute(p, url, req, res);
+  if (p.startsWith('/api/data') || p.startsWith('/api/run/') || p.startsWith('/api/echo/')) return dataRoute(p, url, req, res);
   if (p === '/api/leases' || p.startsWith('/api/leases/')) return leasesRoute(p, req, res);
 
   const cm = /^\/api\/conn\/([a-z0-9-]+)\/(key|import|handover|takeback|forget)$/.exec(p);
@@ -1022,6 +1062,7 @@ setInterval(() => checkContracts().catch((e) => log('contracts:', e.message)), 1
 
 // The apps start once Atlas has its port, so a second Atlas never starts them twice.
 async function startRunner() {
+  echo?.start();
   if (homeReady) {
     // The first tick right away: after a night off it makes the day commit for the day before.
     home.tick().then((did) => log('data: start,', did));

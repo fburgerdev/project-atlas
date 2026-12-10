@@ -115,7 +115,7 @@ bare('project-atlas', { 'README.md': '# atlas\n' });
 bare('other', { 'README.md': '# other\n' });
 
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, autoMerge: true, repoWaitMs: 1500, limits: { checkMs: 300 }, holdPollMs: 100 }));
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, batchRepos: [], brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, autoMerge: true, repoWaitMs: 1500, limits: { checkMs: 300 }, holdPollMs: 100 }));
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
   env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
   stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), fs.openSync(path.join(dir, 'server.log'), 'a')],

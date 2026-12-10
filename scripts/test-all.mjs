@@ -11,6 +11,10 @@ const folders = ['apps', 'packages'].flatMap((dir) =>
     .map((e) => path.join(dir, e.name)));
 
 const wanted = process.argv.slice(2);
+if (wanted[0] === '--list') {
+  console.log(JSON.stringify(folders.map(folder => folder.split(path.sep).join('/'))));
+  process.exit(0);
+}
 const run = wanted.length ? folders.filter((f) => wanted.includes(path.basename(f))) : folders;
 
 const failed = [];
