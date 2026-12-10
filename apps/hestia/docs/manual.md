@@ -240,6 +240,12 @@ Any thread can work in any of your GitHub repos: from the project's `repo:` line
 
 A thread without a repo can run scripts in a workbench of its own (`threads/<id>/work/`): filling a PDF form, reading or editing a Word or Excel file, converting a file. Every command has to start with `cd` into that folder, and git is refused. Only what Claude hands over (with its `show_file` tool, from the workbench, the artifacts folder or the repo the turn opened) appears in the thread; the workbench itself is never saved, and exists from the thread's first turn. At the end of a turn the app checks the reply: a file it names that a command copied into the artifacts folder is shown after all, and a document it claims to hand over that is nowhere gets a note in the thread. `artifactsShell: false` turns this off.
 
+## Save a thread file to Ktesios
+
+Open the file, select its version, then choose **Save to Ktesios**. Enter a path within the Ktesios storage folder, for example Manuals/Guide.pdf. After saving, the current link follows later changes and the pinned link opens the revision just saved. Both links can be opened or copied from the save dialog.
+
+Hestia sends the bytes of the selected artifact, including any literal secret placeholders. Mail drafts, encrypted documents and age keys stay outside this action. Hestia looks up Ktesios through its Atlas connection. To set the service origin directly, use KTESIOS_URL or the Hestia setting ktesios.url.
+
 ## Secrets
 
 The brain keeps high-risk data only encrypted with age: `Core/Secrets.md.age` (one `name: value` line per secret) and documents in `Files/` with `.age` added to their names. The app is the only thing with the key: `secretsKey` in config.json is the path to an age identity file (from `age-keygen`), outside the data folder (a key inside it is refused, and `*.agekey` is never saved). Without it, secrets are off.

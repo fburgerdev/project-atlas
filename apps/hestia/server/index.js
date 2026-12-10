@@ -44,6 +44,7 @@ import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { parseMail, closesOnSend } from './mail.js';
+import { saveToKtesios } from './ktesios.js';
 import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
@@ -959,6 +960,17 @@ app.get('/api/threads/:id/artifact', (req, res) => {
 // (a thread's shell, say) does not.
 const FILLABLE = /\.(md|txt|csv|json|html?)$/i;
 const fromPage = (req) => req.headers['sec-fetch-site'] === 'same-origin';
+
+app.post('/api/threads/:id/artifact/ktesios', async (req, res) => {
+  if (!fromPage(req)) return res.status(403).json({ error: 'Save the file from its Hestia panel.' });
+  const thread = need(req, res);
+  if (!thread) return;
+  try {
+    res.json(await saveToKtesios(config, thread.id, req.body || {}));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Hestia could not read this artifact version. Reopen the file.' });
+  }
+});
 
 app.post('/api/fill', async (req, res) => {
   if (!fromPage(req)) return res.status(403).json({ error: 'Only the app\'s own page can fill in secrets.' });
