@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { headlessResult } from '../../../scripts/headless-result.mjs';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -100,22 +100,10 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   for (const width of [1200,480]) {
     posts=0;
     const result=new Promise(resolve=>{report=resolve;});
-    const child=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
+    const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
       '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],
-      {windowsHide:true,stdio:'ignore'});
-    const closed=once(child,'close');
-    let timer;
-    try {
-      const deadline=new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Dashboard did not report a result')),45000);
-      });
-      assert.equal(await Promise.race([result,deadline,closed.then(()=>{throw Error('Browser exited before reporting');})]),'passed');
-    } finally {
-      clearTimeout(timer);
-      child.kill();
-      await closed;
-    }
+      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result);
+    assert.equal(outcome,'passed');
     assert.equal(posts,2);
   }
 });

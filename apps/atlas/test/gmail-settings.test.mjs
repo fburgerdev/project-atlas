@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { headlessResult } from '../../../scripts/headless-result.mjs';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { gmailRoute, gmailSettings } from '../public/gmail-settings.js';
 
 const original = { account: 'original', email: 'personal@example.test', connection: 'google', grants: [
@@ -139,7 +138,7 @@ async function exercisePage(account, registry, live) {
     await until(() => content().includes('Answered · http://localhost:6789/'), 'Details omitted the probe result');
     document.body.dataset.result = 'passed';
   } catch (e) { document.body.dataset.result = e.message + ' / ' + document.body.innerText; }
-  finally { await get('/finished'); }
+  finally { await get('/finished', { method: 'POST', body: document.body.dataset.result }); }
 }
 
 const browser = [process.env.CHROME_BIN, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -149,16 +148,19 @@ const browser = [process.env.CHROME_BIN, 'C:/Program Files (x86)/Microsoft/Edge/
 test('Atlas deep links, grant buttons, app access, return navigation and credential dialog', { skip: !browser && 'Chromium unavailable' }, async t => {
   const dir = new URL('../public/', import.meta.url);
   const index = (await readFile(new URL('index.html', dir), 'utf8')).replace(/<link[^>]*https:\/\/[^>]*>/g, '');
-  // Hold the page load event (and --dump-dom) until the last real dialog close event.
-  const runner = `<img hidden src="/pending"><script>(${exercisePage})(${[original, registry, live].map(x => JSON.stringify(x)).join(',')});</script>`;
+  const runner = `<script>(${exercisePage})(${[original, registry, live].map(x => JSON.stringify(x)).join(',')});</script>`;
   let release;
   const finished = new Promise(resolve => { release = resolve; });
   const server = createServer(async (req, res) => {
     if (req.url === '/') {
       res.setHeader('content-type', 'text/html');
       res.end(index.replace('<script type="module"', runner + '<script type="module"'));
-    } else if (req.url === '/pending') { await finished; res.end(); }
-    else if (req.url === '/finished') { release(); res.end(); }
+    } else if (req.url === '/finished' && req.method === 'POST') {
+      let result = '';
+      for await (const part of req) result += part;
+      res.end();
+      release(result);
+    }
     else if (['/app.css', '/lib-ui/tokens.css', '/lib-ui/components.css'].includes(req.url)) {
       res.setHeader('content-type', 'text/css');
       res.end(await readFile(new URL((req.url.startsWith('/lib-ui/') ? '../' : '') + req.url.slice(1), dir)));
@@ -171,9 +173,9 @@ test('Atlas deep links, grant buttons, app access, return navigation and credent
   t.after(() => server.close());
   const profile = await mkdtemp(join(tmpdir(), 'atlas-gmail-ui-'));
   t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  const { stdout } = await promisify(execFile)(browser, ['--headless', '--disable-gpu', '--disable-background-networking',
+  const result = await headlessResult(browser, ['--disable-gpu', '--disable-background-networking',
     '--no-first-run', '--no-default-browser-check', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
-    '--user-data-dir=' + profile, '--dump-dom',
-    `http://127.0.0.1:${server.address().port}/#connections/gmail?app=hermes`], { windowsHide: true, timeout: 30000 });
-  assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1], 'passed');
+    '--user-data-dir=' + profile,
+    `http://127.0.0.1:${server.address().port}/#connections/gmail?app=hermes`], finished);
+  assert.equal(result, 'passed');
 });
