@@ -11,6 +11,12 @@ import { createLeases, leaseRoute } from '../../atlas/leases.mjs';
 import { until } from './helpers.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const servers = new Set();
+test.afterEach(async () => {
+  atlas.stop();
+  onGranted(null);
+  await Promise.all([...servers].map(close));
+});
 
 // A fake Atlas: the real lease rules, and a switch to make it hang.
 function fakeAtlas(port = 0) {
@@ -24,15 +30,16 @@ function fakeAtlas(port = 0) {
     res.writeHead(r?.code || 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(r?.body || {}));
   });
+  servers.add(f);
   return new Promise((done) => f.server.listen(port, '127.0.0.1', () => { f.url = `http://127.0.0.1:${f.server.address().port}`; done(f); }));
 }
-const close = (f) => new Promise((r) => { f.server.closeAllConnections?.(); f.server.close(() => r()); });
+const close = (f) => new Promise((r) => { servers.delete(f); f.server.closeAllConnections?.(); f.server.close(() => r()); });
 const heldAt = (f, repo) => (f.table.list().repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.held || []);
 const waitingAt = (f, repo) => (f.table.list().repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.waiting || []);
 const other = (f, repo, kind = 'exclusive') => f.table.ask({ repo, holder: { app: 'other', id: 'x', label: 'someone else' }, kind });
 
 async function connect(f, extra = {}) {
-  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 300, renewMs: 200, pollMs: 40, ...extra });
+  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 2000, renewMs: 200, pollMs: 40, ...extra });
   await until(() => atlas.isUp(), 'the client sees Atlas', 5000);
 }
 
@@ -145,7 +152,7 @@ test('Atlas down: no wait, the lock alone, logged once; registered when Atlas is
 
 test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', async () => {
   const f = await fakeAtlas();
-  await connect(f);
+  await connect(f, { timeoutMs: 300 });
   f.hang = true;
   const a = jobHolder('hang');
   const t0 = Date.now();
