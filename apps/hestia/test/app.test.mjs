@@ -326,7 +326,7 @@ test('pads save; the scratchpad never reaches a run', async () => {
   assert.equal((await state()).brain.notes, true);
 });
 
-test('update brain raises the water level to the press, files the notes and empties them', async () => {
+test('update brain raises the water level to the press, files the notes and empties them', async (t) => {
   const before = await thread(mailThread);
   assert.equal(before.thread.extractedCount, 0);
   const started = (await call('POST', '/api/brain/extract', {})).data;
@@ -335,6 +335,7 @@ test('update brain raises the water level to the press, files the notes and empt
   // here) must not call it "closed while Claude was working on this".
   const seen = [];
   const watch = setInterval(async () => { const th = (await thread(started.threadId).catch(() => null))?.thread; if (th) seen.push(`${th.state}|${th.error}`); }, 25);
+  t.after(() => clearInterval(watch));
   // A message sent during the update stays below the line.
   await call('POST', `/api/threads/${planThread}/messages`, { text: 'one more thing, after the press' });
   const run = await lastRun(1);
