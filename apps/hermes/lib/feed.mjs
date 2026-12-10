@@ -5,7 +5,7 @@ const fields = ['fromName', 'fromEmail', 'subject', 'date', 'category', 'summary
   'deadline', 'important', 'replyNeeded', 'state', 'sortedBy', 'unsorted', 'mentionsMe', 'group', 'files',
   'grey', 'knownAs', 'answers', 'attachments'];
 
-function snapshot(item) {
+export function publishedItem(item) {
   const whatsapp = item.source === 'whatsapp';
   const value = {
     id: item.id, source: item.source || 'mail',
@@ -17,8 +17,10 @@ function snapshot(item) {
     if (item[field] !== undefined) value[field] = item[field];
   }
   if (item.category === 'code') { value.subject = 'Login code'; value.summary = ''; }
-  return JSON.stringify(value);
+  return value;
 }
+
+const snapshot = item => JSON.stringify(publishedItem(item));
 
 // Journal committed inbox versions. Full segments are written before items.json references
 // them, so an interrupted save leaves the previous inbox and cursor readable together.
@@ -58,6 +60,33 @@ export function inboxFeed(dir, data) {
   return {
     prepare,
     commit({ feed, next }) { data.feed = feed; published = next; },
+    page(before, visible, limit = 50) {
+      const { segments, recent } = data.feed;
+      let segment = segments.length, offset = null;
+      const invalid = () => Object.assign(new Error('Invalid changelog cursor'), { status: 400 });
+      if (before !== null) {
+        const decoded = Buffer.from(before, 'base64url').toString();
+        if (!/^\d+:\d+$/.test(decoded) || Buffer.from(decoded).toString('base64url') !== before) throw invalid();
+        [segment, offset] = decoded.split(':').map(Number);
+        if (!Number.isSafeInteger(segment) || segment > segments.length || !Number.isSafeInteger(offset)) throw invalid();
+      }
+      const changes = [];
+      for (; segment >= 0; segment--) {
+        let batch = recent;
+        if (segment < segments.length) {
+          try { batch = JSON.parse(readFileSync(segmentFile(segments[segment]), 'utf8')); }
+          catch { throw Object.assign(new Error('Changelog segment unavailable'), { status: 503 }); }
+        }
+        if (offset !== null && offset >= batch.length) throw invalid();
+        for (let i = offset ?? batch.length - 1; i >= 0; i--) {
+          if (!visible(batch[i])) continue;
+          if (changes.length === limit) return { changes, nextBefore: Buffer.from(segment + ':' + i).toString('base64url') };
+          changes.push(batch[i]);
+        }
+        offset = null;
+      }
+      return { changes, nextBefore: null };
+    },
     since(time) {
       const { fetchedAt, segments, recent } = data.feed;
       const changes = [];

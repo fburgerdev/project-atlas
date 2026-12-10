@@ -11,7 +11,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
-import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
+import { aiSort, aiAsks, aiAvailable, instructions } from './lib/ai.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
 import { openChats, addMessage, conversationText, exactMessage, since as chatsSince, prune as pruneChats } from './lib/chats.mjs';
@@ -56,45 +56,46 @@ const whatsapp = createWhatsApp({
   },
 });
 
-let sortingChats = false;
-async function sortWhatsApp() {
-  if (sortingChats) return;
-  sortingChats = true;
-  try {
+let sortingChats = null;
+function sortWhatsApp() {
+  if (sortingChats) return sortingChats;
+  sortingChats = (async () => {
+    const errors = new Set();
     const ai = aiAvailable();
-    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) }, log);
-  } catch (e) { log('whatsapp sorting failed:', e.message); }
-  finally { sortingChats = false; }
+    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN),
+      onError: () => errors.add('WhatsApp sorting failed. Hermes will retry.') }, log);
+    return [...errors];
+  })().catch(() => ['WhatsApp sorting failed. Hermes will retry.']).finally(() => { sortingChats = null; });
+  return sortingChats;
 }
 
 let syncing = null;
 let nextSync = 0;
-async function sync(reason) {
+function sync(reason) {
   if (syncing) return syncing;
   syncing = (async () => {
+    const errors = new Set();
+    const ai = aiAvailable();
+    const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) };
     try {
-      const ai = aiAvailable();
-      const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) };
-      await outlook.sync(deps);
-      let r = { unread: 0, added: 0 };
+      await outlook.sync({ ...deps, onError: () => errors.add('Outlook classification incomplete.') });
+      if (outlook.status().mailboxes.some(box => box.error)) errors.add('Outlook sync incomplete. Check Outlook settings.');
+    } catch { errors.add('Outlook sync failed.'); }
+    try {
       const account = await currentAccount();
-      if (account) r = await withGmail(syncScope(account), () => syncOnce(store, { ...deps, account }, log));
-      else {
-        store.data.lastSync = Date.now();
-        store.data.lastError = '';
-        store.save();
-      }
-      pruneChats(chats);
-      log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
-    } catch (e) {
-      store.data.lastError = e.message;
-      store.save();
-      log('sync failed:', e.message);
-    } finally {
-      syncing = null;
-      nextSync = Date.now() + EVERY_MIN * 60_000;
-    }
-  })();
+      if (account) await withGmail(syncScope(account), () => syncOnce(store, { ...deps, account,
+        onError: () => errors.add('Gmail sync incomplete.') }, log));
+      else store.data.lastSync = Date.now();
+    } catch { errors.add('Gmail sync failed. Check Personal Gmail settings.'); }
+    pruneChats(chats);
+    store.data.lastError = [...errors].join(' ');
+    store.save();
+    log('sync (' + reason + '):', store.data.lastError || 'complete');
+    return [...errors];
+  })().catch(() => ['Mail sync failed.']).finally(() => {
+    syncing = null;
+    nextSync = Date.now() + EVERY_MIN * 60_000;
+  });
   return syncing;
 }
 
@@ -131,11 +132,21 @@ export const server = http.createServer(async (req, res) => {
       if (p === '/api/outlook/disconnect') return send(res, 200, await outlook.remove());
       return send(res, 404, { error: 'Unknown Outlook action.' });
     }
-    if (p === '/api/state') {
-      const account = localUI && await currentAccount().catch(() => null);
+    if (['/api/instructions', '/api/changelog', '/api/state'].includes(p)) {
+      if (!localUI) throw denied();
+      if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
+      if (p === '/api/instructions') return send(res, 200, { instructions });
+      const account = await currentAccount().catch(() => null);
       const allowed = account && await check(syncScope(account)).then(() => true, () => false);
+      const visible = item => item.provider === 'outlook' || item.source === 'outlook' || item.id?.startsWith('outlook-m-')
+        ? outlook.includesMessage(item.ref || item.id)
+        : visibleTo(item, allowed && account);
+      if (p === '/api/changelog') {
+        return send(res, 200, store.changelog(url.searchParams.get('before'), change =>
+          visible(change.item || change) || (change.type === 'removed' && !change.provider && change.id.startsWith('wa:'))));
+      }
       return send(res, 200, {
-        ...view(store, item => visibleTo(item, allowed && account)),
+        ...view(store, visible),
         spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
         whatsapp: whatsapp.state(),
         connected: { google: Boolean(allowed), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
@@ -144,7 +155,10 @@ export const server = http.createServer(async (req, res) => {
     if (p === '/api/whatsapp/link' && req.method === 'POST') { whatsapp.link(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') {
       if (!localUI) throw denied();
-      await sync('by hand'); return send(res, 200, { ok: true });
+      const errors = [...await sync('by hand'), ...await sortWhatsApp()];
+      const wa = whatsapp.state();
+      if (wa.status === 'connecting' || (wa.error && wa.status !== 'open')) errors.push('WhatsApp listener unavailable.');
+      return send(res, 200, errors.length ? { ok: false, errors } : { ok: true });
     }
     if (p === '/api/ack' && req.method === 'POST') {
       let ids; try { ids = JSON.parse(await readBody(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }

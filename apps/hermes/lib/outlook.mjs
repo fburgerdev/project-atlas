@@ -163,11 +163,19 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
       subject:m.subject || '', text:m.body?.content || '', headers:[{name:'From',value:from},...(m.internetMessageHeaders || [])],
       attachments, files, hasCalendar:files.some(n=>/\.ics$/i.test(n)) };
   }
-  async function original(id, mailboxKey) {
+  function messageParts(id) {
     let parts;
     try { parts = JSON.parse(Buffer.from(id.slice(10),'base64url')); } catch {}
     if (!id.startsWith('outlook-m-') || !Array.isArray(parts) || parts.length !== 3 || parts.some(p=>typeof p !== 'string') ||
         !auth || parts[0] !== auth.id || scoped('m',...parts) !== id) throw error(404,'Unknown Outlook message.');
+    if (!Object.hasOwn(auth.boxes, parts[1])) throw error(404,'Mailbox disconnected.');
+    return parts;
+  }
+  function includesMessage(id) {
+    try { messageParts(id); return true; } catch { return false; }
+  }
+  async function original(id, mailboxKey) {
+    const parts = messageParts(id);
     if (mailboxKey !== undefined && mailboxKey !== scoped('b',parts[0],parts[1])) throw error(404,'Unknown Outlook mailbox.');
     return message(parts[1],parts[2]);
   }
@@ -216,5 +224,5 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
   const serial = fn => (...args) => {
     const result = queue.then(()=>fn(...args)); queue = result.catch(()=>{}); return result;
   };
-  return { status, start:serial(start), finish:serial(finish), add:serial(add), remove:serial(remove), original:serial(original), sync:serial(sync) };
+  return { status, includesMessage, start:serial(start), finish:serial(finish), add:serial(add), remove:serial(remove), original:serial(original), sync:serial(sync) };
 }

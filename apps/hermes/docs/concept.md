@@ -1,4 +1,6 @@
-# Hermes: concept
+# Hermes: original concept
+
+The sections below record the initial design. The current dashboard shows processed messages and the published changelog. It leaves messages and login codes untouched. See the [current dashboard contract](inbox-feed.md#local-dashboard).
 
 **Abstract.** Hermes is the communication layer of Project Atlas: it reads Florian's inboxes (Gmail first, WhatsApp Business later) on a fixed interval, sorts every message, and shows what it has read. Florian only acknowledges. Hestia takes the mails that need an answer as threads, and the brain update reads Hermes instead of Gmail. He opens Gmail only for settings and setup such as auto-forwarding.
 

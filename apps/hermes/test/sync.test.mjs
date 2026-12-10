@@ -62,6 +62,12 @@ test('sync sorts new mail, never stores a code, and notices mail read elsewhere'
   assert.equal(store.data.items.a.state, 'read-elsewhere');
   assert.equal(store.data.items.b.state, 'acknowledged');
   assert.deepEqual(view(store).log.map((i) => i.id).sort(), ['a', 'b']);
+  const { processed } = view(store);
+  assert.deepEqual(processed.map(i => i.id).sort(), ['a', 'b', 'c']);
+  assert.deepEqual(processed.map(i => i.date), processed.map(i => i.date).sort((a,b) => b-a));
+  assert.ok(processed.some(i => i.grey));
+  assert.ok(processed.some(i => i.state === 'acknowledged'));
+  assert.ok(processed.some(i => i.state === 'read-elsewhere'));
 });
 
 test('works on rules alone without the AI', async () => {

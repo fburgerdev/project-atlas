@@ -56,11 +56,23 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   t.after(() => { for (const [k,v] of Object.entries(previous)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
   const account = access.status().accounts[0].account;
   const store = openStore(env.HERMES_DATA);
+  for (let n = 0; n < 55; n++) {
+    const id = 'older-' + n;
+    store.data.items[id] = { id, account, provider: 'gmail' };
+  }
+  store.save();
+  store.data.items = {};
+  store.save();
+  store.data.items.gone = { id: 'gone', account, provider: 'gmail', subject: 'Removed mail' };
+  store.save();
+  delete store.data.items.gone;
+  store.save();
+  const previousFeed = store.changesSince(0).fetchedAt;
   const common = { replyNeeded: true, state: 'new', date: Date.now() };
   store.data.items = {
     legacy: { ...common, id: 'legacy', subject: 'Unattributed' },
     scoped: { ...common, id: 'scoped', subject: 'First mailbox', provider: 'gmail', account, messageId: 'm2' },
-    'wa:w': { ...common, id: 'wa:w', source: 'whatsapp', subject: 'Chat' },
+    'wa:w': { ...common, id: 'wa:w', source: 'whatsapp', subject: 'Chat', date: Date.now() - 60000, unsorted: true, chat: 'w', grey: true, hestiaThread: 'private' },
     'outlook-m-o': { ...common, id: 'outlook-m-o', provider: 'outlook', source: 'outlook', account: 'work' },
   };
   store.data.waiting = Object.values(store.data.items).map(i => ({ ...i, state: 'open' }));
@@ -81,7 +93,25 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   };
   const grant = (app, allowed) => access.setGrant({ account, app, action: app === 'hermes' ? 'inbox-sync' : 'read', allowed });
   assert.equal((await get('/settings/gmail')).headers.get('location'), env.ATLAS_URL + '/#connections/gmail?app=hermes');
-  const feed = '/api/mail/changes?since=0';
+  const feed = '/api/mail/changes?since=' + previousFeed;
+  const history = () => json('/api/changelog', ui);
+  const firstPage = await history();
+  assert.ok(firstPage.changes.some(c => c.type === 'removed' && c.id === 'gone'));
+  const nextPage = '/api/changelog?before=' + firstPage.nextBefore;
+  const secondPage = await json(nextPage, ui);
+  assert.deepEqual([...firstPage.changes, ...secondPage.changes], store.changesSince(0).changes
+    .filter(c => (c.item || c).account === account || c.item?.source === 'whatsapp').reverse().slice(0, 100));
+  assert.ok(!(await history()).changes.some(c => c.item?.provider === 'outlook'));
+  for (const route of ['/api/instructions', '/api/changelog']) {
+    assert.equal((await get(route, delegated)).status, 403);
+    assert.equal((await get(route, transport)).status, 403);
+    assert.equal((await get(route, { ...ui, 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await get(route, ui, {})).status, 405);
+  }
+  assert.equal((await get('/api/changelog?before=junk', ui)).status, 400);
+  const { instructions } = await import('../lib/ai.mjs');
+  assert.deepEqual((await json('/api/instructions', ui)).instructions, instructions);
+  assert.doesNotMatch(JSON.stringify((await json('/api/state', ui)).processed), /hestiaThread/);
   const routes = ['/api/mail/since?t=1', '/api/mail/message/m1', '/api/mail/thread/t1', '/api/mail/search?q=in:sent',
     '/api/mail/attachment/m1/0', '/api/mail/evidence?provider=gmail&messageId=m1&conversationId=t1'];
   assert.equal((await json(routes[1], delegated)).messageId, 'm1');
@@ -96,7 +126,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   const denied = await json(feed, delegated);
   assert.deepEqual(denied.changes.map(c => c.item.id).sort(), ['outlook-m-o','wa:w']);
   assert.deepEqual(denied.gmailRead, { allowed: false, account: null });
-  assert.equal(denied.fetchedAt, 0);
+  assert.equal(denied.fetchedAt, previousFeed);
   const split = await json(feed + '&gmailSince=0', delegated);
   assert.ok(split.fetchedAt > 0);
   assert.equal(split.gmailFetchedAt, 0);
@@ -125,7 +155,8 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
       } }),
     });
     await service.poll();
-    await json('/api/sync', ui, {});
+    assert.deepEqual(await json('/api/sync', ui, {}), { ok: true });
+    assert.equal((await json('/api/state', ui)).processed.find(i => i.id === 'wa:w').unsorted, false);
     await service.poll();
     assert.deepEqual((await service.work()).resolutions.map(r => r.waitingOn), ['Final design']);
     const exact = '/api/mail/evidence?' + new URLSearchParams({ provider: 'gmail', account, messageId: 'delivery', conversationId: 'delivery-thread' });
@@ -143,7 +174,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.equal((await json(routes.at(-1) + '&account=' + account, athena)).messageId, 'm1');
   grant('hestia', true);
   const catchup = await json('/api/mail/changes?since=' + split.fetchedAt + '&gmailSince=0', delegated);
-  assert.ok(catchup.changes.some(c => c.item.id === 'scoped'));
+  assert.ok(catchup.changes.some(c => c.item?.id === 'scoped'));
   let entered, release;
   const entry = new Promise(resolve => { entered = resolve; });
   const wait = new Promise(resolve => { release = resolve; });
@@ -158,6 +189,11 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/modify')));
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/trash')));
   grant('hermes', false);
+  assert.ok(!(await history()).changes.some(c => (c.item || c).provider === 'gmail'));
+  assert.deepEqual(await json(nextPage, ui), { changes: [], nextBefore: null });
+  const partial = await json('/api/sync', ui, {});
+  assert.equal(partial.ok, false);
+  assert.match(partial.errors.join(' '), /Gmail/);
   assert.equal((await get(routes[1], delegated)).status, 403);
   assert.ok(!(await json('/api/state', ui)).open.some(i => i.provider === 'gmail'));
   connect('replacement');
@@ -165,5 +201,6 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   for (const [app, action] of [['hermes','inbox-sync'],['hestia','read']]) access.setGrant({ account: replacement, app, action, allowed: true });
   const replaced = await json(feed, { ...delegated, 'x-atlas-account': replacement });
   assert.ok(!replaced.changes.some(c => (c.item || c).provider === 'gmail'));
+  assert.ok(!(await history()).changes.some(c => (c.item || c).account === account));
   assert.equal((await get(routes[1], delegated)).status, 403);
 });

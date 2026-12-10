@@ -61,6 +61,27 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     } catch (e) {document.body.dataset.result=e.message;}
     await fetch('/result',{method:'POST',body:document.body.dataset.result});
   };
+  // Give each size a fresh dashboard in the same browser session.
+  const runWidths = async () => {
+    try {
+      for (const width of [1200,480]) {
+        const frame=document.createElement('iframe');
+        frame.width=width;
+        frame.height=800;
+        frame.src='/dashboard';
+        const loaded=new Promise(resolve=>frame.onload=resolve);
+        document.body.append(frame);
+        await loaded;
+        if (frame.contentWindow.innerWidth!==width) throw Error('Wrong viewport at '+width);
+        await frame.contentWindow.exercise();
+        const result=frame.contentDocument.body.dataset.result;
+        if (result!=='passed') throw Error(width+'px: '+result);
+        frame.remove();
+      }
+      document.body.dataset.result='passed';
+    } catch (e) {document.body.dataset.result=e.message;}
+    finally { await fetch('/finished'); }
+  };
   let posts = 0;
   let report;
   const assets = {
@@ -71,6 +92,9 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   };
   const server = createServer(async (req,res)=>{
     if(req.url==='/') {
+      res.setHeader('content-type','text/html');
+      res.end('<!doctype html><body><img hidden src="/pending"><script>('+runWidths+')()</script></body>');
+    } else if(req.url==='/dashboard') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
       res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
@@ -87,14 +111,14 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
         let body='';
         for await(const part of req) body+=part;
         if(req.method!=='POST' || req.headers['content-type']!=='application/json' || body!=='{}') res.statusCode=400;
-        if(++posts===2) res.statusCode=503;
+        if(++posts%2===0) res.statusCode=503;
       }
       res.setHeader('content-type','application/json'); res.end(JSON.stringify(data));
     } else {res.writeHead(404).end();}
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>server.close());
+  t.after(()=>{releaseLoad?.();server.close();server.closeAllConnections();});
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {

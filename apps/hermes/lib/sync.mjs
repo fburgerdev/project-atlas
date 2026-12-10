@@ -10,7 +10,7 @@
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { inboxFeed } from './feed.mjs';
+import { inboxFeed, publishedItem } from './feed.mjs';
 import { rulesFor, parseFrom, isGrey } from './classify.mjs';
 import { whoIs, whoIsNamed, notesAbout } from './brain.mjs';
 import { conversationText, dueForSorting, dueAsks, doneAsks } from './chats.mjs';
@@ -29,6 +29,7 @@ export function openStore(dir) {
   const store = {
     data,
     changesSince: journal.since,
+    changelog: journal.page,
     save() {
       const update = journal.prepare();
       const tmp = file + '.tmp';
@@ -79,7 +80,7 @@ function asked(store, { ref, source, provider, account, date, out, now }) {
 
 const itemId = (account, id) => account ? 'gmail-' + account + '-' + id : id;
 
-export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.now(), log = () => {} }) {
+export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.now(), log = () => {}, onError }) {
   const sender = parseFrom(m.from);
   const knownAs = whoIs(brain, sender.email);
   const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: ctx.wroteBefore, knownSender: knownAs.length > 0 });
@@ -126,7 +127,7 @@ export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.n
         item.sortedBy = 'ai';
         if (out.answers?.length) answered(store, brain, item, out.answers, now);
       }
-    } catch (e) { log('ai: ' + e.message); }
+    } catch (e) { onError?.(); log('ai: ' + e.message); }
   }
   // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
   if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
@@ -150,9 +151,9 @@ export async function syncOnce(store, deps, log = () => {}) {
     let ctx = { wroteBefore: false, lastSent: '' };
     try {
       ctx = gmail.threadContext ? await gmail.threadContext(m.threadId, m.id) : { wroteBefore: await gmail.threadHasSent(m.threadId, m.id), lastSent: '' };
-    } catch {}
+    } catch { deps.onError?.(); }
     const message = account ? { ...m, id: scopedId, scope: { provider: 'gmail', account, messageId: m.id } } : m;
-    items[scopedId] = await classifyMail(store, message, { ai, brain, ctx, now, log });
+    items[scopedId] = await classifyMail(store, message, { ai, brain, ctx, now, log, onError: deps.onError });
     added++;
   }
   // Read in Gmail, Hestia or elsewhere: no longer unread there.
@@ -162,10 +163,10 @@ export async function syncOnce(store, deps, log = () => {}) {
     }
   }
   if (deps.asks && gmail.sentIds) {
-    try { await scanSentMail(store, deps, now, log); } catch (e) { log('sent mail: ' + e.message); }
+    try { await scanSentMail(store, deps, now, log); } catch (e) { deps.onError?.(); log('sent mail: ' + e.message); }
   }
   forget(store, now);
-  try { store.data.spam = await gmail.spamCount(); store.data.spamAccount = account; } catch {}
+  try { store.data.spam = await gmail.spamCount(); store.data.spamAccount = account; } catch { deps.onError?.(); }
   store.data.lastSync = now;
   store.data.lastError = '';
   store.save();
@@ -173,7 +174,7 @@ export async function syncOnce(store, deps, log = () => {}) {
 }
 
 // The mail he sent since the last look: does it ask for something he will wait on?
-async function scanSentMail(store, { gmail, asks, brain, account }, now, log) {
+async function scanSentMail(store, { gmail, asks, brain, account, onError }, now, log) {
   const cursor = account ? ((store.data.sentByAccount ||= {})[account] ||= {}) : store.data;
   const after = cursor.sentAfter || now - FIRST_SENT_LOOK_BACK_MS;
   const seen = (cursor.sentSeen ||= {});
@@ -190,14 +191,14 @@ async function scanSentMail(store, { gmail, asks, brain, account }, now, log) {
     try {
       const out = await asks({ channel: 'mail', to: m.to, subject: m.subject, text, date: dmy(m.date), sections: brain.sections || [], notesList, ...brainInput(brain) });
       if (asked(store, { ref: itemId(account, id), source: 'mail', provider: account && 'gmail', account, date: m.date, out, now })) log(`waiting for: his mail "${m.subject}" asks ${out.person}`);
-    } catch (e) { log('asks: ' + e.message); }
+    } catch (e) { onError?.(); log('asks: ' + e.message); }
   }
   cursor.sentAfter = Math.max(latest, after);
   for (const [id, t] of Object.entries(seen)) if (now - t > 7 * 864e5) delete seen[id];
 }
 
 // The WhatsApp bursts that have settled: sorted by the AI, with the chat around them.
-export async function sortChats(store, chats, { ai, asks, brain, now = Date.now() }, log = () => {}) {
+export async function sortChats(store, chats, { ai, asks, brain, onError, now = Date.now() }, log = () => {}) {
   let sorted = 0;
   for (const item of dueForSorting(store, now)) {
     const msgs = (item.messages || []).map((id) => chats.data.messages[id]).filter(Boolean);
@@ -224,7 +225,7 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
           item.sortedBy = 'ai';
           if (out.answers?.length) answered(store, brain, item, out.answers, now);
         }
-      } catch (e) { log('ai (whatsapp): ' + e.message); continue; }
+      } catch (e) { onError?.(); log('ai (whatsapp): ' + e.message); continue; }
     }
     item.unsorted = false;
     item.grey = isGrey(item);
@@ -243,7 +244,7 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
           sections: brain.sections || [], notesList: whoIsNamed(brain, name), ...brainInput(brain),
         });
         if (asked(store, { ref: `wa:${mine.at(-1).id}`, source: 'whatsapp', date: mine.at(-1).date, out, now })) log(`waiting for: his WhatsApp to ${name} asks ${out.person}`);
-      } catch (e) { log('asks (whatsapp): ' + e.message); continue; }
+      } catch (e) { onError?.(); log('asks (whatsapp): ' + e.message); continue; }
     }
     doneAsks(chats, ids);
   }
@@ -270,12 +271,19 @@ export function acknowledge(store, ids, now = Date.now()) {
 
 // What the view shows: open items first, codes on top, greyed ones last; and the read log.
 export function view(store, visible = () => true) {
-  const all = Object.values(store.data.items).filter(visible);
+  const all = Object.values(store.data.items).filter(visible).map(item => ({
+    ...publishedItem(item), threadId: item.threadId, chat: item.chat, messages: item.messages,
+    mailbox: item.mailbox, mailboxKey: item.mailboxKey, messageId: item.messageId,
+    seenAt: item.seenAt, doneAt: item.doneAt,
+  }));
   const rank = (i) => (i.category === 'code' ? 0 : i.grey ? 2 : 1);
   const open = all.filter((i) => i.state === 'new').sort((a, b) => rank(a) - rank(b) || b.date - a.date);
   const log = all.filter((i) => i.state !== 'new').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 200);
-  const waiting = (store.data.waiting || []).filter(visible).sort((a, b) => b.at - a.at).slice(0, 50);
-  return { open, log, waiting, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
+  const waiting = (store.data.waiting || []).filter(visible).sort((a, b) => b.at - a.at).slice(0, 50)
+    .map(({ id, kind, state, at, person, waitingOn, chaseBy, result, section, source }) =>
+      ({ id, kind, state, at, person, waitingOn, chaseBy, result, section, source }));
+  const processed = all.sort((a, b) => b.date - a.date || a.id.localeCompare(b.id));
+  return { processed, open, log, waiting, lastSync: store.data.lastSync, lastError: store.data.lastError, spam: store.data.spam };
 }
 
 // What needs an answer, for Hestia (docs/hestia-via-hermes.md, step 4): every item the sorting

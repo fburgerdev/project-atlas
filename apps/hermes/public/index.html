@@ -3,49 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hermes</title>
+<title>Messages · Hermes</title>
 <link rel="icon" href="icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1b1d2a">
-<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500&display=swap">
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<aside class="rail">
-  <div class="brand"><img src="icon.svg" alt=""><span>Hermes</span></div>
-  <nav>
-    <a href="#inbox" data-tab="open">Inbox <span class="count" id="n-open"></span></a>
-    <a href="#read" data-tab="log">What I read <span class="count" id="n-log"></span></a>
-  </nav>
-  <div class="rail-foot">
-    <a class="ghost small" href="/settings/gmail">Personal Gmail settings</a>
-    <button class="ghost small" id="outlook-open">Outlook settings</button>
-    <button class="ghost small" id="sync">Sync now</button>
-    <button class="ghost small" id="wa-link" hidden>Link WhatsApp</button>
-    <p class="label" id="status"></p>
-  </div>
-</aside>
-<main>
-  <header class="view">
-    <div><h1 id="title">Inbox</h1><p class="sub" id="sub"></p></div>
-  </header>
-  <section id="warn" hidden></section>
-  <section id="wa-qr" hidden></section>
-  <section id="codes"></section>
-  <section id="open"></section>
-  <section id="grey"></section>
-  <section id="log" hidden></section>
+<header><div class="shell mast"><a class="brand" href="#messages"><img src="icon.svg" alt="">Hermes</a>
+<nav aria-label="Dashboard"><a href="#messages">Messages</a><a href="#changelog">Changelog</a><a href="#settings">Settings</a></nav></div></header>
+<main class="shell">
+<div class="heading"><h1 id="title">Messages</h1><button id="sync">Check for new messages</button></div>
+<p class="feedback" id="feedback" role="status"></p><p id="warning" role="status"></p>
+<section id="messages"><div class="strip"><span id="count">Received messages</span><span id="last"></span></div><div id="stream">Loading messages…</div></section>
+<section id="changelog" hidden><div class="strip">Published changes</div><div id="events"></div><p id="feed-status" role="status"></p><button id="more" hidden>Load older changes</button></section>
+<section id="settings" hidden><h2>Connections</h2>
+<div class="connections"><article><h3>Gmail</h3><p id="google"></p><a href="/settings/gmail">Personal Gmail settings ↗</a></article>
+<article><h3>Outlook</h3><p>Microsoft mailboxes</p><button id="outlook-open">Outlook settings</button></article>
+<article><h3>WhatsApp</h3><p id="wa-status"></p><button id="wa-link" hidden>Link WhatsApp</button>
+<div id="wa-qr" hidden><p>Scan with WhatsApp under Settings → Linked devices.</p><img width="200" height="200" alt="WhatsApp pairing QR code"></div></article></div>
+<h2>Instructions</h2><div id="instructions"></div></section>
 </main>
-<dialog id="outlook-settings">
-  <h2>Outlook settings</h2>
-  <div id="outlook-account"></div>
-  <p id="outlook-notice" role="status"></p>
-  <button id="outlook-close">Close</button>
-</dialog>
-<script type="module" src="outlook.js"></script>
-<div id="toast" hidden></div>
-<script src="app.js" type="module"></script>
-</body>
-</html>
+<dialog id="outlook-settings" aria-labelledby="outlook-title"><h2 id="outlook-title">Outlook settings</h2><div id="outlook-account"></div><p id="outlook-notice" role="status"></p><button id="outlook-close">Close</button></dialog>
+<script type="module" src="outlook.js"></script><script type="module" src="app.js"></script>
+</body></html>
