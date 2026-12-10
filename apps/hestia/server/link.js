@@ -94,6 +94,31 @@ export function status() {
   };
 }
 
+// Unlike the background heartbeat, build ownership never expires on a paired
+// device. After sleep or a lost response both may wait, but only one publishes.
+const deviceFile = path.join(DATA_DIR, 'talos-device.json');
+let laptopConfirmed = false;
+let transfer = 0;
+let piPassive = fs.existsSync(deviceFile) && JSON.parse(fs.readFileSync(deviceFile, 'utf8')).passive;
+export const buildOwner = () => enabled()
+  ? laptopConfirmed && choice === 'local' && active === 'local' && !switching
+  : !piPassive && !leaseHeld();
+export function setBuildPeer(passive) {
+  if (enabled()) throw Error('Only the paired Pi accepts a build handover.');
+  if (passive && !piPassive && isBusy()) throw Error('The Pi still has active work.');
+  fs.writeFileSync(deviceFile + '.tmp', JSON.stringify({passive}), { flush: true });
+  fs.renameSync(deviceFile + '.tmp', deviceFile);
+  piPassive = passive;
+}
+async function confirmBuildOwner() {
+  const started = transfer;
+  const grant = await remoteCall('POST', '/api/sync/talos?passive=1');
+  if (grant.protocol !== 1) throw Error('Update Hestia on both devices before handing over builds.');
+  await remoteCall('POST', '/api/sync/push', { timeout: 120_000 });
+  await datasync.pullNow();
+  laptopConfirmed = transfer === started && active === 'local' && choice === 'local';
+}
+
 function setNote(text) { if (note !== text) { note = text; if (text) log(`link: ${text}`); } }
 
 async function remoteCall(method, route, { timeout = 5000 } = {}) {
@@ -133,8 +158,12 @@ async function toRemote() {
   if (unsaved) throw new Error(`could not save to GitHub first (${unsaved})`);
   step = `${config.remoteName} takes everything in`;
   await remoteCall('POST', '/api/sync/pull', { timeout: 120_000 });
+  ++transfer;
+  laptopConfirmed = false;
+  const grant = await remoteCall('POST', '/api/sync/talos?passive=0');
+  if (grant.protocol !== 1) throw Error('Update Hestia on the Pi before handing over builds.');
   // The Pi does the background work from now on.
-  await remoteCall('POST', '/api/sync/lease?release=1', { timeout: 10_000 }).catch(() => {});
+  await remoteCall('POST', '/api/sync/lease?release=1&protocol=1', { timeout: 10_000 }).catch(() => {});
   step = '';
   handedOverAt = Date.now();
   cutOver('remote');
@@ -150,7 +179,7 @@ async function toLocal() {
   handedOverAt = 0;
   cutOver('local');
   remember();
-  if (online) remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
+  if (online) remoteCall('POST', '/api/sync/lease?protocol=1', { timeout: 10_000 }).catch(() => {});
 }
 
 // Decides where the page should be, and moves it there.
@@ -194,8 +223,11 @@ async function tick() {
     lastTick = Date.now();
     await ping();
     await settle();
+    if (online && !switching && !laptopConfirmed && active === 'local' && choice === 'local') {
+      await confirmBuildOwner().catch(err => setNote('Builds await device handover: ' + err.message));
+    }
     // Doing the work here: the Pi leaves the background work to the laptop.
-    if (online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease', { timeout: 10_000 }).catch(() => {});
+    if (online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease?protocol=1', { timeout: 10_000 }).catch(() => {});
   } finally { ticking = false; lastTick = Date.now(); }
 }
 

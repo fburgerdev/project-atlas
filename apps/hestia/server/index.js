@@ -38,8 +38,10 @@ import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
 import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
-import { mergeApprovedBatch } from './ship.js';
-import * as builds from './buildqueue.js';
+import { mergeApprovedPlan } from './ship.js';
+import * as talos from './talos.js';
+import { setBuildOwner, ownsBuilds, legacyBuilder, planId } from './buildguard.js';
+import { snapshotLegacy, importLegacy } from './talos-migration.js';
 import { initHold } from './hold.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
@@ -65,6 +67,7 @@ const config = loadConfig();
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
 
+snapshotLegacy();
 brain.initBrain(config);
 secrets.initSecrets(config);
 repos.initRepos(config);
@@ -79,6 +82,7 @@ cards.initCards(config);
 initWorkFiles({ log });
 await datasync.initDataSync(config);
 // Threads are loaded after the data repo had its chance to restore them.
+snapshotLegacy();
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
 datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels(); });
@@ -165,8 +169,14 @@ const pruner = createPruner({
 // A merge being tested counts too: a restart in the middle would leave it half done.
 // Only this computer's own turns: the other computer's are its to wait for. (The Pi's
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
-const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
+const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
+setBuildOwner(link.buildOwner);
+importLegacy();
+app.post('/api/sync/talos', (req, res) => {
+  try { link.setBuildPeer(req.query.passive === '1'); res.json({ protocol: 1 }); }
+  catch (err) { res.status(409).json({ error: err.message }); }
+});
 app.get('/api/link', (req, res) => res.json(link.status()));
 app.post('/api/browser/open', express.json({ limit: '16kb' }), async (req, res) => {
   if (!isLocal(req)) return res.status(403).json({ error: 'Open Odysseus on the local computer.' });
@@ -181,6 +191,9 @@ app.post('/api/sync/pull', async (req, res) => {
 // The laptop says every few seconds that it is doing the work, so the Pi leaves the
 // background work (cards, events) to it; ?release=1 when it hands over.
 app.post('/api/sync/lease', (req, res) => {
+  if (req.query.protocol !== '1' && req.query.release !== '1') {
+    try { link.setBuildPeer(true); } catch { /* an active build retains its lease */ }
+  }
   link.takeLease(req.query.release !== '1');
   res.json({ ok: true });
 });
@@ -262,6 +275,14 @@ const smallJson = express.json({ limit: '5mb' });
 const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
+
+app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.inventory() }));
+app.post('/api/talos/plans/:id/:action', (req, res) => {
+  try { res.json(talos.action(req.params.id, req.params.action, req.body?.predecessor, req.body?.answer)); }
+  catch (err) { res.status(409).json({ error: err.message }); }
+});
+app.use('/talos/lib-ui', express.static(path.join(ROOT, '../../packages/lib-ui'), { index: false }));
+app.use('/talos', express.static(path.join(ROOT, '../talos/public')));
 
 // ---------- the interface and its libraries ----------
 const vendor = (route, dir) => app.use(route, express.static(path.join(ROOT, 'node_modules', dir), { maxAge: '1d' }));
@@ -783,7 +804,7 @@ const lockWaitsFor = () => [
 ];
 // The hold (hold.js): what still runs on this computer besides the holder and its stack.
 const holdWaitsFor = (exempt) => [
-  ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
+  ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
   ...(extraction.extractionStatus().running ? [{ title: 'the brain update' }] : []),
   ...(cards.cardsStatus().running ? [{ title: 'the card run' }] : []),
   ...(days.reportsRunning() ? [{ title: 'the daily report' }] : []),
@@ -879,14 +900,7 @@ app.get('/api/repos', async (req, res) => {
 app.get('/api/threads/:id/repo', async (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  try { res.json({ status: await repos.status(thread.id), buildQueue:builds.enabled(thread.repo,config) ? builds.status(thread.repo) : null }); } catch (err) { res.status(502).json({ error: err.message }); }
-});
-
-app.post('/api/threads/:id/repo/build-order',(req,res)=>{
-  const thread=need(req,res);
-  if(!thread) return;
-  try { builds.moveUp(thread.repo,req.body.item); res.json({ok:true}); }
-  catch(err){res.status(409).json({error:err.message});}
+  try { res.json({ status: await repos.status(thread.id) }); } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
 // Florian picks the repo for a thread (or none). Claude opens it when the work needs it.
@@ -894,7 +908,7 @@ app.post('/api/threads/:id/repo', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   const raw = String(req.body.repo || '').trim();
-  if(thread.kind==='batch-builder') return res.status(409).json({error:'The builder belongs to its batch repo.'});
+  if(legacyBuilder(thread) || planId(thread)) return res.status(409).json({error:'The builder belongs to its batch repo.'});
   const full = raw ? repos.repoName(raw) : '';
   if (raw && !full) return res.status(400).json({ error: `"${raw}" is not a repo name. Use owner/name or just the name.` });
   if (thread.state === 'working') return res.status(409).json({ error: 'Claude is working in this thread. Change the repo when it is done.' });
@@ -925,8 +939,8 @@ app.post('/api/threads/:id/repo/merge', async (req, res) => {
   if (!thread) return;
   const branch = thread.repoBranch;
   try {
-    if(thread.kind==='batch-builder'){
-      await mergeApprovedBatch(thread.id);
+    if(thread.talosPlan){
+      await mergeApprovedPlan(thread.id);
       return res.json({status:await repos.status(thread.id)});
     }
     const { base } = await repos.merge(thread.id);
@@ -941,7 +955,7 @@ app.delete('/api/threads/:id', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'The provider manages this question.' });
-  if(thread.batchQueue && store.getThread(thread.batchQueue)?.activeBatch?.builder===thread.id) return res.status(409).json({error:'This thread still owns the active build batch.'});
+  if(legacyBuilder(thread) || planId(thread) || talos.inventory().some(p => p.source === thread.id || p.legacy?.queue === thread.id)) return res.status(409).json({error:'This thread still owns the active build batch.'});
   if (thread.state === 'working') runner.stopTurn(thread.id);
   log(`thread deleted: "${thread.title}"`);
   repos.forget(thread.id);
@@ -1354,11 +1368,11 @@ cards.setMayRun(link.mayRunBackground);
 // computer that does the work then.
 runner.watchHolds(link.mayRunBackground);
 stack.watch(link.mayRunBackground);
-setInterval(()=>{
-  if(link.mayRunBackground() && brain.brainStatus().ready) {
-    try { builds.pump(runner.sendMessage); } catch(err){ log('Build queue: '+err.message); }
-  }
-},5000).unref();
+setInterval(async () => {
+  if (!link.mayRunBackground() || !brain.brainStatus().ready) return;
+  try { await talos.pump(runner.sendMessage, { isRunning: runner.isRunning, autoMerge: config.autoMerge !== false }); }
+  catch (err) { log('Talos: ' + err.message); }
+}, 5000).unref();
 extraction.watchHold(link.mayRunBackground);
 // A message that no turn took up (sent while the work moved between the computers) is
 // answered after all.

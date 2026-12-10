@@ -213,6 +213,16 @@
       ],
       "optional": [],
       "installs": []
+    },
+    {
+      "id": "talos",
+      "name": "Talos",
+      "about": "Approved implementation plans and builds",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/talos",
+      "requires": [],
+      "optional": [],
+      "installs": []
     }
   ],
   "repoNotes": {

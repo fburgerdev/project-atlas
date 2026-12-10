@@ -85,7 +85,7 @@ function insideGit(dir) {
 
 // project-atlas holds all apps: a new commit that changes nothing in this app's folder is
 // taken without a restart.
-const touchesApp = async (from, to) => !(await gitOk(ROOT, ['diff', '--quiet', from, to, '--', '.']));
+const touchesApp = async (from, to) => !(await gitOk(ROOT, ['diff', '--quiet', from, to, '--', '.', '../talos']));
 
 const readFirstLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } };
 

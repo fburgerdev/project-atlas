@@ -53,3 +53,22 @@ jobs:
         run: npm test
         env:
           CI: '1'
+
+  talos-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git config --global user.name "CI"
+      - run: git config --global user.email "ci@localhost"
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/hestia
+      - name: Atlas package tests
+        run: node --test apps/talos/test/launcher.test.mjs apps/hestia/test/buildqueue.test.mjs apps/hestia/test/merge-queue.test.mjs

@@ -24,6 +24,8 @@
 // with `"autoMerge": false` in config.json (repair threads: `"repair": { "autoMerge": false }`).
 
 import fs from 'node:fs';
+import { fenced, planId, assertExecution } from './buildguard.js';
+import { candidate, report } from './talos.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -123,7 +125,7 @@ async function testOnGithub(threadId, full, dir, branch, required = false) {
   if (!/\.ya?ml$/m.test(workflows)) return null;
   let pkg = null;
   try { pkg = JSON.parse(await git(dir, ['show', `${branch}:package.json`])); } catch { /* none */ }
-  if (!testScript(pkg)) return null;
+  if (!testScript(pkg) && !planId(store.getThread(threadId))) return null;
   const sha = (await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).catch(() => '')).trim();
   const remote = (await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).catch(() => '')).trim();
   if (!sha || sha !== remote) return null; // not on GitHub as it is here (offline): test here
@@ -145,7 +147,7 @@ async function testOnGithub(threadId, full, dir, branch, required = false) {
           await sleep(ci.pollMs ?? 15_000);
           continue;
         }
-        if (workflow.conclusion === 'success') return { ran: true, ok: true, out: '', sha };
+        if (workflow.conclusion === 'success') return { ran: true, ok: true, out: '', sha, url: workflow.html_url };
         runs = (await repos.githubApi('GET', `/repos/${full}/actions/runs/${workflow.id}/jobs?per_page=100`)).jobs || [];
         const testFailures = runs.filter(job => job.conclusion === 'failure' && job.steps?.some(
           step => step.conclusion === 'failure' && /^(Run npm test|Atlas package tests)$/i.test(step.name)));
@@ -194,6 +196,33 @@ async function testOnGithub(threadId, full, dir, branch, required = false) {
   }
 }
 
+// Check the target's configured contexts too. Waiting for the Atlas workflow
+// alone cannot establish that an external required check passed on this SHA.
+async function targetChecks(full, base, head) {
+  const branch = encodeURIComponent(base);
+  const api = suffix => repos.githubApi('GET', '/repos/' + full + suffix);
+  const [target, rules] = await Promise.all([api('/branches/' + branch), api('/rules/branches/' + branch)]);
+  if (rules.some(r => ['pull_request','merge_queue','workflows'].includes(r.type))) {
+    throw Error('The target requires a pull request or merge queue. Publish this tested branch through its review path.');
+  }
+  const classic = target.protection?.required_status_checks;
+  const checks = [...classic?.checks || [], ...rules.filter(r => r.type === 'required_status_checks')
+    .flatMap(r => r.parameters.required_status_checks)];
+  for (const context of classic?.contexts || []) if (!checks.some(c => c.context === context)) checks.push({ context });
+  if (!checks.length) return [];
+  const [runs, statuses] = await Promise.all([api('/commits/' + head + '/check-runs?per_page=100'), api('/commits/' + head + '/status?per_page=100')]);
+  for (const check of checks) {
+    const app = check.integration_id || check.app_id;
+    const run = runs.check_runs.find(r => r.name === check.context && (!(app > 0) || r.app?.id === app));
+    const status = statuses.statuses.find(s => s.context === check.context);
+    if ((run && !(run.status === 'completed' && ['success','neutral','skipped'].includes(run.conclusion))) ||
+        (status && status.state !== 'success') || (!run && (!status || app > 0))) {
+      throw Error('Waiting for required check ' + check.context + ' on ' + head);
+    }
+  }
+  return checks.map(c => c.context);
+}
+
 // Tests can leave files behind. Everything of Claude's is committed by now, so whatever
 // is changed in the working copy came from testing it and goes.
 async function tidy(dir) {
@@ -230,17 +259,17 @@ export async function afterTurn(threadId) {
   }
 }
 
-export async function mergeApprovedBatch(threadId) {
-  const thread=store.getThread(threadId);
-  if(thread?.kind!=='batch-builder' || !thread.batchHead || !thread.repoBranch || thread.state==='working' || shipping.has(threadId)) throw Error('The batch must finish building before merging.');
-  await shipAll(threadId,true);
-  if(store.getThread(threadId)?.repoBranch) throw Error('The batch has not merged. Check the builder thread for its test result or retry status.');
+export async function mergeApprovedPlan(threadId) {
+  const thread = store.getThread(threadId);
+  assertExecution(thread);
+  if (!thread?.talosHead || !thread.repoBranch || thread.state === 'working') throw Error('Finish the plan before merging.');
+  await shipAll(threadId, true);
+  if (store.getThread(threadId)?.repoBranch) throw Error('Publication is pending. See the builder’s CI and recovery evidence.');
 }
 
-async function shipAll(threadId, approvedBatch=false) {
+async function shipAll(threadId, approved = false) {
   const thread = store.getThread(threadId);
-  if (!thread) return;
-  if(thread.kind==='batch-builder' && !thread.batchHead) return;
+  if (!thread || fenced(thread) || (thread.talosPlan && !thread.talosHead)) return;
   // A repo with no branch of the thread's has nothing to merge.
   const list = [];
   for (const full of repos.shipList(thread)) {
@@ -251,7 +280,7 @@ async function shipAll(threadId, approvedBatch=false) {
   // Still at the last turn's branches (GitHub may take minutes): this one goes after it.
   if (shipping.has(threadId)) { again.add(threadId); return; }
   const repair = thread.kind === 'repair';
-  if (!approvedBatch && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
+  if (!approved && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
   const note = (text) => store.appendMessage(threadId, { role: 'user', text: `[${text}]`, event: true });
   // A merge that failed: what the app does about it by itself is decided once the repo is
   // given back, so the turn that fixes it can take it.
@@ -279,7 +308,11 @@ async function shipAll(threadId, approvedBatch=false) {
     shipping.delete(threadId);
     store.updateThread(threadId, { merging: null });
     // Here and not after the loop: its early ends would skip it.
-    if (failed) note(failed.text(failed.failure ? whatNext(threadId, failed.failure, failed.detail, failed.where) : ''));
+    if (failed) {
+      const recovery = failed.failure ? whatNext(threadId, failed.failure, failed.detail, failed.where) : '';
+      note(failed.text(recovery));
+      if (thread.talosPlan && !recovery) store.updateThread(threadId, { talosStop: failed.detail });
+    }
     if (again.delete(threadId)) setTimeout(() => afterTurn(threadId).catch(() => {}), 0);
   }
 }
@@ -298,16 +331,21 @@ async function shipOne(threadId, full, { repair, note }) {
     // A repo the thread left in the same turn: its main as the repo has it.
     const main = thread.stackBase || (current ? (thread.repoMain || 'main') : ((await repos.ensure(full).catch(() => null))?.base || 'main'));
     const ahead = Number((await git(dir, ['rev-list', '--count', `origin/${main}..${branch}`]).catch(() => '0')).trim());
-    if (!ahead) return { done: true };
+    if (!ahead) {
+      if (thread.talosPlan) store.updateThread(threadId, { talosStop: 'No unmerged branch commit found. Verify target ancestry and the last tested candidate.' });
+      return { done: true };
+    }
     const where = { repo: full, branch, main };
     // A turn that broke a repo's shared folders waits for him (repos.saveWork).
     if (thread.repoBreach) {
+      if (thread.talosPlan) store.updateThread(threadId, { talosStop: thread.repoBreach });
       note(`The app did not merge this branch (${branch} of ${full}) into ${main}: the last turn broke the rules of a repo's shared folders (${thread.repoBreach}). It merges after Florian has written in this thread and the next turn ends.`);
       return {};
     }
     // GitHub first, without holding the repo: other threads can work in it meanwhile.
-    const atlasCI = full.toLowerCase() === 'fburgerdev/project-atlas' && config?.ci?.auto !== false && repos.isParallel(full);
-    let result = atlasCI ? null : await testOnGithub(threadId, full, dir, branch);
+    const managed = Boolean(planId(thread));
+    const atlasCI = full.toLowerCase() === 'fburgerdev/project-atlas' && (managed || (config?.ci?.auto !== false && repos.isParallel(full)));
+    let result = atlasCI || managed ? null : await testOnGithub(threadId, full, dir, branch);
     if (result?.stale) return {}; // he answered, or the branch moved on: the next turn's end tries again
     // The repo for this thread, so no other turn changes it while it is tested: alone in a
     // repo of one thread at a time; shared in a parallel one, where the merges go one at a
@@ -329,19 +367,23 @@ async function shipOne(threadId, full, { repair, note }) {
         // Its branch checked out, main fetched; a repo it left stays left.
         await repos.openFor(threadId, full, { check: false, current: repos.isCurrent(now, full) });
         const here = repos.dirFor(threadId, full);
-        if(now.kind==='batch-builder' && (await git(here,['rev-parse','HEAD'])).trim()!==now.batchHead) throw Error('Finish the updated batch before merging.');
-        // Main brought in: what GitHub tested is no longer what gets merged, so test here.
-        const caughtUp = parallel ? await repos.catchUp(threadId, { full, base: main }) : false;
-        if(caughtUp && now.kind==='batch-builder') store.updateThread(threadId,{batchHead:(await git(here,['rev-parse','HEAD'])).trim()});
+        if (now.talosPlan && (await git(here, ['rev-parse','HEAD'])).trim() !== now.talosHead) throw Error('Finish the current builder head first.');
+        const caughtUp = parallel || managed ? await repos.catchUp(threadId, { full, base: main }) : false;
         let checked = null;
-        if (atlasCI) {
+        if (atlasCI || managed) {
           const head = (await git(here, ['rev-parse', `refs/heads/${branch}`])).trim();
           const tip = (await git(here, ['rev-parse', `origin/${main}`])).trim();
           await git(here, ['merge-base', '--is-ancestor', tip, head]);
+          if (caughtUp && now.talosPlan) store.updateThread(threadId, { talosHead: head });
+          assertExecution(now);
           await git(here, ['push', '--quiet', 'origin', `${head}:refs/heads/${branch}`], { timeout: 180_000 });
-          result = await testOnGithub(threadId, full, here, branch, true);
-          if (result?.stale) return;
-          if (!result || result.sha !== head) throw new Error('The combined commit still needs GitHub checks.');
+          const workflows = await git(here, ['ls-tree', '-r', '--name-only', head, '--', '.github/workflows']);
+          if (atlasCI || /\.ya?ml$/m.test(workflows)) {
+            if (now.talosPlan) report(threadId, 'building', 'Waiting for CI', head);
+            result = await testOnGithub(threadId, full, here, branch, atlasCI);
+            if (result?.stale) return;
+            if (!result || result.sha !== head) throw new Error('The combined commit still needs GitHub checks.');
+          }
           checked = { base: main, tip, head };
         }
         let onGithub = Boolean(result) && (!caughtUp || checked !== null);
@@ -369,6 +411,8 @@ ${out}` };
           return;
         }
         if (store.getThread(threadId)?.state === 'working') return;
+        const required = managed ? await targetChecks(full, main, checked.head) : [];
+        if (now.talosPlan) candidate(now, { ...checked, required, checks: onGithub ? 'GitHub' : result.ran ? 'Local tests passed' : 'No test command', url: result.url });
         const { base, via } = await repos.merge(threadId, { locked: true, full, checked });
         done = true;
         // Into a stack's branch is not into main: nothing new for the app's own update.

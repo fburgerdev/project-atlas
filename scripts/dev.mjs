@@ -71,6 +71,10 @@ function demoVault(dir) {
 const sync = process.argv.includes('--sync');
 
 const APPS = {
+  talos: {
+    port: 5790, cmd: ['server.mjs'],
+    env: () => ({ TALOS_PORT: '5790', TALOS_HESTIA_URL: 'http://127.0.0.1:5317' }), health: '/api/health',
+  },
   agora: {
     port: 5770,
     cmd: ['../../scripts/serve-placeholder.mjs'],

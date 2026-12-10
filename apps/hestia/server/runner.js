@@ -38,7 +38,9 @@ import { supervise } from './supervise.js';
 import * as gate from './gate.js';
 import * as holdAll from './hold.js';
 import * as stack from './stack.js';
-import * as builds from './buildqueue.js';
+import * as talos from './talos.js';
+import { fenced, assertExecution, planId } from './buildguard.js';
+import { inspect } from './buildqueue.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
 import { isOwnPin, pingLine } from './pings.js';
@@ -168,9 +170,15 @@ function promptFor(threadId, text, files) {
 // `answers` are the ones he picked with buttons; `typed` is what he wrote besides them.
 // `text` holds both already (answersText), so everything that reads a message reads them;
 // the two are kept only to show the message as answers.
-export function sendMessage(threadId, text, { auto = false, files = [], doneAfter = false, tier = '', mode = '', answers = [], typed = '' } = {}) {
+export function sendMessage(threadId, text, { eventId, auto = false, files = [], doneAfter = false, tier = '', mode = '', answers = [], typed = '' } = {}) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
+  assertExecution(thread);
+  if (!auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft) {
+    const message = store.appendMessage(threadId, { role: 'user', text });
+    return { ...message, planId: talos.approve(thread).id };
+  }
+  if (!auto && (thread.talosDraft || thread.talosWaiting)) store.updateThread(threadId, { talosDraft: null, talosWaiting: false });
   if (doneAfter && !auto) {
     const blocked = store.stackClosureError(thread);
     if (blocked) throw new Error(blocked);
@@ -190,7 +198,7 @@ export function sendMessage(threadId, text, { auto = false, files = [], doneAfte
   // What he had queued as "Next" and the supervisor held: he writes again, so it goes in
   // first, before this message, as he sent it.
   const heldQueued = !night && !auto && !doneAfter && thread.state !== 'working' && thread.queued?.length ? takeQueued(threadId) : [];
-  const stored = { role: 'user', text, ...(answers.length ? { answers, typed } : {}) };
+  const stored = { role: 'user', text, ...(eventId && { id: eventId }), ...(answers.length ? { answers, typed } : {}) };
   if (auto) stored.auto = true;
   if (files.length) stored.files = files;
   if (doneAfter && !auto) stored.unanswered = true;
@@ -375,6 +383,7 @@ function supervisorNote(threadId, text, prompt = '') {
 const slotFree = (background) => running.size < (background ? Math.max(1, config.maxParallel - 1) : config.maxParallel);
 
 function startTurn(threadId, prompt, background = false) {
+  if (fenced(store.getThread(threadId))) return;
   // Locked for an update or a handover (gate.js): nothing new starts. It waits as it was
   // sent and starts once the app has restarted or the Pi has taken over. Held quiet by an
   // Atlas thread (hold.js): only that thread and its subthreads start.
@@ -515,7 +524,7 @@ export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
   let started = 0;
   // Turns parked for a repo carry on when the repo is free for them, not by the clock. After
   // a restart they join the queue again, in the order they were parked.
-  const parked = store.listThreads().filter((t) => t.held?.kind === 'repo' && t.state === 'working' && !isRunning(t.id)).sort((a, b) => a.held.at - b.held.at);
+  const parked = store.listThreads().filter((t) => !fenced(t) && t.held?.kind === 'repo' && t.state === 'working' && !isRunning(t.id)).sort((a, b) => a.held.at - b.held.at);
   for (const t of parked) {
     if (!mayRun()) return started;
     if (!gate.allows(t)) continue;
@@ -523,7 +532,7 @@ export function resumeHeld({ mayRun = () => true, now = Date.now() } = {}) {
     else if (!repos.queued(t.held.repo, t.id)) repos.park(t.held.repo, t.id, t.held.mode, t.held.at);
   }
   // Oldest first, so what waited for the lock (gate.js) starts in the order it came.
-  for (const t of store.listThreads().filter((x) => x.held).sort((a, b) => (a.held.at || 0) - (b.held.at || 0))) {
+  for (const t of store.listThreads().filter((x) => x.held && !fenced(x)).sort((a, b) => (a.held.at || 0) - (b.held.at || 0))) {
     if (!t.held || t.held.kind === 'repo' || t.state !== 'working' || isRunning(t.id)) continue;
     // Older versions parked idle leads for 30 days. Keep any pending input when releasing one.
     if (t.held.kind === 'stack') {
@@ -584,7 +593,7 @@ function resumeParked(full, threadId) {
 export function retryMerges({ mayRun = () => true, now = Date.now() } = {}) {
   let started = 0;
   for (const t of store.listThreads()) {
-    if (!t.remerge || now < t.remerge.at || t.state === 'working' || isRunning(t.id) || ship.isShipping(t.id)) continue;
+    if (fenced(t) || t.talosWaiting || !t.remerge || now < t.remerge.at || t.state === 'working' || isRunning(t.id) || ship.isShipping(t.id)) continue;
     if (!mayRun()) return started;
     if (gate.holder() && !gate.allows(t)) continue; // held quiet: merges wait too (hold.js)
     store.updateThread(t.id, { remerge: null }, { quiet: true });
@@ -600,7 +609,7 @@ export function retryMerges({ mayRun = () => true, now = Date.now() } = {}) {
 export function retryInterrupted({ mayRun = () => true, now = Date.now() } = {}) {
   let started = 0;
   for (const t of store.listThreads()) {
-    if (!t.interrupted || t.state !== 'ready' || isRunning(t.id)) continue;
+    if (fenced(t) || t.talosWaiting || !t.interrupted || t.state !== 'ready' || isRunning(t.id)) continue;
     if (!mayRun()) return started;
     store.updateThread(t.id, { interrupted: 0 }, { quiet: true });
     if (!t.turnPrompt) continue; // from before the app kept the prompt
@@ -683,7 +692,7 @@ export function answerLeftOver({ mayRun = () => true, now = Date.now() } = {}) {
   const { minAgeMs = 60_000, maxAgeMs = 6 * 3600_000, slackMs = 5000 } = config.leftOver || {};
   let started = 0;
   for (const t of store.listThreads()) {
-    if (t.state !== 'ready' || t.held || t.night?.length || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
+    if (fenced(t) || t.talosWaiting || t.state !== 'ready' || t.held || t.night?.length || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
     // Cheap first: nothing of his since the thread was last looked at.
     if (!t.lastUserTs || now - t.lastUserTs > maxAgeMs || t.leftOverAt === t.lastUserTs) continue;
     if (!mayRun()) return started;
@@ -967,7 +976,8 @@ async function runTurn(threadId, prompt) {
   // nor for a brain update's thread.
   const stackTools = stack.isPart(thread) || thread.filesItself || thread.kind==='batch-builder' ? undefined : {
     task: async (args) => {
-      if(builds.enabled(repos.repoName(args.repo || thread.repo),config) && !store.getThread(threadId)?.stack) throw Error('Use queue_build for new features in this repo.');
+      if (thread.talosPlan && repos.repoName(args.repo || thread.repo)?.toLowerCase() !== thread.repo.toLowerCase()) throw Error('Workers must use the assigned repository.');
+      if (thread.kind === 'chat' && !thread.stack && (thread.talosDraft || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(repos.repoName(args.repo || thread.repo)?.toLowerCase()))) throw Error('Propose the plan in Hestia. The Talos builder can delegate tasks.');
       const t = await stack.addTask(threadId, args);
       return `Started the subthread "${t.title}" (${t.taskState === 'running' ? 'at work now' : 'waits for a free place: at most three run at once'}). Its branch goes into the stack's branch ${t.stackBase}. ${stack.busyLine(threadId)}.`;
     },
@@ -1022,27 +1032,27 @@ async function runTurn(threadId, prompt) {
   const repoTools = {
     inspect: async ({repo,file})=>{
       const full=repos.repoName(repo || store.getThread(threadId)?.repo);
-      if(!builds.enabled(full,config)) throw Error('Use open_repo for this repo.');
-      return builds.inspect(full,file);
+      if (!full) throw Error('Choose a repository.');
+      return inspect(full,file);
     },
-    queueBuild: ({repo,title,brief}) => {
-      const source=store.getThread(threadId);
-      const full=repos.repoName(repo || source.repo);
-      if(!builds.enabled(full,config) || source.kind==='batch-builder' || source.stackOf) throw Error('This planning tool requires a batch-enabled repo and a planning thread.');
-      const id=builds.enqueue(source,full,title,brief);
-      if(!source.repo) store.updateThread(threadId,{repo:full,repoSet:true});
-      return 'Queued '+title+' in '+full+' ('+id+'). The repo builder picks it up automatically.';
+    plans: () => talos.inventory().map(({id, title, repo, scopes, dependencies, step, next, status}) => ({id, title, repo, scopes, dependencies, step, next, status})),
+    propose: draft => talos.propose(store.getThread(threadId), draft),
+    queueBuild: () => {
+      const latest = store.readMessages(threadId).filter(m => m.role === 'user' && !m.event && !m.auto).at(-1);
+      if (!/^build[.!]?$/i.test(latest?.text?.trim() || '')) throw Error('Wait for Florian to say build.');
+      return talos.approve(store.getThread(threadId));
     },
-    finishBatch: commits=>builds.finish(threadId,commits),
-    deferItem: ({item,reason})=>builds.deferItem(threadId,item,reason),
+    finish: () => talos.finish(threadId),
+    progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
     open: async (input, { exclusive = false } = {}) => {
       const full = repos.repoName(input || store.getThread(threadId)?.repo);
       if (!full) throw new Error(input ? `"${input}" is not a repo name. Give it as owner/name or just the name.` : 'Name the repo to open.');
       const before = store.getThread(threadId);
-      if(builds.enabled(full,config) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
+      if((before.talosDraft || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(full.toLowerCase())) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
         throw Error('Use inspect_build_repo to read current files and queue_build to submit approved work. A single builder owns implementation.');
       }
-      if(before.kind==='batch-builder' && full.toLowerCase()!==before.repo.toLowerCase()) throw Error('A batch builder works only in its assigned repo.');
+      assertExecution(before);
+      if (planId(before) && full.toLowerCase() !== before.repo.toLowerCase()) throw Error('Use the assigned plan repository.');
       if (before.repo && repos.holds(before.repo, threadId) && before.repo.toLowerCase() !== full.toLowerCase()) {
         await repos.saveWork(threadId);
         await repos.autoPush(threadId);
@@ -1130,9 +1140,9 @@ async function runTurn(threadId, prompt) {
       cwd: brain.brainDir(),
       systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
-          : threadInstructions(store.getThread(threadId)) + (thread.kind==='batch-builder'
-            ? '\nYou are the sole builder for the frozen batch in your first message. Implement it yourself, sequentially. Never enqueue it again or start parallel tasks.'
-            : '\nFor new features in these repos: '+(config.batchRepos ?? ['fburgerdev/project-atlas']).join(', ')+'. Discuss and inspect normally. When Florian asks to build, use queue_build with his complete agreed brief instead of implementing in this thread or starting stack tasks. End the turn after queuing. Existing branches with implementation already underway may finish their work.'),
+          : threadInstructions(store.getThread(threadId)) + (thread.talosPlan
+            ? '\nYou are the accountable Talos builder. Integrate worker branches into your own branch, test and call finish_plan. Use build_progress for steps, decisions and obstacles.'
+            : '\nFor new features use propose_plan before approval. An ordinary build hands the saved Markdown to Talos. End the planning turn.'),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],
@@ -1305,7 +1315,7 @@ async function runTurn(threadId, prompt) {
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
     let verdict = null;
-    if (clean && (queued.length || (didWork && !latest.doneAfter && latest.kind !== 'card'))) {
+    if (clean && !latest.talosWaiting && (queued.length || (didWork && !latest.doneAfter && latest.kind !== 'card'))) {
       activity('The supervisor looks at the reply');
       verdict = await supervise({ reply: run.text, queued: queued.map((q) => q.text || '(only files)'), model: config.queue?.pickModel || 'haiku', fake: config.fake });
     }
@@ -1314,7 +1324,7 @@ async function runTurn(threadId, prompt) {
     // (that goes first) or a safety handle is reached.
     // A lead waiting for its stack is woken by its subthreads, not by the supervisor.
     const goahead = verdict?.verdict === 'goahead' && !queued.length && !run.stackWait ? (verdict.why || 'it only asked for a go-ahead') : '';
-    const plan = !limited && !result.aborted && latest && !(latest.pending || []).length && !(clean && queued.length)
+    const plan = !limited && !result.aborted && latest && !latest.talosWaiting && !fenced(latest) && !(latest.pending || []).length && !(clean && queued.length)
       ? retry.turnPlan({ auto: latest.auto, error: result.error, carryOn: run.carryOn, goahead, didWork, opts: config.autoRetry })
       : null;
     if (plan?.kind) {
@@ -1446,13 +1456,20 @@ export function mergeFailed(threadId, { failure, detail = '', repo = '', branch 
   if (t.state === 'working' || isRunning(threadId)) return null; // he answered: that turn's end merges again
   const plan = retry.mergePlan({ auto: t.auto, failure, opts: config.autoRetry });
   if (!plan) return null;
-  if (plan.stop) return { stop: plan.stop };
+  if (plan.stop) {
+    if (t.talosPlan) store.updateThread(t.id, { talosStop: [detail, plan.stop].join('\n') });
+    return { stop: plan.stop };
+  }
   if (plan.kind === 'remerge') {
     store.updateThread(threadId, { auto: plan.auto, remerge: { at: plan.at } });
     return { remerge: plan.at };
   }
   store.updateThread(threadId, { auto: plan.auto }, { quiet: true });
   // The repo whose merge failed, which need not be the one the thread ended in.
+  if (t.talosPlan) {
+    store.updateThread(t.id, { talosHead: null });
+    talos.report(t.id, 'building', failure === 'clash' ? 'Resolving a conflict' : 'Repairing failed tests', detail);
+  }
   const prompt = retry.mergeFixPrompt({ repo: repo || t.repo, branch: branch || t.repoBranch, main: main || t.repoMain || 'main', failure, detail });
   holdAuto(threadId, { kind: 'merge', until: plan.until, reason: failure === 'clash' ? 'main clashes with the branch' : 'the tests failed', prompt, tier: t.lastTier || '', tries: plan.tries });
   return { fix: true };
