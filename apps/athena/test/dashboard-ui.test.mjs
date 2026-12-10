@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,18 @@ const browser = [process.env.ATHENA_TEST_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   '/usr/bin/chromium','/usr/bin/google-chrome',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
+
+test('the dashboard identifies Athena in the tab and navigation and uses its approved icon', async () => {
+  const root = new URL('../public/', import.meta.url);
+  const html = await readFile(new URL('index.html', root), 'utf8');
+  const { name } = JSON.parse(await readFile(new URL('../atlas.json', root), 'utf8'));
+  assert.ok(html.includes(`<title>${name}</title>`));
+  const rail = html.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  const image = rail?.match(/<img\b[^>]*>/)?.[0];
+  assert.ok(image?.includes('src="icon.svg"') && image.includes(`alt="${name}"`));
+  assert.deepEqual(await readFile(new URL('icon.svg', root)),
+    await readFile(new URL('../../../packages/lib-ui/icons/athena.svg', root)));
+});
 
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
   const root = new URL('../public/',import.meta.url);
@@ -70,10 +83,31 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(!get('refresh').disabled && get('status').textContent.includes('503'),'retry');
       document.body.dataset.result='passed';
     } catch (e) {document.body.dataset.result=e.message;}
-    await fetch('/result',{method:'POST',body:document.body.dataset.result});
+  };
+  // Give each size a fresh dashboard in the same browser session.
+  const runWidths = async () => {
+    try {
+      for (const width of [1200,480]) {
+        const frame=document.createElement('iframe');
+        frame.width=width;
+        frame.height=800;
+        frame.src='/dashboard';
+        const loaded=new Promise(resolve=>frame.onload=resolve);
+        document.body.append(frame);
+        await loaded;
+        if (frame.contentWindow.innerWidth!==width) throw Error('Wrong viewport at '+width);
+        await frame.contentWindow.exercise();
+        const result=frame.contentDocument.body.dataset.result;
+        if (result!=='passed') throw Error(width+'px: '+result);
+        frame.remove();
+      }
+      document.body.dataset.result='passed';
+    } catch (e) {document.body.dataset.result=e.message;}
+    finally { await fetch('/finished'); }
   };
   let posts = 0;
-  let report;
+  let releaseLoad;
+  const finished=new Promise(resolve=>{releaseLoad=resolve;});
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -82,14 +116,18 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   };
   const server = createServer(async (req,res)=>{
     if(req.url==='/') {
+      res.setHeader('content-type','text/html');
+      res.end('<!doctype html><body><img hidden src="/pending"><script>('+runWidths+')()</script></body>');
+    } else if(req.url==='/dashboard') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
-      res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
-    } else if(req.url==='/result' && req.method==='POST') {
-      let result='';
-      for await(const part of req) result+=part;
+      res.end(html.replace('</body>', '<script>window.exercise='+exercise.toString()+'</script></body>'));
+    } else if (req.url==='/pending') {
+      await finished;
       res.end();
-      report(result);
+    } else if (req.url==='/finished') {
+      releaseLoad();
+      res.end();
     } else if (assets[req.url]) {
       const [type,file]=assets[req.url];
       res.setHeader('content-type',type); res.end(await readFile(file));
@@ -98,35 +136,20 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
         let body='';
         for await(const part of req) body+=part;
         if(req.method!=='POST' || req.headers['content-type']!=='application/json' || body!=='{}') res.statusCode=400;
-        if(++posts===2) res.statusCode=503;
+        if(++posts%2===0) res.statusCode=503;
       }
       res.setHeader('content-type','application/json'); res.end(JSON.stringify(data));
     } else {res.writeHead(404).end();}
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>server.close());
+  t.after(()=>{releaseLoad?.();server.close();server.closeAllConnections();});
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
-  for (const width of [1200,480]) {
-    posts=0;
-    const result=new Promise(resolve=>{report=resolve;});
-    const child=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
-      '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],
-      {windowsHide:true,stdio:'ignore'});
-    const closed=once(child,'close');
-    let timer;
-    try {
-      const deadline=new Promise((_,reject)=>{
-        timer=setTimeout(()=>reject(Error('Dashboard did not report a result')),45000);
-      });
-      assert.equal(await Promise.race([result,deadline,closed.then(()=>{throw Error('Browser exited before reporting');})]),'passed');
-    } finally {
-      clearTimeout(timer);
-      child.kill();
-      await closed;
-    }
-    assert.equal(posts,2);
-  }
+  const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
+    '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update','--user-data-dir='+profile,
+    '--window-size=1280,960','--dump-dom','http://127.0.0.1:'+server.address().port],
+    {timeout:120000,windowsHide:true});
+  assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
+  assert.equal(posts,4);
 });
