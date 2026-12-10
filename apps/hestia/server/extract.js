@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgent } from './agent.js';
+import * as chronos from './chronos.js';
 import * as brain from './brain.js';
 import * as google from './google.js';
 import * as hermes from './hermes.js';
@@ -611,6 +612,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     }
 
     setStep('Reading what is new');
+    const calendar = chronos.enabled() ? await google.buildGoogleServer({ calendarOnly: true,
+      calendarContext: { filing: true, source: 'Hestia brain update ' + id } }) : null;
     const ask = (prompt, resume, provider) => runAgent({
       prompt,
       background,
@@ -621,11 +624,12 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       model: state.model,
       effort: state.effort,
       mode: 'extract',
+      ...(calendar && { mcpServers: { google: calendar } }),
       artifactsDir: null,
       readDirs: [dir],
       // Threads/ is written by the app's export alone, and what is in Archive/ is frozen:
       // a note is moved there (git mv), never edited there.
-      protectedPaths: [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER],
+      protectedPaths: [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(calendar ? [brain.corePath('Calendar.md')] : [])],
       title: `${mailOnly ? 'Gmail update' : 'Brain update'} ${dateDMY()}`,
       fake: config.fake,
       onEvent: (ev) => {
@@ -634,7 +638,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
         else if (ev.type === 'text-start') setStep('Writing the report');
       },
     });
-    const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }));
+    const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }) + (calendar ? '\n\n' + chronos.filingPrompt : ''));
     if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
     if (result.error) throw new Error(result.error);
 

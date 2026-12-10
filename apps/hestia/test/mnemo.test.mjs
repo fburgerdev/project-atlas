@@ -5,6 +5,7 @@
 // that serves POST /api/data/merge the way apps/atlas/datahome.mjs mergeFrom does.
 
 import test from 'node:test';
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,6 +21,7 @@ const hub = path.join(dir, 'hub');
 const dataRepo = path.join(hub, 'fburgerdev', 'data-project-atlas.git');
 const brainRepo = path.join(hub, 'fburgerdev', 'brain.git'); // never made: nothing may touch it
 const data = path.join(dir, 'data');
+const chronosKey = randomUUID();
 const atlasHome = path.join(dir, 'atlas-home');
 const pushLog = path.join(dir, 'pushes.log');
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -95,7 +97,7 @@ fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({
   vault: { mode: 'atlas', repo: dataRepo, prefix: 'apps/mnemo', atlasUrl: `http://127.0.0.1:${atlasPort}` },
 }));
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
-  env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
+  env: { ...process.env, CHRONOS_SERVICE_KEY: chronosKey, CHRONOS_URL: 'http://127.0.0.1:9', APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
   stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), fs.openSync(path.join(dir, 'server.log'), 'a')],
 });
 test.after(() => {
@@ -200,6 +202,33 @@ test('a thread that opens the vault as brain works in a worktree of the clone an
   await until(() => fs.existsSync(path.join(vault, 'CHANGED-BY-CLAUDE.md')), 'the vault every thread reads has it');
   assert.ok(!fs.existsSync(path.join(data, 'repos', 'fburgerdev', 'brain')), 'brain itself was never cloned');
   assert.ok(!fs.existsSync(brainRepo));
+});
+
+test('Chronos checks the pulled Mnemo calendar under the writer lock and publishes through Atlas', async () => {
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const submit = (body, key = chronosKey) => fetch(base + '/api/chronos/calendar-write', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const first = { beforeHash: hash(''), text: '# Calendar\n' };
+  assert.equal((await submit(first, 'incorrect')).status, 403);
+  const response = await submit(first);
+  assert.equal(response.status, 200, await response.text());
+  const file = 'main:apps/mnemo/Core/Calendar.md';
+  assert.equal(git(dataRepo, 'show', file), first.text);
+  // An independent Atlas publication is newer than Hestia's checkout.
+  fs.appendFileSync(path.join(atlasHome, 'apps/mnemo/Core/Calendar.md'), 'new row\n');
+  git(atlasHome, 'add', 'apps/mnemo/Core/Calendar.md');
+  git(atlasHome, 'commit', '-m', 'newer calendar');
+  execFileSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: atlasHome, env: { ...process.env, ATLAS_PUSH: '1' } });
+  const stale = await submit({ beforeHash: hash(first.text), text: '# Older calendar\n' });
+  assert.equal(stale.status, 409);
+  assert.equal(git(dataRepo, 'show', file), '# Calendar\nnew row\n');
+  const beforeHash = hash(fs.readFileSync(path.join(vault, 'Core', 'Calendar.md'), 'utf8'));
+  const races = await Promise.all(['one', 'two'].map(title => submit({ beforeHash, text: '# ' + title + '\n' })));
+  assert.equal(races.filter(r => r.ok).length, 1, 'only one concurrent replacement can commit');
+  assert.ok(races.some(r => r.status === 503 || r.status === 409));
+  assert.match(git(dataRepo, 'show', file), /^# (one|two)\n$/);
+  assert.deepEqual(pushesNotByAtlas(), []);
 });
 
 test('changedPaths reports vault paths, and discardChanges touches nothing outside apps/mnemo', async () => {

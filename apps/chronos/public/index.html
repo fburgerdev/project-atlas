@@ -1,61 +1,34 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Chronos</title>
-<meta name="theme-color" content="#1b1d2a">
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1d2a"><title>Chronos · Calendar</title>
 <link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="/app.css">
-</head>
-<body>
-<header class="bar">
-  <img class="logo" src="/icon.svg" alt="">
-  <h1>Chronos</h1>
-  <div class="nav">
-    <button id="prev" class="btn icon" title="Back (←)">‹</button>
-    <button id="today" class="btn">Today</button>
-    <button id="next" class="btn icon" title="Forward (→)">›</button>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/app.css">
+</head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="mast"><div class="brand"><img src="/icon.svg" width="32" height="32" alt="">Chronos</div>
+<nav aria-label="Chronos"><a href="#calendar" id="calendar-link">Calendar</a><a href="#connections" id="connections-link">Connections</a></nav></div></header>
+<main id="main" tabindex="-1">
+<p id="notice" role="status"></p>
+<section id="calendar" aria-labelledby="range">
+  <div class="heading"><div><p id="period" class="eyebrow"></p><h1 id="range" aria-live="polite"></h1></div>
+    <div class="navigation"><button id="prev" aria-label="Previous period">‹</button><button id="today">Today</button><button id="next" aria-label="Next period">›</button></div></div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Calendar view"><button data-view="week">Week</button><button data-view="day">Day</button></div>
+    <label id="athena-field" hidden>Athena <select id="athena"></select></label>
+    <label id="agora-field" hidden>Agora <select id="agora"></select></label>
+    <label id="color-field" hidden>Colour by <select id="color"></select></label>
+    <label class="toggle"><input id="chase" type="checkbox"> Follow-ups</label>
   </div>
-  <div id="label" class="label"></div>
-  <div class="spacer"></div>
-  <select id="filter" class="btn" title="Show one project"><option value="">All projects</option></select>
-  <div class="seg" id="views"><button data-view="week" class="btn">Week</button><button data-view="day" class="btn">Day</button></div>
-  <button id="more" class="btn icon" title="More">⋯</button>
-  <button id="add" class="btn p">+ New</button>
-  <div id="menu" class="menu" hidden>
-    <button id="import">Import from Google Calendar</button>
-    <a href="/calendar.ics" download="chronos.ics">Download as .ics</a>
-  </div>
-</header>
-
-<main id="cal" class="cal"></main>
-<div id="toast" class="toast" hidden></div>
-
-<dialog id="dlg">
-  <form id="form" method="dialog">
-    <input name="title" class="title" placeholder="Title" required autocomplete="off">
-    <label class="check"><input type="checkbox" name="allDay"> All day</label>
-    <div class="when">
-      <input type="date" name="startDate" required><input type="time" name="startTime" step="300">
-      <span>–</span>
-      <input type="date" name="endDate" required><input type="time" name="endTime" step="300">
-    </div>
-    <div class="grid2">
-      <label>Project<input name="project" list="projects" placeholder="none" autocomplete="off"></label>
-      <label>Kind<select name="kind"><option value="landscape">Happens anyway</option><option value="action">I act on it</option></select></label>
-    </div>
-    <datalist id="projects"></datalist>
-    <label>Location<input name="location" autocomplete="off"></label>
-    <label>Notes<textarea name="notes" rows="3"></textarea></label>
-    <label>Guests<input name="guests" placeholder="mail addresses, comma-separated" autocomplete="off"></label>
-    <p class="src" id="src"></p>
-    <p class="err" id="err"></p>
-    <div class="actions">
-      <button type="button" id="del" class="btn danger">Delete</button>
-      <div class="spacer"></div>
-      <button type="button" id="cancel" class="btn">Cancel</button>
-      <button type="submit" class="btn p">Save</button>
-    </div>
-  </form>
-</dialog>
-<script src="/app.js" type="module"></script>
+  <div id="board"></div>
+  <section id="loose" hidden aria-labelledby="loose-title"><h2 id="loose-title">Without an exact date</h2><div id="loose-list"></div></section>
+</section>
+<section id="connections" hidden aria-labelledby="connections-title">
+  <div class="heading"><div><p class="eyebrow">Chronos</p><h1 id="connections-title">Connections</h1></div><button id="refresh">Refresh view</button></div>
+  <div id="sources"></div>
+</section></main>
+<dialog id="details" aria-labelledby="detail-title">
+  <div class="dialog-head"><p class="eyebrow" id="detail-kind"></p><button id="close" aria-label="Close entry details">×</button></div>
+  <h2 id="detail-title"></h2><dl id="detail-data"></dl>
+</dialog><script type="module" src="/app.js"></script>
 </body></html>

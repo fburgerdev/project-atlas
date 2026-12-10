@@ -72,7 +72,7 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'mcp__app__stack_drop': return `Dropped the subthread "${clip(input.task, 60)}"`;
     case 'mcp__app__stack_status': return 'Looked at the stack';
     case 'mcp__app__stack_wait': return 'Waits for the stack';
-    case 'mcp__app__move_event': return `Moved ${input.event ? `the event "${clip(input.event, 50)}"` : 'this event'} in Events`;
+    case 'mcp__app__move_event': return `Requested a move for ${input.event ? `"${clip(input.event, 50)}"` : 'this event'}`;
     case 'mcp__app__run_brain_update_again': return 'Runs the brain update again';
     case 'mcp__app__mark_pressing': return input.pressing ? `Marked the reply as pressing: ${clip(input.why || '', 60)}` : 'Marked the reply as not pressing';
     case 'mcp__app__continue_later': return `Carries on by itself in ${Math.round(Number(input.minutes) || 10)} min: ${clip(input.why || 'work still running', 60)}`;
@@ -80,7 +80,7 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'mcp__google__gmail_read_thread': return 'Read a mail thread';
     case 'mcp__google__gmail_download_attachment': return 'Downloaded a mail attachment';
     case 'mcp__google__calendar_list': return 'Looked at your calendar';
-    case 'mcp__google__calendar_create': return `Added to your calendar: ${clip(input.title, 60)}${input.guests?.length ? `, inviting ${clip(input.guests.join(', '), 60)}` : ''}`;
+    case 'mcp__google__calendar_create': return `Requested calendar entry: ${clip(input.title, 60)}`;
     case 'TodoWrite':
     case 'TaskCreate':
     case 'TaskUpdate':

@@ -40,6 +40,7 @@ export function waitingServer(service, trees, dashboard) {
       if (dashboardRoute && req.method === 'GET' && pathname === '/api/dashboard') return json(200, await dashboard.read());
       if (dashboardRoute && req.method === 'POST' && pathname === '/api/dashboard/refresh') return json(200, await dashboard.refresh());
       if (req.method === 'GET' && pathname === '/api/waiting/work') return json(200, await service.work());
+      if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
       if (tree && req.method === 'GET') return json(200, trees.read(tree[1]));
       if (req.method === 'POST' && (tree || pathname === '/api/waiting/applied')) {

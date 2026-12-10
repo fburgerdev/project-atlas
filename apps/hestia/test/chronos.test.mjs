@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createServer } from '../../chronos/server.mjs';
+import * as chronos from '../server/chronos.js';
+import * as google from '../server/google.js';
+import * as store from '../server/store.js';
+import { collectConflicts, reportRejected } from '../server/calendarconflicts.js';
+import { moveEvent, syncCalendarThreads } from '../server/events.js';
+import { DATA_DIR } from '../server/config.js';
+import http from 'node:http';
+
+test('calendar tools, Events moves, conflict answers and brain filing share one Chronos backend', async t => {
+  const file = path.join(DATA_DIR, 'Calendar.md');
+  await fs.writeFile(file, '# Calendar\n\n| When | What | Project |\n| --- | --- | --- |\n');
+  const remotes = new Map(), writes = [];
+  let online = false;
+  const provider = {
+    connected: () => online,
+    list: async () => structuredClone([...remotes.values()]),
+    get: async id => structuredClone(remotes.get(id)),
+    async write(id, patch, etag, create, req) {
+      const old = remotes.get(id);
+      assert.equal(etag, old?.etag);
+      writes.push(req);
+      if (!patch) return remotes.delete(id);
+      const entry = { ...old?.entry, ...patch, ...patch.schedule, source: { google: id },
+        guests: req.guests || old?.entry.guests || [], meet: req.meet ? 'https://meet.example/fixture' : old?.entry.meet };
+      delete entry.schedule;
+      remotes.set(id, { id, etag: String(writes.length), entry });
+    },
+  };
+  const serviceKey = randomUUID();
+  const server = createServer({ dataDir: DATA_DIR, core: DATA_DIR, serviceKey, provider,
+    async writeCalendar({ beforeHash, text }) {
+      assert.equal(beforeHash, chronos.digest(await fs.readFile(file, 'utf8')));
+      await fs.writeFile(file, text);
+    } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  process.env.CHRONOS_URL = 'http://127.0.0.1:' + server.address().port;
+  process.env.CHRONOS_SERVICE_KEY = serviceKey;
+  await chronos.discover({});
+  google.initGoogle({ google: {} });
+  google.setHttp(() => assert.fail('Unexpected direct provider request'));
+  const context = { threadId: 'thread-12', scope: 'thread-12-msg-3', source: 'Hestia thread 12: our requested title' };
+  const invites = [];
+  const tools = await google.buildGoogleServer({ calendarOnly: true, calendarContext: context, onInvite: value => invites.push(value) });
+  const invoke = async (server, name, args) => {
+    const result = await server.tools.find(tool => tool.name === name).handler(args);
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const create = { title: 'Call', start: '2027-01-11T12:00:00Z', end: '2027-01-11T13:00:00Z', guests: ['friend@example.org'], meet: true };
+  const queued = await invoke(tools, 'calendar_create', create);
+  assert.equal(queued.queued, true);
+  assert.equal(invites.length, 0);
+  online = true;
+  const applied = await invoke(tools, 'calendar_create', create);
+  assert.deepEqual(applied.invited, create.guests);
+  assert.equal(applied.meet, 'https://meet.example/fixture');
+  assert.equal((await invoke(tools, 'calendar_create', create)).replayed, true);
+  assert.equal((await google.calendarCreate(create, { ...context, scope: 'thread-12-msg-4' })).replayed, true);
+  assert.equal(invites.length, 1);
+  assert.equal(writes.length, 1);
+  const [event] = await invoke(tools, 'calendar_list', { from: '2027-01-01', to: '2027-02-01', query: 'Call', max: 1 });
+  assert.notEqual(event.id, event.chronosId);
+  const thread = store.createThread({ title: create.title, kind: 'event' });
+  store.updateThread(thread.id, { event: { calendarId: event.id, started: true, start: Date.parse(event.start), end: Date.parse(event.end) } });
+  assert.match(await moveEvent({ fromThreadId: thread.id, start: '2027-01-12T12:00:00Z', calendarContext: context }), /Chronos applied/);
+  assert.equal(store.getThread(thread.id).event.chronosId, event.chronosId);
+  assert.equal(writes.length, 2);
+
+  const remote = remotes.get(event.id);
+  remote.entry.title = 'Google edit';
+  remote.etag = 'changed';
+  const conflict = await invoke(tools, 'calendar_file', { id: event.chronosId, op: 'update', changes: { title: 'Our edit' }, source: 'message 3' });
+  assert.deepEqual(conflict.conflict.fields, ['title']);
+  const asked = [];
+  const dispatch = (id, text) => { asked.push(id); store.appendMessage(id, { role: 'user', text, auto: true }); };
+  await collectConflicts(dispatch);
+  await collectConflicts(dispatch);
+  assert.equal(asked.length, 1);
+  const [brief] = store.readMessages(asked[0]);
+  for (const phrase of ['Our edit', 'Google edit', context.source]) assert.ok(brief.text.includes(phrase));
+  const answerTools = await google.buildGoogleServer({ calendarContext: { ...context, conflict: store.getThread(asked[0]).calendarConflict } });
+  await assert.rejects(chronos.mutate({ op: 'resolve', id: event.chronosId, resolution: 'delete', expectedConflictHash: 'superseded', requestId: 'stale-answer' }), /conflict changed/);
+  const answer = await invoke(answerTools, 'calendar_resolve', { resolution: 'update', changes: { title: 'Settled' } });
+  assert.equal(answer.entry.title, 'Settled');
+  assert.equal((await invoke(answerTools, 'calendar_resolve', { resolution: 'update', changes: { title: 'Settled' } })).replayed, true);
+  assert.equal(remotes.get(event.id).entry.title, 'Settled');
+  assert.deepEqual(await chronos.conflicts(), []);
+
+  const filer = await google.buildGoogleServer({ calendarOnly: true, calendarContext: { filing: true, source: 'brain update' } });
+  assert.ok(!filer.tools.some(t => t.name === 'calendar_create'));
+  const filing = { op: 'create', changes: { title: 'Submit form', when: 'early 02-2027', kind: 'task' }, source: 'mail-17' };
+  assert.equal((await invoke(filer, 'calendar_file', filing)).queued, true);
+  assert.equal((await invoke(filer, 'calendar_file', filing)).queued, true);
+  await chronos.drain();
+  const tasks = (await chronos.entries()).filter(e => e.title === 'Submit form');
+  assert.equal(tasks.length, 1);
+  await invoke(tools, 'calendar_file', { op: 'delete', id: tasks[0].id, source: 'message 5' });
+  assert.ok(!(await chronos.entries()).some(e => e.id === tasks[0].id));
+  assert.equal(writes.length, 3, 'filing a vault-only task never writes Google');
+  await invoke(tools, 'calendar_file', { op: 'delete', id: event.chronosId, source: 'message 6' });
+  await syncCalendarThreads();
+  assert.equal(store.getThread(thread.id).kind, 'chat', 'keeps the existing discussion after its appointment is removed');
+  const missing = await invoke(filer, 'calendar_file', { op: 'update', id: 'missing-row', changes: { title: 'Review' }, source: 'mail-18' });
+  await chronos.drain(reportRejected);
+  assert.ok(store.listThreads().some(t => t.feedKey === 'chronos-rejected-' + missing.requestId));
+});
+
+test('discovery selects registered or managed Chronos and keeps its route during a coordinator outage', async t => {
+  delete process.env.CHRONOS_URL;
+  delete process.env.CHRONOS_SERVICE_KEY;
+  process.env.CHRONOS_KEY_FILE = path.join(DATA_DIR, 'fixture.key');
+  await fs.writeFile(process.env.CHRONOS_KEY_FILE, 'fixture\n');
+  let mode = 'registry';
+  const atlas = http.createServer((req, res) => {
+    if (mode === 'down') { res.writeHead(503); return res.end(); }
+    if (req.url === '/api/discovery/chronos') {
+      if (mode !== 'registry') { res.writeHead(404); return res.end(); }
+      return res.end(JSON.stringify({ url: 'http://127.0.0.1:4721' }));
+    }
+    res.end(JSON.stringify({ apps: mode === 'runner' ? [{ name: 'chronos', port: 4722 }] : [] }));
+  });
+  await new Promise(resolve => atlas.listen(0, '127.0.0.1', resolve));
+  t.after(() => atlas.close());
+  process.env.ATLAS_URL = 'http://127.0.0.1:' + atlas.address().port;
+  assert.equal(await chronos.discover({}), 'http://127.0.0.1:4721');
+  assert.ok(chronos.authorized('Bearer fixture'));
+  mode = 'runner';
+  assert.equal(await chronos.discover({}), 'http://127.0.0.1:4722');
+  mode = 'down';
+  assert.equal(await chronos.discover({}), 'http://127.0.0.1:4722');
+  mode = 'disabled';
+  await chronos.discover({});
+  assert.equal(chronos.enabled(), false);
+  assert.equal(chronos.authorized('Bearer fixture'), false);
+});

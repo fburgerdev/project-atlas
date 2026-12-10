@@ -113,6 +113,9 @@ export function treeStore(directory, definitions = bundled) {
     return { definition, ...tree };
   }
   return {
+    workflows: () => readdirSync(definitions, { withFileTypes: true })
+      .filter(f => f.isFile() && /^[a-z0-9][a-z0-9-]*\.json$/.test(f.name))
+      .map(f => f.name.slice(0, -5)).sort(),
     read,
     readDefinition,
     apply(workflow, command) {
