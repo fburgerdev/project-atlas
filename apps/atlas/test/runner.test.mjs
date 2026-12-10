@@ -49,8 +49,11 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     writeFileSync(path.join(dir, 'apps', 'demo', 'package.json'), '{"name":"demo","type":"module"}');
     writeFileSync(path.join(dir, 'apps', 'demo', 'atlas.json'), JSON.stringify({ atlas: 1, name: 'Demo', port, health: '/h', local: { start: ['node', 'server.mjs'], dataEnv: 'DEMO_DATA' } }));
     writeFileSync(path.join(dir, 'apps', 'demo', 'server.mjs'), `import http from 'node:http'; import fs from 'node:fs';
-      fs.writeFileSync(process.env.DEMO_DATA + '/started', ${JSON.stringify(text)});
-      http.createServer((q, s) => { if (q.url === '/crash') process.exit(3); s.end(${JSON.stringify(text)}); }).listen(Number(process.env.PORT), process.env.HOST);`);
+      const version = ${JSON.stringify(text)};
+      http.createServer((q, s) => { if (q.url === '/crash') process.exit(3); s.end(version); })
+        .listen(Number(process.env.PORT), process.env.HOST, () => {
+          fs.writeFileSync(process.env.DEMO_DATA + '/started', version + ':' + process.pid);
+        });`);
   };
   app(work, 'v1');
   mkdirSync(path.join(work, 'apps', 'other'), { recursive: true });
@@ -64,14 +67,22 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     logDir: path.join(root, 'logs'), stateFile: path.join(root, 'timers.json'), onSelfChanged: () => selfChanged++ });
   await runner.init();
   const get = (p) => fetch(`http://127.0.0.1:${port}${p}`).then((r) => r.text(), () => null);
+  const started = path.join(data, 'demo', 'started');
+  async function expectServing(version, previousPid) {
+    assert.ok(await waitFor(() => {
+      const pid = runner.list()[0].pid;
+      return pid && pid !== previousPid && existsSync(started) && readFileSync(started, 'utf8') === version + ':' + pid;
+    }, 60000), 'expected a listening demo process running ' + version);
+    assert.equal(await get('/'), version);
+  }
   try {
-    assert.ok(await waitFor(async () => (await get('/')) === 'v1'));
-    assert.equal(readFileSync(path.join(data, 'demo', 'started'), 'utf8'), 'v1');
+    await expectServing('v1');
     assert.equal(await runner.health('demo'), true);
 
     // A crash: started again by itself.
+    const crashedPid = runner.list()[0].pid;
     await get('/crash');
-    assert.ok(await waitFor(async () => (await get('/')) === 'v1', 15000));
+    await expectServing('v1', crashedPid);
 
     // A change to another folder: nothing restarts.
     assert.equal(await runner.deploy(), 'current');
@@ -87,7 +98,7 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     writeFileSync(path.join(work, 'apps', 'atlas', 'y.txt'), '1');
     g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v2'); g(work, 'push', '-q', 'origin', 'HEAD:main');
     assert.equal(await runner.deploy(), 'deployed');
-    assert.ok(await waitFor(async () => (await get('/')) === 'v2'));
+    await expectServing('v2', pid);
     assert.equal(selfChanged, 1);
     assert.ok(existsSync(path.join(root, 'timers.json.pids')));
 
@@ -97,7 +108,7 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v3'); g(work, 'push', '-q', 'origin', 'HEAD:main');
     g(repo, 'pull', '-q', '--ff-only');
     assert.equal(await runner.deploy(), 'deployed');
-    assert.ok(await waitFor(async () => (await get('/')) === 'v3'));
+    await expectServing('v3');
     assert.equal(selfChanged, 2, 'Atlas runs older code than apps/atlas in the clone, though it did not pull it');
   } finally {
     await runner.stopAll();
