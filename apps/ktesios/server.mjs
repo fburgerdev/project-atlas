@@ -1,0 +1,110 @@
+import http from 'node:http';
+import path from 'node:path';
+import os from 'node:os';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+const assets = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/app.js', ['public/app.js', 'text/javascript']],
+  ['/style.css', ['public/style.css', 'text/css']],
+  ['/icon.svg', ['public/icon.svg', 'image/svg+xml']],
+  ...['tokens', 'components'].map(name => ['/' + name + '.css', ['../../packages/lib-ui/' + name + '.css', 'text/css']])
+]);
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const json = (res, code, value) => {
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(value));
+};
+async function body(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw fail(413, 'File exceeds the upload limit.');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+export function createServer(store, { scanMs = 30000 } = {}) {
+  let scanning;
+  function scan() {
+    scanning ??= Promise.resolve().then(() => store.scan()).finally(() => { scanning = null; });
+    return scanning;
+  }
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    try {
+      const host = new URL('http://' + req.headers.host).hostname;
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(host) &&
+          !(host.endsWith('.ts.net') && req.headers['tailscale-user-login'])) throw fail(403, 'Private access required.');
+      const url = new URL(req.url, 'http://localhost');
+      const p = url.pathname;
+      if (req.method === 'GET') {
+        if (p === '/api/health') return json(res, 200, { ok: true });
+        if (p === '/api/files') return json(res, 200, await store.list());
+        const match = p.match(/^\/files\/([^/]+)(?:\/versions\/([^/]+))?$/);
+        if (match) {
+          const id = decodeURIComponent(match[1]);
+          const file = (await store.list()).files.find(f => f.id === id);
+          if (!file || (!match[2] && file.deleted)) throw fail(404, 'File unavailable.');
+          const pinned = match[2] && file.versions.find(v => String(v.revision) === decodeURIComponent(match[2]));
+          if (match[2] && !pinned) throw fail(404, 'Unknown revision.');
+          const bytes = await store.read(id, pinned?.revision);
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream',
+            'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(path.basename(file.path)).replace(/'/g, '%27') });
+          return res.end(bytes);
+        }
+        const asset = assets.get(p);
+        if (asset) {
+          const bytes = await readFile(new URL(asset[0], import.meta.url));
+          res.writeHead(200, { 'Content-Type': asset[1] });
+          return res.end(bytes);
+        }
+      }
+      if (req.method === 'POST') {
+        const origin = req.headers.origin;
+        if ((origin && !['http://' + req.headers.host, 'https://' + req.headers.host].includes(origin)) ||
+            ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Same-origin request required.');
+        const type = req.headers['content-type']?.split(';')[0];
+        if (p === '/api/files') {
+          if (type !== 'application/octet-stream') throw fail(415, 'Raw bytes required.');
+          const target = url.searchParams.get('path');
+          if (!target) throw fail(400, 'A relative path is required.');
+          const { id, path: savedPath, revision } = await store.save(target, await body(req, 256 * 1024 * 1024));
+          return json(res, 200, { id, path: savedPath, revision });
+        }
+        if (type !== 'application/json') throw fail(415, 'JSON required.');
+        const data = JSON.parse((await body(req, 65536)).toString() || '{}');
+        if (p === '/api/folder') {
+          if (typeof data.folder !== 'string' || !path.isAbsolute(data.folder)) throw fail(400, 'Enter an absolute server folder.');
+          await store.configure(data.folder);
+        } else if (p === '/api/scan') await scan();
+        else {
+          const match = p.match(/^\/api\/files\/([^/]+)\/(rename|trash|restore)$/);
+          if (!match) throw fail(404, 'Unknown action.');
+          const id = decodeURIComponent(match[1]);
+          if (match[2] === 'rename') await store.rename(id, data.path);
+          if (match[2] === 'trash') await store.trash(id);
+          if (match[2] === 'restore') await store.restore(id, data.revision);
+        }
+        return json(res, 200, await store.list());
+      }
+      throw fail(404, 'Not found.');
+    } catch (error) {
+      json(res, Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : error.code === 'ENOENT' ? 404 : 400, { error: error.message });
+    }
+  });
+  const timer = setInterval(() => scan().catch(e => console.warn('Ktesios scan:', e.message)), scanMs);
+  timer.unref();
+  server.once('close', () => clearInterval(timer));
+  return server;
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { openStore } = await import('./store.mjs');
+  const data = process.env.KTESIOS_DATA || path.join(os.homedir(), '.local', 'share', 'ktesios');
+  const store = await openStore(data);
+  createServer(store).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
+}
