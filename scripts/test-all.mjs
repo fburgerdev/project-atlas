@@ -18,7 +18,12 @@ for (const folder of run) {
   const cwd = path.join(root, folder);
   console.log(`\n=== ${folder}`);
   if (existsSync(path.join(cwd, 'package-lock.json')) && !existsSync(path.join(cwd, 'node_modules'))) {
-    spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd, stdio: 'inherit', shell: true, env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: '1' } });
+    console.log(`Installing locked dependencies for ${folder}`);
+    const install = spawnSync('npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], { cwd, stdio: 'inherit', shell: true, env: { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: '1' } });
+    if (install.status !== 0) {
+      failed.push(folder);
+      continue;
+    }
   }
   const r = spawnSync('npm', ['test'], { cwd, stdio: 'inherit', shell: true });
   if (r.status !== 0) failed.push(folder);
