@@ -55,12 +55,13 @@ const ciBad = bare('ci-bad', { ...workflow, 'package.json': JSON.stringify({ nam
 const ciNone = bare('ci-none', { ...workflow, 'package.json': JSON.stringify({ name: 'ci-none', private: true, scripts: passHere }) });
 // Main gets the branch's work from elsewhere while the app still waits for GitHub's tests.
 const ciLate = bare('ci-late', { ...workflow, 'package.json': JSON.stringify({ name: 'ci-late', private: true, scripts: passHere }) });
+const atlas = bare('project-atlas', { '.github/workflows/tests.yml': 'on: push\n', 'package.json': JSON.stringify({ scripts: failHere }) });
 const played = (name, run) => fs.writeFileSync(path.join(hub, 'fburgerdev', `${name}.checks.json`), JSON.stringify(run));
 played('ci-good', { conclusion: 'success' });
 played('ci-bad', { conclusion: 'failure', log: '2026-11-19T10:00:00.1234567Z not ok 1 - the thing breaks\n2026-11-19T10:00:00.2234567Z   error: \'boom\'\n2026-11-19T10:00:01.0000000Z # fail 1\n' });
 
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, batchRepos: [], brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
 const log = path.join(dir, 'server.log');
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
   env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
@@ -78,6 +79,14 @@ const onMain = (remote) => git(remote, 'ls-tree', '--name-only', 'main');
 
 test('the app is up', async () => {
   await until(async () => (await call('GET', '/api/state')).data?.brain.brain.ready, 'brain cloned', 45000);
+});
+
+test('Atlas publishes exactly the commit accepted by its workflow', async () => {
+  const t = (await call('POST', '/api/threads', { text: 'REPO-TEST=project-atlas change it' })).data.thread;
+  const candidate = await until(() => git(atlas, 'for-each-ref', '--format=%(objectname)', 'refs/heads/claude/').trim(), 'Atlas candidate pushed', 60000);
+  played('project-atlas', { conclusion: 'success', sha: candidate });
+  await until(async () => /merged the branch/.test(await notes(t.id)), 'Atlas candidate published', 60000);
+  assert.equal(git(atlas, 'rev-parse', 'main').trim(), candidate);
 });
 
 test('tests pass: the branch is merged into main by itself, and what testing left behind is not', async () => {

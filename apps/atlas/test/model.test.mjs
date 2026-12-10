@@ -1,7 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { connectionUp, isMet, unmetRequired, installState, uniqueId, validRegistry } from '../public/model.js';
+import { connectionUp, isMet, unmetRequired, installState, launcherAction, uniqueId, validRegistry } from '../public/model.js';
+
+test('launcher follows probes and the local runner, including legacy registry IDs', () => {
+  const live = { devices: [], selfDevice: 'laptop', probes: {} };
+  const app = { id: 'dot', path: 'apps/hestia', installs: [] };
+  assert.equal(launcherAction(app, live).label, 'Install');
+  app.installs.push({ device: 'laptop', url: 'http://localhost:4500/' });
+  live.probes['dot@laptop'] = 'down';
+  assert.equal(launcherAction(app, live).label, 'Details');
+  assert.equal(launcherAction(app, live, [{ name: 'another', state: 'stopped' }]).label, 'Details');
+  assert.equal(launcherAction(app, live, [{ name: 'hestia', state: 'stopped' }]).runner, 'hestia');
+  live.probes['dot@laptop'] = 'up';
+  assert.equal(launcherAction(app, live).url, app.installs[0].url);
+  app.installs[0] = { device: 'laptop', desktop: true };
+  assert.equal(launcherAction(app, live).desktop, true);
+  live.probes['dot@laptop'] = 'down';
+  assert.equal(launcherAction(app, live).label, 'Install');
+});
 
 const reg = {
   apps: [], places: [],

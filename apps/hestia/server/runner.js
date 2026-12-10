@@ -38,6 +38,7 @@ import { supervise } from './supervise.js';
 import * as gate from './gate.js';
 import * as holdAll from './hold.js';
 import * as stack from './stack.js';
+import * as builds from './buildqueue.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
 import { isOwnPin, pingLine } from './pings.js';
@@ -964,8 +965,9 @@ async function runTurn(threadId, prompt) {
 
   // A stack (stack.js): the lead cuts the work into subthreads. Not for a subthread itself,
   // nor for a brain update's thread.
-  const stackTools = stack.isPart(thread) || thread.filesItself ? undefined : {
+  const stackTools = stack.isPart(thread) || thread.filesItself || thread.kind==='batch-builder' ? undefined : {
     task: async (args) => {
+      if(builds.enabled(repos.repoName(args.repo || thread.repo),config) && !store.getThread(threadId)?.stack) throw Error('Use queue_build for new features in this repo.');
       const t = await stack.addTask(threadId, args);
       return `Started the subthread "${t.title}" (${t.taskState === 'running' ? 'at work now' : 'waits for a free place: at most three run at once'}). Its branch goes into the stack's branch ${t.stackBase}. ${stack.busyLine(threadId)}.`;
     },
@@ -1018,10 +1020,29 @@ async function runTurn(threadId, prompt) {
   // A wait for a repo longer than this parks the turn instead (repos.js, "the lock").
   const waitMs = Number(config.repoWaitMs ?? 3 * 60_000);
   const repoTools = {
+    inspect: async ({repo,file})=>{
+      const full=repos.repoName(repo || store.getThread(threadId)?.repo);
+      if(!builds.enabled(full,config)) throw Error('Use open_repo for this repo.');
+      return builds.inspect(full,file);
+    },
+    queueBuild: ({repo,title,brief}) => {
+      const source=store.getThread(threadId);
+      const full=repos.repoName(repo || source.repo);
+      if(!builds.enabled(full,config) || source.kind==='batch-builder' || source.stackOf) throw Error('This planning tool requires a batch-enabled repo and a planning thread.');
+      const id=builds.enqueue(source,full,title,brief);
+      if(!source.repo) store.updateThread(threadId,{repo:full,repoSet:true});
+      return 'Queued '+title+' in '+full+' ('+id+'). The repo builder picks it up automatically.';
+    },
+    finishBatch: commits=>builds.finish(threadId,commits),
+    deferItem: ({item,reason})=>builds.deferItem(threadId,item,reason),
     open: async (input, { exclusive = false } = {}) => {
       const full = repos.repoName(input || store.getThread(threadId)?.repo);
       if (!full) throw new Error(input ? `"${input}" is not a repo name. Give it as owner/name or just the name.` : 'Name the repo to open.');
       const before = store.getThread(threadId);
+      if(builds.enabled(full,config) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
+        throw Error('Use inspect_build_repo to read current files and queue_build to submit approved work. A single builder owns implementation.');
+      }
+      if(before.kind==='batch-builder' && full.toLowerCase()!==before.repo.toLowerCase()) throw Error('A batch builder works only in its assigned repo.');
       if (before.repo && repos.holds(before.repo, threadId) && before.repo.toLowerCase() !== full.toLowerCase()) {
         await repos.saveWork(threadId);
         await repos.autoPush(threadId);
@@ -1109,7 +1130,9 @@ async function runTurn(threadId, prompt) {
       cwd: brain.brainDir(),
       systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
-          : threadInstructions(store.getThread(threadId)),
+          : threadInstructions(store.getThread(threadId)) + (thread.kind==='batch-builder'
+            ? '\nYou are the sole builder for the frozen batch in your first message. Implement it yourself, sequentially. Never enqueue it again or start parallel tasks.'
+            : '\nFor new features in these repos: '+(config.batchRepos ?? ['fburgerdev/project-atlas']).join(', ')+'. Discuss and inspect normally. When Florian asks to build, use queue_build with his complete agreed brief instead of implementing in this thread or starting stack tasks. End the turn after queuing. Existing branches with implementation already underway may finish their work.'),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],

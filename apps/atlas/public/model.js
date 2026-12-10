@@ -27,6 +27,24 @@ export function unmetRequired(app, registry, checks) {
 
 export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 
+export function launcherAction(app, live, runners = []) {
+  const installs = app.installs || [];
+  const here = live.selfDevice || live.devices.find(d => d.self)?.id;
+  const local = installs.find(i => i.device === here);
+  const runner = runners.find(r => app.path === 'apps/' + r.name);
+  const probe = i => live.probes?.[installKey(app.id, i.device)];
+  const reachable = [local, ...installs].find(i => i && /^https?:\/\//i.test(i.url) && probe(i) === 'up');
+  if (reachable) return { label: 'Open', url: reachable.url, device: reachable.device };
+  if (local?.desktop && probe(local) === 'up') return { label: 'Open', desktop: true, device: here };
+  if (runner?.state === 'up' && runner.port)
+    return { label: 'Open', url: `http://127.0.0.1:${runner.port}/`, device: here };
+  if (runner && ['stopped', 'crashed'].includes(runner.state))
+    return { label: 'Start', runner: runner.name, device: here };
+  if ((!runner && (!installs.length || (here && !local))) || (local?.desktop && probe(local) === 'down'))
+    return { label: 'Install', device: here };
+  return { label: 'Details' };
+}
+
 // What to show for one install: blocked (a required capability is missing) wins over up/down.
 export function installState(app, install, registry, checks, probes = {}) {
   if (unmetRequired(app, registry, checks).length) return 'blocked';

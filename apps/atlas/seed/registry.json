@@ -193,6 +193,16 @@
       }
     },
     {
+      "id": "ktesios",
+      "name": "Ktesios",
+      "about": "Private server files and their versions",
+      "repo": "fburgerdev/project-atlas",
+      "path": "apps/ktesios",
+      "requires": [],
+      "optional": [],
+      "installs": []
+    },
+    {
       "id": "chronos",
       "name": "Chronos",
       "about": "The calendar",

@@ -6,8 +6,15 @@ import { renderDiff } from '/diff.js';
 import { clarificationCard } from '/clarification.js';
 import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { parseMail, serializeMail } from '/mail.js';
+import { browserLinks } from '/browser-links.js';
 
 const $ = (id) => document.getElementById(id);
+const { open: openBrowserLink, click: openExternalAnchor } = browserLinks({
+  page: location, openHome: url => api('POST', '/api/browser/open', { url }),
+  openNative: url => window.open(url, '_blank', 'noopener'), onError: err => toast(err.message),
+});
+document.addEventListener('click', openExternalAnchor);
+document.addEventListener('auxclick', openExternalAnchor);
 const els = {
   app: $('app'), lists: $('rail-lists'), paneQueue: $('pane-queue'), paneFolders: $('pane-folders'), brain: $('brain'), head: $('thread-head'),
   scroller: $('scroller'), messages: $('messages'), composer: $('composer'), input: $('input'),
@@ -2516,7 +2523,7 @@ async function renderCard(t) {
       await flush();
       if (outcome === 'accepted' && !work) {
         await copyFilled(area.value).catch(() => {});
-        if (card.link) window.open(card.link, '_blank', 'noopener');
+        if (card.link) await openBrowserLink(card.link);
       }
       const out = await api('POST', `/api/threads/${t.id}/card`, { outcome, reason: reason.value });
       S.threads.set(t.id, out.thread);
@@ -3075,14 +3082,32 @@ async function showRepo(panel) {
     body.append(h('p', { class: 'panel-note' }, 'Pick a repo, or just tell Claude in the thread which one to work in.'));
     return;
   }
-  let st;
-  try { st = (await api('GET', `/api/threads/${threadId}/repo`)).status; } catch (err) {
+  let st, buildQueue;
+  try { ({status:st,buildQueue} = await api('GET', `/api/threads/${threadId}/repo`)); } catch (err) {
     body.append(h('p', { class: 'panel-note is-error' }, err.message));
     return;
   }
   if (S.panel !== panel) return;
   const tools = [h('a', { class: 'btn btn-quiet', href: st.url, target: '_blank', rel: 'noopener' }, 'GitHub')];
   panelFrame(st.repo, tools, body);
+  if (buildQueue?.builder || buildQueue?.waiting.length) {
+    body.append(h('h3',{class:'repo-h'},'Build queue'));
+    if (buildQueue.builder) body.append(h('button',{class:'btn btn-quiet',type:'button',onclick:()=>{
+      closePanel(); openThread(buildQueue.builder);
+    }},'Open batch · '+buildQueue.active.join(', ')));
+    const list=h('ol',{class:'repo-commits'});
+    buildQueue.waiting.forEach((item,index)=>{
+      const row=h('li',{},item.title);
+      if(index) row.append(h('button',{class:'btn btn-quiet',type:'button',onclick:async()=>{
+        try {
+          await api('POST',`/api/threads/${threadId}/repo/build-order`,{item:item.id});
+          showRepo(panel);
+        } catch(err){toast(err.message);}
+      }},'Move up'));
+      list.append(row);
+    });
+    body.append(list);
+  }
 
   if (st.holder) body.append(h('p', { class: 'panel-note repo-busy' }, `${st.holderJob ? st.holder : `“${st.holder}”`} is working in this repo right now. This thread waits for it before Claude touches the repo.`));
   if (!st.cloned || !st.branch) {
@@ -3104,7 +3129,7 @@ async function showRepo(panel) {
       h('button', { class: 'btn', type: 'button', onclick: async (e) => {
         const btn = e.currentTarget; // gone from the event once it awaits
         btn.disabled = true;
-        try { const out = await api('POST', `/api/threads/${threadId}/repo/push`, {}); toast('Pushed.'); window.open(out.compare, '_blank', 'noopener'); showRepo(panel); } catch (err) { toast(err.message); btn.disabled = false; }
+        try { const out = await api('POST', `/api/threads/${threadId}/repo/push`, {}); toast('Pushed.'); await openBrowserLink(out.compare); showRepo(panel); } catch (err) { toast(err.message); btn.disabled = false; }
       } }, st.pushed ? 'Open pull request' : 'Push and open pull request'),
       armedButton(`Merge into ${st.main}`, `Merge into ${st.main} and push`, async () => {
         await api('POST', `/api/threads/${threadId}/repo/merge`, {});
@@ -3152,6 +3177,42 @@ function showFiles() {
   ));
 }
 
+function ktesiosDialog(threadId, name, v) {
+  const field = h('input', { value: name, required: true, 'aria-label': 'Destination path' });
+  const status = h('p', { role: 'status' });
+  const submit = h('button', { type: 'submit', class: 'btn' }, 'Save');
+  const dialog = h('dialog', { class: 'ktesios-dialog', 'aria-label': 'Save to Ktesios' });
+  const close = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => dialog.close() }, 'Close');
+  const linkActions = (label, href) => h('p', {},
+    h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label), ' ',
+    h('button', { type: 'button', class: 'btn btn-quiet', onclick: async () => {
+      try { await navigator.clipboard.writeText(href); toast('Link copied.'); }
+      catch { toast('Use the link’s context menu to copy its address.'); }
+    } }, 'Copy link'));
+  const form = h('form', { onsubmit: async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    field.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      const saved = await api('POST', '/api/threads/' + threadId + '/artifact/ktesios', { name, v, path: field.value });
+      form.replaceChildren(h('p', { role: 'status' }, 'Saved to ' + saved.path),
+        linkActions('Current file', saved.current), linkActions('Pinned version', saved.pinned), close);
+      close.focus();
+    } catch (error) {
+      status.textContent = error.message;
+      submit.disabled = false;
+      field.disabled = false;
+    }
+  } }, h('h2', {}, 'Save to Ktesios'), h('label', {}, 'Destination path ', field), status, submit, ' ', close);
+  dialog.append(form);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  field.focus();
+}
+
 async function showArtifact(panel) {
   const { threadId, name } = panel;
   const info = (S.view?.artifacts || []).find((a) => a.name === name);
@@ -3181,6 +3242,9 @@ async function showArtifact(panel) {
   }
   if (S.config.local) tools.push(h('button', { class: 'btn btn-quiet', type: 'button', title: 'Open with the program your computer uses for this kind of file', onclick: () => api('POST', `/api/threads/${threadId}/artifact/open`, { name }).catch((e) => toast(e.message)) }, 'Open in app'));
   tools.push(h('a', { class: 'btn btn-quiet', href: `${url}&download=1` }, 'Download'));
+  const saveButton = h('button', { type: 'button', class: 'btn btn-quiet', hidden: isText,
+    onclick: () => ktesiosDialog(threadId, name, v) }, 'Save to Ktesios');
+  if (info && !info.mail && !/\.(age|agekey)$/i.test(name)) tools.push(saveButton);
 
   const body = h('div', { class: 'panel-body quotable', dataset: { quoteSource: source } });
   panelFrame(name, tools, body);
@@ -3190,6 +3254,7 @@ async function showArtifact(panel) {
     if (isText) {
       text = await (await fetch(url)).text();
       if (S.panel !== panel) return;
+      saveButton.hidden = Boolean(parseMail(text));
       // A mail is shown without its header lines; they are on the card.
       const shown = (t) => {
         const m = parseMail(t);
