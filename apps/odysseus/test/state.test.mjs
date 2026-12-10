@@ -83,7 +83,7 @@ test('moving a tab reorders, pins by dropping into pinned, and crosses spaces', 
   S.moveTab(state, tabs[0].id, { spaceId: space.id, list: 'pinned', index: 0 });
   assert.deepEqual(space.pinned, [tabs[0].id]);
   assert.ok(state.tabs[tabs[0].id].pinnedUrl);
-  const other = S.addSpace(state, 'Work');
+  const other = S.getSpace(state, 'hestia');
   S.switchSpace(state, space.id);
   S.moveTab(state, tabs[1].id, { spaceId: other.id, list: 'tabs', index: 0 });
   assert.deepEqual(other.tabs, [tabs[1].id]);
@@ -110,13 +110,13 @@ test('archiving after 0 hours means never', () => {
 
 test('reopening the last closed tab brings it back into its space', () => {
   const { state, tabs } = withTabs(2);
-  const work = S.addSpace(state, 'Work');
+  const work = S.getSpace(state, 'hestia');
   const t = S.openTab(state, 'https://work.org/', { spaceId: work.id });
   S.closeTab(state, t.id);
   S.switchSpace(state, S.activeSpace(state).id);
   const back = S.reopenLastClosed(state);
   assert.equal(back.url, 'https://work.org/');
-  assert.equal(S.spaceOfTab(state, back.id).id, work.id);
+  assert.equal(S.spaceOfTab(state, back.id).id, 'home');
   assert.equal(state.archive.length, 0);
 });
 
@@ -130,18 +130,6 @@ test('split view shows two tabs while one of them is active', () => {
   assert.deepEqual(S.visibleTabs(state), [tabs[1].id]);
   S.closeTab(state, tabs[0].id);
   assert.equal(space.split, null);
-});
-
-test('removing a space archives its tabs; the last space stays', () => {
-  const state = S.createState();
-  const home = S.activeSpace(state);
-  assert.deepEqual(S.removeSpace(state, home.id), []);
-  const work = S.addSpace(state, 'Work');
-  const t = S.openTab(state, 'https://w.org/', { spaceId: work.id });
-  assert.deepEqual(S.removeSpace(state, work.id), [t.id]);
-  assert.equal(state.spaces.length, 1);
-  assert.equal(state.activeSpaceId, home.id);
-  assert.equal(state.archive[0].url, 'https://w.org/');
 });
 
 test('a saved state loads back the same, and broken parts are repaired', () => {
@@ -162,39 +150,24 @@ test('a saved state loads back the same, and broken parts are repaired', () => {
   assert.equal(fixed.settings.archiveAfterHours, 2);
   assert.equal(fixed.settings.sidebarWidth, S.DEFAULT_SETTINGS.sidebarWidth);
 
-  assert.equal(S.loadState(null).spaces.length, 1);
-  assert.equal(S.loadState({ spaces: [] }).spaces.length, 1);
+  assert.equal(S.loadState(null).spaces.length, 2);
+  assert.equal(S.loadState({ spaces: [] }).spaces.length, 2);
 });
 
-test('back to the last space toggles between the two most recent', () => {
-  const state = S.createState(); // Home
-  const home = S.activeSpace(state);
-  const kstw = S.addSpace(state, 'KStW');
-  const yt = S.addSpace(state, 'YouTube Channel');
-  S.switchSpace(state, kstw.id);
-  S.toggleLastSpace(state);
-  assert.equal(state.activeSpaceId, yt.id);
-  S.toggleLastSpace(state);
-  assert.equal(state.activeSpaceId, kstw.id);
-  // opening a tab in another space counts as going there
-  const t = S.openTab(state, 'https://h.org/', { spaceId: home.id, background: true });
-  S.activateTab(state, t.id);
-  S.toggleLastSpace(state);
-  assert.equal(state.activeSpaceId, kstw.id);
-});
-
-test('number keys: the areas 1 to 8 in order, Home always 9', () => {
-  const state = S.createState(); // Home first
-  const home = S.activeSpace(state);
-  const a = S.addSpace(state, 'KStW');
-  const b = S.addSpace(state, 'Farmer Coalition');
-  const n = S.spaceNumbers(state);
-  assert.equal(n.get(a.id), 1);
-  assert.equal(n.get(b.id), 2);
-  assert.equal(n.get(home.id), 9);
-  assert.equal(S.spaceForNumber(state, 9).id, home.id);
-  assert.equal(S.spaceForNumber(state, 2).id, b.id);
-  assert.equal(S.spaceForNumber(state, 5), null);
+test('fixed spaces and explicit handoff keep the original tab and follow it', () => {
+  const { state, tabs } = withTabs(2);
+  const tab = tabs[0];
+  S.pinTab(state, tab.id);
+  for (const owner of ['hestia', 'home']) {
+    S.handoffTab(state, tab.id);
+    assert.equal(S.activeSpace(state).id, owner);
+    assert.deepEqual(S.activeSpace(state).pinned, [tab.id]);
+    assert.equal(state.tabs[tab.id], tab);
+    assert.equal(S.activeSpace(state).activeTabId, tab.id);
+  }
+  S.switchSpace(state, 'hestia');
+  const opened = S.openTab(state, 'https://home.example');
+  assert.equal(S.spaceOfTab(state, opened.id).id, 'home');
 });
 
 test('whether the sidebar is hidden is saved and survives a restart', () => {
@@ -206,20 +179,21 @@ test('whether the sidebar is hidden is saved and survives a restart', () => {
   assert.equal(S.loadState({ spaces: [] }).settings.sidebarHidden, false);
 });
 
-test('alignAreas: areas become spaces in the brain order, other spaces go to the archive, Home is last', () => {
-  const state = S.createState();
-  const mine = S.addSpace(state, 'Reading');
-  const tab = S.openTab(state, 'https://read.org/', { spaceId: mine.id });
-  const kstw = S.addSpace(state, 'kstw'); // adopted by name, any case
-  const removed = [];
-  const changed = S.alignAreas(state, [{ name: 'KStW' }, { name: 'Social Life' }], removed);
-  assert.equal(changed, true);
-  assert.deepEqual(state.spaces.map((s) => s.name), ['KStW', 'Social Life', 'Home']);
-  assert.equal(state.spaces[0].id, kstw.id);
-  assert.equal(state.spaces[1].id, 'area-social-life');
-  assert.deepEqual(removed, [tab.id]);
-  assert.ok(state.archive.some((a) => a.url === 'https://read.org/'));
-  assert.equal(S.alignAreas(state, [{ name: 'KStW' }, { name: 'Social Life' }]), false);
-  assert.equal(S.alignAreas(state, []), false);
-  assert.equal(S.activeSpace(state) !== null, true);
+test('legacy membership survives migration, shared pin sync and subsequent reload', () => {
+  const old = { activeSpaceId: 'area-math', spaces: [
+    { id: 'old-home', name: 'Home', tabs: ['a'] },
+    { id: 'area-math', name: 'Math', pinned: ['p'], tabs: ['b'], activeTabId: 'b' },
+  ], tabs: { a: { url: 'https://a.org' }, p: { url: 'https://p.org/current', pinnedUrl: 'https://p.org' }, b: { url: 'https://b.org' } } };
+  const migrated = S.loadState(old);
+  assert.deepEqual(migrated.spaces.map(s => s.name), ['Home', 'Hestia']);
+  assert.deepEqual(S.activeSpace(migrated).tabs, ['a', 'b']);
+  assert.equal(S.activeSpace(migrated).activeTabId, 'b');
+  assert.deepEqual(S.archiveStale(migrated), []);
+  const { items, session } = S.splitState(migrated);
+  for (const saved of [S.loadState(migrated), S.joinState(items, session)]) {
+    assert.equal(saved.tabs.p.pinnedUrl, 'https://p.org');
+    assert.equal(saved.tabs.p.url, 'https://p.org/current');
+    assert.deepEqual(saved.tabs.p.legacySpace, { id: 'area-math', name: 'Math' });
+    assert.deepEqual(saved.tabs.b.legacySpace, saved.tabs.p.legacySpace);
+  }
 });

@@ -33,16 +33,20 @@ function importDia(state, text, now = Date.now()) {
   const counts = { spaces: 0, pinned: 0, tabs: 0, skipped: 0 };
   const keepActive = state.activeSpaceId;
   for (const d of parseDiaExport(text)) {
-    let space = state.spaces.find((s) => s.name.toLowerCase() === d.name.toLowerCase());
-    if (!space) {
-      space = S.addSpace(state, d.name);
-      counts.spaces += 1;
-    }
-    const known = new Set(S.orderedTabs(space).map((id) => state.tabs[id].url));
+    const space = S.getSpace(state, 'home');
+    const area = d.name.toLowerCase();
+    const known = new Set(Object.values(state.tabs)
+      .filter((t) => (t.legacySpace?.name || 'Home').toLowerCase() === area)
+      .flatMap((t) => [t.url, t.pinnedUrl]));
+    const add = (url) => {
+      const tab = S.openTab(state, url, { spaceId: space.id, background: true, now });
+      if (area !== 'home') tab.legacySpace = { id: null, name: d.name };
+      return tab;
+    };
     for (const url of d.pinned) {
       if (known.has(url)) { counts.skipped += 1; continue; }
       known.add(url);
-      const tab = S.openTab(state, url, { spaceId: space.id, background: true, now });
+      const tab = add(url);
       S.pinTab(state, tab.id);
       counts.pinned += 1;
     }
@@ -53,7 +57,7 @@ function importDia(state, text, now = Date.now()) {
       return true;
     });
     for (const url of fresh.reverse()) {
-      S.openTab(state, url, { spaceId: space.id, background: true, now });
+      add(url);
       counts.tabs += 1;
     }
     if (!space.activeTabId) space.activeTabId = S.orderedTabs(space)[0] || null;

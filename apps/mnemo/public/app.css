@@ -1,58 +1,42 @@
-/* Mnemo's layout on top of lib-ui: Amber = the match and the open note, Deep Sea = a link,
-   Moon = everything else. */
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; }
-body { background: var(--night); color: var(--text); font-family: var(--sans); font-size: 14px; display: flex; flex-direction: column; }
-button, input { font: inherit; color: inherit; }
-a { color: var(--sea); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.faint { color: var(--faint); }
-
-.bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: var(--hairline); background: var(--rail); flex-wrap: wrap; }
-.logo { width: 26px; height: 26px; border-radius: var(--radius-tile); }
-.bar h1 { font-family: var(--serif); font-weight: 500; font-size: 18px; margin: 0 6px 0 2px; }
-.search { flex: 1 1 260px; max-width: 520px; background: var(--sunken); border: var(--hairline); border-radius: var(--radius); padding: 7px 11px; }
-.search:focus { outline: none; border-color: var(--amber); }
-.spacer { flex: 1; }
-.seg { display: flex; }
-.seg button { background: var(--panel); border: var(--hairline); border-left: 0; padding: 6px 10px; cursor: pointer; color: var(--muted); }
-.seg button:first-child { border-left: var(--hairline); border-radius: var(--radius) 0 0 var(--radius); }
-.seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
-.seg button.on { background: var(--raised); color: var(--text); }
-
-main { flex: 1; display: flex; min-height: 0; }
-.results { width: 360px; flex-shrink: 0; overflow-y: auto; border-right: var(--hairline); background: var(--ground); }
-.hit { display: block; padding: 10px 14px; border-bottom: var(--hairline); color: var(--text); cursor: pointer; }
-.hit:hover { background: var(--panel); text-decoration: none; }
-.hit.on { background: var(--raised); box-shadow: inset 2px 0 0 var(--amber); }
-.hit .t { font-weight: 600; }
-.hit .p { color: var(--faint); font-size: 12px; margin: 2px 0 4px; }
-.hit .s { color: var(--muted); font-size: 13px; line-height: 1.4; }
-mark { background: none; color: var(--amber); }
-
-.note { flex: 1; overflow-y: auto; padding: 22px 34px 60px; max-width: 900px; line-height: 1.55; color: var(--read); }
-.note h1, .note h2, .note h3 { font-family: var(--serif); font-weight: 500; color: var(--text); }
-.note h1 { font-size: 26px; margin: 0 0 4px; }
-.note .path { color: var(--faint); font-size: 12px; margin-bottom: 14px; }
-.note .fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; background: var(--panel); border: var(--hairline); border-radius: var(--radius-panel); padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
-.note .fields b { color: var(--muted); font-weight: 500; }
-.note ul { padding-left: 20px; }
-.note li { margin: 3px 0; }
-.note code { font-family: var(--mono); font-size: 12.5px; background: var(--sunken); padding: 1px 5px; border-radius: 4px; }
-.note pre { background: var(--sunken); padding: 10px 12px; border-radius: var(--radius); overflow-x: auto; }
-.note table { border-collapse: collapse; margin: 10px 0; font-size: 13px; }
-.note td, .note th { border: var(--hairline); padding: 4px 8px; text-align: left; vertical-align: top; }
-.note blockquote { margin: 8px 0; padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
-.note a.missing { color: var(--soft-red); }
-.side { margin-top: 30px; border-top: var(--hairline); padding-top: 14px; font-size: 13px; }
-.side h3 { font-size: 15px; margin: 14px 0 6px; }
-.side .row { padding: 4px 0; color: var(--muted); }
-.side .row a { margin-right: 8px; }
-.side .ver { cursor: pointer; }
-
-@media (max-width: 760px) {
-  main { flex-direction: column; }
-  .results { width: auto; max-height: 40vh; border-right: 0; border-bottom: var(--hairline); }
-  .note { padding: 16px; }
+* { box-sizing: border-box }
+body { margin: 0; display: grid; grid-template-columns: clamp(235px, 26vw, 350px) 1fr; height: 100dvh; background: var(--ground); color: var(--text); font: 15px var(--sans) }
+aside { min-height: 0; display: flex; flex-direction: column; background: var(--rail); border-right: var(--hairline) }
+header { display: flex; gap: 12px; align-items: center; padding: 20px; font: 24px var(--serif) }
+aside h2 { margin: 4px 20px 10px; font-size: 13px; color: var(--muted) }
+nav { overflow: auto; flex: 1; padding: 0 12px 12px; font-size: 14px }
+nav details { margin-left: 12px }
+nav > details { margin-left: 0 }
+nav summary, nav a { padding: 5px 8px; cursor: pointer; border-radius: var(--radius); overflow-wrap: anywhere }
+nav a { display: block; color: var(--moon); text-decoration: none }
+details > a { margin-left: 12px }
+nav :is(a,summary):hover, button:hover { background: var(--panel) }
+a[aria-current] { color: var(--amber); background: var(--raised) }
+footer { padding: 14px 18px; border-top: var(--hairline) }
+button, input { font: inherit; background: var(--sunken); color: var(--text); border: var(--hairline); padding: 7px 12px; border-radius: var(--radius) }
+button { cursor: pointer }
+button:disabled { opacity: .6; cursor: default }
+#update, #save { color: var(--amber) }
+#status, #path, #feedback { color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+#status { margin: 8px 0 0 }
+main { overflow: auto; min-width: 0; padding: clamp(18px,4vw,60px) }
+#path { margin-bottom: 12px }
+article { max-width: 80ch; color: var(--read); line-height: 1.65; overflow-wrap: anywhere }
+article h1, article h2, article h3, dialog h2 { font-family: var(--serif); font-weight: 500; line-height: 1.25 }
+article > :first-child { margin-top: 0 }
+article a { color: var(--sea) }
+pre, code { font-family: var(--mono); background: var(--sunken); border-radius: 4px }
+pre { padding: 14px; overflow: auto }
+blockquote { border-left: 2px solid var(--line); margin-left: 0; padding-left: 14px }
+.table { overflow-x: auto }
+table { border-collapse: collapse }
+td, th { border: var(--hairline); padding: 5px 10px; text-align: left }
+dialog { width: min(340px,90vw); border: var(--hairline); border-radius: var(--radius-panel); background: var(--panel); color: var(--text); padding: 22px }
+dialog::backdrop { background: #0009 }
+dialog input { display: block; width: 100%; margin-top: 8px }
+@media (max-width: 650px) {
+  body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr) }
+  aside { border: 0; border-bottom: var(--hairline) }
+  header { padding: 8px 16px; font-size: 18px }
+  nav { max-height: 20dvh }
+  footer { padding: 6px 16px }
 }

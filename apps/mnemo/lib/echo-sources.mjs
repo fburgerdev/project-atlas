@@ -1,0 +1,101 @@
+import { reader, date } from './echo-sources/io.mjs';
+import { collectHermes } from './echo-sources/hermes.mjs';
+import { collectHestia } from './echo-sources/hestia.mjs';
+
+async function chronos(io, out) {
+  const store = await io.json('apps/chronos/entries.json');
+  if (!store) return;
+  const time = e => Date.parse(e.start);
+  const rows = [...store.entries].sort((a,b) => time(a) - time(b) || a.id.localeCompare(b.id));
+  const entries = rows.map(e => ['## ' + e.title, e.start + ' – ' + e.end + (e.allDay ? ' (all day, end exclusive)' : ''),
+    e.project, e.kind, e.location, e.notes, e.guests?.join(', ')].filter(Boolean).join('\n\n'));
+  out.files.push({ path: 'Core/Calendar.md', content: ['# Calendar', ...entries].join('\n\n') + '\n' });
+}
+
+async function athena(io, out) {
+  for (const filename of await io.names('apps/athena/workflows')) {
+    if (!/^[a-z0-9][a-z0-9-]*\.json$/.test(filename)) continue;
+    const workflow = filename.slice(0, -5);
+    const definition = await io.json('apps/athena/workflows/' + filename);
+    if (definition.instructions) out.files.push({ path: 'Agent/Athena/' + workflow + '.md', content: definition.instructions + '\n' });
+    const tree = await io.json('apps/athena/trees/' + filename);
+    const containers = new Set(Object.values(definition.types).flatMap(type => type.parents));
+    for (const n of tree?.nodes || []) {
+      if (!Object.hasOwn(definition.types, n.type)) throw new Error('Unknown Athena node type in ' + filename);
+      out.nodes.push({ id: workflow + ':' + n.id, parentId: n.parent ? workflow + ':' + n.parent : null,
+        title: n.title, terminal: !containers.has(n.type), archived: n.archived === true,
+        content: ['# ' + n.title, n.type, n.state, n.condition].filter(Boolean).join('\n\n') + '\n' });
+    }
+  }
+}
+
+function page(row) {
+  try {
+    const url = new URL(row.url);
+    if (!['http:', 'https:'].includes(url.protocol)) return '';
+    // A visited URL can contain a signed query, an OAuth fragment or HTTP credentials.
+    url.username = url.password = url.search = url.hash = '';
+    return [date(row.closedAt || row.lastVisit), row.title, url.href].filter(Boolean).join(' · ');
+  } catch { return ''; }
+}
+
+async function browsing(io, out) {
+  for (const device of await io.names('devices', true)) {
+    const folder = 'devices/' + device + '/odysseus/';
+    const history = await io.json(folder + 'history.json');
+    const session = await io.json(folder + 'session.json');
+    for (const [label, rows] of [['History', history], ['Archive', session?.archive]]) {
+      if (!rows) continue;
+      out.files.push({ path: 'Browsing/' + device + '/' + label + '.md',
+        content: ['# ' + label, ...rows.map(page).filter(Boolean)].join('\n\n') + '\n' });
+    }
+  }
+  for (const file of await io.names('apps/odysseus/items/space')) {
+    if (!file.endsWith('.json')) continue;
+    const item = await io.json('apps/odysseus/items/space/' + file);
+    if (item.deleted || item.kind !== 'space') continue;
+    out.files.push({ path: 'Browsing/Spaces/' + file.slice(0,-5) + '.md',
+      content: ['# ' + item.data.name, ...(item.data.pinned || []).map(page).filter(Boolean)].join('\n\n') + '\n' });
+  }
+}
+
+// Threads, working documents, shown mail drafts and guidance have canonical Hestia
+// exports in the vault. Its mirrored restore data includes unsubmitted input and
+// tool transcripts. Only the publisher can decide what else to expose.
+// Additional apps may publish inline Markdown at apps/<app>/echo-publication.json
+// {"version":1,"files":[{"path":"Agent/Deadalus.md","content":"..."}]}.
+// A publication is data, never a list of source paths to open.
+const roots = {
+  deadalus: ['Agent/', 'Artifacts/'], hestia: ['Threads/', 'Work/', 'Artifacts/Mails/'],
+  athena: ['Core/', 'Agent/'], hermes: ['Contacts/'], odysseus: ['Browsing/'], chronos: ['Core/Calendar.md'],
+};
+async function published(io, out) {
+  for (const [app, allowed] of Object.entries(roots)) {
+    const publication = await io.json('apps/' + app + '/echo-publication.json');
+    if (!publication) continue;
+    if (publication.version !== 1 || !Array.isArray(publication.files)) throw new Error('Unsupported Echo publication from ' + app);
+    for (const file of publication.files) {
+      if (typeof file?.content !== 'string' || typeof file.path !== 'string' || !file.path.endsWith('.md') ||
+          !allowed.some(p => p.endsWith('/') ? file.path.startsWith(p) : file.path === p) ||
+          file.path.split('/').some(s => !s || s.startsWith('.') || /[\\:\x00-\x1f]/.test(s))) throw new Error('Invalid Echo publication path from ' + app);
+      const old = out.files.findIndex(f => f.path === file.path);
+      const record = { path: file.path, content: file.content };
+      if (old < 0) out.files.push(record);
+      else out.files[old] = record;
+    }
+  }
+}
+
+// dataRoot is the checkout containing apps/ and devices/. Read fresh on every call.
+export async function collectEchoSources({ dataRoot }) {
+  const out = { files: [], nodes: [], people: [], messages: [] };
+  if (!dataRoot) return out;
+  const io = reader(dataRoot);
+  await collectHermes(io, out);
+  await collectHestia(io, out);
+  await chronos(io, out);
+  await athena(io, out);
+  await browsing(io, out);
+  await published(io, out);
+  return out;
+}

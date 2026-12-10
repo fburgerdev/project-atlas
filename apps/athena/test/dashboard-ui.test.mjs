@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { headlessResult } from '../../../scripts/headless-result.mjs';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -60,6 +59,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(!get('refresh').disabled && get('status').textContent.includes('503'),'retry');
       document.body.dataset.result='passed';
     } catch (e) {document.body.dataset.result=e.message;}
+    await fetch('/result',{method:'POST',body:document.body.dataset.result});
   };
   // Give each size a fresh dashboard in the same browser session.
   const runWidths = async () => {
@@ -83,8 +83,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     finally { await fetch('/finished'); }
   };
   let posts = 0;
-  let releaseLoad;
-  const finished=new Promise(resolve=>{releaseLoad=resolve;});
+  let report;
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -98,13 +97,12 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     } else if(req.url==='/dashboard') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
-      res.end(html.replace('</body>', '<script>window.exercise='+exercise.toString()+'</script></body>'));
-    } else if (req.url==='/pending') {
-      await finished;
+      res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+    } else if(req.url==='/result' && req.method==='POST') {
+      let result='';
+      for await(const part of req) result+=part;
       res.end();
-    } else if (req.url==='/finished') {
-      releaseLoad();
-      res.end();
+      report(result);
     } else if (assets[req.url]) {
       const [type,file]=assets[req.url];
       res.setHeader('content-type',type); res.end(await readFile(file));
@@ -123,10 +121,13 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   t.after(()=>{releaseLoad?.();server.close();server.closeAllConnections();});
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
-  const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
-    '--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update','--user-data-dir='+profile,
-    '--window-size=1280,960','--dump-dom','http://127.0.0.1:'+server.address().port],
-    {timeout:120000,windowsHide:true});
-  assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
-  assert.equal(posts,4);
+  for (const width of [1200,480]) {
+    posts=0;
+    const result=new Promise(resolve=>{report=resolve;});
+    const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
+      '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
+      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result);
+    assert.equal(outcome,'passed');
+    assert.equal(posts,2);
+  }
 });

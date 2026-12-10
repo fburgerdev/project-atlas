@@ -82,7 +82,7 @@ const brainReady = () => until(async () => { const s = (await call('GET', '/api/
 
 test('a turn cut off by the limit is held, takes what he adds, and carries on by itself', async () => {
   await brainReady();
-  const id = (await call('POST', '/api/threads', { text: 'Write the plan LIMIT-TEST=1500' })).data.thread.id;
+  const id = (await call('POST', '/api/threads', { text: 'Write the plan LIMIT-TEST=10000' })).data.thread.id;
   const h = await held(id);
   assert.equal(h.thread.state, 'working', 'not in the inbox');
   assert.equal(h.thread.error, '');

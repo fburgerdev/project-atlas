@@ -1047,6 +1047,8 @@ export async function autoPush(threadId) {
   const dir = dirOf(full);
   return serial(full, async () => {
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then((o) => o.trim(), () => '');
+    const builder=store.getThread(threadId);
+    if(builder.kind==='batch-builder' && (!has || builder.batchHead!==has)) return false;
     if (!has) return false;
     const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then((o) => o.trim(), () => '');
     if (remote === has) return false;
@@ -1133,20 +1135,21 @@ export async function push(threadId) {
   const dir = dirFor(threadId, thread.repo);
   return serial(thread.repo, async () => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
+    if(thread.kind==='batch-builder' && thread.batchHead!==(await git(dir,['rev-parse',thread.repoBranch])).trim()) throw Error('Finish all batch items before pushing.');
     await git(dir, ['push', '--quiet', '-u', 'origin', thread.repoBranch], { timeout: 180_000 });
     log(`repos: pushed ${thread.repoBranch} to ${thread.repo}`);
     return compareUrl(thread.repo, thread.repoMain || 'main', thread.repoBranch);
   });
 }
 
-// Merges into main go one at a time per repo, also in a parallel repo: ship.js brings the
-// branch up to date with main, tests it and merges it inside this, so two branches that each
-// pass their tests cannot break main together.
-const merging = new Map(); // repo key -> promise
-export function withMergeLock(full, fn) {
-  const k = key(full);
+// Each target advances in order. Separate stack branches can wait on CI concurrently.
+const merging = new Map();
+export function withMergeLock(full, base, fn) {
+  const k = JSON.stringify([key(full), base]);
   const run = (merging.get(k) || Promise.resolve()).then(fn, fn);
-  merging.set(k, run.catch(() => {}));
+  const tail = run.then(clear, clear);
+  merging.set(k, tail);
+  function clear() { if (merging.get(k) === tail) merging.delete(k); }
   return run;
 }
 
@@ -1196,12 +1199,22 @@ async function mergeTree(full, base) {
   return md;
 }
 
+export async function publishChecked(dir, branch, { base, head, tip }) {
+  // Both refs change together. A push from a second Hestia instance during CI
+  // invalidates the candidate, even if it moved only the source branch.
+  await git(dir, ['merge-base', '--is-ancestor', tip, head]);
+  await git(dir, ['push', '--quiet', '--atomic',
+    `--force-with-lease=refs/heads/${base}:${tip}`,
+    `--force-with-lease=refs/heads/${branch}:${head}`,
+    'origin', `${head}:refs/heads/${base}`, `:refs/heads/${branch}`], { timeout: 180_000 });
+}
+
 // Merges the thread's branch into main and pushes main. In a repo of one thread at a time
 // this needs the working copy, so the repo must not be in another thread's hands at that
 // moment; in a parallel repo it is done in a worktree of its own (mergeTree), and only an
 // exclusive holder stops it. `locked`: the caller holds the merge lock already.
 // `full`: a repo the thread left earlier (ship.js), instead of the one it is in now.
-export async function merge(threadId, { locked = false, full: which = '' } = {}) {
+export async function merge(threadId, { locked = false, full: which = '', checked = null } = {}) {
   const thread = store.getThread(threadId);
   const full = which || thread?.repo;
   const current = isCurrent(thread, full);
@@ -1222,19 +1235,27 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
       if (!parallel && (await dirty(dir))) await commitLeftovers(dir, 'Work in progress, saved before a merge');
       const ahead = (await git(dir, ['rev-list', '--count', `origin/${base}..${branch}`])).trim();
       if (ahead === '0') throw new Error('There is nothing on this branch that main does not have.');
-      const at = parallel ? await mergeTree(full, base) : dir;
-      if (!parallel) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);
-      try {
-        await git(at, [...(await identity(at)), 'merge', '--quiet', '--no-ff', '-m', `Merge "${thread.title}" (${branch})`, branch]);
-      } catch {
-        await git(at, ['merge', '--abort']).catch(() => {});
-        if (!parallel) await git(dir, ['checkout', '--quiet', branch]).catch(() => {});
-        throw new Error(CLASH(base));
+      if (checked) {
+        const head = (await git(dir, ['rev-parse', branch])).trim();
+        if (head !== checked.head || base !== checked.base || store.getThread(threadId)?.state === 'working') {
+          throw new Error('The branch changed during testing. The merge needs a fresh check.');
+        }
+        await publishChecked(dir, branch, checked);
+      } else {
+        const at = parallel ? await mergeTree(full, base) : dir;
+        if (!parallel) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);
+        try {
+          await git(at, [...(await identity(at)), 'merge', '--quiet', '--no-ff', '-m', `Merge "${thread.title}" (${branch})`, branch]);
+        } catch {
+          await git(at, ['merge', '--abort']).catch(() => {});
+          if (!parallel) await git(dir, ['checkout', '--quiet', branch]).catch(() => {});
+          throw new Error(CLASH(base));
+        }
+        await git(at, ['push', '--quiet', 'origin', parallel ? `HEAD:refs/heads/${base}` : base], { timeout: 180_000 });
       }
-      await git(at, ['push', '--quiet', 'origin', parallel ? `HEAD:refs/heads/${base}` : base], { timeout: 180_000 });
       if (parallel) await git(dir, ['fetch', '--quiet', 'origin']).catch(() => {});
       const pushed = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then(() => true, () => false);
-      if (pushed) await git(dir, ['push', '--quiet', 'origin', '--delete', branch]).catch(() => {});
+      if (!checked && pushed) await git(dir, ['push', '--quiet', 'origin', '--delete', branch]).catch(() => {});
       // The branch goes once nothing has it checked out: its worktree goes, or the main copy
       // goes back to main (only this thread works there while its branch is checked out).
       if (apart) await removeWorktree(full, threadId);
@@ -1249,7 +1270,7 @@ export async function merge(threadId, { locked = false, full: which = '' } = {})
       log(`repos: merged ${branch} into ${full} ${base}`);
       return { base };
     });
-    return await (locked || !parallel ? run() : withMergeLock(full, run));
+    return await (locked || !parallel ? run() : withMergeLock(full, base, run));
   } finally {
     release(full, threadId);
   }
@@ -1466,11 +1487,13 @@ function fakeGithub(method, url, body) {
   // that repo's tests, { conclusion, log }; without the file no run has started.
   const runs = /^\/repos\/([^/]+)\/([^/]+)\/commits\/[^/]+\/check-runs/.exec(url);
   const jobLog = /^\/repos\/([^/]+)\/([^/]+)\/actions\/jobs\/\d+\/logs$/.exec(url);
-  if (method === 'GET' && (runs || jobLog)) {
-    const [, o, r] = runs || jobLog;
+  const workflow = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/tests\.yml\/runs\?/.exec(url);
+  if (method === 'GET' && (runs || jobLog || workflow)) {
+    const [, o, r] = runs || jobLog || workflow;
     let played = null;
     try { played = JSON.parse(fs.readFileSync(path.join(baseDir, o, `${r}.checks.json`), 'utf8')); } catch { /* no run */ }
     if (jobLog) return played?.log || '';
+    if (workflow) return { workflow_runs: played ? [{ head_sha: played.sha, status: 'completed', conclusion: played.conclusion }] : [] };
     if (!played) return { total_count: 0, check_runs: [] };
     return { total_count: 1, check_runs: [{ id: 1, name: 'test', status: 'completed', conclusion: played.conclusion, html_url: `https://github.com/${o}/${r}/actions/runs/1/job/1` }] };
   }

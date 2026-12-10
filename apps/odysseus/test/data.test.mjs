@@ -120,11 +120,11 @@ test('importing Dia fills the existing Home space, keeps the order and skips dou
   const home = S.activeSpace(state);
   S.openTab(state, 'https://calendar.google.com');
   const first = importDia(state, DIA);
-  assert.deepEqual(first, { spaces: 2, pinned: 2, tabs: 3, skipped: 1 });
-  assert.equal(state.spaces.length, 3);
+  assert.deepEqual(first, { spaces: 0, pinned: 2, tabs: 3, skipped: 1 });
+  assert.equal(state.spaces.length, 2);
   assert.equal(state.activeSpaceId, home.id);
-  assert.deepEqual(home.pinned.map((id) => state.tabs[id].url), ['https://mail.google.com/mail/u/0/']);
-  assert.deepEqual(home.tabs.map((id) => state.tabs[id].url), ['https://klips2.uni-koeln.de', 'https://www.ilias.uni-koeln.de', 'https://calendar.google.com']);
+  assert.deepEqual(home.pinned.map((id) => state.tabs[id].url), ['https://mail.google.com/mail/u/0/', 'https://mail.google.com/mail/u/0/#inbox']);
+  assert.deepEqual(home.tabs.map((id) => state.tabs[id].url), ['https://enactus-koeln.de/', 'https://klips2.uni-koeln.de', 'https://www.ilias.uni-koeln.de', 'https://calendar.google.com']);
   const again = importDia(state, DIA);
   assert.equal(again.spaces + again.pinned + again.tabs, 0);
 });

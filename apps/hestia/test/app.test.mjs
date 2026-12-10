@@ -55,7 +55,7 @@ const dataRemote = path.join(dir, 'app-data.git');
 const seed = path.join(dir, 'seed');
 const data = path.join(dir, 'data');
 const port = await freePort();
-const base = `http://localhost:${port}`;
+const base = `http://127.0.0.1:${port}`;
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 git(dir, 'init', '--bare', '-b', 'main', remote);
@@ -88,7 +88,11 @@ const call = async (method, url, body) => {
 const state = async () => (await call('GET', '/api/state')).data;
 const thread = async (id) => (await call('GET', `/api/threads/${id}`)).data;
 const ready = (id) => until(async () => { const t = await thread(id); return t.thread.state === 'ready' ? t : null; }, `thread ${id} ready`);
-const lastRun = (n) => until(async () => { const r = (await call('GET', '/api/brain/runs')).data.runs; return r.length === n && r[0].finishedAt ? r[0] : null; }, `brain update ${n}`);
+const lastRun = (n, observe) => until(async () => {
+  if (observe) await observe();
+  const { runs } = (await call('GET', '/api/brain/runs')).data;
+  return runs.length === n && runs[0].finishedAt ? runs[0] : null;
+}, `brain update ${n}`);
 const artifactText = async (id, name, v) => (await fetch(`${base}/api/threads/${id}/artifact?name=${encodeURIComponent(name)}${v ? `&v=${v}` : ''}`)).text();
 
 let mailThread;
@@ -334,11 +338,13 @@ test('update brain raises the water level to the press, files the notes and empt
   // While it runs, its thread is working: the check for turns that are gone (every 40 ms
   // here) must not call it "closed while Claude was working on this".
   const seen = [];
-  const watch = setInterval(async () => { const th = (await thread(started.threadId).catch(() => null))?.thread; if (th) seen.push(`${th.state}|${th.error}`); }, 25);
+  const observe = async () => {
+    const th = (await thread(started.threadId)).thread;
+    seen.push(`${th.state}|${th.error}`);
+  };
   // A message sent during the update stays below the line.
   await call('POST', `/api/threads/${planThread}/messages`, { text: 'one more thing, after the press' });
-  const run = await lastRun(1);
-  clearInterval(watch);
+  const run = await lastRun(1, observe);
   assert.equal(run.status, 'updated');
   assert.equal(run.notes, true);
   assert.ok(seen.length > 0, 'the update\'s thread was looked at while it ran');
@@ -668,7 +674,7 @@ test('walk mode: the host on the page, with a screen to tell and a connection th
   await new Promise((resolve) => refused.on('error', resolve));
 
   const connect = async (setup) => {
-    const ws = new WebSocket(`ws://localhost:${port}/walk/ws`, { headers: { Origin: base } });
+    const ws = new WebSocket(`${base.replace('http:', 'ws:')}/walk/ws`, { headers: { Origin: base } });
     const heard = [];
     ws.on('message', (raw) => heard.push(JSON.parse(raw.toString())));
     await new Promise((resolve) => ws.on('open', resolve));

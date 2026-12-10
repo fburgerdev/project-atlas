@@ -2244,3 +2244,11 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
 .out.is-armed > .out-row { background: var(--raised); }
 .out.is-armed .out-sub { color: var(--you); }
 .out.is-armed > .out-plus { color: var(--you); opacity: 1; }
+.ktesios-dialog {
+  max-width: min(30rem, 90vw);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+.ktesios-dialog input { display: block; width: 100%; box-sizing: border-box; margin-top: .4rem; }
