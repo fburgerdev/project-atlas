@@ -34,5 +34,6 @@ server.listen(Number(env.PORT || 4760), '127.0.0.1', async () => {
     setTimeout(round, 3 * 60_000).unref();
   }
   await round();
+  process.send?.({ ready: true, port: server.address().port });
 });
 

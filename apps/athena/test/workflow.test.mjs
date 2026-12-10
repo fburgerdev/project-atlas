@@ -4,9 +4,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { createServer } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
 import { openStore } from '../../hermes/lib/sync.mjs';
 import { addMessage, openChats } from '../../hermes/lib/chats.mjs';
 import { createServer as mnemoServer } from '../../mnemo/server.mjs';
@@ -137,25 +136,20 @@ test('published evidence, Mnemo roster context, clarification, and canonical Hes
     if (req.url !== '/api/clarifications/answers?source=athena') return res.writeHead(404).end();
     res.end(JSON.stringify({ answers: cards.answers('athena') }));
   }));
-  const socket = createServer().listen(0, '127.0.0.1');
-  await once(socket, 'listening');
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  const child = spawn(process.execPath, ['server.mjs'], {
-    cwd: new URL('../', import.meta.url), windowsHide: true, stdio: 'ignore',
+  const child = fork(new URL('../server.mjs', import.meta.url), [], {
+    cwd: new URL('../', import.meta.url), windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], execArgv: [],
     env: { ...process.env, ATHENA_CODEX_BIN: path.join(dir, 'no-model'), ATHENA_DATA: path.join(dir, 'athena'),
-      ATLAS_URL: 'off', HESTIA_URL: hestiaUrl, PORT: String(port) },
+      ATLAS_URL: 'off', HESTIA_URL: hestiaUrl, PORT: '0' },
   });
   const exited = once(child, 'exit');
   t.after(async () => { child.kill(); await exited; });
-  athena = 'http://127.0.0.1:' + port;
-  const until = Date.now() + 15000;
-  while (true) {
-    const response = await fetch(athena + '/api/waiting/work').catch(() => null);
-    if (response?.ok && (await response.json()).resolutions.length) break;
-    assert.ok(child.exitCode === null && Date.now() < until, 'Athena startup did not consume the answer');
-    await delay(50);
-  }
+  const [ready] = await Promise.race([
+    once(child, 'message', { signal: AbortSignal.timeout(120000) }),
+    exited.then(([code]) => { throw Error('Athena exited during startup: ' + code); }),
+  ]);
+  assert.equal(ready.ready, true);
+  athena = 'http://127.0.0.1:' + ready.port;
+  assert.ok((await json(athena + '/api/waiting/work')).resolutions.length, 'Athena startup did not consume the answer');
   const work = await refresh();
   const [resolution] = work.list();
   assert.equal(resolution.line, line);

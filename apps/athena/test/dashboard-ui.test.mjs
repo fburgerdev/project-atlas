@@ -60,8 +60,37 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(!get('refresh').disabled && get('status').textContent.includes('503'),'retry');
       document.body.dataset.result='passed';
     } catch (e) {document.body.dataset.result=e.message;}
+    finally { parent.postMessage({ result: document.body.dataset.result, width: innerWidth }, location.origin); }
   };
   let posts = 0;
+  let releasePage;
+  const exerciseFinished = new Promise(resolve => { releasePage = resolve; });
+  // Both viewports use the same headless process. Each iframe has its own document
+  // and viewport; advance only after the actual dashboard has completed its checks.
+  const runViewports = async () => {
+    try {
+      for (const width of [1200, 480]) {
+        const frame = document.createElement('iframe');
+        frame.width = width;
+        frame.height = 800;
+        const finished = new Promise(resolve => {
+          function receive(event) {
+            if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+            removeEventListener('message', receive);
+            resolve(event.data);
+          }
+          addEventListener('message', receive);
+        });
+        frame.src = '/dashboard';
+        document.body.append(frame);
+        const outcome = await finished;
+        if (outcome.width !== width || outcome.result !== 'passed') throw Error(width + 'px: ' + outcome.result);
+        frame.remove();
+      }
+      document.body.dataset.result = 'passed';
+    } catch (e) { document.body.dataset.result = e.message; }
+    finally { await fetch('/exercise-finished'); }
+  };
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -70,9 +99,18 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   };
   const server = createServer(async (req,res)=>{
     if(req.url==='/') {
+      res.setHeader('content-type','text/html');
+      res.end('<body><img hidden src="/await-exercise"><script>('+runViewports.toString()+')()</script></body>');
+    } else if (req.url === '/dashboard') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
-      res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+      res.end(html.replace('</body>', '<script>addEventListener("DOMContentLoaded",'+exercise.toString()+')</script></body>'));
+    } else if (req.url === '/await-exercise') {
+      await exerciseFinished;
+      res.end();
+    } else if (req.url === '/exercise-finished') {
+      releasePage();
+      res.end();
     } else if (assets[req.url]) {
       const [type,file]=assets[req.url];
       res.setHeader('content-type',type); res.end(await readFile(file));
@@ -81,23 +119,20 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
         let body='';
         for await(const part of req) body+=part;
         if(req.method!=='POST' || req.headers['content-type']!=='application/json' || body!=='{}') res.statusCode=400;
-        if(++posts===2) res.statusCode=503;
+        if(++posts%2===0) res.statusCode=503;
       }
       res.setHeader('content-type','application/json'); res.end(JSON.stringify(data));
     } else {res.writeHead(404).end();}
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>server.close());
+  t.after(()=>{ releasePage?.(); server.closeAllConnections(); server.close(); });
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
-  for (const width of [1200,480]) {
-    posts=0;
-    const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
-      '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','--virtual-time-budget=9000','--dump-dom','http://127.0.0.1:'+server.address().port],
-      {timeout:45000,windowsHide:true});
-    assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
-    assert.equal(posts,2);
-  }
+  const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
+    '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
+    '--window-size=1280,900','--dump-dom','http://127.0.0.1:'+server.address().port],
+    {timeout:120000,windowsHide:true});
+  assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
+  assert.equal(posts,4);
 });

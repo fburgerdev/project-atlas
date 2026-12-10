@@ -13,9 +13,17 @@ import { until } from './helpers.mjs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A fake Atlas: the real lease rules, and a switch to make it hang.
+const fixtures = new Set();
+test.afterEach(async () => {
+  atlas.stop();
+  onGranted(null);
+  await Promise.all([...fixtures].filter(f => f.server.listening).map(close));
+  fixtures.clear();
+});
 function fakeAtlas(port = 0) {
   const table = createLeases({});
   const f = { table, hang: false, server: null, url: '' };
+  fixtures.add(f);
   f.server = http.createServer(async (req, res) => {
     if (f.hang) return; // never answers
     let s = '';
@@ -32,7 +40,7 @@ const waitingAt = (f, repo) => (f.table.list().repos.find((r) => r.repo.toLowerC
 const other = (f, repo, kind = 'exclusive') => f.table.ask({ repo, holder: { app: 'other', id: 'x', label: 'someone else' }, kind });
 
 async function connect(f, extra = {}) {
-  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 300, renewMs: 200, pollMs: 40, ...extra });
+  atlas.start({}, { enabled: true, url: f.url, timeoutMs: 10000, renewMs: 200, pollMs: 40, ...extra });
   await until(() => atlas.isUp(), 'the client sees Atlas', 5000);
 }
 
@@ -145,7 +153,7 @@ test('Atlas down: no wait, the lock alone, logged once; registered when Atlas is
 
 test('Atlas hangs: after 2 s at most (here 300 ms) the lock goes on alone', async () => {
   const f = await fakeAtlas();
-  await connect(f);
+  await connect(f, { timeoutMs: 300 });
   f.hang = true;
   const a = jobHolder('hang');
   const t0 = Date.now();

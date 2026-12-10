@@ -76,7 +76,7 @@ const thread = async (id) => (await call('GET', `/api/threads/${id}`)).data;
 const notes = async (id) => (await thread(id)).messages.filter((m) => m.event).map((m) => m.text).join('\n');
 const onMain = (remote) => git(remote, 'ls-tree', '--name-only', 'main');
 
-test('the app is up', async () => {
+test.before(async () => {
   await until(async () => (await call('GET', '/api/state')).data?.brain.brain.ready, 'brain cloned', 45000);
 });
 
@@ -139,6 +139,7 @@ test('a workflow but no run on GitHub: the tests run here after a while, as befo
 
 test('one turn in two repos: both are merged, the first opened first, and the thread stays in the last', async () => {
   const t = (await call('POST', '/api/threads', { text: 'REPO-TEST=first-of-two REPO-TEST=second-of-two change both' })).data.thread;
+  await until(async () => /merged the branch[^\n]*first-of-two/.test(await notes(t.id)), 'first repo merged', 60000);
   const said = await until(async () => { const n = await notes(t.id); return (n.match(/merged the branch/g) || []).length === 2 ? n : null; }, 'both merged', 60000);
   assert.ok(onMain(firstOf2).includes('CHANGED-BY-CLAUDE.md'), 'the repo it left is merged');
   assert.ok(onMain(secondOf2).includes('CHANGED-BY-CLAUDE.md'), 'the repo it ended in is merged');

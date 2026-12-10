@@ -16,10 +16,10 @@ async function fixture(t, workflow) {
     rmSync(dir, { recursive: true, force: true });
   });
   const url = 'http://127.0.0.1:' + server.address().port + '/api/trees/' + workflow;
-  const read = async () => (await fetch(url)).json();
+  const read = async () => (await fetch(url, { headers: { connection: 'close' } })).json();
   let revision = 0;
   async function send(command, status = 200) {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(url, { method: 'POST', headers: { connection: 'close', 'Content-Type': 'application/json' },
       body: JSON.stringify({ revision, ...command }) });
     const data = await res.json();
     assert.equal(res.status, status, JSON.stringify(data));
