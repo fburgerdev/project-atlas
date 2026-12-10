@@ -41,8 +41,7 @@ function continuation(url, box, auth, collection, key) {
   return url;
 }
 
-export function createOutlook({ dir, credentialDir, store, clientId, request = fetch, now = Date.now }) {
-  const credentials = outlookCredentials(dir, credentialDir);
+export function createOutlook({ dir, credentialDir, store, clientId, request = fetch, now = Date.now, credentials = outlookCredentials(dir, credentialDir) }) {
   let auth = credentials.load();
   let pending, access, expiry = 0, queue = Promise.resolve();
   function saveAuth(value) {
