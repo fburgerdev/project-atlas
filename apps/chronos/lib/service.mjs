@@ -504,6 +504,8 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
         if (req.op === 'resolve') {
           const c = s.conflicts[id];
           if (!c) throw fail(404, 'No such conflict');
+          if (req.expectedConflictHash !== undefined && req.expectedConflictHash !== hash(JSON.stringify(c)))
+            throw fail(409, 'The conflict changed before this answer was applied');
           if (!provider.connected() && (google || s.pending[id]?.google))
             throw fail(503, 'Reconnect Google to resolve');
           google ||= s.pending[id]?.google || c.remote?.source?.google;

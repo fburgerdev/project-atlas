@@ -1,5 +1,9 @@
 # Connecting Gmail and Google Calendar
 
+When Atlas lists Chronos as installed or runs it locally, Hestia reads and changes the calendar through Chronos. Gmail keeps its own connection. Set `CHRONOS_URL` to a loopback service URL for a standalone installation, or set `"chronos": false` in Hestia's config to use its direct Google calendar connection. Both services use `CHRONOS_SERVICE_KEY` or the file Chronos provisions at `~/.config/atlas/chronos.key` (`CHRONOS_KEY_FILE` overrides the path).
+
+Chronos reads the canonical vault and submits calendar changes to Hestia's local writer. Configure both to use the same Mnemo vault. A brain update queues calendar changes until it releases the writer lock. Hestia polls for pending sync and calendar conflicts every three minutes on the active background host. A conflict opens a thread with the original request and the competing edits.
+
 The app signs in to Google as you, through a Google Cloud project that belongs to you. Nobody else is involved, and it costs nothing. Setting it up takes about ten minutes, once. Google renames its console pages now and then, so a label below may read slightly differently.
 
 ## What threads can do afterwards

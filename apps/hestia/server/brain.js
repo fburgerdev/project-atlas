@@ -14,6 +14,7 @@
 // the app merges it on GitHub; this clone picks it up with its next refresh.)
 
 import { isAway, report } from './repair.js';
+import { enabled as chronosEnabled } from './chronos.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from './git.js';
@@ -247,7 +248,7 @@ export async function takeWriter(name, { onWait } = {}) {
 }
 
 // Called by the brain update, inside withWriter: start from GitHub's current state.
-export function pullForWriting() {
+export function pullForWriting({ publishPending = false } = {}) {
   return serial(async () => {
     const dir = vaultRoot();
     const branch = config.brainBranch;
@@ -261,6 +262,10 @@ export function pullForWriting() {
       .trim().split(/\s+/).map(Number);
     if (behind > 0 && ahead === 0) await git(dir, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
     else if (behind > 0) await rebaseOnto(dir, branch);
+    if (ahead && publishPending) {
+      await publish((await git(dir, ['log', '-1', '--format=%s'])).trim());
+      status.unpushed = 0;
+    }
     status.head = await head();
   });
 }
@@ -272,7 +277,9 @@ export function commitAndPush({ subject, body }) {
     const dir = config.brainDir;
     const branch = config.brainBranch;
     const restored = [];
-    for (const p of config.protectedPaths) {
+    const protectedPaths = chronosEnabled() && writer !== 'Chronos'
+      ? [...config.protectedPaths, corePath('Calendar.md')] : config.protectedPaths;
+    for (const p of protectedPaths) {
       const spec = `:(literal)${p}`;
       const touched = (await git(dir, ['status', '--porcelain', '--', spec])).trim();
       if (!touched) continue;

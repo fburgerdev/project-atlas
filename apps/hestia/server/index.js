@@ -13,6 +13,9 @@ import * as runner from './runner.js';
 import * as stack from './stack.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
+import * as chronos from './chronos.js';
+import { writeCalendar } from './calendarwriter.js';
+import { collectConflicts, reportRejected } from './calendarconflicts.js';
 import * as handoff from './handoff.js';
 import * as waitingFor from './waitingfor.js';
 import * as clarifications from './clarifications.js';
@@ -63,6 +66,7 @@ repos.initRepos(config);
 runner.initRunner(config);
 extraction.initExtraction(config);
 google.initGoogle(config);
+await chronos.discover(config);
 initReads(config);
 speech.initSpeech(config);
 queue.initQueue(config);
@@ -233,6 +237,14 @@ app.get('/api/videokit/held', (req, res) => {
 app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
+// A local Chronos reads this host's checkout. Never proxy its writer credential.
+app.post('/api/chronos/calendar-write', (req, res, next) => {
+  if (!chronos.authorized(req.headers.authorization)) return res.status(403).json({ error: 'Trusted Chronos service required' });
+  next();
+}, express.json({ limit: '5mb' }), async (req, res) => {
+  try { res.json(await writeCalendar(req.body, config)); }
+  catch (err) { res.status(err.status || 503).json({ error: err.message }); }
+});
 app.use('/api', (req, res, next) => (link.isRemote() ? link.passOn(req, res) : next()));
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
@@ -269,6 +281,7 @@ function publicConfig(req) {
 function connections(req) {
   return {
     google: google.googleStatus(),
+    calendarProvider: chronos.enabled() ? 'chronos' : 'google',
     gmailAccessUrl: google.manageAccessUrl(),
     voice: voiceStatus(config),
     remote: { local: isLocal(req), allowedHosts: config.allowedHosts || [] },
@@ -1307,6 +1320,23 @@ events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => conf
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
 // Waiting For rows Hermes found answered or asked are changed in the brain within minutes (waitingfor.js).
 if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, brainRepo: config.brainRepo, config });
+if (!config.fake) {
+  let busy = false;
+  const poll = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await chronos.discover(config);
+      if (!chronos.enabled() || !link.mayRunBackground() || !brain.brainStatus().ready || brain.brainStatus().writing) return;
+      await chronos.drain(reportRejected);
+      try { await chronos.refresh(); } finally { await collectConflicts(); }
+      await events.syncCalendarThreads();
+    } catch (err) { log('Chronos calendar poll: ' + err.message); }
+    finally { busy = false; }
+  };
+  setInterval(poll, 180000).unref();
+  setTimeout(poll, 5000).unref();
+}
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.
 setTimeout(() => { if (link.mayRunBackground() && brain.brainStatus().ready) runner.backfillSignatures().catch(() => {}); }, 20_000).unref?.();

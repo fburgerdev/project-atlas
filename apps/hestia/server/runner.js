@@ -31,6 +31,7 @@ import * as repair from './repair.js';
 import * as ship from './ship.js';
 import { piShell } from './pi.js';
 import { moveEvent } from './events.js';
+import * as chronos from './chronos.js';
 import { limitLabel, resumeAt, clock } from './limits.js';
 import * as retry from './retry.js';
 import { supervise } from './supervise.js';
@@ -793,7 +794,9 @@ function threadInstructions(thread) {
       ].join('\n')
     : (thread.project ? projectFilesNote(thread.project).join('\n').trim() : '');
   const g = google.googleStatus();
-  const connection = google.mailViaHermes()
+  const connection = chronos.enabled()
+    ? 'Calendar tools read and write through Chronos. Mail uses its own connection.'
+    : google.mailViaHermes()
     ? 'Gmail searches, threads and attachments use Hermes and the Gmail grants in Atlas. ' +
       (g.connected ? 'Calendar tools and the user-click Gmail buttons use the separate Google connection.' : 'Calendar tools and the Gmail buttons require a separate Google sign-in.')
     : `Gmail and Google Calendar are connected (${g.email || 'his Gmail account'}), through the google tools. You can search and read mail, download its attachments, read the calendar and add entries to it, with guests when he asks for that. You cannot send mail or save drafts.`;
@@ -802,6 +805,7 @@ function threadInstructions(thread) {
     : 'This thread has no repo yet.';
   return readPrompt('thread.md', {
     repo,
+    calendarRouting: chronos.enabled() ? 'The calendar tools use Chronos. Check calendar_entries before filing a confirmed date. Use calendar_create for a new Google event, calendar_file for a vault row or an authorized update or deletion, and move_event for an Events thread. Report queued sync, conflicts, invitations and Meet links exactly as returned. A conflict thread uses calendar_resolve to apply the settled answer.' : 'move_event changes only the app. Tell Florian if the Google Calendar entry still needs moving.',
     today: todayLine(),
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
@@ -1094,10 +1098,16 @@ async function runTurn(threadId, prompt) {
     run.tier = tier.name;
     store.updateThread(threadId, { lastTier: tier.name }, { quiet: true });
     if (thread.filesItself) filing = await beginFiling(threadId, thread, activity);
+    const calendarContext = {
+      threadId,
+      scope: threadId + '-' + (thread.lastUserTs || thread.createdAt),
+      source: 'Hestia thread ' + threadId + ': ' + secrets.redact((store.readMessages(threadId).filter(m => m.role === 'user' && !m.auto).at(-1)?.text || thread.title).slice(0, 1200)),
+      filing: Boolean(filing), conflict: thread.calendarConflict,
+    };
 
     const base = {
       cwd: brain.brainDir(),
-      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}`
+      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : threadInstructions(store.getThread(threadId)),
       repoDir,
@@ -1111,7 +1121,7 @@ async function runTurn(threadId, prompt) {
       workDir,
       showFile,
       readDirs: [store.uploadsDir(threadId), ...(thread.project ? [projectFilesDir(thread.project)] : [])],
-      protectedPaths: thread.filesItself ? [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER] : config.protectedPaths,
+      protectedPaths: thread.filesItself ? [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(chronos.enabled() ? [brain.corePath('Calendar.md')] : [])] : config.protectedPaths,
       vaultWrite: Boolean(filing),
       rerunBrain: thread.kind === 'brain-update' && typeof thread.brainOnly === 'string' && rerunBrain ? async () => {
         run.rerun = true;
@@ -1121,7 +1131,7 @@ async function runTurn(threadId, prompt) {
       artifactsShell: config.artifactsShell !== false,
       repoShared,
       piShell: config.pi?.enabled === false ? undefined : piShell,
-      moveEvent: (args) => moveEvent({ ref: args.event, start: args.start, end: args.end, where: args.where, fromThreadId: threadId }),
+      moveEvent: (args) => moveEvent({ ref: args.event, start: args.start, end: args.end, where: args.where, fromThreadId: threadId, calendarContext }),
       signal: abort.signal,
       title: thread.title,
       fake: config.fake,
@@ -1139,9 +1149,10 @@ async function runTurn(threadId, prompt) {
       // His secrets reach a script on the workbench as APP_SECRET_<NAME>, and his
       // encrypted documents through use_document. Only when this computer has the key.
       ...(secrets.secretsEnabled() ? { secretsKey: threadId, useDocument } : {}),
-      mcpServers: !config.fake && (thread.outlookItem ? google.googleConnected() : google.mailConnected()) ? { google: await google.buildGoogleServer({
-        calendarOnly: Boolean(thread.outlookItem),
-        calendarEnabled: google.googleConnected(),
+      mcpServers: !config.fake && (google.calendarConnected() || (!thread.outlookItem && google.mailConnected())) ? { google: await google.buildGoogleServer({
+        calendarOnly: Boolean(thread.outlookItem) || !google.mailConnected(),
+        calendarEnabled: google.calendarConnected(),
+        calendarContext,
         mailAccount: google.gmailJob({
           account: thread.gmailAccount ?? (google.mailViaHermes() && (thread.mailThreadId || thread.event?.mailThreads?.length || thread.mailFiles?.length) ? null : undefined),
           onAccount: gmailAccount => store.updateThread(threadId, { gmailAccount }),
