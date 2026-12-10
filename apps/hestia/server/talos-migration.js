@@ -20,7 +20,9 @@ export function snapshotLegacy() {
     const file = path.join(THREADS_DIR, id, 'thread.json');
     if (!fs.existsSync(file)) continue;
     const raw = fs.readFileSync(file, 'utf8');
-    files.set(id, { raw, thread: JSON.parse(raw) });
+    let thread;
+    try { thread = JSON.parse(raw); } catch { thread = {}; }
+    files.set(id, { raw, thread });
   }
   const ids = new Set();
   for (const [id, {thread}] of files) {
@@ -47,8 +49,8 @@ export function snapshotLegacy() {
 export function importLegacy() {
   if (!ownsBuilds()) return;
   const queues = store.listThreads().filter(q => q.kind === 'build-queue' && (q.waitingItems?.length || q.activeBatch));
+  if (queues.length) snapshotLegacy();
   for (const q of queues) {
-    snapshotLegacy();
     const batch = q.activeBatch;
     const builder = store.getThread(batch?.builder);
     const activeItems = batch && !batch.items?.length
@@ -84,6 +86,26 @@ export function importLegacy() {
       store.updateThread(builder.id, { talosRetired: true, state: 'ready', hidden: true, remerge: null,
         interrupted: 0, held: null, merging: null, deferred: true });
     }
+  }
+  // The queue itself or its builder pointer can have disappeared during an
+  // earlier handover. Preserve a discoverable recovery record for that branch.
+  const legacy = store.listThreads().filter(t => t.kind === 'batch-builder' && !t.talosRetired &&
+    (t.repoBranch || !t.repoMerged) && t.repo);
+  if (!legacy.length) return;
+  const known = new Set(ledger.read().map(p => p.legacy?.builder));
+  for (const b of legacy) {
+    if (known.has(b.id)) continue;
+    snapshotLegacy();
+    ledger.change(plans => {
+      const p = { id: 'legacy-builder-' + b.id, title: b.title, source: null, repo: b.repo, markdown: '',
+        scopes: [], proposed: [], dependencies: [], activity: [], created: b.createdAt,
+        legacy: { queue: b.batchQueue, builder: b.id, branch: b.repoBranch, base: b.repoMain,
+          recordedHead: b.batchHead, recordedCommits: b.batchCommits || [] },
+        orderReason: 'Original queue item mapping is unavailable.' };
+      record(p, 'reconcile', 'Inspect the original builder and recover its branch before approving a replacement.');
+      plans.push(p);
+      return p;
+    });
   }
 }
 

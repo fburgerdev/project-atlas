@@ -176,9 +176,9 @@ export function sendMessage(threadId, text, { eventId, auto = false, files = [],
   assertExecution(thread);
   if (!auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft) {
     const message = store.appendMessage(threadId, { role: 'user', text });
-    talos.approve(thread);
-    return message;
+    return { ...message, planId: talos.approve(thread).id };
   }
+  if (!auto && (thread.talosDraft || thread.talosWaiting)) store.updateThread(threadId, { talosDraft: null, talosWaiting: false });
   if (doneAfter && !auto) {
     const blocked = store.stackClosureError(thread);
     if (blocked) throw new Error(blocked);
@@ -310,7 +310,7 @@ function addMidTurn(threadId, thread, run, { text, files, tier, mode, answers = 
   if (mode !== 'next' && run.steer.push?.(`[Florian added this while you were working. Take it into account from your next step on:]\n\n${[...clicks, prompt].join('\n\n')}`)) {
     if (clicks.length) store.updateThread(threadId, { unsent: thread.unsent.filter((u) => !clicks.includes(u)) });
     splitLive(threadId, run);
-    const stored = { role: 'user', text, ...(eventId && { id: eventId }), ...shown, steered: true };
+    const stored = { role: 'user', text, ...shown, steered: true };
     if (files.length) stored.files = files;
     return store.appendMessage(threadId, stored);
   }

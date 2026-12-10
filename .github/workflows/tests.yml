@@ -70,4 +70,5 @@ jobs:
       - run: git config --global user.email "ci@localhost"
       - run: npm ci --no-audit --no-fund
         working-directory: apps/hestia
-      - run: node --test apps/talos/test/launcher.test.mjs apps/hestia/test/buildqueue.test.mjs apps/hestia/test/merge-queue.test.mjs
+      - name: Atlas package tests
+        run: node --test apps/talos/test/launcher.test.mjs apps/hestia/test/buildqueue.test.mjs apps/hestia/test/merge-queue.test.mjs

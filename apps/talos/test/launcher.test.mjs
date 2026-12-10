@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { envFor } from '../../atlas/runner.mjs';
 import { validManifest, unitFile, installScript } from '../../atlas/deploy-script.mjs';
-import { backup } from '../backup.mjs';
+import { backup, prepare } from '../backup.mjs';
 import { approval, acceptReplacement } from '../plans.mjs';
 
 const app = fileURLToPath(new URL('../', import.meta.url));
@@ -74,11 +74,14 @@ test('offline bootstrap backup includes dirty and untracked bytes and custom wor
   t.after(() => fs.rm(temp,{recursive:true,force:true}));
   const data = path.join(temp,'data'), trees = path.join(temp,'trees'), dest = path.join(temp,'backup');
   await fs.mkdir(data); await fs.mkdir(trees);
-  await fs.writeFile(path.join(data,'config.json'),JSON.stringify({worktreesDir:trees}));
+  await fs.writeFile(path.join(data,'config.json'),JSON.stringify({worktreesDir:trees,remote:'http://retired-device'}));
   await fs.writeFile(path.join(trees,'uncommitted'),'original bytes');
   assert.throws(() => backup(data,path.join(data,'backup')), /outside/);
-  backup(data,dest);
+  prepare(data,dest,{retirePeer:true});
+  assert.equal(JSON.parse(await fs.readFile(path.join(data,'config.json'))).remote,'');
   const manifest = JSON.parse(await fs.readFile(path.join(dest,'manifest.json')));
+  const original = manifest.inventory.find(r => r.source === data);
+  assert.equal(JSON.parse(await fs.readFile(path.join(dest, original.copy, 'config.json'))).remote, 'http://retired-device');
   const external = manifest.inventory.find(r => r.source === trees);
   assert.equal(await fs.readFile(path.join(dest,external.copy,'uncommitted'),'utf8'),'original bytes');
   assert.throws(() => backup(data,dest), /EEXIST/);

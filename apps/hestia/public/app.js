@@ -1774,7 +1774,7 @@ function messageEl(threadId, m) {
   if (m.role === 'user' && m.event) {
     const n = shortNote(m.text);
     const full = m.text.replace(/^\[|\]$/g, '');
-    const line = h('span', { class: 'event-line' }, n.line, m.ts ? h('span', { class: 'event-time' }, ` · ${stamp(m.ts)}`) : null);
+    const line = h('span', { class: 'event-line' }, n.line, m.talosPlan ? h('a', { href: '/talos/#' + encodeURIComponent(m.talosPlan) }, ' · Open plan') : null, m.ts ? h('span', { class: 'event-time' }, ` · ${stamp(m.ts)}`) : null);
     return n.more
       ? h('details', { class: `msg msg-event${n.bad ? ' is-bad' : ''}`, title: full }, h('summary', {}, line), h('pre', { class: 'event-more' }, n.more))
       : h('p', { class: `msg msg-event${n.bad ? ' is-bad' : ''}`, title: full }, line);

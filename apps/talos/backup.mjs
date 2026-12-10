@@ -25,7 +25,23 @@ export function backup(data, destination) {
   fs.writeFileSync(path.join(dest, 'manifest.json'), JSON.stringify({ data: root, created: new Date().toISOString(), inventory }, null, 2), { mode: 0o600, flush: true });
   return dest;
 }
+// Opt in only on the remaining host after retiring the previous peer. The
+// previous configuration and handover choice are already in the cold copy.
+export function prepare(data, destination, { retirePeer = false } = {}) {
+  const saved = backup(data, destination);
+  const file = path.join(data, 'config.json');
+  if (retirePeer && fs.existsSync(file)) {
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (config.remote) {
+      config.remote = '';
+      fs.writeFileSync(file + '.tmp', JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flush: true });
+      fs.renameSync(file + '.tmp', file);
+    }
+  }
+  return saved;
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const destination = process.argv[2] || path.join(path.dirname(DATA_DIR), 'talos-backup-' + Date.now());
-  console.log(backup(DATA_DIR, path.resolve(destination)));
+  const args = process.argv.slice(2);
+  const destination = args.find(arg => arg !== '--retire-peer') || path.join(path.dirname(DATA_DIR), 'talos-backup-' + Date.now());
+  console.log(prepare(DATA_DIR, path.resolve(destination), { retirePeer: args.includes('--retire-peer') }));
 }

@@ -805,6 +805,7 @@ async function pickBranch(dir, thread, threadId, full, base) {
   if (branch && await hasRef(dir, `refs/heads/${branch}`)) return { branch, from: null };
   // The thread's branch may have been made on the other computer and pushed from there.
   if (branch && await hasRef(dir, `refs/remotes/origin/${branch}`)) return { branch, from: `origin/${branch}` };
+  if (branch && planId(thread)) throw Error('The saved builder branch is unavailable on this device. Recover it from the previous worktree.');
   const remote = await hasRef(dir, `refs/remotes/origin/${base}`) ? `origin/${base}` : 'HEAD';
   // A thread that worked here, went to another repo and comes back no longer has this
   // repo's branch as `repoBranch`, but the branch is still there, with work main does not
@@ -911,6 +912,7 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
       else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
     } else {
       // A folder left from a worktree git no longer knows: its links go first, then the folder.
+      if (fs.existsSync(wt) && planId(thread)) throw Error('An unregistered worktree exists at ' + wt + '. Inspect it before resuming.');
       if (fs.existsSync(wt)) { unlinkShared(wt); fs.rmSync(wt, { recursive: true, force: true }); }
       await git(mainDir, ['worktree', 'prune']).catch(() => {});
       fs.mkdirSync(path.dirname(wt), { recursive: true });

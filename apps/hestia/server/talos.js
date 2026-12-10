@@ -19,9 +19,9 @@ function mutate(id, fn) {
     return fn(plan, plans);
   });
 }
-function note(thread, id, text) {
+function note(thread, id, text, plan) {
   if (store.getThread(thread) && !store.readMessages(thread).some(m => m.id === id))
-    store.appendMessage(thread, { id, role: 'user', event: true, auto: true, text });
+    store.appendMessage(thread, { id, role: 'user', event: true, auto: true, talosPlan: plan, text });
 }
 export function propose(source, {repo, title, markdown, scopes = [], proposed = [], replaces = null}) {
   owner();
@@ -42,7 +42,7 @@ export function approve(source) {
   importLegacy();
   const p = ledger.change(plans => approval(plans, draft, source.id, draft.id));
   const order = p.dependencies.length ? 'After ' + p.dependencies.join(', ') : 'Ready independently';
-  note(source.id, 'approved-' + p.id, 'Talos · ' + p.title + '\n' + order + '. ' + p.orderReason);
+  note(source.id, 'approved-' + p.id, 'Talos · ' + p.title + '\n' + order + '. ' + p.orderReason, p.id);
   store.updateThread(source.id, { repo: source.repo || p.repo, talosLatest: p.id,
     talosWaiting: !(terminal(p) || needsHuman(p)) });
   return p;
@@ -66,7 +66,8 @@ export function inventory() {
       if (p.step === 'Waiting for merge approval') { next = 'Florian'; reason = 'Automatic merge is disabled'; }
       if (builder?.remerge) { step = 'Scheduled publication retry'; reason = new Date(builder.remerge.at).toISOString(); next = 'Publisher'; }
       if (builder?.held) reason = builder.held.reason || builder.activity;
-      if (p.step === 'Waiting for CI' && builder?.merging) reason = 'Required checks for the combined commit';
+      if (p.step === 'Waiting for CI' && builder?.merging) { step = p.step; next = 'GitHub Actions'; reason = 'Required checks for the combined commit'; }
+      if (builder?.held?.kind === 'merge') step = p.step;
 
     } else if (needsHuman(p)) { reason = p.step; next = 'Florian'; }
     else if (terminal(p)) next = 'Complete';
@@ -103,7 +104,7 @@ export async function finish(id) {
 }
 
 export function action(id, name, predecessor, answer) {
-  return mutate(id, (p, plans) => {
+  const result = mutate(id, (p, plans) => {
     if (name === 'confirm') return acceptReplacement(plans, p, predecessor);
     if (name === 'answer' && ['stuck','decision'].includes(p.status) && p.builder && store.getThread(p.builder)) {
       if (!answer?.trim()) throw Error('Enter the decision or the resolved obstacle.');
@@ -121,18 +122,31 @@ export function action(id, name, predecessor, answer) {
     }
     throw Error('Use a separately approved replacement or confirm its prerequisite.');
   });
+  if (['answer','resume','confirm'].includes(name) && result.source) {
+    deliverOutcomes(result);
+    store.updateThread(result.source, { talosLatest: id, talosWaiting: true });
+  }
+  return result;
 }
 
-function notify(p) {
-  if (!p.source || !store.getThread(p.source)) return;
-  const last = p.activity.at(-1);
-  const event = 'talos-' + p.id + '-' + p.activity.length;
-  note(p.source, event, [p.title + ' · ' + p.step, last.detail, p.evidence?.merge?.commit,
-    ...p.activity.filter(a => a.detail && a !== last).slice(-3).map(a => a.step + ' · ' + a.detail)].filter(Boolean).join('\n'));
-  const t = store.getThread(p.source);
-  store.updateThread(t.id, { talosLatest: p.id, talosWaiting: false,
-    ...(t.state === 'working' ? {} : { state: 'ready', queuedAt: Date.now(), deferred: false, archived: false }) });
-  mutate(p.id, now => { now.delivered = event; return now; });
+function deliverOutcomes(p) {
+  const thread = store.getThread(p.source);
+  if (!thread) return;
+  for (let i = (p.notifiedThrough ?? -1) + 1; i < p.activity.length; i++) {
+    const event = p.activity[i];
+    if (!['merged','decision','stuck','reconcile','superseded'].includes(event.status) && event.step !== 'Prerequisite decision needed') continue;
+    const key = 'talos-' + p.id + '-' + (i + 1);
+    const evidence = p.activity.slice(0, i).filter(a => a.detail).slice(-3).map(a => a.step + ' · ' + a.detail);
+    note(p.source, key, [p.title + ' · ' + event.step, event.detail, ...evidence].filter(Boolean).join('\n'), p.id);
+    // Persist the inbox wakeup and its receipt together. A restart after the
+    // message append or after the wakeup can finish the remaining operation.
+    if ((thread.talosReceipts?.[p.id] ?? -1) < i) {
+      store.updateThread(thread.id, { talosLatest: p.id, talosWaiting: false,
+        talosReceipts: { ...thread.talosReceipts, [p.id]: i },
+        ...(thread.state === 'working' ? {} : { state: 'ready', queuedAt: Date.now(), deferred: false, archived: false }) });
+    }
+    mutate(p.id, now => { now.notifiedThrough = i; return now; });
+  }
 }
 const checkedLegacy = new Set();
 const verifying = new Set();
@@ -155,6 +169,8 @@ export function candidate(b, evidence) {
   return mutate(b.talosPlan, p => {
     if (p.status !== 'building' || p.builder !== b.id) throw Error('Builder no longer owns this plan.');
     p.candidate = evidence;
+    p.verifyAfter = 0;
+    p.verifyTries = 0;
     p.branch = b.repoBranch;
     record(p, 'building', 'Publishing tested commit', evidence.head);
     return p;
@@ -163,14 +179,12 @@ export function candidate(b, evidence) {
 
 async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
   if (!ownsBuilds()) return;
+  deliverOutcomes(p);
   if (p.status === 'reconcile' && !checkedLegacy.has(p.id)) {
     checkedLegacy.add(p.id);
     inspectLegacy(p).catch(() => checkedLegacy.delete(p.id));
   }
-  if (['merged','decision','stuck','reconcile','superseded'].includes(p.status)) {
-    if (p.delivered !== 'talos-' + p.id + '-' + p.activity.length) notify(p);
-    return;
-  }
+  if (terminal(p) || needsHuman(p)) return;
   if (p.status === 'queued') {
     const plans = ledger.read();
     const unmet = missing(p, plans);
@@ -178,7 +192,7 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
     if (old && p.review !== old) {
       const why = 'Confirm the replacement for predecessor ' + old + ' in Talos.';
       p = mutate(p.id, now => { now.review = old; record(now, 'queued', 'Prerequisite decision needed', why); return now; });
-      notify(p);
+      deliverOutcomes(p);
     }
     if (unmet.length) return;
     p = mutate(p.id, now => {
@@ -203,12 +217,32 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
     mutate(p.id, now => { delete now.reply; return now; });
     return;
   }
-  if (!b.messageCount) {
-    send(b.id, 'Implement the approved Markdown in ' + p.repo + '. Use open_repo and finish_plan.\n\n' + p.markdown, { auto: true });
+  const dispatchId = 'talos-dispatch-' + p.id;
+  if (!b.messageCount && !store.readMessages(b.id).some(m => m.id === dispatchId)) {
+    const previous = p.replaces && inventory().find(x => x.id === p.replaces);
+    const recovery = previous ? '\n\nReplacement for ' + previous.id + '. Review its preserved work before implementing.\n' +
+      JSON.stringify({ builder: previous.builder, branch: previous.branch, legacy: previous.legacy, evidence: previous.evidence }) : '';
+    send(b.id, 'Implement the approved Markdown in ' + p.repo + '. Use open_repo and finish_plan.\n\n' + p.markdown + recovery, { auto: true, eventId: dispatchId });
   }
   if (!p.dispatched) { mutate(p.id, now => { now.dispatched = true; return now; }); return; }
   if (b.state === 'working' || b.interrupted || b.remerge || ship.isShipping(b.id) || isRunning(b.id)) return;
-  if (p.candidate && await verify(p)) return;
+  if (p.candidate) {
+    if (p.verifyAfter > Date.now()) return;
+    try { if (await verify(p)) return; }
+    catch (err) {
+      if (!ownsBuilds()) return;
+      mutate(p.id, now => {
+        now.verifyTries = (now.verifyTries || 0) + 1;
+        if (now.verifyTries >= 3) record(now, 'stuck', 'Cannot verify publication after three attempts', err.message);
+        else {
+          now.verifyAfter = Date.now() + now.verifyTries * 30_000;
+          record(now, 'building', 'Retrying target verification', err.message);
+        }
+        return now;
+      });
+      return;
+    }
+  }
   if (!ownsBuilds()) return;
   if (b.talosHead && b.repoBranch && !b.talosStop) {
     if (autoMerge) ship.afterTurn(b.id).catch(() => {});
