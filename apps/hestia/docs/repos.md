@@ -77,10 +77,9 @@ take turns). A repo can opt out, and name its shared folders, in a file on its m
   stack's subthreads keep working. It ends when the holder's work ends (its turn, or the last
   turn of its stack), with `release_everything`, or with a restart; there is no time limit. What
   waited starts by itself, in order. `server/hold.js`, on the lock in `server/gate.js`.
-- **Merges go one at a time**, in a worktree of their own (`_merge`), so a merge never moves files
-  under a thread at work. Before its tests, a branch gets what main has now merged in, so what is
-  tested is what main will be. An exclusive turn holds the merges back until it ends. A thread's
-  next turn waits for the merge of its last one.
+- **Each target has its own merge queue.** Two branches going into main wait their turn.
+  Separate stack branches can pass their checks at the same time. An exclusive turn holds
+  merges back until it ends. A thread's next turn waits for the merge of its last one.
 - **Shared folders** live once, in `shared/<owner>/<name>/`, and are linked into the main copy and
   every worktree. A folder a copy already had is moved in the first time. They are never synced to
   the Pi, and a folder git tracks files in is never shared.
@@ -151,6 +150,17 @@ cuts the work into tasks, and each task is built by a subthread of its own.
 
 ## Into main by itself
 
+For new Project Atlas features, discuss the work in its usual thread and say **Build**.
+The thread submits the agreed brief to the repo queue. One builder takes all waiting items
+when it starts, implements them in order on one branch, and commits each separately. Items
+arriving during a batch wait for the following one. The repo panel opens the builder and
+lets you move waiting items up. The builder pushes the finished batch together for CI.
+With automatic merges off, use **Merge into main** in the builder's repo panel. Hestia
+checks the combined result before publishing. The next batch starts after the merge, and
+each planning thread receives its item's commit. An interrupted or blocked batch stays
+with its builder; open that thread to resume. `batchRepos` in config.json selects the repos
+using this workflow and defaults to `["fburgerdev/project-atlas"]`.
+
 When a turn that changed a repo ends, the app, in the background:
 
 1. takes the repo, so no other thread changes it meanwhile;
@@ -164,6 +174,11 @@ When a turn that changed a repo ends, the app, in the background:
    branch;
 4. notes in the thread what it did. If the tests failed, the note has the end of their output,
    and the branch stays on GitHub; if main has moved on in a way that clashes, it says so.
+
+For Project Atlas with GitHub CI enabled, Hestia brings the latest target into the thread branch
+and waits for the `tests.yml` workflow on that commit. It advances the target to the tested
+commit and deletes the source branch in one push, conditional on both remote tips. An interrupted
+check or a target that moved queues another merge attempt under the existing retry limits.
 
 For the app's own repo, a merged change reaches the running app with its next self-update,
 within ten minutes. If the new version does not start, the self-update goes back.
