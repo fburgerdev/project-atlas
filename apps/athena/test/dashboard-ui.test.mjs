@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +10,7 @@ import path from 'node:path';
 
 const browser = [process.env.ATHENA_TEST_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/chromium','/usr/bin/google-chrome',
+  '/usr/bin/google-chrome','/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
@@ -22,10 +21,20 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     changes:[{at:'2026-12-09',summary:'Imported'}],connections:[{name:'Mnemo',status:'Connected'}],
     settingsUrl:'http://localhost:3000/settings',errors:[]};
   const exercise = async () => {
-    const wait = async check => {
-      for(let i=0;i<200;i++) {if(check()) return; await new Promise(resolve=>setTimeout(resolve,20));}
-      throw Error('Timed out waiting for '+check);
-    };
+    const wait = check => new Promise((resolve,reject) => {
+      if (check()) return resolve();
+      const observer=new MutationObserver(() => {
+        if (!check()) return;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve();
+      });
+      const timer=setTimeout(() => {
+        observer.disconnect();
+        reject(Error('Timed out waiting for '+check+'; '+document.getElementById('status').textContent+' '+(window.pageError || '')));
+      },30000);
+      observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+    });
     const get = id=>document.getElementById(id);
     const check = (v,msg)=>{if(!v) throw Error(msg);};
     try {
@@ -60,8 +69,10 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(!get('refresh').disabled && get('status').textContent.includes('503'),'retry');
       document.body.dataset.result='passed';
     } catch (e) {document.body.dataset.result=e.message;}
+    await fetch('/test-finished',{method:'POST',body:document.body.dataset.result});
   };
   let posts = 0;
+  let finish;
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -72,7 +83,13 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     if(req.url==='/') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
-      res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+      res.end(html.replace('<head>', '<head><script>addEventListener("error",event=>window.pageError=event.message)</script>')
+        .replace('</body>', () => '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+    } else if (req.url==='/test-finished' && req.method==='POST') {
+      let result='';
+      for await (const part of req) result+=part;
+      res.end();
+      finish(result);
     } else if (assets[req.url]) {
       const [type,file]=assets[req.url];
       res.setHeader('content-type',type); res.end(await readFile(file));
@@ -88,16 +105,33 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>server.close());
+  t.after(()=>{server.close();server.closeAllConnections();});
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {
     posts=0;
-    const {stdout}=await promisify(execFile)(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
+    const finished=new Promise(resolve=>{finish=resolve;});
+    const child=spawn(browser,['--headless','--disable-gpu','--no-sandbox','--disable-extensions',
       '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','--virtual-time-budget=9000','--dump-dom','http://127.0.0.1:'+server.address().port],
-      {timeout:45000,windowsHide:true});
-    assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1],'passed');
+      '--window-size='+width+',800','--remote-debugging-port=0','http://127.0.0.1:'+server.address().port],
+      {timeout:180000,windowsHide:true,stdio:'ignore'});
+    const exited=once(child,'exit');
+    try {
+      const result=await Promise.race([finished,exited.then(([code,signal])=>{
+        throw Error(`Browser exited with ${signal || code} before reporting at width ${width}`);
+      })]);
+      assert.equal(result,'passed');
+    } finally {
+      if (child.exitCode===null && child.signalCode===null) {
+        try {
+          const [port,endpoint]=(await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).trim().split(/\r?\n/);
+          const ws=new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
+          await once(ws,'open',{signal:AbortSignal.timeout(10000)});
+          ws.send(JSON.stringify({id:1,method:'Browser.close'}));
+        } catch {child.kill();}
+      }
+      await exited;
+    }
     assert.equal(posts,2);
   }
 });
