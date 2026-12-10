@@ -4,17 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Athena</title>
+  <meta name="theme-color" content="#1b1d2a">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
   <link rel="stylesheet" href="/dashboard.css">
   <script defer src="/dashboard.js"></script>
 </head>
 <body>
-  <header><img src="icon.svg" alt="" width="44" height="44"><h1>Athena</h1>
-    <button id="refresh">Refresh</button></header>
+  <nav class="rail" aria-label="Workspace">
+    <img src="icon.svg" width="36" height="36" alt="Athena">
+    <button data-view="workspace" aria-current="page">Graph</button>
+    <button data-view="instructions">Instructions</button>
+    <button data-view="changelog">Changelog</button>
+    <button data-view="preferences">Settings</button>
+    <button id="refresh">Refresh</button>
+  </nav>
   <main>
     <div id="status" role="status"></div>
-    <section aria-labelledby="graph-title">
+    <section id="workspace" class="page" aria-labelledby="graph-title">
       <div class="toolbar"><div><h2 id="graph-title">Hierarchy</h2><small id="source"></small></div>
         <label>Find an item<input type="search" id="search" placeholder="Search the hierarchy" autocomplete="off"></label>
       </div>
@@ -23,13 +31,13 @@
       <div id="viewport" role="region" tabindex="0" aria-label="GTD graph. Search to select any item. Arrow keys pan, plus and minus zoom, Home fits the whole graph.">
         <canvas id="graph" aria-label="Full GTD hierarchy"></canvas>
       </div>
-      <div class="controls"><div class="zoom">
+      <div class="controls"><div id="legend" aria-label="Node types"></div><div class="zoom">
         <button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button>
       </div></div>
     </section>
-    <details><summary>Instructions</summary><h3>App</h3><pre id="app"></pre><h3>Workflow</h3><pre id="workflow"></pre></details>
-    <details><summary>Changelog</summary><ul id="changes"></ul></details>
-    <details><summary>Settings</summary><h3>Connections</h3><ul id="connections"></ul><a id="settings" hidden>Atlas settings ↗</a></details>
+    <section hidden class="page reference" id="instructions"><h2>Instructions</h2><h3>App</h3><pre id="app"></pre><h3>Workflow</h3><pre id="workflow"></pre></section>
+    <section hidden class="page reference" id="changelog"><h2>Changelog</h2><ul id="changes"></ul></section>
+    <section hidden class="page reference" id="preferences"><h2>Settings</h2><h3>Connections</h3><ul id="connections"></ul><a id="settings" hidden>Atlas settings ↗</a></section>
   </main>
 </body>
 </html>

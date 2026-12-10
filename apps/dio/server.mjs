@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { pwaAssets } from '../../packages/lib-ui/pwa-assets.mjs';
 
 const pages = new Map([
+  ...pwaAssets(new URL('./public/', import.meta.url)),
   ['/', ['text/html; charset=utf-8', readFileSync(new URL('./public/index.html', import.meta.url))]],
   ['/icon.svg', ['image/svg+xml', readFileSync(new URL('./public/icon.svg', import.meta.url))]],
 ]);

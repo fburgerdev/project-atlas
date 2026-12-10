@@ -2,7 +2,7 @@
   "name": "athena",
   "private": true,
   "scripts": {
-    "test": "node --test ../../scripts/placeholder-page.test.mjs \"test/*.test.mjs\"",
+    "test": "node --test --test-concurrency=2 \"test/*.test.mjs\"",
     "start": "node server.mjs"
   }
 }

@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { CommandError } from './tree.mjs';
+import { pwaAssets } from '../../../packages/lib-ui/pwa-assets.mjs';
 
 const asset = (file, type) => [type, readFileSync(new URL(file, import.meta.url))];
 const assets = new Map([
+  ...pwaAssets(new URL('../public/', import.meta.url)),
   ['/', asset('../public/index.html', 'text/html; charset=utf-8')],
   ['/icon.svg', asset('../public/icon.svg', 'image/svg+xml')],
   ['/packages/lib-ui/tokens.css', asset('../../../packages/lib-ui/tokens.css', 'text/css')],

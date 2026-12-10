@@ -146,9 +146,17 @@ export function createStore({ dataDir, repo, seedFile, folder = null, log = () =
         if (status.mode === 'git') await commit(message, [rel]);
       });
     },
-    write(reg, message = 'atlas: registry changed') {
+    write(registryOrUpdate, message = 'atlas: registry changed') {
       return serial(async () => {
+        const update = typeof registryOrUpdate === 'function' && registryOrUpdate;
+        const read = async () => JSON.parse(await fs.readFile(current(), 'utf8'));
+        let reg = update ? await read() : registryOrUpdate;
+        if (update && !update(reg)) return reg;
         if (status.mode === 'git') await pull();
+        if (update && status.mode === 'git') {
+          reg = await read();
+          if (!update(reg)) return reg;
+        }
         const target = current();
         try { await fs.copyFile(target, path.join(dataDir, 'registry.prev.json')); } catch {}
         const tmp = target + '.tmp';
@@ -163,6 +171,7 @@ export function createStore({ dataDir, repo, seedFile, folder = null, log = () =
           }
         }
         if (status.mode === 'git') await commit(message);
+        return reg;
       });
     },
   };

@@ -145,7 +145,7 @@ test('loopback HTTP serves page, health, work and matching receipt', async t => 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const base = 'http://127.0.0.1:' + server.address().port;
-  assert.match(await (await fetch(base)).text(), /<h1>Athena/);
+  assert.match(await (await fetch(base)).text(), /<title>Athena<\/title>/);
   assert.equal((await (await fetch(base + '/api/health')).json()).ok, true);
   const work = await (await fetch(base + '/api/waiting/work')).json();
   const receipt = { id: work.resolutions[0].id, result: 'removed' };

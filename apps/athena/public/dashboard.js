@@ -9,7 +9,32 @@ const button = (label, action) => {
   b.onclick = action;
   return b;
 };
-const kind = n => [n.type, n.state].filter(Boolean).join(' · ');
+const types = {
+  area: ['Area', '#66dabf', '◆'],
+  project: ['Project', '#86afff', '■'],
+  'next-action': ['Next action', '#e4df78', '▲'],
+  'waiting-for': ['Waiting for', '#ffb379', '▼'],
+  calendar: ['Calendar', '#ee98b6', '■'],
+  someday: ['Someday', '#c4acf9', '●']
+};
+const horizon = ['Horizon', '#ffdc9b', '◆'];
+function styleFor(type) {
+  if (type.startsWith('horizon-')) return horizon;
+  return types[type] || [type.replaceAll('-', ' '), '#cad0df', '●'];
+}
+function kind(n) {
+  if (/^horizon-\d+$/.test(n.type)) return 'Horizon · ' + Number(n.type.slice(8)).toLocaleString('en-US') + ' ft';
+  return styleFor(n.type)[0];
+}
+function caption(n) { return n.title + ' · ' + kind(n); }
+for (const tab of document.querySelectorAll('[data-view]')) {
+  tab.onclick = () => {
+    for (const page of document.querySelectorAll('.page')) page.hidden = page.id !== tab.dataset.view;
+    for (const item of document.querySelectorAll('[data-view]')) item.removeAttribute('aria-current');
+    tab.setAttribute('aria-current', 'page');
+    if (!$( 'workspace').hidden) { if (autoFit) fitCamera(); paint(); }
+  };
+}
 function pathTo(id) {
   const path = [], seen = new Set();
   while (index.has(id) && !seen.has(id)) {
@@ -51,9 +76,9 @@ function search() {
   el.append(document.createTextNode(results.length + (results.length === 1 ? ' match' : ' matches')));
   const list = document.createElement('div');
   for (const n of results.slice(matchPage * 8, matchPage * 8 + 8)) {
-    const b = button(n.title, () => choose(n.id));
+    const b = button(caption(n), () => choose(n.id));
     b.title = pathTo(n.id).map(a => a.title).join(' › ');
-    b.setAttribute('aria-label', b.title);
+    b.setAttribute('aria-label', b.title + ' · ' + kind(n));
     list.append(b);
   }
   const pager = document.createElement('div');
@@ -72,7 +97,7 @@ const colors = {line:color('faint','#646780'),text:color('moon','#c9cde0'),hub:c
 function updateTrail() {
   const trail = $('trail');
   trail.replaceChildren(button('GTD brain', () => choose(null)));
-  for (const n of pathTo(selected)) trail.append('›', button(n.title, () => choose(n.id)));
+  for (const n of pathTo(selected)) trail.append('›', button(n.id === selected ? caption(n) : n.title, () => choose(n.id)));
 }
 function layout() {
   const previous = new Map(points);
@@ -141,7 +166,7 @@ function tick() {
   if(heat>.012) frame=requestAnimationFrame(tick);
 }
 function fitCamera() {
-  if(!points.size)return;
+  if(!points.size || !view.clientWidth || !view.clientHeight)return;
   let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
   for(const p of points.values()){left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);}
   scale=Math.min(2,Math.max(1,view.clientWidth-48)/Math.max(40,right-left),Math.max(1,view.clientHeight-48)/Math.max(40,bottom-top));
@@ -164,9 +189,22 @@ function paint(){
   for(const p of points.values()){
     const px=x+p.x*scale,py=y+p.y*scale;
     if(px<0||py<0||px>w||py>h)continue;
-    ctx.fillStyle=p.n.id===selected||!p.n.parent?colors.hub:p.hub?colors.branch:colors.text;
-    const r=Math.max(2,Math.min(14,p.r*Math.sqrt(scale)));
-    ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();
+    const [,fill,shape] = styleFor(p.n.type);
+    const r=Math.max(3.5,Math.min(14,p.r*Math.sqrt(scale)));
+    ctx.fillStyle=fill;
+    ctx.beginPath();
+    if(shape==='●') ctx.arc(px,py,r,0,Math.PI*2);
+    else if(shape==='■') ctx.rect(px-r,py-r,2*r,2*r);
+    else if(shape==='◆') {
+      ctx.moveTo(px,py-r);ctx.lineTo(px+r,py);ctx.lineTo(px,py+r);ctx.lineTo(px-r,py);ctx.closePath();
+    } else {
+      const dy=shape==='▲'?r:-r;
+      ctx.moveTo(px,py-dy);ctx.lineTo(px+r,py+dy);ctx.lineTo(px-r,py+dy);ctx.closePath();
+    }
+    ctx.fill();
+    if(p.n.id===selected) {
+      ctx.strokeStyle=colors.text;ctx.beginPath();ctx.arc(px,py,r+3,0,Math.PI*2);ctx.stroke();
+    }
     if(p.n.id===selected||scale>1.3||p.hub)labels.push({p,px:px+r+3,py});
   }
   ctx.font='12px system-ui';ctx.textBaseline='middle';ctx.fillStyle=colors.text;
@@ -199,7 +237,7 @@ view.onpointerdown = e => {
 };
 view.onpointermove = e => {
   const old = pointers.get(e.pointerId);
-  if (!old) {canvas.title=hit(e.clientX,e.clientY)?.n.title||'';return;}
+  if (!old) {const point=hit(e.clientX,e.clientY);canvas.title=point?caption(point.n):'';return;}
   const other = [...pointers.entries()].find(([id])=>id !== e.pointerId)?.[1];
   dragged ||= Math.hypot(e.clientX-start[0], e.clientY-start[1]) > 4 || !!other;
   if (other) {
@@ -263,6 +301,12 @@ function render(data) {
     if (!children.has(parent)) children.set(parent,[]);
     children.get(parent).push(n);
   }
+  const legend = new Map([...index.values()].map(n => {const style=styleFor(n.type); return [style[0],style];}));
+  $('legend').replaceChildren(...Array.from(legend.values(), ([name,fill,shape]) => {
+    const item=document.createElement('span'), mark=document.createElement('b');
+    mark.textContent=shape; mark.style.color=fill; mark.setAttribute('aria-hidden','true');
+    item.append(mark,name); return item;
+  }));
   if (!index.has(selected)) selected=null;
   $('source').textContent = data.graph.source;
   $('app').textContent = data.instructions.app;

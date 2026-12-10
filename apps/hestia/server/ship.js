@@ -109,7 +109,9 @@ async function test(dir) {
     const installed = await run(npm, ['install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund'], dir, 10 * 60_000);
     if (!installed.ok) return { ran: true, ...installed, out: `npm install failed:\n${installed.out}` };
   }
-  return { ran: true, ...(await run(npm, ['test'], dir, 20 * 60_000)) };
+  // The Atlas root runs every app and package serially, including cold installs.
+  const aggregate = pkg.name === 'project-atlas' && testScript(pkg) === 'node scripts/test-all.mjs';
+  return { ran: true, ...(await run(npm, ['test'], dir, (aggregate ? 40 : 20) * 60_000)) };
 }
 
 // The branch's tests as GitHub Actions ran them. Read from git, without the working copy,
