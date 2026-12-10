@@ -34,4 +34,33 @@ summary { font-size: 1.1rem }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .95rem/1.6 var(--sans); color: var(--read); max-width: 86ch }
 ul { padding-left: 1.4rem }
 a { color: var(--sea) }
-@media(max-width:600px) { label,input { width: 100% } #viewport { height: 54svh; min-height: 340px } }
+
+[hidden] { display:none !important }
+body { display:flex; height:100vh; height:100dvh; overflow:hidden }
+.rail { width:6rem; flex:none; padding:10px 4px; background:var(--rail); display:flex; flex-direction:column; gap:5px; align-items:stretch; border-right:var(--hairline) }
+.rail img { align-self:center; margin-bottom:8px }
+.rail button { padding:8px 2px; font-size:.8rem }
+.rail [aria-current] { border-color:var(--sea); color:var(--sea) }
+#refresh { margin:auto 0 0 }
+main { position:relative; flex:1; min-width:0; max-width:none; margin:0; padding:0; display:flex; flex-direction:column }
+.page { min-height:0; flex:1 }
+#workspace { display:flex; flex-direction:column; position:relative }
+.toolbar,#trail,.controls,#status:not(:empty) { padding:4px 12px }
+#trail { margin:0; flex-wrap:nowrap; overflow:auto }
+#trail button { white-space:nowrap }
+#viewport { flex:1; min-height:0; height:auto; border-radius:0 }
+.controls { margin:0; flex-wrap:nowrap }
+#legend { display:flex; gap:2px 9px; flex-wrap:wrap; font-size:.75rem }
+#legend span { white-space:nowrap }
+#legend b { margin-right:3px }
+#matches { position:absolute; z-index:2; right:6px; top:4rem; width:min(30rem,96%); max-height:60%; overflow:auto }
+.reference { padding:clamp(12px,4vw,48px); overflow:auto }
+@media(max-width:600px) {
+  .rail { width:4.7rem }
+  .rail button { font-size:.74rem; min-height:44px }
+  .toolbar { gap:3px }
+  .toolbar h2 { font-size:1.2rem }
+  .toolbar label,input { width:100% }
+  #matches { top:7rem }
+  .controls { flex-wrap:wrap; gap:4px }
+}
