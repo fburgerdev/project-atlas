@@ -1,7 +1,7 @@
 {
   "name": "Mnemo",
   "short_name": "Mnemo",
-  "description": "Search and read the brain.",
+  "description": "Read the latest published Atlas Echo.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#1b1d2a",

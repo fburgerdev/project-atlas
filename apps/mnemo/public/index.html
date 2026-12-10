@@ -1,27 +1,29 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Mnemo</title>
 <meta name="theme-color" content="#1b1d2a">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="/app.css">
-</head>
-<body>
-<header class="bar">
-  <img class="logo" src="/icon.svg" alt="">
-  <h1>Mnemo</h1>
-  <input id="q" class="search" type="search" placeholder="Search the brain (/)" autocomplete="off" autofocus>
-  <div id="layers" class="seg"></div>
-  <div class="spacer"></div>
-  <span id="count" class="faint"></span>
-</header>
-<main>
-  <section id="results" class="results"></section>
-  <article id="note" class="note">
-    <p class="faint">Search, or open a note: <a href="#Core/Next Actions.md">Next Actions</a> · <a href="#Core/Projects/Projects Index.md">Projects Index</a> · <a href="#Core/People/People Index.md">People Index</a></p>
-  </article>
-</main>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/app.css">
+</head><body>
+<aside>
+<header><img src="/icon.svg" alt="" width="32" height="32"><strong>Mnemo</strong></header>
+<h2>Atlas Echo</h2>
+<nav id="tree" aria-label="Published Markdown files">Loading files…</nav>
+<footer><div><button id="update">Update</button> <button id="settings">Settings</button></div>
+<p role="status" id="status"></p></footer>
+</aside>
+<main><div id="path"></div><article id="note">Loading Atlas Echo…</article></main>
+<dialog id="dialog" aria-labelledby="dialog-title">
+<form id="preferences"><h2 id="dialog-title">Echo settings</h2>
+<label for="minutes">Refresh interval (minutes)</label>
+<input id="minutes" type="number" min="1" max="35790" step="1" required>
+<p role="status" id="feedback"></p>
+<div><button id="close" type="button">Close</button> <button id="save">Save</button></div>
+</form></dialog>
 <script src="/app.js" type="module"></script>
 </body></html>
