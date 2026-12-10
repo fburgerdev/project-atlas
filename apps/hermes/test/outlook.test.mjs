@@ -110,10 +110,7 @@ test('Graph paging stays within the signed-in mailbox, folder and attachment col
     if (attachmentNext && url.includes('/attachments')) return Response.json({value:[], '@odata.nextLink':attachmentNext});
     return response;
   };
-  // This case exercises paging. The restart test above exercises OS credential storage.
-  let saved;
-  const credentials = { load: () => saved, save: value => { saved = structuredClone(value); }, clear: () => { saved = undefined; } };
-  const o = createOutlook({dir, credentials, store, clientId:'test', request});
+  const o = createOutlook({dir, credentialDir:directory(t), store, clientId:'test', request});
   await o.start('work'); await o.finish(); await o.sync({brain:buildIndex({files:{}})});
   const [id] = Object.keys(store.data.items);
   for (const next of [graph+'/users/other/mailFolders/inbox/messages/delta', graph+'/me/mailFolders/sentitems/messages/delta',

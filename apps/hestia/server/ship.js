@@ -63,19 +63,16 @@ let mergedHook = null;
 export function onMerged(fn) { mergedHook = fn; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function run(cmd, args, cwd, ms, idleMs = 0) {
+function run(cmd, args, cwd, ms) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, shell: process.platform === 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
     let out = '';
-    const stop = () => { out += '\n(stopped: it took too long)'; child.kill(); };
-    const timer = setTimeout(stop, ms);
-    const idle = idleMs ? setTimeout(stop, idleMs) : null;
-    const clear = () => { clearTimeout(timer); clearTimeout(idle); };
-    const add = (d) => { out = (out + d).slice(-8000); idle?.refresh(); };
+    const add = (d) => { out = (out + d).slice(-8000); };
     child.stdout.on('data', add);
     child.stderr.on('data', add);
-    child.on('error', (err) => { clear(); resolve({ ok: false, out: err.message }); });
-    child.on('exit', (code) => { clear(); resolve({ ok: code === 0, out }); });
+    const timer = setTimeout(() => { out += '\n(stopped: it took too long)'; child.kill(); }, ms);
+    child.on('error', (err) => { clearTimeout(timer); resolve({ ok: false, out: err.message }); });
+    child.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out }); });
   });
 }
 
@@ -101,8 +98,7 @@ async function test(dir) {
     const installed = await run(npm, ['install', '--no-save', '--no-package-lock', '--no-audit', '--no-fund'], dir, 10 * 60_000);
     if (!installed.ok) return { ran: true, ok: false, out: `npm install failed:\n${installed.out}` };
   }
-  // Large multi-package suites can report passing tests for over twenty minutes.
-  return { ran: true, ...(await run(npm, ['test'], dir, 60 * 60_000, 20 * 60_000)) };
+  return { ran: true, ...(await run(npm, ['test'], dir, 20 * 60_000)) };
 }
 
 // The branch's tests as GitHub Actions ran them. Read from git, without the working copy,
