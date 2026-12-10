@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.mjs';
 
-async function fixture(t) {
+async function fixture(t, options) {
   const calls = [];
   const file = { id:'item', path:'group/report.html', revision:2, deleted:false, versions:[{ revision:1, at:'2026-12-10', size:3 }] };
   const state = { folder:'/disk', available:true, files:[file] };
@@ -22,7 +22,7 @@ async function fixture(t) {
     configure:async (...args) => calls.push(['configure', ...args]),
     scan:async () => calls.push(['scan'])
   };
-  const s = createServer(store);
+  const s = createServer(store, options);
   s.listen(0, '127.0.0.1');
   await once(s, 'listening');
   t.after(() => new Promise(resolve => { s.close(resolve); s.closeAllConnections(); }));
@@ -53,6 +53,17 @@ test('reject foreign origins, simple form posts and untrusted hosts', async t =>
   untrusted.resume();
   assert.equal(untrusted.statusCode, 403);
   assert.deepEqual(calls, []);
+});
+test('proxy access requires the configured Serve identity for reads and writes', async t => {
+  const { get, calls } = await fixture(t, { ownerLogin: 'owner@example.test' });
+  for (const login of ['', 'other@example.test', 'owner@example.test']) {
+    const headers = { 'x-forwarded-proto':'https', 'content-type':'application/json' };
+    if (login) headers['tailscale-user-login'] = login;
+    const expected = login === 'owner@example.test' ? 200 : 403;
+    for (const route of ['/files/item','/files/item/versions/1']) assert.equal((await get(route, {headers})).status, expected);
+    assert.equal((await get('/api/scan', {method:'POST', headers})).status, expected);
+  }
+  assert.deepEqual(calls, [['scan']]);
 });
 test('browser operations reach the store and all UI assets load', async t => {
   const { get, calls } = await fixture(t);
