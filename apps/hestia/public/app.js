@@ -3177,6 +3177,42 @@ function showFiles() {
   ));
 }
 
+function ktesiosDialog(threadId, name, v) {
+  const field = h('input', { value: name, required: true, 'aria-label': 'Destination path' });
+  const status = h('p', { role: 'status' });
+  const submit = h('button', { type: 'submit', class: 'btn' }, 'Save');
+  const dialog = h('dialog', { class: 'ktesios-dialog', 'aria-label': 'Save to Ktesios' });
+  const close = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => dialog.close() }, 'Close');
+  const linkActions = (label, href) => h('p', {},
+    h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label), ' ',
+    h('button', { type: 'button', class: 'btn btn-quiet', onclick: async () => {
+      try { await navigator.clipboard.writeText(href); toast('Link copied.'); }
+      catch { toast('Use the link’s context menu to copy its address.'); }
+    } }, 'Copy link'));
+  const form = h('form', { onsubmit: async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    field.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      const saved = await api('POST', '/api/threads/' + threadId + '/artifact/ktesios', { name, v, path: field.value });
+      form.replaceChildren(h('p', { role: 'status' }, 'Saved to ' + saved.path),
+        linkActions('Current file', saved.current), linkActions('Pinned version', saved.pinned), close);
+      close.focus();
+    } catch (error) {
+      status.textContent = error.message;
+      submit.disabled = false;
+      field.disabled = false;
+    }
+  } }, h('h2', {}, 'Save to Ktesios'), h('label', {}, 'Destination path ', field), status, submit, ' ', close);
+  dialog.append(form);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  field.focus();
+}
+
 async function showArtifact(panel) {
   const { threadId, name } = panel;
   const info = (S.view?.artifacts || []).find((a) => a.name === name);
@@ -3206,6 +3242,9 @@ async function showArtifact(panel) {
   }
   if (S.config.local) tools.push(h('button', { class: 'btn btn-quiet', type: 'button', title: 'Open with the program your computer uses for this kind of file', onclick: () => api('POST', `/api/threads/${threadId}/artifact/open`, { name }).catch((e) => toast(e.message)) }, 'Open in app'));
   tools.push(h('a', { class: 'btn btn-quiet', href: `${url}&download=1` }, 'Download'));
+  const saveButton = h('button', { type: 'button', class: 'btn btn-quiet', hidden: isText,
+    onclick: () => ktesiosDialog(threadId, name, v) }, 'Save to Ktesios');
+  if (info && !info.mail && !/\.(age|agekey)$/i.test(name)) tools.push(saveButton);
 
   const body = h('div', { class: 'panel-body quotable', dataset: { quoteSource: source } });
   panelFrame(name, tools, body);
@@ -3215,6 +3254,7 @@ async function showArtifact(panel) {
     if (isText) {
       text = await (await fetch(url)).text();
       if (S.panel !== panel) return;
+      saveButton.hidden = Boolean(parseMail(text));
       // A mail is shown without its header lines; they are on the card.
       const shown = (t) => {
         const m = parseMail(t);
