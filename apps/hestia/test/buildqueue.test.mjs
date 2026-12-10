@@ -53,6 +53,12 @@ const checks = head => fs.writeFile(path.join(cfg.repoBase, repo + '.checks.json
 
 test('cutover, repeated reconciliation, concurrent approvals, checked publication and recovery', async () => {
   process.env.APP_AI_FAKE_GITHUB = '1';
+  // Windows can expose its temp folder under a short name and Git can
+  // report the full path. Exercise two names for the same worktree on every OS.
+  const realTrees = path.join(DATA_DIR, 'real-worktrees');
+  cfg.worktreesDir = path.join(DATA_DIR, 'worktree-alias');
+  await fs.mkdir(realTrees);
+  await fs.symlink(realTrees, cfg.worktreesDir, process.platform === 'win32' ? 'junction' : 'dir');
   repos.initRepos(cfg);
   ship.initShip(cfg);
   runner.initRunner(cfg);
@@ -110,7 +116,7 @@ test('cutover, repeated reconciliation, concurrent approvals, checked publicatio
   const testedA = await prepare(A);
   await checks(testedA);
   await ship.afterTurn(A.builder);
-  assert.equal(await sha(remote,'main'), testedA);
+  assert.equal(await sha(remote,'main'), testedA, JSON.stringify(store.getThread(A.builder).held));
   await tick(); await tick();
   assert.equal(get(a.id).evidence.merge.commit, testedA);
   const B = get(b.id);

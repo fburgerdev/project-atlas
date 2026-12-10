@@ -825,10 +825,18 @@ async function pickBranch(dir, thread, threadId, full, base) {
   return { branch, from: remote };
 }
 
-// The worktrees git knows of this repo, as normalised paths.
+// Git may record the expanded Windows path while the app uses an 8.3 alias
+// or a directory junction. Compare the actual existing directories.
+function worktreePath(dir) {
+  try { return norm(fs.realpathSync.native(dir)); }
+  catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return norm(dir);
+    throw err;
+  }
+}
 async function worktreeList(mainDir) {
-  const out = await git(mainDir, ['worktree', 'list', '--porcelain']).catch(() => '');
-  return out.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => norm(l.slice(9).trim()));
+  const out = await git(mainDir, ['worktree', 'list', '--porcelain', '-z']);
+  return out.split('\0').filter(field => field.startsWith('worktree ')).map(field => worktreePath(field.slice(9)));
 }
 
 // Opens the repo for a thread that holds it: up to date, on the thread's own branch.
@@ -906,7 +914,7 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
   const wt = worktreeOf(full, threadId);
   return serial(full, async () => {
     const { branch, from } = await pickBranch(mainDir, thread, threadId, full, base);
-    const known = (await worktreeList(mainDir)).includes(norm(wt));
+    const known = (await worktreeList(mainDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
       if (from) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', '-B', branch, from]); }
       else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
@@ -935,7 +943,7 @@ function openVaultWorktree(threadId, full, rootDir, base, { current = true } = {
   const prefix = config.vaultPrefix;
   return serial(full, () => brain.vaultGit(async () => {
     const { branch, from } = await pickBranch(rootDir, thread, threadId, full, base);
-    const known = (await worktreeList(rootDir)).includes(norm(wt));
+    const known = (await worktreeList(rootDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
       if (from) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', '-B', branch, from]); }
       else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
@@ -1194,7 +1202,7 @@ export async function catchUp(threadId, { full: which = '', base: main = '' } = 
 async function mergeTree(full, base) {
   const mainDir = dirOf(full);
   const md = path.join(worktreesDir(), ...full.split('/'), '_merge');
-  const known = (await worktreeList(mainDir)).includes(norm(md));
+  const known = (await worktreeList(mainDir)).includes(worktreePath(md));
   if (known && fs.existsSync(path.join(md, '.git'))) {
     await git(md, ['merge', '--abort']).catch(() => {});
     await git(md, ['reset', '--quiet', '--hard']).catch(() => {});
