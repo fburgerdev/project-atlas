@@ -26,7 +26,16 @@ async function body(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-export function createServer(store, { scanMs = 30000 } = {}) {
+function privateRequest(req, ownerLogin) {
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return false;
+  const host = new URL('http://' + req.headers.host).hostname;
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(host);
+  const forwarded = Object.keys(req.headers).some(key =>
+    key === 'forwarded' || key.startsWith('x-forwarded-') || key.startsWith('tailscale-'));
+  if (localHost && !forwarded) return true;
+  return (localHost || host.endsWith('.ts.net')) && !!ownerLogin && req.headers['tailscale-user-login'] === ownerLogin;
+}
+export function createServer(store, { scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
   let scanning;
   function scan() {
     scanning ??= Promise.resolve().then(() => store.scan()).finally(() => { scanning = null; });
@@ -37,9 +46,7 @@ export function createServer(store, { scanMs = 30000 } = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     try {
-      const host = new URL('http://' + req.headers.host).hostname;
-      if (!['localhost', '127.0.0.1', '[::1]'].includes(host) &&
-          !(host.endsWith('.ts.net') && req.headers['tailscale-user-login'])) throw fail(403, 'Private access required.');
+      if (!privateRequest(req, ownerLogin)) throw fail(403, 'Private access required.');
       const url = new URL(req.url, 'http://localhost');
       const p = url.pathname;
       if (req.method === 'GET') {
