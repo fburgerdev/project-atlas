@@ -27,6 +27,7 @@
 // Managing repos themselves (renaming, creating, describing) goes through GitHub's API
 // with the token the machine already uses for git, or `github.token` in config.json.
 
+import { assertExecution, fenced, planId } from './buildguard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
@@ -817,7 +818,7 @@ async function pickBranch(dir, thread, threadId, full, base) {
   const kept = thread.repoBranches?.[key(full)] || '';
   if (kept && await unmerged(`refs/heads/${kept}`)) return { branch: kept, from: null };
   if (kept && await unmerged(`refs/remotes/origin/${kept}`)) return { branch: kept, from: `origin/${kept}` };
-  branch = `claude/${slug(thread.title)}-${threadId.slice(-4)}`;
+  branch = thread.talosPlan ? 'talos/' + thread.talosPlan : `claude/${slug(thread.title)}-${threadId.slice(-4)}`;
   if (await unmerged(`refs/heads/${branch}`)) return { branch, from: null };
   if (await unmerged(`refs/remotes/origin/${branch}`)) return { branch, from: `origin/${branch}` };
   return { branch, from: remote };
@@ -837,12 +838,18 @@ const mainUser = new Map(); // repo key -> the thread that works in the main cop
 // work of a repo it left in the same turn): the thread stays in the repo it is in.
 export async function openFor(threadId, full, { exclusive = false, check = true, current = true } = {}) {
   const thread = store.getThread(threadId);
+  assertExecution(thread);
   let { dir, base } = await ensure(full);
   if (beforeOpen && (await beforeOpen(full, thread?.title || '').catch(() => null))?.saved?.length) {
     ({ dir, base } = await ensure(full));   // main moved on with that commit: the thread starts from it
   }
   // A stack's subthread starts from the stack's branch and goes back into it (server/stack.js).
   if (thread?.stackBase) base = thread.stackBase;
+  if (planId(thread)) {
+    if (vaultAtlas(full)) throw Error('Use the dedicated Atlas vault writer.');
+    await git(dir, ['fetch', '--quiet', 'origin', '+refs/heads/' + base + ':refs/remotes/origin/' + base]);
+    if (!isParallel(full)) return openWorktree(threadId, full, dir, base, { current });
+  }
   if (vaultAtlas(full)) return openVaultWorktree(threadId, full, dir, base, { current });
   if (!isParallel(full)) {
     // The repo is one thread at a time, but this thread still has a worktree from when it
@@ -857,7 +864,7 @@ export async function openFor(threadId, full, { exclusive = false, check = true,
   const k = key(full);
   const user = mainUser.get(k);
   // A part of a stack always works in a worktree of its own, so the main copy stays free.
-  const own = fs.existsSync(path.join(worktreeOf(full, threadId), '.git')) || Boolean(thread?.stackOf);
+  const own = fs.existsSync(path.join(worktreeOf(full, threadId), '.git')) || Boolean(thread?.stackOf || thread?.talosPlan);
   const busy = Boolean(user && user !== threadId && holds(full, user));
   if (!own && !busy) mainUser.set(k, threadId);
   const result = own || busy ? await openWorktree(threadId, full, dir, base, { current }) : await openMain(threadId, full, dir, base, { share: true, current });
@@ -909,10 +916,10 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
       fs.mkdirSync(path.dirname(wt), { recursive: true });
       if (from) await git(mainDir, ['worktree', 'add', '--quiet', '-B', branch, wt, from]);
       else await git(mainDir, ['worktree', 'add', '--quiet', wt, branch]);
-      log(`repos: "${thread.title}" got a worktree of its own in ${full}, as another thread works in the main copy`);
+      log(`repos: "${thread.title}" opened its own worktree in ${full}`);
     }
     await linkShared(full, wt);
-    store.updateThread(threadId, openedPatch(threadId, full, branch, base, current));
+    store.updateThread(threadId, { ...openedPatch(threadId, full, branch, base, current), ...(planId(thread) ? { talosBranch: branch } : {}) });
     return { dir: wt, branch, base, worktree: true };
   });
 }
@@ -1040,7 +1047,7 @@ export async function saveWork(threadId) {
 // throws: offline, the branch stays here and goes out after the next turn, or with the
 // Push button. True when it pushed.
 export async function autoPush(threadId) {
-  if (config.autoPush === false) return false;
+  if (config.autoPush === false || fenced(store.getThread(threadId))) return false;
   const { repo: full, repoBranch: branch, repoMain } = store.getThread(threadId) || {};
   if (!full || !branch || !holds(full, threadId)) return false;
   if (vaultAtlas(full)) return false; // the vault's branches leave only through Atlas, at the merge
@@ -1048,7 +1055,7 @@ export async function autoPush(threadId) {
   return serial(full, async () => {
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then((o) => o.trim(), () => '');
     const builder=store.getThread(threadId);
-    if(builder.kind==='batch-builder' && (!has || builder.batchHead!==has)) return false;
+    if (fenced(builder)) return false;
     if (!has) return false;
     const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then((o) => o.trim(), () => '');
     if (remote === has) return false;
@@ -1129,13 +1136,14 @@ export async function fileDiff(threadId, file) {
 
 export async function push(threadId) {
   const thread = store.getThread(threadId);
+  assertExecution(thread);
   if (!thread?.repo || !thread.repoBranch) throw new Error('This thread has no branch to push.');
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Push when it is done.');
   if (vaultAtlas(thread.repo)) throw new Error('The vault\'s branches are not pushed: the app hands this one to Atlas when it merges it.');
   const dir = dirFor(threadId, thread.repo);
   return serial(thread.repo, async () => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
-    if(thread.kind==='batch-builder' && thread.batchHead!==(await git(dir,['rev-parse',thread.repoBranch])).trim()) throw Error('Finish all batch items before pushing.');
+    assertExecution(thread);
     await git(dir, ['push', '--quiet', '-u', 'origin', thread.repoBranch], { timeout: 180_000 });
     log(`repos: pushed ${thread.repoBranch} to ${thread.repo}`);
     return compareUrl(thread.repo, thread.repoMain || 'main', thread.repoBranch);
@@ -1161,7 +1169,7 @@ export async function catchUp(threadId, { full: which = '', base: main = '' } = 
   const thread = store.getThread(threadId);
   const full = which || thread?.repo;
   const branch = branchIn(thread, full);
-  if (!full || !branch || !isParallel(full)) return false;
+  if (!full || !branch || (!isParallel(full) && !planId(thread))) return false;
   const dir = dirFor(threadId, full);
   if ((await currentBranch(dir)) !== branch) return false;
   const base = main || (isCurrent(thread, full) && thread.repoMain) || 'main';
@@ -1199,10 +1207,11 @@ async function mergeTree(full, base) {
   return md;
 }
 
-export async function publishChecked(dir, branch, { base, head, tip }) {
+export async function publishChecked(dir, branch, { base, head, tip }, beforePush = () => {}) {
   // Both refs change together. A push from a second Hestia instance during CI
   // invalidates the candidate, even if it moved only the source branch.
   await git(dir, ['merge-base', '--is-ancestor', tip, head]);
+  beforePush();
   await git(dir, ['push', '--quiet', '--atomic',
     `--force-with-lease=refs/heads/${base}:${tip}`,
     `--force-with-lease=refs/heads/${branch}:${head}`,
@@ -1216,6 +1225,8 @@ export async function publishChecked(dir, branch, { base, head, tip }) {
 // `full`: a repo the thread left earlier (ship.js), instead of the one it is in now.
 export async function merge(threadId, { locked = false, full: which = '', checked = null } = {}) {
   const thread = store.getThread(threadId);
+  assertExecution(thread);
+  if (planId(thread) && !checked) throw Error('Talos publication requires a tested candidate.');
   const full = which || thread?.repo;
   const current = isCurrent(thread, full);
   if (!full || !branchIn(thread, full)) throw new Error('This thread has no branch to merge.');
@@ -1232,7 +1243,7 @@ export async function merge(threadId, { locked = false, full: which = '', checke
       const own = dirFor(threadId, full);
       const apart = own !== dir; // the thread has a worktree of its own
       if ((await currentBranch(own)) === branch) await commitLeftovers(own, `Work in progress: ${thread.title}`);
-      if (!parallel && (await dirty(dir))) await commitLeftovers(dir, 'Work in progress, saved before a merge');
+      if (!apart && !parallel && (await dirty(dir))) await commitLeftovers(dir, 'Work in progress, saved before a merge');
       const ahead = (await git(dir, ['rev-list', '--count', `origin/${base}..${branch}`])).trim();
       if (ahead === '0') throw new Error('There is nothing on this branch that main does not have.');
       if (checked) {
@@ -1240,7 +1251,7 @@ export async function merge(threadId, { locked = false, full: which = '', checke
         if (head !== checked.head || base !== checked.base || store.getThread(threadId)?.state === 'working') {
           throw new Error('The branch changed during testing. The merge needs a fresh check.');
         }
-        await publishChecked(dir, branch, checked);
+        await publishChecked(dir, branch, checked, () => assertExecution(store.getThread(threadId)));
       } else {
         const at = parallel ? await mergeTree(full, base) : dir;
         if (!parallel) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);
@@ -1467,6 +1478,8 @@ export async function describe(input, description) {
 // For the tests: GitHub played by the bare repos under repoBase on disk.
 function fakeGithub(method, url, body) {
   const baseDir = config.repoBase;
+  if (method === 'GET' && /\/rules\/branches\//.test(url)) return [];
+  if (method === 'GET' && /\/branches\//.test(url)) return { protected: false };
   const m = /^\/repos\/([^/]+)\/([^/?]+)$/.exec(url);
   if (method === 'PATCH' && m && body.name) {
     fs.renameSync(path.join(baseDir, m[1], `${m[2]}.git`), path.join(baseDir, m[1], `${body.name}.git`));

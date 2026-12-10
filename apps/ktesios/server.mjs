@@ -1,3 +1,4 @@
+import { privateRequest } from '../atlas/client/private-request.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
@@ -25,15 +26,6 @@ async function body(req, limit) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
-}
-function privateRequest(req, ownerLogin) {
-  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return false;
-  const host = new URL('http://' + req.headers.host).hostname;
-  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(host);
-  const forwarded = Object.keys(req.headers).some(key =>
-    key === 'forwarded' || key.startsWith('x-forwarded-') || key.startsWith('tailscale-'));
-  if (localHost && !forwarded) return true;
-  return (localHost || host.endsWith('.ts.net')) && !!ownerLogin && req.headers['tailscale-user-login'] === ownerLogin;
 }
 export function createServer(store, { scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
   let scanning;

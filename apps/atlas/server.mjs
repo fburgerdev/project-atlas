@@ -112,9 +112,10 @@ function run(cmd, args, timeout = 15000) {
 
 const readRegistry = async () => {
   const registry = await store.read();
-  if (!registry.apps.some(app => app.id === 'ktesios')) {
+  const missing = ['ktesios', 'talos'].filter(id => !registry.apps.some(app => app.id === id));
+  if (missing.length) {
     const seed = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8'));
-    registry.apps.push(seed.apps.find(app => app.id === 'ktesios'));
+    registry.apps.push(...seed.apps.filter(app => missing.includes(app.id)));
   }
   return registry;
 };

@@ -36,7 +36,7 @@ if [ "$OLD" = "$NEW" ]; then rm -f "$STATE/waiting-since" "$STATE/waiting-said";
 
 # project-atlas holds all apps (since 06-12-2026): a commit that changes nothing in this
 # folder (apps/hestia) is taken without a restart.
-if git diff --quiet "$OLD" "$NEW" -- .; then
+if git diff --quiet "$OLD" "$NEW" -- . ../talos; then
   git merge -q --ff-only "origin/$BRANCH" && say "took ${NEW%"${NEW#???????}"} without a restart: nothing in apps/hestia changed"
   rm -f "$STATE/waiting-since" "$STATE/waiting-said"
   exit 0

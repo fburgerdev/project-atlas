@@ -1,0 +1,21 @@
+{
+  "atlas": 1,
+  "name": "Talos",
+  "about": "Implementation plans and builds",
+  "port": 4790,
+  "health": "/api/health",
+  "serve": true,
+  "env": {
+    "TALOS_PORT": "{port}"
+  },
+  "linux": {
+    "install": [],
+    "start": "node server.mjs"
+  },
+  "local": {
+    "start": [
+      "node",
+      "server.mjs"
+    ]
+  }
+}

@@ -26,6 +26,7 @@
 import * as store from './store.js';
 import * as repos from './repos.js';
 import * as ship from './ship.js';
+import { fenced } from './buildguard.js';
 import { getState, tierForProvider } from './state.js';
 import { log } from './config.js';
 import { dateTimeDMY, messageText } from './util.js';
@@ -129,7 +130,7 @@ function briefText(t) {
 // Starts waiting tasks while fewer than the limit run.
 export function pump(leadId) {
   const lead = store.getThread(leadId);
-  if (!lead?.stack || lead.stack.state === 'merging' || lead.stack.state === 'merged') return 0;
+  if (fenced(lead) || !lead?.stack || lead.stack.state === 'merging' || lead.stack.state === 'merged') return 0;
   let free = maxRunning() - tasksOf(leadId).filter((t) => t.taskState === 'running').length;
   let started = 0;
   for (const t of tasksOf(leadId)) {
@@ -237,7 +238,7 @@ export async function settle(id) {
     : state === 'done' ? 'finished without changing anything'
       : "is stuck: its branch could not go into the stack's branch, and the app stopped trying by itself. stack_message gives it another try, stack_drop leaves it out";
   const text = [
-    `[The app: the subthread "${t.title}" ${what}.${now.outside?.length ? ` It changed files outside the ones it owns: ${now.outside.join(', ')}.` : ''} The stack: ${busyLine(t.stackOf)}.${!p.running && !p.waiting ? (p.stuck ? ' Nothing is at work any more, but a task is stuck.' : ' All tasks are in: when this turn ends, the stack goes into main by itself, unless you start another task.') : ''} Its report:]`,
+    `[The app: the subthread "${t.title}" ${what}.${now.outside?.length ? ` It changed files outside the ones it owns: ${now.outside.join(', ')}.` : ''} The stack: ${busyLine(t.stackOf)}.${!p.running && !p.waiting ? (p.stuck ? ' Nothing is at work any more, but a task is stuck.' : lead.talosPlan ? ' Integrate the stack branch in your builder worktree and call finish_plan.' : ' All tasks are in: when this turn ends, the stack goes into main by itself, unless you start another task.') : ''} Its report:]`,
     '',
     report || '(it wrote no report)',
   ].join('\n');
@@ -255,7 +256,7 @@ export async function settle(id) {
 export function leadEnded(leadId) {
   const lead = store.getThread(leadId);
   const stack = lead?.stack;
-  if (!stack || stack.state !== 'building') return false;
+  if (lead?.talosPlan || !stack || stack.state !== 'building') return false;
   const p = progress(leadId);
   if (!p.total || p.running || p.waiting || p.stuck) return false;
   if (!tasksOf(leadId).some((t) => t.taskState === 'merged')) {
@@ -293,7 +294,7 @@ async function mergeStack(leadId) {
 
 function settleMerge(m) {
   const lead = store.getThread(m.stackOf);
-  if (!lead?.stack || lead.stack.state !== 'merging' || finishing.has(lead.id)) return;
+  if (fenced(lead) || !lead?.stack || lead.stack.state !== 'merging' || finishing.has(lead.id)) return;
   if (m.state === 'working' || hooks.isRunning(m.id) || ship.isShipping(m.id) || m.remerge || m.merging) return;
   const { stack } = lead;
   if ((m.repoMerged || 0) > (m.taskStartedAt || 0)) {
@@ -328,9 +329,9 @@ export function summary(leadId) {
 export async function sweep() {
   let gone = 0;
   for (const t of store.listThreads()) {
-    if (!t.stackOf) continue;
+    if (!t.stackOf || fenced(t)) continue;
     const lead = store.getThread(t.stackOf);
-    if (lead && lead.state !== 'done') continue;
+    if (lead?.talosPlan || (lead && lead.state !== 'done')) continue;
     // A lead closed while its stack still works: the stack finishes first, then they go.
     const merging = ['building', 'merging'].includes(lead?.stack?.state) && lead.stack.round === t.round;
     if (lead && (merging || t.state === 'working' || hooks.isRunning(t.id) || ship.isShipping(t.id))) continue;
@@ -353,6 +354,7 @@ export function watch(mayRun = () => true) {
     if (!mayRun()) return;
     try {
       for (const t of store.listThreads()) {
+        if (fenced(t)) continue;
         if (t.kind === TASK && t.taskState === 'running') await settle(t.id);
         if (t.kind === MERGE) settleMerge(t);
         if (t.stack?.state === 'building') { pump(t.id); if (t.state !== 'working') leadEnded(t.id); }

@@ -466,7 +466,7 @@ function isLater(t, focus = focusNow()) {
   if (focus?.scope === 'project') return !(focus.members?.length ? focus.members : [focus.project]).includes(t.project);
   return isAppThread(t);
 }
-const later = () => (focusOn() ? all().filter((t) => t.state === 'ready' && !isPinned(t) && isLater(t)).sort((a, b) => a.queuedAt - b.queuedAt) : []);
+const later = () => (focusOn() ? all().filter((t) => t.state === 'ready' && !t.talosWaiting && !isPinned(t) && isLater(t)).sort((a, b) => a.queuedAt - b.queuedAt) : []);
 // Mark a thread "Later" (true) or "keep in focus" (false). The mark stays, also once he
 // writes in the thread, until he flips it.
 async function setLater(t, value) {
@@ -476,7 +476,7 @@ async function setLater(t, value) {
   } catch (err) { toast(err.message); }
 }
 function inbox() {
-  const ready = all().filter((t) => t.state === 'ready' && !isPinned(t) && !(focusOn() && isLater(t))).sort((a, b) => a.queuedAt - b.queuedAt);
+  const ready = all().filter((t) => t.state === 'ready' && !t.talosWaiting && !isPinned(t) && !(focusOn() && isLater(t))).sort((a, b) => a.queuedAt - b.queuedAt);
   const pos = new Map(S.queue.order.map((id, i) => [id, i]));
   return ready.sort((a, b) => (pos.get(a.id) ?? 1e6) - (pos.get(b.id) ?? 1e6));
 }
@@ -2002,7 +2002,7 @@ function renderHead() {
   } else if (t.state === 'ready' && t.kind === 'event' && t.event) {
     status = h('span', { class: 'status status-ready' }, `${eventPhase(t.event)} · ${eventWhen(t.event)}${t.event.where ? ` · ${t.event.where}` : ''}`);
   } else if (t.state === 'ready') {
-    status = h('span', { class: 'status status-ready' }, 'Waiting for you');
+    status = h('span', { class: 'status status-ready' }, t.talosWaiting ? 'Waiting for Talos' : 'Waiting for you');
     // Stopped with an error: one click runs it once more, from where it stopped.
     if (t.error) {
       actions.push('retry', h('button', {
@@ -2047,6 +2047,7 @@ function renderHead() {
   if (files.length) {
     actions.push('files', h('button', { class: 'btn btn-quiet', type: 'button', onclick: toggleFiles }, `${files.length} ${files.length === 1 ? 'file' : 'files'} `, kbdFor('files')));
   }
+  if (t.talosLatest || t.talosPlan) actions.push('talos', h('a', { class: 'btn btn-quiet', href: '/talos/#' + encodeURIComponent(t.talosLatest || t.talosPlan) }, 'Open in Talos'));
   if (t.kind !== 'card' && t.repo) {
     const shortName = t.repo.split('/').pop();
     actions.push('repo', h('button', { class: `btn btn-quiet repo-btn${S.panel?.kind === 'repo' ? ' is-on' : ''}`, type: 'button', title: `This thread works in ${t.repo}${t.repoBranch ? ` on ${t.repoBranch}` : ''}`, onclick: toggleRepo },
@@ -3082,33 +3083,14 @@ async function showRepo(panel) {
     body.append(h('p', { class: 'panel-note' }, 'Pick a repo, or just tell Claude in the thread which one to work in.'));
     return;
   }
-  let st, buildQueue;
-  try { ({status:st,buildQueue} = await api('GET', `/api/threads/${threadId}/repo`)); } catch (err) {
+  let st;
+  try { ({status:st} = await api('GET', `/api/threads/${threadId}/repo`)); } catch (err) {
     body.append(h('p', { class: 'panel-note is-error' }, err.message));
     return;
   }
   if (S.panel !== panel) return;
   const tools = [h('a', { class: 'btn btn-quiet', href: st.url, target: '_blank', rel: 'noopener' }, 'GitHub')];
   panelFrame(st.repo, tools, body);
-  if (buildQueue?.builder || buildQueue?.waiting.length) {
-    body.append(h('h3',{class:'repo-h'},'Build queue'));
-    if (buildQueue.builder) body.append(h('button',{class:'btn btn-quiet',type:'button',onclick:()=>{
-      closePanel(); openThread(buildQueue.builder);
-    }},'Open batch · '+buildQueue.active.join(', ')));
-    const list=h('ol',{class:'repo-commits'});
-    buildQueue.waiting.forEach((item,index)=>{
-      const row=h('li',{},item.title);
-      if(index) row.append(h('button',{class:'btn btn-quiet',type:'button',onclick:async()=>{
-        try {
-          await api('POST',`/api/threads/${threadId}/repo/build-order`,{item:item.id});
-          showRepo(panel);
-        } catch(err){toast(err.message);}
-      }},'Move up'));
-      list.append(row);
-    });
-    body.append(list);
-  }
-
   if (st.holder) body.append(h('p', { class: 'panel-note repo-busy' }, `${st.holderJob ? st.holder : `“${st.holder}”`} is working in this repo right now. This thread waits for it before Claude touches the repo.`));
   if (!st.cloned || !st.branch) {
     body.append(h('p', { class: 'panel-note' }, st.merged ? 'Merged into ' + st.main + '. The next change Claude makes starts a fresh branch.'
@@ -5486,7 +5468,7 @@ function connect() {
       if (updated !== null) toast(updated ? `Updated · ${versionTitle(updated)}` : 'Updated to the new version.');
       if (S.config.fake) document.body.classList.add('is-fake');
       loadProjects();
-      const first = inbox()[0];
+      const first = S.threads.get(new URLSearchParams(location.search).get('thread')) || inbox()[0];
       if (first) openThread(first.id, { byQueue: true });
       else openNew();
       usageReady = true;

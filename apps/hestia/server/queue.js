@@ -62,7 +62,7 @@ export function reloadQueue() {
 // app started, or for a project's focus everything of other projects.
 const waiting = () => {
   const focus = focusNow();
-  return store.listThreads().filter((t) => t.state === 'ready' && !t.hidden && !store.isPinned(t) && !(focus && store.isLater(t, focus))).sort((a, b) => a.queuedAt - b.queuedAt);
+  return store.listThreads().filter((t) => t.state === 'ready' && !t.talosWaiting && !t.hidden && !store.isPinned(t) && !(focus && store.isLater(t, focus))).sort((a, b) => a.queuedAt - b.queuedAt);
 };
 
 const requeuedLately = (t) => t.requeuedAt > Date.now() - (Number(config.queue.requeueMinutes) || 20) * 60_000;
