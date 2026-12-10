@@ -14,6 +14,22 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
     instructions: 'Tools of Florian\'s inbox app itself.',
     tools: [
       ...(repoTools ? [
+        tool('inspect_build_repo','Read a file from the default branch of a batch-enabled repo while planning. Omit file to list paths.',
+          {repo:z.string().optional(),file:z.string().optional()}, async args=>{
+            try{return ok(await repoTools.inspect(args));}catch(err){return fail(err);}
+          }),
+        tool('queue_build','Queue an approved feature before editing code. Include the decisions, constraints and acceptance criteria the repo builder needs.',
+          {repo:z.string().optional(),title:z.string(),brief:z.string()},async args=>{
+            try{return ok(await repoTools.queueBuild(args));}catch(err){return fail(err);}
+          }),
+        tool('finish_build_batch','Mark this builder’s whole batch ready for a single push and CI run.',
+          {commits:z.array(z.string())},async ({commits})=>{
+            try{return ok(await repoTools.finishBatch(commits));}catch(err){return fail(err);}
+          }),
+        tool('defer_build_item','Move a blocked or separately deployable item to the next batch. Use only if the remaining items are independent and the deferred item has no changes on this branch.',
+          {item:z.string(),reason:z.string()},async args=>{
+            try{return ok(await repoTools.deferItem(args));}catch(err){return fail(err);}
+          }),
         tool('open_repo', 'Open one of Florian\'s GitHub repos to work in it during this turn: the app clones or updates it and puts this thread on its own branch. Call it before reading or changing the code, in every turn that needs the code. Most repos take one thread at a time; a repo whose .app/repo.json says "parallel": true lets threads work side by side, each in a worktree of its own. If the repo is in use, this waits a few minutes; after that the turn is parked: end it with one line, and the app starts it again by itself the moment the repo is free. Set exclusive: true when the work needs nobody else working in the repo at the same time: a migration, renaming or moving folders, a dependency upgrade, changing .app/repo.json, writing into a shared read-only folder. Take it on your own judgement, without asking Florian, and say in your reply that you took it and why. Returns the folder to work in.',
           {
             repo: z.string().optional().describe('owner/name or just the name (owner fburgerdev); leave out for this thread\'s own repo'),

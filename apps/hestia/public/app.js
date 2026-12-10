@@ -3075,14 +3075,32 @@ async function showRepo(panel) {
     body.append(h('p', { class: 'panel-note' }, 'Pick a repo, or just tell Claude in the thread which one to work in.'));
     return;
   }
-  let st;
-  try { st = (await api('GET', `/api/threads/${threadId}/repo`)).status; } catch (err) {
+  let st, buildQueue;
+  try { ({status:st,buildQueue} = await api('GET', `/api/threads/${threadId}/repo`)); } catch (err) {
     body.append(h('p', { class: 'panel-note is-error' }, err.message));
     return;
   }
   if (S.panel !== panel) return;
   const tools = [h('a', { class: 'btn btn-quiet', href: st.url, target: '_blank', rel: 'noopener' }, 'GitHub')];
   panelFrame(st.repo, tools, body);
+  if (buildQueue?.builder || buildQueue?.waiting.length) {
+    body.append(h('h3',{class:'repo-h'},'Build queue'));
+    if (buildQueue.builder) body.append(h('button',{class:'btn btn-quiet',type:'button',onclick:()=>{
+      closePanel(); openThread(buildQueue.builder);
+    }},'Open batch · '+buildQueue.active.join(', ')));
+    const list=h('ol',{class:'repo-commits'});
+    buildQueue.waiting.forEach((item,index)=>{
+      const row=h('li',{},item.title);
+      if(index) row.append(h('button',{class:'btn btn-quiet',type:'button',onclick:async()=>{
+        try {
+          await api('POST',`/api/threads/${threadId}/repo/build-order`,{item:item.id});
+          showRepo(panel);
+        } catch(err){toast(err.message);}
+      }},'Move up'));
+      list.append(row);
+    });
+    body.append(list);
+  }
 
   if (st.holder) body.append(h('p', { class: 'panel-note repo-busy' }, `${st.holderJob ? st.holder : `“${st.holder}”`} is working in this repo right now. This thread waits for it before Claude touches the repo.`));
   if (!st.cloned || !st.branch) {

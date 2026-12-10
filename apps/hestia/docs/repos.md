@@ -150,6 +150,17 @@ cuts the work into tasks, and each task is built by a subthread of its own.
 
 ## Into main by itself
 
+For new Project Atlas features, discuss the work in its usual thread and say **Build**.
+The thread submits the agreed brief to the repo queue. One builder takes all waiting items
+when it starts, implements them in order on one branch, and commits each separately. Items
+arriving during a batch wait for the following one. The repo panel opens the builder and
+lets you move waiting items up. The builder pushes the finished batch together for CI.
+With automatic merges off, use **Merge into main** in the builder's repo panel. Hestia
+checks the combined result before publishing. The next batch starts after the merge, and
+each planning thread receives its item's commit. An interrupted or blocked batch stays
+with its builder; open that thread to resume. `batchRepos` in config.json selects the repos
+using this workflow and defaults to `["fburgerdev/project-atlas"]`.
+
 When a turn that changed a repo ends, the app, in the background:
 
 1. takes the repo, so no other thread changes it meanwhile;

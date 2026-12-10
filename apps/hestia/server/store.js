@@ -401,6 +401,7 @@ export function redactThreadsInMemory(clean) {
 
 // A lead stays open while a child from its current round still needs work.
 export function stackClosureError(lead) {
+  if(lead?.batchQueue && threads.get(lead.batchQueue)?.activeBatch?.builder===lead.id && !lead.repoMerged) return 'This builder has an unfinished batch. Keep it open until the batch merges.';
   if (!lead?.stack) return '';
   if (lead.stack.state === 'merging') return 'The stack is merging into main. Close this thread after the merge finishes.';
   for (const t of threads.values()) {

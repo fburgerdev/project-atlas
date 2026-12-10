@@ -33,6 +33,8 @@ import { initRepair, report } from './repair.js';
 import { createPruner } from './prune.js';
 import { buildPolicy, runAgent } from './agent.js';
 import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
+import { mergeApprovedBatch } from './ship.js';
+import * as builds from './buildqueue.js';
 import { initHold } from './hold.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
@@ -856,7 +858,14 @@ app.get('/api/repos', async (req, res) => {
 app.get('/api/threads/:id/repo', async (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  try { res.json({ status: await repos.status(thread.id) }); } catch (err) { res.status(502).json({ error: err.message }); }
+  try { res.json({ status: await repos.status(thread.id), buildQueue:builds.enabled(thread.repo,config) ? builds.status(thread.repo) : null }); } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+app.post('/api/threads/:id/repo/build-order',(req,res)=>{
+  const thread=need(req,res);
+  if(!thread) return;
+  try { builds.moveUp(thread.repo,req.body.item); res.json({ok:true}); }
+  catch(err){res.status(409).json({error:err.message});}
 });
 
 // Florian picks the repo for a thread (or none). Claude opens it when the work needs it.
@@ -864,6 +873,7 @@ app.post('/api/threads/:id/repo', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   const raw = String(req.body.repo || '').trim();
+  if(thread.kind==='batch-builder') return res.status(409).json({error:'The builder belongs to its batch repo.'});
   const full = raw ? repos.repoName(raw) : '';
   if (raw && !full) return res.status(400).json({ error: `"${raw}" is not a repo name. Use owner/name or just the name.` });
   if (thread.state === 'working') return res.status(409).json({ error: 'Claude is working in this thread. Change the repo when it is done.' });
@@ -894,6 +904,10 @@ app.post('/api/threads/:id/repo/merge', async (req, res) => {
   if (!thread) return;
   const branch = thread.repoBranch;
   try {
+    if(thread.kind==='batch-builder'){
+      await mergeApprovedBatch(thread.id);
+      return res.json({status:await repos.status(thread.id)});
+    }
     const { base } = await repos.merge(thread.id);
     noteMerged(thread.repo);
     repoEvent(thread, `Florian merged the branch ${branch} into ${base} of ${thread.repo} and pushed it, on ${dateTimeDMY(Date.now())}. The next change in this repo starts on a new branch.`);
@@ -906,6 +920,7 @@ app.delete('/api/threads/:id', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'The provider manages this question.' });
+  if(thread.batchQueue && store.getThread(thread.batchQueue)?.activeBatch?.builder===thread.id) return res.status(409).json({error:'This thread still owns the active build batch.'});
   if (thread.state === 'working') runner.stopTurn(thread.id);
   log(`thread deleted: "${thread.title}"`);
   repos.forget(thread.id);
@@ -1295,6 +1310,11 @@ cards.setMayRun(link.mayRunBackground);
 // computer that does the work then.
 runner.watchHolds(link.mayRunBackground);
 stack.watch(link.mayRunBackground);
+setInterval(()=>{
+  if(link.mayRunBackground() && brain.brainStatus().ready) {
+    try { builds.pump(runner.sendMessage); } catch(err){ log('Build queue: '+err.message); }
+  }
+},5000).unref();
 extraction.watchHold(link.mayRunBackground);
 // A message that no turn took up (sent while the work moved between the computers) is
 // answered after all.

@@ -61,7 +61,7 @@ played('ci-good', { conclusion: 'success' });
 played('ci-bad', { conclusion: 'failure', log: '2026-11-19T10:00:00.1234567Z not ok 1 - the thing breaks\n2026-11-19T10:00:00.2234567Z   error: \'boom\'\n2026-11-19T10:00:01.0000000Z # fail 1\n' });
 
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, batchRepos: [], brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
 const log = path.join(dir, 'server.log');
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
   env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },

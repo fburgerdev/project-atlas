@@ -230,9 +230,17 @@ export async function afterTurn(threadId) {
   }
 }
 
-async function shipAll(threadId) {
+export async function mergeApprovedBatch(threadId) {
+  const thread=store.getThread(threadId);
+  if(thread?.kind!=='batch-builder' || !thread.batchHead || !thread.repoBranch || thread.state==='working' || shipping.has(threadId)) throw Error('The batch must finish building before merging.');
+  await shipAll(threadId,true);
+  if(store.getThread(threadId)?.repoBranch) throw Error('The batch has not merged. Check the builder thread for its test result or retry status.');
+}
+
+async function shipAll(threadId, approvedBatch=false) {
   const thread = store.getThread(threadId);
   if (!thread) return;
+  if(thread.kind==='batch-builder' && !thread.batchHead) return;
   // A repo with no branch of the thread's has nothing to merge.
   const list = [];
   for (const full of repos.shipList(thread)) {
@@ -243,7 +251,7 @@ async function shipAll(threadId) {
   // Still at the last turn's branches (GitHub may take minutes): this one goes after it.
   if (shipping.has(threadId)) { again.add(threadId); return; }
   const repair = thread.kind === 'repair';
-  if (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false) return;
+  if (!approvedBatch && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
   const note = (text) => store.appendMessage(threadId, { role: 'user', text: `[${text}]`, event: true });
   // A merge that failed: what the app does about it by itself is decided once the repo is
   // given back, so the turn that fixes it can take it.
@@ -321,8 +329,10 @@ async function shipOne(threadId, full, { repair, note }) {
         // Its branch checked out, main fetched; a repo it left stays left.
         await repos.openFor(threadId, full, { check: false, current: repos.isCurrent(now, full) });
         const here = repos.dirFor(threadId, full);
+        if(now.kind==='batch-builder' && (await git(here,['rev-parse','HEAD'])).trim()!==now.batchHead) throw Error('Finish the updated batch before merging.');
         // Main brought in: what GitHub tested is no longer what gets merged, so test here.
         const caughtUp = parallel ? await repos.catchUp(threadId, { full, base: main }) : false;
+        if(caughtUp && now.kind==='batch-builder') store.updateThread(threadId,{batchHead:(await git(here,['rev-parse','HEAD'])).trim()});
         let checked = null;
         if (atlasCI) {
           const head = (await git(here, ['rev-parse', `refs/heads/${branch}`])).trim();

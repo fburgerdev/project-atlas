@@ -1047,6 +1047,8 @@ export async function autoPush(threadId) {
   const dir = dirOf(full);
   return serial(full, async () => {
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then((o) => o.trim(), () => '');
+    const builder=store.getThread(threadId);
+    if(builder.kind==='batch-builder' && (!has || builder.batchHead!==has)) return false;
     if (!has) return false;
     const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then((o) => o.trim(), () => '');
     if (remote === has) return false;
@@ -1133,6 +1135,7 @@ export async function push(threadId) {
   const dir = dirFor(threadId, thread.repo);
   return serial(thread.repo, async () => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
+    if(thread.kind==='batch-builder' && thread.batchHead!==(await git(dir,['rev-parse',thread.repoBranch])).trim()) throw Error('Finish all batch items before pushing.');
     await git(dir, ['push', '--quiet', '-u', 'origin', thread.repoBranch], { timeout: 180_000 });
     log(`repos: pushed ${thread.repoBranch} to ${thread.repo}`);
     return compareUrl(thread.repo, thread.repoMain || 'main', thread.repoBranch);
