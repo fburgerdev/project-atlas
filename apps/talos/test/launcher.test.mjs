@@ -20,7 +20,7 @@ test('Atlas discovers Talos and launches the packaged app with its actual local 
   assert.equal(validManifest(manifest), null);
   const pkg = { name: 'app-talos', repo: 'fburgerdev/project-atlas', path: 'apps/talos', workdir: 'project-atlas/apps/talos', manifest, port: manifest.port };
   assert.match(unitFile(pkg), /ExecStart=.*node server.mjs/);
-  assert.match(installScript(pkg), /app-talos/);
+  assert.throws(() => installScript(pkg), /Singleton apps require a standby recipe/);
   const executor = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ plans: [], path: req.url, owner: true }));
