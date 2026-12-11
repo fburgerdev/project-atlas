@@ -9,6 +9,7 @@ import { git } from './git.js';
 import { ledger, ownsBuilds, legacyBuilder } from './buildguard.js';
 import { importLegacy, inspectLegacy, witness } from './talos-migration.js';
 import { acceptReplacement, approval, missing, needsHuman, record, terminal } from '../../talos/plans.mjs';
+import { deletable, deleteQueued, waiveDeleted } from '../../talos/plans.mjs';
 
 function owner() {
   if (!ownsBuilds()) throw Error('Talos is waiting for the build owner. Check the laptop/Pi handover.');
@@ -39,6 +40,7 @@ export function propose(source, {repo, title, markdown, scopes = [], proposed = 
 
 export function approve(source) {
   owner();
+  source = store.getThread(source.id);
   const draft = source.talosDraft;
   if (!draft || source.lastUserAt <= draft.presentedAfter) throw Error('Present the Markdown and wait for Florian to approve it.');
   importLegacy();
@@ -127,11 +129,13 @@ export function inventory() {
     const worker = t => ({ id: t.id, title: t.title, branch: t.repoBranch || t.talosBranch, step: t.activity || t.taskState || t.state });
     const waiting = missing(p, plans);
     const replaced = waiting.filter(id => plans.find(d => d.id === id)?.replacedBy);
+    const deleted = waiting.filter(id => plans.find(d => d.id === id)?.status === 'deleted');
     let step = p.step, reason = '', next = 'Talos';
     if (p.status === 'queued' && waiting.length) {
       step = replaced.length ? 'Confirm replacement prerequisite' : 'Waiting for another plan';
       reason = waiting.map(id => plans.find(x => x.id === id)?.title || id).join(', ');
-      next = replaced.length ? 'Florian' : 'Predecessor builder';
+      next = replaced.length || deleted.length ? 'Florian' : 'Predecessor builder';
+      if (deleted.length) step = 'Review deleted prerequisite';
     } else if (p.status === 'building') {
       step = builder?.activity || builder?.held?.reason || p.step;
       next = builder?.merging ? 'Publisher' : 'Builder';
@@ -143,9 +147,37 @@ export function inventory() {
 
     } else if (needsHuman(p)) { reason = p.step; next = 'Florian'; }
     else if (terminal(p)) next = 'Complete';
-    return { ...p, step, reason, next, waiting, replaced, effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
+    return { ...p, step, reason, next, waiting, replaced, deleted, canDelete: deletable(p), effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
       workers: store.listThreads().filter(t => t.id === p.builder || (p.builder && t.stackOf === p.builder)).map(worker) };
   });
+}
+export function overview() {
+  const plans = inventory();
+  const drafts = store.listThreads().filter(t => t.talosDraft && !plans.some(p => p.approval === t.talosDraft.id)).map(t => ({
+    ...t.talosDraft, source: t.id, status: 'draft', step: 'Saved draft', next: 'Florian',
+    dependencies: t.talosDraft.proposed || [], waiting: [], replaced: [], deleted: [], workers: [], activity: [], canDelete: true,
+  }));
+  return [...drafts, ...plans];
+}
+
+function deleteUnbuilt(id) {
+  owner();
+  const plans = ledger.read();
+  const draft = store.listThreads().find(t => t.talosDraft?.id === id);
+  if (draft) {
+    if (plans.some(p => p.approval === id)) throw Error('This draft has been handed off. Refresh the overview.');
+    store.updateThread(draft.id, { talosDraft: null });
+    return { id, status: 'deleted' };
+  }
+  const p = mutate(id, deleteQueued);
+  const source = store.getThread(p.source);
+  if (source) {
+    const others = plans.filter(other => other.source === p.source && other.id !== id && !terminal(other));
+    const waiting = others.length > 0 && others.every(other => !needsHuman(other) && !other.dependencies.includes(id));
+    store.updateThread(source.id, { talosLatest: others.at(-1)?.id || null, talosWaiting: waiting,
+      ...(source.talosDraft?.id === p.approval ? { talosDraft: null } : {}) });
+  }
+  return p;
 }
 export function report(id, status, step, detail) {
   const b = store.getThread(id);
@@ -208,7 +240,9 @@ export function action(id, name, predecessor, answer) {
     ship.mergeApprovedPlan(builder.id).catch(err => log('Talos manual merge ' + id + ': ' + err.message));
     return { accepted: true };
   }
+  if (name === 'delete') return deleteUnbuilt(id);
   const result = mutate(id, (p, plans) => {
+    if (name === 'waive') return waiveDeleted(p, plans, predecessor);
     if (name === 'confirm') return acceptReplacement(plans, p, predecessor);
     if (name === 'answer' && ['stuck','decision'].includes(p.status) && p.builder && store.getThread(p.builder)) {
       if (!answer?.trim()) throw Error('Enter the decision or the resolved obstacle.');
@@ -226,7 +260,7 @@ export function action(id, name, predecessor, answer) {
     }
     throw Error('Use a separately approved replacement or confirm its prerequisite.');
   });
-  if (['answer','resume','confirm'].includes(name) && result.source) {
+  if (['answer','resume','confirm','waive'].includes(name) && result.source) {
     deliverOutcomes(result);
     reconcileSource(result.source);
   }
@@ -303,13 +337,14 @@ async function advance(p, send, {isRunning = () => false}) {
       deliverOutcomes(p);
     }
     if (unmet.length) return;
-    p = mutate(p.id, now => {
+    p = mutate(p.id, (now, latest) => {
+      if (now.status !== 'queued' || now.builder || missing(now, latest).length) return;
       now.builder = store.newId();
       record(now, 'building', 'Starting builder');
       return now;
     });
   }
-  if (p.status !== 'building') return;
+  if (p?.status !== 'building') return;
   let b = store.getThread(p.builder);
   if (!b) {
     if (p.dispatched) { mutate(p.id, now => { record(now, 'stuck', 'Builder thread missing', p.builder); return now; }); return; }

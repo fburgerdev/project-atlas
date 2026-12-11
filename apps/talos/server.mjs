@@ -42,7 +42,8 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
         }
       }
       const list = url.pathname === '/api/talos/plans' && req.method === 'GET';
-      const action = /^\/api\/talos\/plans\/[\w-]+\/(confirm|resume|verify|answer)$/.test(url.pathname) && req.method === 'POST';
+      const action = req.method === 'POST' && (url.pathname === '/api/talos/policy' ||
+        /^\/api\/talos\/plans\/[\w-]+\/(confirm|resume|verify|answer|delete|waive|merge)$/.test(url.pathname));
       if (!list && !action) return error(404, 'Unknown Talos route.');
       let body;
       if (action) {

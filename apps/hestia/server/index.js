@@ -277,7 +277,7 @@ const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
 
-app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.inventory(), policy: mergePolicy() }));
+app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.overview(), policy: mergePolicy() }));
 app.post('/api/talos/policy', (req, res) => {
   try { res.json(updatePolicy(req.body || {})); }
   catch (err) { res.status(409).json({ error: err.message }); }
