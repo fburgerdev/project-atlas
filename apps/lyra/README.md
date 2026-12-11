@@ -67,6 +67,14 @@ Spotify: a Development Mode app (developer.spotify.com/dashboard) with the redir
 `https://pi.<tailnet>.ts.net:9443/api/spotify/callback` and the Web API ticked; its
 Client ID goes into the page. The app's owner needs Spotify Premium.
 
+## Atlas peer handover
+
+Both peers use `apps/lyra` inside their own Atlas data checkout as `MUSIC_DATA`. Atlas starts the owner with supervised IPC. Before pairing, retire the independent Lyra systemd service, update job and both timers on each device. Stop and disable them, remove their unit files and reload the user service manager. Keep a private backup of the existing data and Spotify login.
+
+On each peer install the locked dependencies with `npm ci --omit=dev` in this folder. With `MUSIC_DATA` set to the absolute runtime path, run `node server/readiness.js source` on the owner and `node server/readiness.js target` on the receiver. These offline checks verify the dependency, local credential file and source storage. To restore an existing Spotify login, point `LYRA_PRIVATE_BACKUP` at a private, same-account backup directory containing `spotify.local.json` and run `node server/readiness.js restore`. Use a user-only directory and file on Windows and mode 0600 for the file on Linux. A missing login blocks handover. The Claude connection, when used, is supplied separately on each device.
+
+Atlas calls `migrateLyra(source, destination)` with a legacy directory or an array of candidate directories and the checkout's Lyra folder. Migration compares existing databases, falls back to a legacy `music.db.snapshot` and reports both conflicting paths when necessary. `captureLyra(dir)` reads committed rows in one SQLite transaction and returns a standalone SQLite `music.db` encoded in base64. `restoreLyra(dir, files)` restores the verified rows transactionally while retaining the receiver's private login. Legacy credential rows, deleted pages and journal files stay outside the snapshot. A drain waits for admitted HTTP and background work, closes SQLite and acknowledges over IPC. The daily date and successful hourly poll survive transfer.
+
 ## Tests
 
 `npm test` runs a fake Deezer and a fake Spotify through whole mornings.

@@ -56,6 +56,20 @@ export async function pollPlays(db, sp) {
   return n;
 }
 
+const polling = new WeakMap();
+export function catchUpPlays(db, sp, now = Date.now()) {
+  const hour = String(Math.floor(now / 3600000));
+  if (db.prepare("SELECT value FROM kv WHERE key='plays_hour'").get()?.value === hour)
+    return Promise.resolve(0);
+  if (!polling.has(db)) {
+    polling.set(db, pollPlays(db, sp).then(count => {
+      db.prepare("INSERT OR REPLACE INTO kv VALUES ('plays_hour', ?)").run(hour);
+      return count;
+    }).finally(() => polling.delete(db)));
+  }
+  return polling.get(db);
+}
+
 const daysAgo = (today, n) => new Date(Date.parse(today) - n * 864e5).toISOString().slice(0, 10);
 
 // Sets the outcome of every song delivered in the last 14 days. currentIds: the Spotify ids

@@ -4,6 +4,7 @@
 # checks the app came back, and goes back to the old version if it did not.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+node server/launch.js || exit 1
 PORT="${PORT:-4800}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/app-music-ai-update"
 mkdir -p "$STATE"
