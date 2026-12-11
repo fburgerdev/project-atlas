@@ -114,10 +114,15 @@ const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', 
 let lyraPreparationError = '';
 function handoverCard(app) {
   const peerButtons = live.handovers?.lyra && app.path?.split('/')[1] === 'lyra'
-    ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Prepare ${esc(deviceName(id))}</button>`).join('')
+    ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Install on ${esc(deviceName(id))}</button>`).join('')
     : '';
   const error = app.path?.split('/')[1] === 'lyra' && lyraPreparationError;
-  return handoverStatus(app) + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
+  const lyra = app.path === 'apps/lyra' && live.handovers?.lyra;
+  const local = live.selfDevice || live.handovers?.device;
+  const owner = live.handovers?.owners?.[app.path?.split('/')[1]];
+  const installed = lyra ? lyra.prepared : app.installs?.some(i => i.device === local);
+  const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
+  return status + handoverStatus(app) + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
 }
 
 function handoverStatus(app) {
@@ -125,7 +130,7 @@ function handoverStatus(app) {
   const h = live.handovers;
   const lyra = name === 'lyra' && h?.lyra;
   if (lyra && !lyra.prepared) return `<div class="row foot" role="status">${esc(lyra.error || '')}
-    <button data-lyra-prepare>Prepare this device</button></div>`;
+    <button data-lyra-prepare>Install on this device</button></div>`;
   const r = h?.records[name];
   const button = (label, retry = '') => `<button data-transfer-app="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
   if (lyra?.prepared && !r && lyra.url && lyra.owner !== h.device)
@@ -250,7 +255,7 @@ const views = {
           ${(app.optional || []).map((c) => capChip(c, false)).join('')}
           ${(app.requires || []).length + (app.optional || []).length ? '' : '<span class="ui-chip">nothing</span>'}
         </div></div>
-        <div><div class="ui-label">Runs on</div><div class="installs">${installs}</div></div>
+        <div><div class="ui-label">Installations</div><div class="installs">${installs}</div></div>
         ${runner ? `<div class="card-about">Local runner · ${esc(runner.state)}${runner.error ? ' · ' + esc(runner.error) : ''}</div>` : ''}
         ${(app.installs || []).map(i => {
           const result = live.probes?.[app.id + '@' + i.device];

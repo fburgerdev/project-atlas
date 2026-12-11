@@ -93,13 +93,6 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
       headers:{'Content-Type':'application/json',Origin:origins[id]},body:JSON.stringify(body)});
     const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
   }
-  async function assertWorkerStopped(id) {
-    let response;
-    try { response = await fetch(services[id] + '/api/health'); }
-    catch (error) { assert.equal(error.cause?.code, 'ECONNREFUSED'); return; }
-    assert.equal(response.status, 403);
-    assert.equal(response.headers.get('x-atlas-loopback'), 'lyra');
-  }
   for (const id of (install ? ['a'] : ['a','b'])) {
     for (let i=0; i<100; i++) {
       try {
@@ -131,7 +124,7 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     for (let click = 0; click < 2; click++) {
       await installOn('echo','b');
       assert.equal((await fetch(services.a + '/api/health')).ok,true);
-      await assertWorkerStopped('b');
+      await checkStandby('b');
       const standby = JSON.parse(await fs.readFile(path.join(root,'b','lyra-peer.json')));
       assert.equal(standby.owner,'a');
       assert.equal(standby.prepared,true);
@@ -150,14 +143,30 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     }
     return;
   }
+  async function checkStandby(id) {
+    // The old worker releases the port before Atlas binds its navigation listener.
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      let response;
+      try { response = await fetch(services[id] + '/api/health'); }
+      catch (error) {
+        if (error.cause?.code !== 'ECONNREFUSED' || Date.now() >= deadline) throw error;
+        await delay(100);
+        continue;
+      }
+      assert.equal(response.status, 403);
+      assert.equal(response.headers.get('x-atlas-loopback'), 'lyra');
+      return;
+    }
+  }
   const acquired = await post('b','acquire-lyra',{}).catch(async error => {
     const tail = await fs.readFile(path.join(root,'a','logs','lyra.log'),'utf8').catch(() => '');
     throw new Error(error.message + '\n' + tail.slice(-2400));
   });
   assert.equal(acquired.phase,'away');
   assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
-  await assertWorkerStopped('a');
+  await checkStandby('a');
   await post('a','move',{app:'lyra',bringBack:acquired.id});
   assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
-  await assertWorkerStopped('b');
+  await checkStandby('b');
 });
