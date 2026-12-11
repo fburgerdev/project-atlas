@@ -11,26 +11,55 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const safeId = /^[a-z][a-z0-9_-]*$/;
 const methods = new Set(['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CALL']);
 const validStatus = status => Number.isInteger(status) && status >= 100 && status <= 599;
-const kinds = new Set(['text','number','boolean','object','null']);
+const kinds = new Set(['text','number','boolean','object','null','binary']);
+const maxFields = 12;
 function approvedFields(fields) {
   return (fields || []).filter(key => /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(key) &&
-    !/secret|passw|token|cookie|authorization|credential|api.?key/i.test(key)).slice(0,12);
+    !/secret|passw|token|cookie|authorization|credential|api.?key/i.test(key));
 }
-function preview(value, fields) {
+function binary(value) {
+  return ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Blob;
+}
+function approvedValue(value, rule) {
+  if (rule === 'number') return Number.isFinite(value);
+  if (rule === 'boolean') return typeof value === 'boolean';
+  return typeof value === 'string' && value.length <= 64 &&
+    Array.isArray(rule?.enum) && rule.enum.includes(value);
+}
+function preview(payload, op, side) {
+  const value = payload[side];
   const summary = {};
-  for (const key of approvedFields(fields)) {
+  if (payload[side + 'Truncated'] === true) summary.$truncated = true;
+  if (payload[side + 'Binary'] === true || binary(value)) return {...summary,$body:'binary'};
+  if (typeof value === 'string') {
+    if (value.length > 4096) summary.$truncated = true;
+    return {...summary,$body:'text'};
+  }
+  const fields = approvedFields(op[side + 'Fields']);
+  const policies = op[side + 'Policy'];
+  for (const [i,key] of fields.entries()) {
     if (!value || !Object.hasOwn(value,key)) continue;
+    if (i >= maxFields) { summary.$truncated = true; break; }
     const item = value[key];
-    if (Array.isArray(item)) summary[key] = { items:item.length };
-    else summary[key] = item === null ? 'null' : typeof item === 'string' ? 'text' : typeof item;
+    if (binary(item)) summary[key] = 'binary';
+    else if (approvedValue(item, policies?.[key])) summary[key] = {value:item};
+    else if (Array.isArray(item)) summary[key] = { items:item.length };
+    else {
+      const kind = item === null ? 'null' : typeof item === 'string' ? 'text' : typeof item;
+      if (kinds.has(kind)) summary[key] = kind;
+    }
+    if (typeof item === 'string' && item.length > 4096) summary.$truncated = true;
   }
   return summary;
 }
-function restore(summary, fields) {
+function restore(summary, op, side) {
   const clean = {};
-  for (const key of approvedFields(fields)) {
+  if (summary?.$truncated === true) clean.$truncated = true;
+  if (['binary','text'].includes(summary?.$body)) return {...clean,$body:summary.$body};
+  for (const key of approvedFields(op[side + 'Fields']).slice(0,maxFields)) {
     const item = summary?.[key];
     if (kinds.has(item)) clean[key] = item;
+    else if (approvedValue(item?.value,op[side + 'Policy']?.[key])) clean[key] = {value:item.value};
     else if (Number.isSafeInteger(item?.items) && item.items >= 0) clean[key] = {items:item.items};
   }
   return clean;
@@ -68,7 +97,7 @@ export function createInspector({ catalog, directory, children = async () => [],
         Number.isFinite(row.at) && Number.isFinite(row.durationMs)).slice(-limit)
         .map(({operation,status,at,durationMs,request,response}) => {
           const op = operations.get(operation);
-          return {operation,status,at,durationMs,request:restore(request,op.requestFields),response:restore(response,op.responseFields)};
+          return {operation,status,at,durationMs,request:restore(request,op,'request'),response:restore(response,op,'response')};
         });
     } catch (error) {
       if (error.code !== 'ENOENT') onError('Inspector history unavailable');
@@ -80,7 +109,7 @@ export function createInspector({ catalog, directory, children = async () => [],
     const at = Date.now();
     const op = operations.get(operation);
     const row = { operation, status: validStatus(status) ? status : 503, at,
-      request:preview(payload.request,op.requestFields), response:preview(payload.response,op.responseFields),
+      request:preview(payload,op,'request'), response:preview(payload,op,'response'),
       durationMs: Number.isFinite(start) ? Math.max(0, at - start) : 0 };
     return serial(async () => {
       await load();

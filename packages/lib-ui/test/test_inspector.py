@@ -50,11 +50,28 @@ class InspectorTest(unittest.TestCase):
                 page.get_by_text("Example", exact=True).click()
                 expect(page.get_by_text("Email · private@example.org")).to_be_visible()
                 page.request.get(self.base + "/api/hierarchy")
-                page.locator("svg .node").filter(has_text="Chronos").click()
+                arrow = page.locator('path[data-id="edge1"]')
+                expect(arrow).to_have_accessible_name("Chronos to Agora")
+                point = arrow.evaluate("""path => {
+                    const p = path.getPointAtLength(path.getTotalLength() / 2);
+                    return new DOMPoint(p.x, p.y).matrixTransform(path.getScreenCTM()).toJSON();
+                }""")
+                with page.expect_request("**/api/inspector/exchanges?operation=hierarchy"):
+                    page.mouse.click(point["x"], point["y"])
                 expect(page.get_by_text("Read people and groups")).to_be_visible()
                 expect(page.get_by_text("· 200 ·", exact=False).first).to_be_visible()
+                page.request.get(self.base + "/api/health")
                 page.get_by_role("button", name="Atlas", exact=True).press("Enter")
                 expect(page.get_by_text("Check availability")).to_be_visible()
+                page.locator("article details summary").first.click()
+                expect(page.locator("article details[open] pre").filter(has_text='app: "agora"')).to_contain_text("ok: true")
+                page.locator('path[data-id="edge0"]').focus()
+                page.keyboard.press("Tab")
+                expect(arrow).to_be_focused()
+                with page.expect_request("**/api/inspector/exchanges?operation=hierarchy"):
+                    page.keyboard.press("Enter")
+                expect(page.get_by_text("Read people and groups")).to_be_visible()
+                expect(page.get_by_text("Check availability")).to_have_count(0)
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                 self.assertTrue(all(u.startswith(self.base) for u in requests))
                 page.close()

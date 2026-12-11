@@ -1,3 +1,4 @@
+.relationship-inspector pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .relationship-inspector { width: min(100%, 60rem); margin-inline: auto; font: 1rem/1.5 var(--sans,system-ui); color: var(--text); overflow-wrap:anywhere; }
 .relationship-inspector svg { display:block; width:100%; max-height:40vh; margin:auto }
 .relationship-inspector nav { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 0; border-bottom:1px solid var(--line) }
