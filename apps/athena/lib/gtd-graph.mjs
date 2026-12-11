@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const horizonIndex = 'Core/Horizons/Horizons Index.md';
 const projectIndex = 'Core/Projects/Projects Index.md';
-const lists = ['Next Actions', 'Waiting For', 'Calendar', 'Someday'];
+const lists = ['Next Actions', 'Waiting For', 'Someday'];
 const link = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/;
 const label = text => text.replace(new RegExp(link, 'g'), (_, target, alias) => alias || target.split('/').pop()).trim();
 const name = path => path.split('/').pop().replace(/\.md$/i, '');
@@ -21,17 +21,15 @@ function cells(line) {
 }
 
 export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
-  async function get(route, params, optional = false) {
+  async function get(route, params) {
     const url = new URL('/api/' + route, mnemoUrl);
     url.search = new URLSearchParams(params);
     const response = await fetcher(url, { signal: AbortSignal.timeout(15000) });
-    if (response.status === 404 && optional) return null;
     if (!response.ok) throw new Error('Mnemo ' + route + ' returned HTTP ' + response.status);
     return response.json();
   }
-  async function note(path, optional) {
-    const data = await get('note', { path }, optional);
-    if (optional && data === null) return '';
+  async function note(path) {
+    const data = await get('note', { path });
     if (typeof data?.text !== 'string') throw new Error('Missing Mnemo note text');
     return data.text;
   }
@@ -53,49 +51,71 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
     if (!row?.[2]?.match(link)) throw new Error('Missing ' + altitude + ' ft horizon in Mnemo index');
     const id = 'horizon-' + altitude;
     const ref = target(row[2]);
-    const linked = await get('note', { link: ref }, true);
+    const linked = await get('note', { link: ref });
+    if (!linked?.path || typeof linked.text !== 'string') throw new Error('Missing horizon note');
     nodes.push({ id, parent, title: label(row[2]), type: id,
-      details:{ row, ref, ...(linked && {path:linked.path,text:linked.text}) } });
+      details:{ row, ref, path:linked.path, text:linked.text } });
     parent = id;
   }
   const byName = new Map();
   function register(row, type, owner) {
     const id = row.path;
     const node = { id, parent: owner, title: row.title || name(id), type };
-    nodes.push(node);
     byName.set(folded(id.replace(/\.md$/i, '')), node);
     const key = folded(name(id));
     byName.set(key, byName.has(key) ? null : node);
     return node;
   }
   const lookup = text => byName.get(folded(target(text)));
+  const orderedAreas = new Set(), orderedProjects = new Set();
+  const areaNodes = [];
   for (const row of areas) {
     const node = register(row, 'area', parent);
-    node.details = {path:row.path,text:await note(row.path,true)};
+    node.details = {path:row.path,text:await note(row.path)};
+    areaNodes.push(node);
+  }
+  const goals = nodes.find(n => n.id === 'horizon-30000').details.text;
+  const rankedSection = goals.split(/^##\s+Order\s*$/im)[1];
+  const order = rankedSection?.split(/^#{1,2}\s/m)[0] ?? goals;
+  for (const match of order.matchAll(/^\s*\d+[.)]\s+\**(\[\[[^\]]+\]\])/gm)) {
+    const area = lookup(match[1]);
+    if (area?.type === 'area') orderedAreas.add(area);
   }
   const projectNodes = projects.filter(row => row.path !== projectIndex).map(row => register(row, 'project', null));
   let area = null;
   for (const line of index.split(/\r?\n/)) {
     if (line.startsWith('## ')) {
       const section = lookup(line.slice(3));
+      if (directLink.test(line.slice(3).trim()) && section?.type !== 'area') {
+        throw new Error('Unresolved area in Mnemo projects index');
+      }
       area = section?.type === 'area' ? section.id : null;
+      if (area) orderedAreas.add(section);
     }
     const entry = line.match(/^-\s+(\[\[[^\]]+\]\])/);
     if (entry) {
       const project = lookup(entry[1]);
       if (project?.type !== 'project') throw new Error('Unresolved project in Mnemo projects index');
       project.parent = area;
+      project.details = {indexPath:projectIndex, indexLine:line};
+      orderedProjects.add(project);
     }
   }
   // Limit concurrent note requests on the local service.
   for (let i = 0; i < projectNodes.length; i += 6) {
     await Promise.all(projectNodes.slice(i, i + 6).map(async project => {
-      const detail = await note(project.id, true);
-      project.details = { path:project.id, text:detail };
-      const status = detail.match(/^\s*(?:-\s*)?(?:\*\*)?Status:(?:\*\*)?\s*(active|paused|done|someday)\b/im);
-      if (status) project.state = status[1].toLowerCase();
+      const detail = await note(project.id);
+      project.details = { ...project.details, path:project.id, text:detail };
+      const status = detail.match(/^\s*(?:-\s*)?(?:\*\*)?Status(?:\*\*)?:(?:\*\*)?\s*(active|paused|done|someday)\b(.*)$/im);
+      if (status) {
+        project.state = status[1].toLowerCase();
+        if (project.state === 'paused' && status[2].trim()) project.condition = status[2].trim();
+      }
     }));
   }
+  for (const area of areaNodes) orderedAreas.add(area);
+  for (const project of projectNodes) orderedProjects.add(project);
+  nodes.push(...orderedAreas, ...orderedProjects);
 
   const occurrences = new Map();
   let details;
@@ -110,13 +130,17 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
   for (const [i, source] of lists.entries()) {
     let owner = null, header = [], section = '', group = '';
     for (const line of actions[i].split(/\r?\n/)) {
-      if (/^#{1,2}\s/.test(line)) {
-        if (line.startsWith('# ')) group = line.slice(2);
-        section = line.startsWith('## ') ? line.slice(3) : '';
-        owner = line.startsWith('## ') ? lookup(line.slice(3))?.id ?? null : null;
+      const heading = line.match(/^(#{1,3})\s+(.+?)\s*$/);
+      if (heading) {
+        const title = heading[2];
+        if (heading[1] === '#' || (source === 'Waiting For' && /^Waiting on a (person|trigger)$/i.test(title))) {
+          group = title;
+          section = '';
+        } else section = title;
+        owner = lookup(section)?.id ?? null;
         header = [];
       }
-      details = { source, section, group, line };
+      details = { source, path: 'Core/' + source + '.md', section, group, line };
       const bullet = line.match(/^[-*]\s+(?:\[([ xX])\]\s+)?(.+)$/);
       if (bullet && (source === 'Someday' || source === 'Next Actions')) {
         const someday = source === 'Someday';
@@ -132,15 +156,37 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
       if (source === 'Waiting For') {
         const who = field('person', 'item'), what = field('waiting on', 'trigger');
         if (!who || !what) throw new Error('Invalid Mnemo waiting table');
+        if (header.includes('trigger')) details.trigger = what;
+        else Object.assign(details, { person: who, waitingOn: what, chaseBy: field('chase by') });
         item('waiting-for', owner, who + ' — ' + what, 'waiting', [who, what]);
-      }
-      if (source === 'Calendar') {
-        const when = field('when', 'date'), what = field('what', 'item', 'event', 'action');
-        if (!when || !what) throw new Error('Invalid Mnemo calendar table');
-        const project = field('project') || '';
-        item('calendar', lookup(project)?.id ?? null, when + ' — ' + what, field('type') || 'scheduled');
       }
     }
   }
   return { nodes, source: 'Mnemo' };
+}
+
+export function mergeGtdImport(existingNodes, nodes, definition) {
+  const existing = new Map(existingNodes.map(n => [n.id, n]));
+  const byPath = new Map();
+  for (const node of existingNodes) {
+    const path = node.details?.path;
+    if (path && (node.type === 'area' || node.type === 'project' || node.type.startsWith('horizon-'))) {
+      if (byPath.has(path)) throw Error('Conflicting GTD context paths');
+      byPath.set(path,node);
+    }
+  }
+  const ids = new Map(nodes.map(node => [node.id, existing.get(node.id)?.id || byPath.get(node.details?.path)?.id || node.id]));
+  if (new Set(ids.values()).size !== nodes.length) throw Error('Conflicting imported node identity');
+  const imported = nodes.map(node => {
+    const type = definition.types[node.type];
+    if (!type) throw Error('Unknown imported GTD type');
+    const id = ids.get(node.id), previous = existing.get(id);
+    if (previous && previous.type !== node.type) throw Error('Conflicting imported node identity');
+    existing.delete(id);
+    const merged = { state: type.initial, ...previous, ...node, id, parent: ids.get(node.parent) ?? node.parent,
+      title: previous?.title || node.title, details: { ...previous?.details, ...node.details } };
+    if (previous && node.state && previous.state !== node.state && !node.condition) delete merged.condition;
+    return merged;
+  });
+  return [...existing.values(), ...imported];
 }

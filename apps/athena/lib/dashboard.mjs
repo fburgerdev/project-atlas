@@ -7,7 +7,7 @@ function shared(task) {
   return () => running ??= Promise.resolve().then(task).finally(() => { running = undefined; });
 }
 
-export function dashboardService({ dir, service, trees, settingsUrl,
+export function dashboardService({ dir, service, trees, settingsUrl, readCalendar,
   appFile = new URL('../AGENTS.md', import.meta.url) }) {
   const file = path.join(dir, 'dashboard-history.json');
   let state = { changes: [], graph: null };
@@ -66,11 +66,27 @@ export function dashboardService({ dir, service, trees, settingsUrl,
   async function snapshot(refresh = false) {
     const errors = [];
     if (refresh) await round();
-    const graph = await graphRead().catch(() => {
+    let graph = await graphRead().catch(() => {
       errors.push('Could not read the current GTD graph from Athena');
       return { source:'Athena', nodes:[] };
     });
     const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks];
+    if (readCalendar) {
+      try {
+        const { entries } = await readCalendar();
+        const ids = new Set(graph.nodes.map(node => node.id));
+        const calendar = entries.map(entry => ({
+          id: 'chronos/' + entry.id, type: 'calendar', state: entry.kind,
+          title: [entry.when || entry.start, entry.title].filter(Boolean).join(' — '),
+          parent: ids.has(entry.assignments?.athena) ? entry.assignments.athena : null
+        }));
+        // The dashboard history tracks Athena's own tree. Dates are read live.
+        graph = {...graph, nodes:[...graph.nodes, ...calendar]};
+        connections.push({name:'Chronos',status:'Calendar loaded'});
+      } catch {
+        errors.push('Could not read the current calendar from Chronos');
+      }
+    }
     errors.push(...roundErrors);
     if (refresh) record(errors.length ? 'Refresh incomplete: ' + errors.join('. ') : 'Refreshed GTD, checked the feed and reconsidered answers');
     const instructions = { app: '', workflow: '' };

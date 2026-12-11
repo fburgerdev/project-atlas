@@ -25,7 +25,11 @@ const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
 const service = gtdOwner({ trees, ...echo, importGraph:() => readGtdGraph(mnemo,fetchPeer) });
-const dashboard = dashboardService({ dir, trees, service, settingsUrl: new URL('/#connections', atlasUrl).href });
+async function readCalendar() {
+  const base = env.CHRONOS_URL || (await get(atlasUrl, '/api/discovery/chronos')).url;
+  return get(base.replace(/\/?$/, '/'), 'api/entries');
+}
+const dashboard = dashboardService({ dir, trees, service, readCalendar, settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer(service, trees, dashboard, inspector);
 let draining = false, timer, activeRound;
 async function round() {

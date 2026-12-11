@@ -13,6 +13,8 @@ const routes = [
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
 ];
 const reads = [
+  ['discover','atlas','/api/discovery/:name','Locate peer service','Resolve the current service address through Atlas.'],
+  ['calendar','chronos','/api/entries','Read current calendar','Display live calendar entries in the dashboard.'],
   ['boundary','atlas','/api/echo/revision','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
   ['changes','atlas','/api/echo/diff','Read Echo changes','Read a page of changed records between pinned revisions.'],
   ['note','mnemo','/api/note','Read canonical notes','Athena imports the legacy GTD graph at its first published Echo boundary.'],
@@ -36,7 +38,7 @@ for (const op of catalog.operations) {
   op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
   op.access = op.id === 'health' ? 'Service health endpoint.' : op.to === 'athena' ?
     (op.id === 'refresh' || op.id === 'dashboard' ? 'Local dashboard client, same-origin browser requests allowed.' : 'Local service client without Origin or forwarding headers.') :
-    ({codex:'Configured local Codex CLI.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);
+    ({codex:'Configured local Codex CLI.',chronos:'Read-only Chronos calendar endpoint.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);
   if (op.id === 'refresh') op.sequence = [['client','athena','Refresh dashboard'],['athena','atlas','Read Echo changes'],['athena','client','Return refreshed dashboard']];
 }
 export function incomingId(method,path) {

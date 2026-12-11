@@ -89,11 +89,6 @@
         "paused"
       ]
     },
-    "calendar": {
-      "parents": [null, "area", "project"],
-      "initial": "scheduled",
-      "transitions": {"scheduled":["done"],"action":["done"],"landscape":["done"],"done":[]}
-    },
     "someday": {
       "parents": [null, "area", "project"],
       "initial": "someday",
