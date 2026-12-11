@@ -26,7 +26,7 @@ import { createStore } from './datarepo.mjs';
 import { reconcileCatalogue } from './catalogue.mjs';
 import { createDataHome } from './datahome.mjs';
 import { publishEcho, publishedEcho, echoRevision } from './echo-publish.mjs';
-import { echoDiff } from './echo-diff.mjs';
+import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
@@ -1067,8 +1067,8 @@ async function dataRoute(p, url, req, res) {
     if (['/api/echo/diff', '/api/echo/revision', '/api/echo/dirty'].includes(p) && !privateRequest(req))
       return send(res, 403, { error: 'Private Echo client required' });
     if (p === '/api/echo/tree' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache));
-    if (p === '/api/echo/revision' && req.method === 'GET') return send(res, 200, { revision: await echoRevision(echoCache) });
-    if (p === '/api/echo/diff' && req.method === 'GET') return send(res, 200, await echoDiff(echoCache, Object.fromEntries(url.searchParams)));
+    if (req.method === 'GET' && ['/api/echo/revision','/api/echo/diff'].includes(p))
+      return send(res, 200, await readEchoChanges(echoCache,url));
     if (p === '/api/echo/file' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache, url.searchParams.get('path') || ''));
     if (p.startsWith('/api/echo/')) {
       if (!echo) return send(res, 503, { error: 'Echo requires the Atlas data home' });

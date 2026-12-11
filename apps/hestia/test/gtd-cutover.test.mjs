@@ -40,6 +40,16 @@ test('saved turns, confirmations, edits and clarification answers retain authors
   assert.deepEqual(committedRecords(), records);
 });
 
+test('human input retains attribution when delivered automatically or sent as a file alone', () => {
+  const {id} = store.createThread({title:'Forwarded decision'});
+  store.appendMessage(id,{role:'user',auto:true,text:'Automated dispatch'});
+  store.appendMessage(id,{role:'user',auto:true,humanReply:true,text:'My decision',ts:20});
+  store.appendMessage(id,{role:'user',text:'',files:[{name:'Report.md',size:10}],ts:30});
+  assert.deepEqual(committedRecords().filter(r=>r.threadId===id).map(r=>[r.author,r.text]),[
+    ['user','My decision'],['user','Attached file: Report.md']
+  ]);
+});
+
 test('project group membership and paused state come from the owner', async t => {
   const tree = {revision:3,nodes:[{id:'a',title:'Area',type:'area'}, {id:'p',title:'Project',parent:'a',type:'project',state:'paused',condition:'Reply'}]};
   const server = http.createServer((req,res) => {
