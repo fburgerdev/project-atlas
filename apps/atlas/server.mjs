@@ -14,7 +14,7 @@ import { createAppIntegration } from './app-integration.mjs';
 import { appOwnerLedger, initialAppOwners } from './app-ownership.mjs';
 import { createDirectorTransport } from './director-transport.mjs';
 import { execFile, spawn } from 'node:child_process';
-import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +77,10 @@ const pairedMarker = path.join(DATA,'director-paired');
 if (directorPeers.length) {
   try { writeFileSync(pairedMarker, '', {flag:'wx', mode:0o600, flush:true}); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
+  if (process.platform !== 'win32') {
+    const dir = openSync(DATA,'r');
+    try { fsyncSync(dir); } finally { closeSync(dir); }
+  }
 } else if (existsSync(pairedMarker)) throw new Error('Paired Atlas requires its director configuration');
 const directorFile = path.join(DATA, 'director.json');
 process.env.ATLAS_DIRECTOR_FILE = directorFile;

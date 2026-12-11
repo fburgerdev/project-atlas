@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, fork } from 'node:child_process';
+import { execFileSync, fork, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -65,6 +66,7 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   assert.equal((await (await call('a','/api/director','GET')).json()).active,false);
   for (const id of ['a','b']) {
     const journal = JSON.parse(await fs.readFile(path.join(root,id,'director.json'),'utf8'));
+    assert.equal((await (await call(id,'/api/director','GET')).json()).paired,true);
     assert.equal(journal.active,id === 'b');
     assert.equal(journal.owner,'b');
     assert.equal(journal.epoch,1);
@@ -91,4 +93,15 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   const unavailable = await call('a','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'2'}});
   assert.equal(unavailable.ok,false);
   assert.equal(JSON.parse(await fs.readFile(path.join(root,'a','leases.json'))).leases.length,0);
+  const dir = path.join(root,'b');
+  await fs.unlink(path.join(dir,'config.json'));
+  await fs.unlink(path.join(dir,'director.json'));
+  const restarted = spawnSync(process.execPath,[fileURLToPath(new URL('../server.mjs',import.meta.url))], {
+    windowsHide:true, encoding:'utf8', timeout:10000,
+    env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:'0'},
+  });
+  assert.equal(restarted.status,1,restarted.stderr);
+  assert.match(restarted.stderr,/Paired Atlas requires its director configuration/);
+  assert.equal(await fs.readFile(path.join(dir,'director-paired'),'utf8'),'');
+  await assert.rejects(fs.stat(path.join(dir,'director.json')),{code:'ENOENT'});
 });
