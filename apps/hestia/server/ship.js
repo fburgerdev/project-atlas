@@ -374,6 +374,11 @@ async function shipOne(threadId, full, { repair, note }) {
           const head = (await git(here, ['rev-parse', `refs/heads/${branch}`])).trim();
           const tip = (await git(here, ['rev-parse', `origin/${main}`])).trim();
           await git(here, ['merge-base', '--is-ancestor', tip, head]);
+          if (caughtUp && now.talosPlan && now.requiresArchitectureReview && head !== now.talosHead) {
+            const detail = 'The target advanced. Review the combined commit and call finish_plan again.';
+            failed = { failure: 'review', detail, where, text: next => detail + (next || '') };
+            return;
+          }
           if (caughtUp && now.talosPlan) store.updateThread(threadId, { talosHead: head });
           assertExecution(now);
           await git(here, ['push', '--quiet', 'origin', `${head}:refs/heads/${branch}`], { timeout: 180_000 });

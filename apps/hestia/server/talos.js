@@ -86,7 +86,7 @@ export function report(id, status, step, detail) {
     return p;
   });
 }
-export async function finish(id) {
+export async function finish(id, review) {
   const b = store.getThread(id);
   if (!b?.talosPlan || !b.repoBranch || !repos.holds(b.repo, id)) throw Error('Open the assigned builder worktree first.');
   if (store.listThreads().some(t => t.stackOf === id && ['queued','running','stuck'].includes(t.taskState))) throw Error('Integrate outstanding workers first.');
@@ -98,8 +98,29 @@ export async function finish(id) {
   }
   const head = (await git(dir, ['rev-parse', 'HEAD'])).trim();
   if (head === (await git(dir, ['rev-parse', 'origin/' + b.repoMain])).trim()) throw Error('The plan has no implementation commit.');
-  report(id, 'building', 'Ready for publication', head);
-  store.updateThread(id, { talosHead: head, talosBranch: b.repoBranch });
+  const saved = ledger.read().find(p => p.id === b.talosPlan)?.architectureReview;
+  const sameCommit = saved?.head === head;
+  if (review) {
+    if (!['updated', 'unchanged'].includes(review.outcome) || !review.reason?.trim())
+      throw Error('Give the architecture review outcome and a brief reason.');
+    for (const file of new Set([review.index, review.page])) {
+      if (!file || !/\.md$/i.test(file) || !((await git(dir, ['show', head + ':' + file])).trim()))
+        throw Error('Name the committed architecture index and a relevant Markdown page.');
+    }
+    if (review.outcome === 'updated') {
+      const changed = await git(dir, ['diff', '--name-only', 'origin/' + b.repoMain + '...' + head, '--', review.index, review.page]);
+      if (!changed.trim()) throw Error('Name an architecture page updated by this build.');
+    }
+  } else if ((b.requiresArchitectureReview || saved) && !sameCommit) {
+    throw Error('Review the architecture guide for the integrated commit before publication.');
+  }
+  mutate(b.talosPlan, p => {
+    if (p.builder !== id || p.status !== 'building') throw Error('This builder is no longer active.');
+    if (review) p.architectureReview = { ...review, head };
+    record(p, 'building', 'Ready for publication', head);
+    return p;
+  });
+  store.updateThread(id, { talosHead: head, talosBranch: b.repoBranch, requiresArchitectureReview: Boolean(review || saved || b.requiresArchitectureReview) });
   return head;
 }
 
@@ -168,6 +189,8 @@ async function verify(p) {
 export function candidate(b, evidence) {
   return mutate(b.talosPlan, p => {
     if (p.status !== 'building' || p.builder !== b.id) throw Error('Builder no longer owns this plan.');
+    if ((b.requiresArchitectureReview || p.architectureReview) && p.architectureReview?.head !== evidence.head)
+      throw Error('The publication candidate needs a new architecture review.');
     p.candidate = evidence;
     p.verifyAfter = 0;
     p.verifyTries = 0;
@@ -206,7 +229,7 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
   if (!b) {
     if (p.dispatched) { mutate(p.id, now => { record(now, 'stuck', 'Builder thread missing', p.builder); return now; }); return; }
     b = store.createThread({ id: p.builder, title: 'Build ' + p.title, kind: 'talos-builder',
-      fields: { hidden: true, talosPlan: p.id, repo: p.repo, repoSet: true } });
+      fields: { hidden: true, talosPlan: p.id, repo: p.repo, repoSet: true, requiresArchitectureReview: true } });
   }
   if (p.reply) {
     if (b.state === 'working' || isRunning(b.id) || ship.isShipping(b.id)) return;

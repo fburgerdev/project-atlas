@@ -11,6 +11,7 @@ import * as talos from '../server/talos.js';
 import { snapshotLegacy, importLegacy, inspectLegacy } from '../server/talos-migration.js';
 import { ledger, setBuildOwner } from '../server/buildguard.js';
 import { git } from '../server/git.js';
+import { inspect } from '../server/buildqueue.js';
 
 const repo = 'fburgerdev/project-atlas';
 const cfg = { fake: true, repoBase: path.join(DATA_DIR, 'hub'), ci: { pollMs: 5, startMs: 120 }, autoMerge: true };
@@ -42,8 +43,12 @@ async function open(plan) {
   repos.addShip(plan.builder, repo);
   return tree;
 }
-async function prepare(plan) {
-  const head = await talos.finish(plan.builder);
+const guide = { index: 'docs/architecture/README.md', page: 'docs/architecture/storage.md' };
+async function prepare(plan, outcome = 'updated') {
+  const reason = outcome === 'updated' ? 'Documented the shared file.' : 'The shared file still owns the same data.';
+  const head = await talos.finish(plan.builder, { ...guide, outcome, reason });
+  assert.equal(await talos.finish(plan.builder), head);
+  assert.deepEqual(get(plan.id).architectureReview, { ...guide, outcome, reason, head });
   await repos.autoPush(plan.builder);
   repos.releaseAll(plan.builder);
   store.updateThread(plan.builder, { state: 'ready', activity: '' });
@@ -113,12 +118,24 @@ test('cutover, repeated reconciliation, concurrent approvals, checked publicatio
   assert.notEqual(at.dir, dir);
   await commit(at.dir, 'shared.txt', 'A\n');
   await commit(ct.dir, 'shared.txt', 'C\n');
+  assert.doesNotMatch(await inspect(repo), /docs\/architecture/);
+  assert.equal((await inspect(repo, 'shared.txt')).trim(), 'before');
+  await assert.rejects(talos.finish(A.builder), /Review the architecture/);
+  for (const tree of [at, ct]) {
+    await fs.mkdir(path.join(tree.dir, 'docs/architecture'), { recursive: true });
+    await commit(tree.dir, 'README.md', '[Architecture](docs/architecture/README.md)');
+    await commit(tree.dir, guide.index, '# Architecture\n\n[Storage](storage.md)');
+    await commit(tree.dir, guide.page, '# Storage\n\n[Shared state](../../shared.txt) holds the shared value.');
+  }
   const testedA = await prepare(A);
   await checks(testedA);
   await ship.afterTurn(A.builder);
   assert.equal(await sha(remote,'main'), testedA, JSON.stringify(store.getThread(A.builder).held));
   await tick(); await tick();
   assert.equal(get(a.id).evidence.merge.commit, testedA);
+  assert.match(await inspect(repo, 'README.md'), /docs\/architecture\/README.md/);
+  assert.match(await inspect(repo, guide.index), /storage.md/);
+  assert.match(await inspect(repo, guide.page), /shared.txt/);
   const B = get(b.id);
   const bt = await open(B);
   assert.equal(await sha(bt.dir), testedA);
@@ -146,7 +163,9 @@ test('cutover, repeated reconciliation, concurrent approvals, checked publicatio
   await open(C);
   await assert.rejects(git(ct.dir, ['merge', 'origin/main']));
   await commit(ct.dir, 'shared.txt', 'A and C\n');
-  const testedC = await prepare(C);
+  await assert.rejects(talos.finish(C.builder), /Review the architecture/);
+  assert.throws(() => talos.candidate(store.getThread(C.builder), {head: testedA}), /new architecture review/);
+  const testedC = await prepare(C, 'unchanged');
   await checks(testedC);
   await ship.afterTurn(C.builder);
   await tick(); await tick();

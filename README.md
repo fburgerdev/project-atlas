@@ -138,6 +138,8 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 
 ## The repo
 
+Start with the [architecture index](docs/architecture/README.md) or trace an [approved plan through dispatch and publication](docs/architecture/development.md).
+
 | Folder | What it is |
 | --- | --- |
 | `apps/atlas` | Atlas, devices, connections and apps |

@@ -22,6 +22,8 @@ The standalone service follows the private Atlas app convention. For Tailscale S
 
 ## Verify the handoff
 
+Follow the [development cycle](../../docs/architecture/development.md) to trace an individual plan. Newly dispatched builders supply an architecture review at finish. The plan ledger keeps its outcome, index, relevant page, reason and Git head in `architectureReview`. Repeating finish on that commit can reuse the review. A new combined commit needs a fresh review before publication. Builders dispatched before the rollout can complete with their original finish protocol.
+
 Compare the revision in `/api/talos/plans` with the merged Git revision on the active host. In a new Hestia conversation, propose a small implementation in a disposable repo, say **build**, then open its Talos link. Check that the source waits, the builder has its own branch and unrelated held items keep their original IDs. After publication compare Talos's tested SHA with the actual target and check the source conversation for one merge notice.
 
 ## Pause or roll back

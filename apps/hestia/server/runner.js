@@ -1042,7 +1042,7 @@ async function runTurn(threadId, prompt) {
       if (!/^build[.!]?$/i.test(latest?.text?.trim() || '')) throw Error('Wait for Florian to say build.');
       return talos.approve(store.getThread(threadId));
     },
-    finish: () => talos.finish(threadId),
+    finish: review => talos.finish(threadId, review),
     progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
     open: async (input, { exclusive = false } = {}) => {
       const full = repos.repoName(input || store.getThread(threadId)?.repo);
@@ -1141,7 +1141,7 @@ async function runTurn(threadId, prompt) {
       systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : threadInstructions(store.getThread(threadId)) + (thread.talosPlan
-            ? '\nYou are the accountable Talos builder. Integrate worker branches into your own branch, test and call finish_plan. Use build_progress for steps, decisions and obstacles.'
+            ? '\nYou are the accountable Talos builder. Integrate workers, test, then review the combined change against the architecture guide as described above. Call finish_plan with the architecture review. Use build_progress for steps, decisions and obstacles.'
             : '\nFor new features use propose_plan before approval. An ordinary build hands the saved Markdown to Talos. End the planning turn.'),
       repoDir,
       reposDir: config.reposDir,
@@ -1468,10 +1468,11 @@ export function mergeFailed(threadId, { failure, detail = '', repo = '', branch 
   // The repo whose merge failed, which need not be the one the thread ended in.
   if (t.talosPlan) {
     store.updateThread(t.id, { talosHead: null });
-    talos.report(t.id, 'building', failure === 'clash' ? 'Resolving a conflict' : 'Repairing failed tests', detail);
+    talos.report(t.id, 'building', failure === 'review' ? 'Reviewing the combined commit' : failure === 'clash' ? 'Resolving a conflict' : 'Repairing failed tests', detail);
   }
   const prompt = retry.mergeFixPrompt({ repo: repo || t.repo, branch: branch || t.repoBranch, main: main || t.repoMain || 'main', failure, detail });
-  holdAuto(threadId, { kind: 'merge', until: plan.until, reason: failure === 'clash' ? 'main clashes with the branch' : 'the tests failed', prompt, tier: t.lastTier || '', tries: plan.tries });
+  const reason = failure === 'review' ? 'review the combined commit' : failure === 'clash' ? 'main clashes with the branch' : 'the tests failed';
+  holdAuto(threadId, { kind: 'merge', until: plan.until, reason, prompt, tier: t.lastTier || '', tries: plan.tries });
   return { fix: true };
 }
 

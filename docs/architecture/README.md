@@ -1,0 +1,21 @@
+# Architecture index
+
+For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos development cycle](development.md#dispatch). For an app change, start with the entry point responsible for its data.
+
+| Component and entry point | Responsibility, state and boundaries |
+| --- | --- |
+| [Atlas](../../apps/atlas/server.mjs) | Owns the device and app registry, connection broker, runner and data-home management. App manifests describe launch commands and environment. Follow the [Atlas contracts](../../apps/atlas/docs/contracts.md), [Gmail access contract](../../apps/atlas/docs/gmail-access.md) and [data layout](../data.md). |
+| [Hestia](../../apps/hestia/server/index.js) | Owns inbox conversations, agent runs, repo worktrees and the Talos executor. Its data directory holds thread metadata, messages, artifacts and the plan ledger. See [repo operations](../../apps/hestia/docs/repos.md) and [provider adapters](../../apps/hestia/docs/providers.md). |
+| [Talos](../../apps/talos/server.mjs) | Serves the build dashboard and forwards actions to Hestia. [Plan ordering and storage](../../apps/talos/plans.mjs) run in the active executor. |
+| [Hermes](../../apps/hermes/server.mjs) | Collects and classifies communications, keeps message evidence and exposes a feed. See the [feed contract](../../apps/hermes/docs/inbox-feed.md) and [Hestia integration](../../apps/hermes/docs/hestia-via-hermes.md). |
+| [Chronos](../../apps/chronos/server.mjs) | Owns canonical calendar rows and their Google bindings. Hestia sends calendar operations through its [Chronos client](../../apps/hestia/server/chronos.js). Follow the [calendar service](../../apps/chronos/lib/service.mjs) for persistence and sync. |
+| [Mnemo](../../apps/mnemo/server.mjs) | Indexes the configured Markdown vault for search, backlinks, project context and history. Readers use its [query API](../../apps/mnemo/README.md). Hestia's vault changes use the [Mnemo checkout workflow](../../apps/hestia/docs/vault-on-mnemo.md). |
+| [Athena](../../apps/athena/server.mjs) | Reads Mnemo's GTD graph and Hermes evidence. Hestia presents its clarification requests. Athena persists revisioned workflow trees and dashboard history. See [workflow and receipt contracts](../../apps/athena/README.md). |
+| [Agora](../../apps/agora/server.mjs) | Reads people and groups from vault notes for its local hierarchy API. The vault owns these records. |
+| [Ktesios](../../apps/ktesios/server.mjs) | Catalogues a private folder. Files and catalogue state stay on the selected machine. See [storage and access](../../apps/ktesios/README.md). |
+| [Lyra](../../apps/lyra/server/index.js) | Builds a Spotify discovery playlist and tracks listening feedback. See its [service and data guide](../../apps/lyra/README.md). |
+| [Odysseus](../../apps/odysseus/src/main/main.js) | Electron browser with persistent profiles and spaces. A handed-off tab grants Hestia temporary navigation access. See the [browser architecture](../../apps/odysseus/docs/architecture/overview.md). |
+| [Dio](../../apps/dio/server.mjs) | Static media-app placeholder serving a page and icon. |
+| [Deadalus](../../apps/deadalus/atlas.json) | Artifact-improvement placeholder launched by the [shared placeholder server](../../scripts/serve-placeholder.mjs). |
+
+[lib-ui](../../packages/lib-ui/README.md) owns shared design tokens, components and icon conventions. The [development launcher](../../scripts/dev.mjs) selects apps and supplies isolated development settings.

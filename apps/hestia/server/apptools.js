@@ -35,7 +35,9 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
             proposed: z.array(z.string()).optional(), replaces: z.string().optional(),
           }, args => repoTools.propose(args)],
           ['queue_build', 'Hand the previously presented plan to Talos on Florian’s build approval.', {}, () => repoTools.queueBuild()],
-          ['finish_plan', 'Release the integrated, committed plan for checks and publication.', {}, () => repoTools.finish()],
+          ['finish_plan', 'Release the reviewed commit. Include the architecture outcome, repository-relative index and page paths, and a brief reason.', {
+            review: z.object({ outcome: z.enum(['updated', 'unchanged']), index: z.string(), page: z.string(), reason: z.string() }).optional(),
+          }, args => repoTools.finish(args.review)],
           ['build_progress', 'Report the current step. For a decision or stuck build include evidence, attempted fixes and the specific obstacle.', {
             status: z.enum(['building','decision','stuck']), step: z.string(), evidence: z.string(),
           }, args => repoTools.progress(args)],
