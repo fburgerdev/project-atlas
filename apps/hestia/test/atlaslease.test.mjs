@@ -290,3 +290,18 @@ test('pairing fences an already running standalone client, including when Atlas 
   assert.equal(await acquire('o/fresh-enroll', id, { wait: false }), false);
   release(repo, id);
 });
+
+test('a live paired status survives a cold restart without Atlas, config or environment flags', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hestia-durable-pairing-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const atlasConfigFile = path.join(dir, 'config.json');
+  const f = await fakeAtlas();
+  f.director.paired = true;
+  await connect(f, { atlasConfigFile });
+  assert.ok(fs.existsSync(path.join(dir, 'director-paired')));
+  atlas.stop();
+  await close(f);
+  atlas.start({}, { enabled: false, atlasConfigFile, fetch: async () => { throw Error('offline'); } });
+  assert.equal(atlas.requiresAuthority(), true);
+  assert.equal(await acquire('o/cold', jobHolder('cold'), { wait: false }), false);
+});
