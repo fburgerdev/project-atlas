@@ -1,45 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { headlessResult } from '../../../scripts/headless-result.mjs';
+import { spawn } from 'node:child_process';
 import { createServer } from '../server.mjs';
 
 const browser = [process.env.CHROME_BIN, '/usr/bin/google-chrome', '/usr/bin/chromium',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
 
-async function connect(profile, url) {
-  for (let i = 0; i < 250; i++) {
-    const port = await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '');
-    if (port) {
-      const tabs = await fetch('http://127.0.0.1:' + port.split('\n')[0] + '/json').then(r => r.json()).catch(() => []);
-      const tab = tabs.find(t => t.url === url);
-      if (tab) {
-        const ws = new WebSocket(tab.webSocketDebuggerUrl);
-        await once(ws, 'open');
-        let id = 0;
-        const call = (method, params) => new Promise((resolve, reject) => {
-          const current = ++id;
-          function reply(event) {
-            const msg = JSON.parse(event.data);
-            if (msg.id !== current) return;
-            ws.removeEventListener('message', reply);
-            if (msg.error) reject(Error(msg.error.message)); else resolve(msg.result);
-          }
-          ws.addEventListener('message', reply);
-          ws.send(JSON.stringify({ id: current, method, params }));
-        });
-        return { call, close: () => ws.close() };
-      }
+async function withDashboard(profile, url, exercise) {
+  const child = spawn(browser, ['--headless','--remote-debugging-pipe','--no-sandbox','--disable-gpu',
+    '--user-data-dir=' + profile, 'about:blank'], {windowsHide:true, stdio:['ignore','ignore','pipe','pipe','pipe']});
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
+  const closed = once(child,'close');
+  let serial = 0;
+  let buffer = '';
+  const pending = new Map();
+  child.stdio[4].setEncoding('utf8');
+  child.stdio[4].on('data', chunk => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf('\0')) !== -1) {
+      const message = JSON.parse(buffer.slice(0,end));
+      buffer = buffer.slice(end+1);
+      const waiter = pending.get(message.id);
+      if (!waiter) continue;
+      pending.delete(message.id);
+      if (message.error) waiter.reject(Error(message.error.message));
+      else waiter.resolve(message.result);
     }
-    await delay(50);
+  });
+  const send = (method,params = {},sessionId) => new Promise((resolve,reject) => {
+    const id = ++serial;
+    pending.set(id,{resolve,reject});
+    child.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0', error => { if (error) reject(error); });
+  });
+  child.stdio[3].on('error', () => {});
+  let timer;
+  async function check() {
+    const {targetId} = await send('Target.createTarget',{url:'about:blank'});
+    const {sessionId} = await send('Target.attachToTarget',{targetId,flatten:true});
+    const call = (method,params) => send(method,params,sessionId);
+    await call('Page.navigate',{url});
+    await exercise(call);
   }
-  throw Error('Browser debugger did not open the dashboard');
+  try {
+    await Promise.race([check(), closed.then(() => { throw Error('Browser exited: ' + stderr); }),
+      new Promise((_,reject) => { timer = setTimeout(() => reject(Error('Dashboard timed out: '+stderr)),45000); })]);
+  } finally {
+    clearTimeout(timer);
+    const kill = setTimeout(() => child.kill(),5000);
+    if (child.exitCode === null) send('Browser.close').catch(() => {});
+    try { await closed; } finally { clearTimeout(kill); }
+  }
 }
 
 for (const width of [1280, 390]) test('plan detail and settings restore context at ' + width + 'px', { skip: !browser }, async t => {
@@ -78,9 +97,7 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
   const url = 'http://127.0.0.1:' + ui.address().port + (embedded ? '/talos/' : '/');
   const profile = await mkdtemp(path.join(tmpdir(),'talos-ui-'));
   t.after(() => rm(profile,{recursive:true,force:true,maxRetries:5}));
-  async function exercise() {
-    const { call, close } = await connect(profile, url);
-    try {
+  await withDashboard(profile, url, async call => {
       await call('Emulation.setDeviceMetricsOverride', { width, height:800, mobile:width < 400, deviceScaleFactor:1 });
       await call('Emulation.setEmulatedMedia', { features:[{name:'prefers-reduced-motion',value:'reduce'}] });
       const run = async expression => {
@@ -125,7 +142,5 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
       if (width <= 700) await run("document.querySelector('#frame-logo').click()");
       await run("document.querySelector('nav a[href$=history]').click()");
       await wait("!!document.querySelector('.completed')");
-    } finally { close(); }
-  }
-  await headlessResult(browser,['--remote-debugging-port=0','--no-sandbox','--disable-gpu','--user-data-dir='+profile,url],exercise());
+  });
 });
