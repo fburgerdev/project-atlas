@@ -68,6 +68,10 @@ A thread's session belongs to the provider that made it. A thread whose session 
 
 ### Threads on ChatGPT
 
+The [brain update runner](../server/extract.js) starts Codex in the vault folder (in Atlas mode, `apps/mnemo` inside the data checkout). The [app-server adapter](../server/providers/codexthread.js) requests `workspace-write` with `untrusted` approvals on extraction start and resume. The [filing policy](../server/policy.js) checks patch targets and protected paths. Follow-up answers use thread mode with vault writes enabled while the runner holds the vault writer.
+
+The extraction prompt reports `updated`, `nothing` or `blocked`, with questions in a separate section. The runner verifies the staged paths before committing. App exports under `Threads/`, `Work/` and `Archive/Work/` contribute zero to the filing count. A failed required edit leaves the input checkpoints in place. The update thread points to a batch manifest next to the saved transcripts on the collecting machine. Retry uses those inputs and the original cutoff, including the original Chronos filing source. New input waits for the following update.
+
 Quick select names the provider for a turn. Auto retains the session’s provider. Stack tasks use the lead’s tier on the automatic provider. A Codex brain update uses the extract policy, disables web search and keeps its provider when it resumes to shorten notes or answer filing questions.
 
 `server/providers/codexthread.js` runs such a turn through Codex's app server (`codex app-server`, JSON lines over stdio, its experimental API on), one process per turn:

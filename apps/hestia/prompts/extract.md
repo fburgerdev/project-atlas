@@ -92,7 +92,7 @@ End with one final message in exactly this shape. The app reads the first two li
 He wants no report: "Written" is one short sentence, at most 20 words, on what went in (Florian, 23-11-2026: "dont put a report though, or only one sentence, super short. mainly the questions").
 
 ```
-STATUS: updated | nothing | questions
+STATUS: updated | nothing | blocked
 COMMIT: thinking: <subject, as "Committing to Git" in Agent/Instructions.md describes>
 
 ## Written
@@ -107,6 +107,7 @@ COMMIT: thinking: <subject, as "Committing to Git" in Agent/Instructions.md desc
 - <gmail thread id> | <subject> | <who wants what, in a few words>
 ```
 
-- `STATUS: nothing` when no file changed; then leave out "Written".
-- `STATUS: questions` whenever there is at least one question, whether or not files changed. Leave out any section that would be empty.
+- Use `updated` when the required vault edits succeeded. Use `nothing` only after reviewing the inputs and finding that no vault edits are required. Leave "Written" empty in that case.
+- If any required filing could not be completed, even after other edits succeeded, use `blocked`. Under `## Failure` give the attempted operation, path and actual error. An assumption about permissions is insufficient: attempt an allowed edit when filing requires it.
+- Include Questions independently of status. Leave out empty sections.
 - Never mention `Artifacts/Thinking/` or anything you read into a session's dynamic, in "Written" or anywhere else in this message: the vault says those are never shown to him.

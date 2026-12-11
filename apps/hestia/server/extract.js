@@ -333,7 +333,7 @@ export function parseReport(text) {
   const sections = {};
   let name = 'written';
   for (const line of body.split('\n')) {
-    const head = /^## (Written|Questions|Mail to answer)\s*$/i.exec(line);
+    const head = /^## (Written|Questions|Mail to answer|Failure)\s*$/i.exec(line);
     if (head) { name = head[1].toLowerCase(); continue; }
     sections[name] = `${sections[name] || ''}${line}\n`;
   }
@@ -343,13 +343,22 @@ export function parseReport(text) {
     .filter(Boolean)
     .map((m) => ({ threadId: m[1].trim(), subject: m[2].trim(), why: m[3].trim() }))
     .filter((m) => m.threadId);
-  return { status, subject, written: (sections.written || '').trim(), questions: (sections.questions || '').trim(), mail };
+  return { status, subject, failure: (sections.failure || '').trim(), written: (sections.written || '').trim(), questions: (sections.questions || '').trim(), mail };
 }
 
 // What changed in the vault, for display. Session files in Artifacts/Thinking hold what
 // Claude read into a session; the vault says those are never shown to Florian. The
 // thread files are the app's own export of what he already knows: the conversations.
 const visibleChanges = (changes) => changes.filter((c) => !c.path.startsWith('Artifacts/Thinking/') && !c.path.startsWith(`${brain.THREADS_FOLDER}/`));
+
+export function filingOutcome(report, changes) {
+  const filed = changes.filter(c => !/^(?:Threads|Work|Archive\/Work)\//.test(c.path));
+  if (report.failure || report.status === 'blocked') throw new Error(report.failure || report.written || 'Required filing was blocked.');
+  if (!['updated', 'nothing'].includes(report.status)) throw new Error('Missing filing outcome. ' + (report.questions || report.written || report.status));
+  if (report.status === 'updated' && !filed.length) throw new Error('The update reported filing, but no filing changes were verified.');
+  if (report.status === 'nothing' && filed.length) throw new Error('The update reported nothing to file but changed vault files.');
+  return filed;
+}
 
 // The thread an update runs in: a new one for a press, the same one when it runs again
 // (after "retry", or once the usage limit lifted).
@@ -372,7 +381,7 @@ export function leadLine(record) {
   const said = String(record.written || '').replace(/^[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
   if (said && said.length <= 300) return said;
   if (record.status === 'nothing') return record.mailOnly ? 'No new mail needed filing.' : 'Nothing needed filing.';
-  const n = record.changes?.length || 0;
+  const n = record.filingCount ?? record.changes?.length ?? 0;
   return `Filed into ${n} ${n === 1 ? 'file' : 'files'}.`;
 }
 
@@ -410,13 +419,24 @@ function finishThread(threadId, record, parts) {
 }
 
 export function startExtraction({ only = '', threadId = '', provider } = {}) {
+  if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
+  const pending = store.listThreads().find(t => t.brainBatch);
+  let batch;
+  if (pending) {
+    try {
+      batch = JSON.parse(fs.readFileSync(path.join(EXTRACTIONS_DIR, pending.brainBatch, 'transcripts', 'batch.json'), 'utf8'));
+    } catch {
+      return { started: false, threadId: pending.id, reason: 'Retry the saved filing batch on the computer that collected its transcripts.' };
+    }
+    threadId = pending.id;
+    only = pending.brainOnly;
+  }
   const previous = threadId && store.getThread(threadId);
   provider = provider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
-  if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';
-  if (mailOnly && !status.mail) return { started: false, reason: 'Gmail is not connected. Connect it in the settings.' };
+  if (!batch && mailOnly && !status.mail) return { started: false, reason: 'Gmail is not connected. Connect it in the settings.' };
   // Locked for an update or a handover (gate.js): it runs once that is through, on the
   // computer that works then (watchHold).
   if (gate.isLocked()) {
@@ -427,7 +447,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   }
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();
-  if (!mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail) {
+  if (!batch && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail) {
     return { started: false, cleared, reason: cleared
       ? `Nothing new to file. Archived ${cleared} closed ${cleared === 1 ? 'thread' : 'threads'} already in the brain.`
       : 'Nothing new to file: everything is already in the brain.' };
@@ -437,15 +457,15 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   const id = new Date().toISOString().replace(/[:.]/g, '-');
   // The press fixes the level: each thread as it stands right now, and this moment for
   // mail and cards. Whatever comes after waits for the next update.
-  const pressedAt = Date.now();
-  const changed = mailOnly ? [] : unfiledThreads().map((thread) => {
+  const pressedAt = batch?.pressedAt ?? Date.now();
+  const changed = batch?.changed ?? (mailOnly ? [] : unfiledThreads().map((thread) => {
     const messages = store.readMessages(thread.id);
     return { thread: { ...thread }, messages, count: messages.length };
-  });
+  }));
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
   store.updateThread(ownThread, { brainProvider: provider });
   current = { id, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
-  runExtraction(id, changed, pressedAt, mailOnly, provider)
+  runExtraction(id, changed, pressedAt, mailOnly, provider, batch)
     .catch((err) => {
       if (err.limit) {
         // Cut off by the usage limit: nothing is filed, and the update runs again by
@@ -466,7 +486,6 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
       const { sessionId, ...kept } = record;
       const parts = current?.parts || [];
       try {
-        if (record.status === 'failed' || record.status === 'held') await brain.discardChanges();
         const runDir = path.join(EXTRACTIONS_DIR, id);
         fs.mkdirSync(runDir, { recursive: true });
         fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify({ ...kept, threadId: ownThread }, null, 2));
@@ -480,9 +499,9 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   return { started: true, threads: current.threads, threadId: ownThread };
 }
 
-async function runExtraction(id, changed, pressedAt, mailOnly, background) {
+async function runExtraction(id, changed, pressedAt, mailOnly, background, batch) {
   const runDir = path.join(EXTRACTIONS_DIR, id);
-  const dir = path.join(runDir, 'transcripts');
+  const dir = path.join(batch ? path.join(EXTRACTIONS_DIR, batch.id) : runDir, 'transcripts');
   fs.mkdirSync(dir, { recursive: true });
   const state = getState();
 
@@ -496,27 +515,27 @@ async function runExtraction(id, changed, pressedAt, mailOnly, background) {
     await repos.acquire(vault, job);
   }
   try {
-    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background);
+    return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, batch);
   } finally {
     if (vault) repos.release(vault, job);
   }
 }
 
-async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background) {
+async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, batch) {
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background);
+    await brain.pullForWriting();
+    return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background, batch);
+  } catch (error) {
+    await brain.discardChanges();
+    throw error;
   } finally {
     giveBack();
   }
 }
 
-async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background) {
-  {
-    setStep('Getting the vault up to date');
-    await brain.pullForWriting();
-
+async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
     const material = [];
     if (changed.length) {
       await writeThreads(dir, changed);
@@ -580,6 +599,19 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       }
     }
 
+    return { id, pressedAt, material, notes, cardCount: cards.length, mailCount: mailThreads.length,
+      mailError, mailRead, mailAccount, waRead,
+      changed: changed.map(({ thread, count }) => ({ thread: { id: thread.id, title: thread.title, deferred: thread.deferred }, count })) };
+}
+
+async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background, batch) {
+    batch ??= await collectBatch(id, changed, pressedAt, mailOnly, dir, state);
+    const { material, notes, cardCount, mailCount, mailError, mailRead, mailAccount, waRead } = batch;
+    if (mailOnly && mailError) throw new Error(`Gmail could not be read: ${mailError}`);
+    if (!store.getThread(current.threadId)?.brainBatch) {
+      fs.writeFileSync(path.join(dir, 'batch.json'), JSON.stringify(batch));
+      store.updateThread(current.threadId, { brainBatch: batch.id });
+    }
     const finishLevels = () => {
       for (const c of changed) {
         const thread = store.getThread(c.thread.id);
@@ -600,20 +632,19 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
         const now = readPad('notes') || '';
         writePad('notes', now.startsWith(notes) ? now.slice(notes.length).replace(/^\s+/, '') : now);
       }
+      store.updateThread(current.threadId, { brainBatch: null });
     };
 
-    if (mailOnly && mailError) throw new Error(`Gmail could not be read: ${mailError}`);
-
-    const base = { id, mailOnly, startedAt: pressedAt, threads: changed.map((c) => c.thread.title), mailCount: mailThreads.length, mailError, notes: Boolean(notes.trim()), cardCount: cards.length };
+    const base = { id, mailOnly, startedAt: pressedAt, threads: changed.map((c) => c.thread.title), mailCount, mailError, notes: Boolean(notes.trim()), cardCount };
 
     if (!material.length) {
       finishLevels();
-      return { ...base, finishedAt: Date.now(), status: 'nothing', written: '', changes: [], pushed: true, replyThreads: [] };
+      return { ...base, finishedAt: Date.now(), status: 'nothing', written: '', changes: [], filingCount: 0, pushed: true, replyThreads: [] };
     }
 
     setStep('Reading what is new');
     const calendar = chronos.enabled() ? await google.buildGoogleServer({ calendarOnly: true,
-      calendarContext: { filing: true, source: 'Hestia brain update ' + id } }) : null;
+      calendarContext: { filing: true, source: 'Hestia brain update ' + batch.id } }) : null;
     const ask = (prompt, resume, provider) => runAgent({
       prompt,
       background,
@@ -643,6 +674,9 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     if (result.error) throw new Error(result.error);
 
     const report = parseReport(result.finalText || result.text);
+    if (result.aborted) throw new Error('The filing turn was interrupted.');
+    if (result.filingError) throw new Error(result.filingError);
+    filingOutcome(report, (await brain.changedPaths()).map(path => ({ path })));
     // A project or area note that grew past its limit is shortened in the same session.
     // Going over is no reason to lose what was filed: if this fails, the note stays long
     // and the next update that changes it tries again.
@@ -677,7 +711,12 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
     }
     setStep('Committing and pushing');
     const subject = report.subject || `thinking: the app, ${dateDMY()}`;
+    let filed;
     const committed = await brain.commitAndPush({
+      verifyChanges: (changes, restored) => {
+        if (restored.length) throw new Error(`The vault restored protected paths: ${restored.join(', ')}`);
+        filed = filingOutcome(report, changes);
+      },
       subject,
       body: result.provider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}`,
     });
@@ -694,8 +733,9 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       ...base,
       finishedAt: Date.now(),
       // A commit that holds nothing but thread files filed nothing new.
-      status: committed && (visibleChanges(committed.changes).length || committed.changes.some((c) => c.path.startsWith('Artifacts/Thinking/'))) ? 'updated' : 'nothing',
-      written: report.written,
+      status: filed.length ? 'updated' : 'nothing',
+      filingCount: filed.length,
+      written: filed.length ? report.written : '',
       questions: report.questions,
       hasQuestions: Boolean(report.questions),
       questionsThread: report.questions ? current?.threadId || null : null,
@@ -707,9 +747,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background)
       subject: committed ? subject : '',
       pushed: committed ? committed.pushed : true,
       pushError: committed?.pushError || '',
-      changes: committed ? visibleChanges(committed.changes) : [],
+      changes: visibleChanges(filed),
       restored: committed?.restored || [],
       redacted: committed?.redacted || [],
     };
-  }
 }

@@ -206,6 +206,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
   const streamed = new Set(); // agent messages whose text came as deltas
   const inFlight = new Set();
   const refused = new Map(); // item id -> why the app declined it
+  const failedEdits = new Map();
 
   const onNotification = (method, p) => {
     lastAt = Date.now();
@@ -245,6 +246,14 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
       const item = p.item || {};
       const before = items.get(item.id) || {};
       items.set(item.id, item);
+      if (mode === 'extract' && item.type === 'fileChange') {
+        const changes = item.changes?.length ? item.changes : before.changes || [];
+        for (const change of changes) {
+          const file = path.resolve(cwd, change.path);
+          if (item.status === 'completed' && !refused.has(item.id)) failedEdits.delete(file);
+          else failedEdits.set(file, refused.get(item.id) || `Edit ${item.status || 'failed'}`);
+        }
+      }
       if (item.type === 'agentMessage') {
         if (!streamed.has(item.id) && item.text) {
           text += item.text;
@@ -392,6 +401,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     sessionId,
     text,
     finalText: lastText,
+    filingError: [...failedEdits].map(([file, why]) => `${file}: ${why}`).join('\n'),
     error: error ? friendlyError(error) : '',
     aborted: false,
     usage,

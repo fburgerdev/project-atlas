@@ -272,7 +272,7 @@ export function pullForWriting({ publishPending = false } = {}) {
 
 // Commits whatever the brain update changed and pushes it. Returns null when nothing
 // changed. Protected paths are put back first, whatever the run did to them.
-export function commitAndPush({ subject, body }) {
+export function commitAndPush({ subject, body, verifyChanges }) {
   return serial(async () => {
     const dir = config.brainDir;
     const branch = config.brainBranch;
@@ -290,7 +290,10 @@ export function commitAndPush({ subject, body }) {
     if (restored.length) log(`brain update touched protected paths, put back: ${restored.join(', ')}`);
 
     await git(dir, ['add', '-A', ...scope()]);
-    if (await gitOk(dir, ['diff', '--cached', '--quiet'])) return null;
+    if (await gitOk(dir, ['diff', '--cached', '--quiet'])) {
+      verifyChanges?.([], restored);
+      return null;
+    }
 
     // The last check: a secret value still in a staged text file is replaced by its
     // placeholder before it is committed, and the report names the file.
@@ -304,6 +307,7 @@ export function commitAndPush({ subject, body }) {
       .split('\0').filter(Boolean);
     const changes = [];
     for (let i = 0; i + 1 < files.length; i += 2) changes.push({ change: files[i], path: files[i + 1] });
+    verifyChanges?.(changes, restored);
 
     await git(dir, ['commit', '--quiet', '-m', subject, '-m', body]);
     const commit = await head();

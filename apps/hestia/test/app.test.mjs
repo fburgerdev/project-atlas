@@ -13,7 +13,7 @@ import { cleanup, freePort, until } from './helpers.mjs';
 import WebSocket from 'ws';
 import { parseMail, serializeMail } from '../server/mail.js';
 import { parseIndex } from '../server/projects.js';
-import { notesSection, parseReport } from '../server/extract.js';
+import { filingOutcome, notesSection, parseReport } from '../server/extract.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -48,6 +48,12 @@ test('the brain update report yields questions and mail to answer', () => {
 });
 
 // ---------- against the running app ----------
+test('export-only changes cannot verify a filing claim or conceal a failed edit', () => {
+  const exports = ['Work/X.md', 'Threads/Y.md', 'Archive/Work/P/Z.md'].map(path => ({ path }));
+  assert.throws(() => filingOutcome(parseReport('STATUS: updated'), exports), /no filing changes/);
+  assert.throws(() => filingOutcome(parseReport('STATUS: blocked\n## Failure\nNote.md: denied'), exports), /Note.md: denied/);
+  assert.deepEqual(filingOutcome(parseReport('STATUS: nothing'), exports), []);
+});
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-two-'));
 const remote = path.join(dir, 'vault.git');
@@ -755,4 +761,26 @@ test('the app\'s state is pushed to its own repo, without secrets', async () => 
   let leaked = '';
   try { leaked = git(dataRemote, 'grep', '-l', 'never-commit-me', 'main'); } catch { /* git grep exits with 1 when nothing matches */ }
   assert.equal(leaked, '', 'no secret in the pushed state');
+});
+
+test('blocked filing preserves the batch and advancing its checkpoint consumes exactly the saved notes', async () => {
+  const pad = '/api/pads/notes';
+  await call('PUT', pad, { text: 'BRAIN-BLOCK-TEST' });
+  await call('POST', '/api/brain/extract', {});
+  const failed = await lastRun(3);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /Core\/App Test.md: edit denied/);
+  assert.equal((await call('GET', pad)).data.text, 'BRAIN-BLOCK-TEST');
+  await call('PUT', pad, { text: 'BRAIN-BLOCK-TEST\nBRAIN-NOTHING-TEST' });
+  await call('POST', '/api/brain/extract', {});
+  const retry = await lastRun(4);
+  assert.equal(retry.status, 'updated');
+  assert.equal(retry.filingCount, 1);
+  assert.equal(retry.startedAt, failed.startedAt);
+  assert.equal((await call('GET', pad)).data.text, 'BRAIN-NOTHING-TEST');
+  await call('POST', '/api/brain/extract', {});
+  const noop = await lastRun(5);
+  assert.equal(noop.status, 'nothing');
+  assert.equal(noop.filingCount, 0);
+  assert.equal((await call('GET', pad)).data.text, '');
 });

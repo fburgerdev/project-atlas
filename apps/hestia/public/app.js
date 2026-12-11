@@ -1498,11 +1498,12 @@ function renderBrain() {
   if (b.last && !b.running) {
     const last = b.last;
     const what = last.mailOnly ? 'Gmail update' : 'update';
+    const count = last.filingCount ?? last.changes?.length;
     let text;
     if (last.status === 'held') text = b.held ? `Held by the usage limit: runs by itself at ${holdClock(b.held.until)}` : `Last ${what} was held by the usage limit, ${stamp(last.finishedAt)}`;
     else if (last.status === 'failed') text = `Last ${what} failed, ${stamp(last.finishedAt)}`;
     else if (last.status === 'nothing') text = `Last ${what} ${stamp(last.finishedAt)}: nothing to file`;
-    else text = `Last ${what} ${stamp(last.finishedAt)}: ${last.changes.length} ${last.changes.length === 1 ? 'file' : 'files'}${last.pushed ? '' : ', not pushed yet'}`;
+    else text = `Last ${what} ${stamp(last.finishedAt)}: ${count} ${count === 1 ? 'file' : 'files'}${last.pushed ? '' : ', not pushed yet'}`;
     rows.push(h('button', { class: `link brain-last${last.status === 'failed' || !last.pushed ? ' is-error' : ''}`, type: 'button', onclick: () => openPanel({ kind: 'run', run: last }) }, text));
   }
   els.brain.replaceChildren(...rows);
@@ -1515,10 +1516,11 @@ function setBrain(status) {
   if (wasRunning && !status.running && status.last) {
     const last = status.last;
     const what = last.mailOnly ? 'Gmail update' : 'brain update';
+    const count = last.filingCount ?? last.changes?.length;
     if (last.status === 'held') toast(last.error);
     else if (last.status === 'failed') toast(`The ${what} failed: ${last.error}`);
     else if (last.status === 'nothing') toast(last.mailOnly ? 'No new mail that needs filing.' : 'Brain update finished. Nothing needed filing.');
-    else toast(`${last.mailOnly ? 'Mail taken in' : 'Brain updated'}: ${last.changes.length} ${last.changes.length === 1 ? 'file' : 'files'}${last.hasQuestions ? ', and Claude has questions for you in its thread' : ''}${last.replyThreads?.length ? `, ${last.replyThreads.length} to answer` : ''}.`);
+    else toast(`${last.mailOnly ? 'Mail taken in' : 'Brain updated'}: ${count} ${count === 1 ? 'file' : 'files'}${last.hasQuestions ? ', and Claude has questions for you in its thread' : ''}${last.replyThreads?.length ? `, ${last.replyThreads.length} to answer` : ''}.`);
     if (S.panel?.kind === 'run') openPanel({ kind: 'run', run: last });
     loadProjects();
   }

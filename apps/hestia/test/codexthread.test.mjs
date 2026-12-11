@@ -18,7 +18,7 @@ import { cleanQuick, allTiers } from '../server/state.js';
 import { threadProvider } from '../server/providers/index.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-codexthread-'));
-const vault = path.join(dir, 'vault');
+const vault = path.join(dir, 'apps', 'mnemo');
 const artifacts = path.join(dir, 'artifacts');
 const work = path.join(dir, 'work');
 for (const d of [vault, artifacts, work]) fs.mkdirSync(d, { recursive: true });
@@ -40,6 +40,11 @@ rl.on('line', async (line) => {
   if (m.id != null && !m.method) { const r = waits.get(m.id); waits.delete(m.id); r && r(m.result || m.error); return; }
   if (m.method === 'initialize') return out({ id: m.id, result: { userAgent: 'fake' } });
   if (m.method === 'initialized') return;
+  if ((m.method === 'thread/start' || m.method === 'thread/resume') && m.params.config?.web_search === 'disabled') {
+    if (m.params.cwd !== ${JSON.stringify(vault)} || m.params.approvalPolicy !== 'untrusted' || m.params.sandbox !== 'workspace-write') {
+      return out({ id: m.id, error: { code: -32602, message: 'Unexpected filing permissions or working directory' } });
+    }
+  }
   if (m.method === 'thread/resume') {
     if (m.params.threadId === 'gone') return out({ id: m.id, error: { code: -32600, message: 'no rollout found for thread id gone' } });
     return out({ id: m.id, result: { thread: { id: m.params.threadId } } });
@@ -101,6 +106,11 @@ test('a Codex extraction can file in the vault and respects protected paths', as
   assert.match(first.text, /vault=accept/);
   const second = await runThread({ ...opts, protectedPaths: ['Core'], resume: first.sessionId }, { bin, slug: 'test', ...helpers });
   assert.match(second.text, /vault=decline/);
+  assert.match(second.filingError, /Core.*Note.md.*Core/);
+  const answer = await runThread(params({ vaultWrite: true, resume: first.sessionId }), { bin, slug: 'test', ...helpers });
+  assert.match(answer.text, /vault=accept/);
+  const protectedAnswer = await runThread(params({ vaultWrite: true, protectedPaths: ['Core'], resume: first.sessionId }), { bin, slug: 'test', ...helpers });
+  assert.match(protectedAnswer.text, /vault=decline/);
 });
 
 test('a turn on ChatGPT: the policy answers, the tool is called, the text streams', async () => {

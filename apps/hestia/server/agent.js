@@ -68,6 +68,7 @@ export async function runAgent(params) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fakeBrainLimited = false;
+const failedFakeBatches = new Set();
 
 async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain, holdEverything }) {
   // In the no-tools modes the instructions are the system prompt; the stand-in reads both.
@@ -149,6 +150,13 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     const dir = path.join(cwd, fs.existsSync(path.join(cwd, 'Brain')) && !fs.existsSync(path.join(cwd, 'Core')) ? 'Brain' : 'Core');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, 'App Test.md');
+    const pad = path.join(readDirs[0], 'Notes for Claude.md');
+    const batchNotes = fs.existsSync(pad) ? fs.readFileSync(pad, 'utf8') : '';
+    if (batchNotes.includes('BRAIN-BLOCK-TEST') && !failedFakeBatches.has(pad)) {
+      failedFakeBatches.add(pad);
+      return { sessionId, finalText: 'STATUS: blocked\n## Failure\nCore/App Test.md: edit denied' };
+    }
+    if (batchNotes.includes('BRAIN-NOTHING-TEST')) return { sessionId, finalText: 'STATUS: nothing' };
     const stamp = new Date().toISOString();
     fs.appendFileSync(file, `- stand-in brain update at ${stamp}\n`);
     onEvent?.({ type: 'tool', name: 'Edit', summary: 'Edited Core/App Test.md' });
@@ -163,7 +171,7 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     const wantsQuestions = transcripts.some((t) => /QUESTION-TEST/.test(t.split('## New')[1] || ''));
     const wantsReply = transcripts.some((t) => /MAIL-TEST/.test(t));
     const report = [
-      wantsQuestions ? 'STATUS: questions' : 'STATUS: updated',
+      'STATUS: updated',
       'COMMIT: thinking: stand-in brain update from the app',
       '',
       '## Written',
