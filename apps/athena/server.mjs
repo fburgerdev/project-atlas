@@ -28,26 +28,11 @@ const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'htt
 const dashboard = dashboardService({ dir, trees, service, mnemoUrl: env.MNEMO_URL || 'http://127.0.0.1:4730',
   settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer(service, trees, dashboard);
-let draining = false, timer, activeRound;
-async function round() {
-  activeRound = dashboard.round();
-  await activeRound;
-  if (!draining) timer = setTimeout(round, 3 * 60_000).unref();
-}
-async function drain() {
-  if (draining) return;
-  draining = true;
-  clearTimeout(timer);
-  await Promise.all([server.drain(), activeRound]);
-  if (process.connected) process.send({ atlas: 'drained' }, () => process.disconnect?.());
-}
-if (process.send) {
-  process.on('message', msg => { if (msg?.atlas === 'drain') void drain(); });
-  process.once('disconnect', drain);
-}
-server.listen(Number(env.PORT || 4760), '127.0.0.1', () => {
-  if (draining) return;
-  if (process.connected) process.send({ atlas: 'ready' });
-  void round();
+server.listen(Number(env.PORT || 4760), '127.0.0.1', async () => {
+  async function round() {
+    await dashboard.round();
+    setTimeout(round, 3 * 60_000).unref();
+  }
+  await round();
 });
 

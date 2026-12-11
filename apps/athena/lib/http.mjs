@@ -15,21 +15,7 @@ const dashboardAssets = new Map([
 ]);
 
 export function waitingServer(service, trees, dashboard) {
-  const pending = new Set();
-  let draining = false;
-  const server = createServer((req, res) => {
-    if (draining) return res.writeHead(503, { Connection: 'close' }).end();
-    const task = handle(req, res);
-    pending.add(task);
-    task.finally(() => pending.delete(task));
-  });
-  server.drain = async () => {
-    draining = true;
-    await Promise.all([new Promise(resolve => server.close(resolve)), ...pending]);
-  };
-  return server;
-
-  async function handle(req, res) {
+  return createServer(async (req, res) => {
     const json = (code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
     const pathname = req.url.split('?')[0];
     try {
@@ -76,6 +62,6 @@ export function waitingServer(service, trees, dashboard) {
       console.error('Athena request:', e.message);
       return json(503, { error: 'Athena temporarily unavailable' });
     }
-  }
+  });
 }
 
