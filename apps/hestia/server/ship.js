@@ -26,6 +26,7 @@
 import fs from 'node:fs';
 import { fenced, planId, assertExecution } from './buildguard.js';
 import { candidate, report } from './talos.js';
+import { effectivePolicy } from './talos-policy.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -262,7 +263,8 @@ export async function afterTurn(threadId) {
 export async function mergeApprovedPlan(threadId) {
   const thread = store.getThread(threadId);
   assertExecution(thread);
-  if (!thread?.talosHead || !thread.repoBranch || thread.state === 'working') throw Error('Finish the plan before merging.');
+  if (!thread?.talosPlan || !thread.talosHead || !thread.repoBranch || thread.talosStop || thread.remerge || thread.state === 'working') throw Error('Finish the plan before merging.');
+  if (shipping.has(threadId)) return;
   await shipAll(threadId, true);
   if (store.getThread(threadId)?.repoBranch) throw Error('Publication is pending. See the builder’s CI and recovery evidence.');
 }
@@ -280,7 +282,9 @@ async function shipAll(threadId, approved = false) {
   // Still at the last turn's branches (GitHub may take minutes): this one goes after it.
   if (shipping.has(threadId)) { again.add(threadId); return; }
   const repair = thread.kind === 'repair';
-  if (!approved && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
+  if (thread.talosPlan) {
+    if (thread.talosStop || (!approved && effectivePolicy(thread.repo) !== 'auto')) return;
+  } else if (!planId(thread) && (repair ? config?.repair?.autoMerge === false : config?.autoMerge === false)) return;
   const note = (text) => store.appendMessage(threadId, { role: 'user', text: `[${text}]`, event: true });
   // A merge that failed: what the app does about it by itself is decided once the repo is
   // given back, so the turn that fixes it can take it.
@@ -291,7 +295,7 @@ async function shipAll(threadId, approved = false) {
   store.updateThread(threadId, { merging: { at: Date.now(), on: os.hostname() } });
   try {
     for (const [i, full] of list.entries()) {
-      const out = await shipOne(threadId, full, { repair, note });
+      const out = await shipOne(threadId, full, { repair, note, approved });
       if (out.done) { repos.dropShip(threadId, full); continue; }
       // Not in main (yet): the repos after it wait for it.
       const rest = list.slice(i + 1);
@@ -319,7 +323,9 @@ async function shipAll(threadId, approved = false) {
 
 // One repo's branch into main. Never throws. Returns { done: true } when the branch is in
 // main or has nothing main does not have; otherwise it waits ({}), or failed ({ failed }).
-async function shipOne(threadId, full, { repair, note }) {
+class ManualHold extends Error {}
+
+async function shipOne(threadId, full, { repair, note, approved }) {
   const thread = store.getThread(threadId);
   const current = repos.isCurrent(thread, full);
   const branch = repos.branchIn(thread, full);
@@ -417,8 +423,12 @@ ${out}` };
         }
         if (store.getThread(threadId)?.state === 'working') return;
         const required = managed ? await targetChecks(full, main, checked.head) : [];
+        const checkPolicy = () => {
+          if (now.talosPlan && !approved && effectivePolicy(full) !== 'auto') throw new ManualHold();
+        };
+        checkPolicy();
         if (now.talosPlan) candidate(now, { ...checked, required, checks: onGithub ? 'GitHub' : result.ran ? 'Local tests passed' : 'No test command', url: result.url });
-        const { base, via } = await repos.merge(threadId, { locked: true, full, checked });
+        const { base, via } = await repos.merge(threadId, { locked: true, full, checked, beforePush: checkPolicy });
         done = true;
         // Into a stack's branch is not into main: nothing new for the app's own update.
         if (!now.stackBase) { try { mergedHook?.(full); } catch { /* never in the way */ } }
@@ -436,6 +446,7 @@ ${out}` };
     }
     return done ? { done: true } : failed ? { failed } : {};
   } catch (err) {
+    if (err instanceof ManualHold) return {};
     const reason = err.message.split('\n')[0];
     const failure = mergeFailure(reason);
     // Main got the branch's work meanwhile (merged from the other computer, or by hand):

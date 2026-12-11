@@ -40,6 +40,7 @@ import { buildPolicy, runAgent } from './agent.js';
 import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
 import { mergeApprovedPlan } from './ship.js';
 import * as talos from './talos.js';
+import { mergePolicy, updatePolicy } from './talos-policy.js';
 import { setBuildOwner, ownsBuilds, legacyBuilder, planId } from './buildguard.js';
 import { snapshotLegacy, importLegacy } from './talos-migration.js';
 import { initHold } from './hold.js';
@@ -276,7 +277,11 @@ const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
 
-app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.inventory() }));
+app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.inventory(), policy: mergePolicy() }));
+app.post('/api/talos/policy', (req, res) => {
+  try { res.json(updatePolicy(req.body || {})); }
+  catch (err) { res.status(409).json({ error: err.message }); }
+});
 app.post('/api/talos/plans/:id/:action', (req, res) => {
   try { res.json(talos.action(req.params.id, req.params.action, req.body?.predecessor, req.body?.answer)); }
   catch (err) { res.status(409).json({ error: err.message }); }
@@ -1370,7 +1375,7 @@ runner.watchHolds(link.mayRunBackground);
 stack.watch(link.mayRunBackground);
 setInterval(async () => {
   if (!link.mayRunBackground() || !brain.brainStatus().ready) return;
-  try { await talos.pump(runner.sendMessage, { isRunning: runner.isRunning, autoMerge: config.autoMerge !== false }); }
+  try { await talos.pump(runner.sendMessage, { isRunning: runner.isRunning }); }
   catch (err) { log('Talos: ' + err.message); }
 }, 5000).unref();
 extraction.watchHold(link.mayRunBackground);

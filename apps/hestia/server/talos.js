@@ -4,6 +4,7 @@ import { log } from './config.js';
 import * as store from './store.js';
 import * as repos from './repos.js';
 import * as ship from './ship.js';
+import { mergePolicy, effectivePolicy } from './talos-policy.js';
 import { git } from './git.js';
 import { ledger, ownsBuilds, legacyBuilder } from './buildguard.js';
 import { importLegacy, inspectLegacy, witness } from './talos-migration.js';
@@ -110,10 +111,19 @@ export function handoff(source, {repo, title, markdown, artifact, version, scope
   return { id: plan.id, link: '/talos/#' + plan.id, dependencies: plan.dependencies, orderReason: plan.orderReason };
 }
 
+function readyToMerge(plan, builder) {
+  return Boolean(plan.status === 'building' && builder?.talosPlan === plan.id &&
+    builder.talosHead && builder.repoBranch && builder.state !== 'working' &&
+    !builder.talosStop && !builder.remerge && !builder.interrupted && !builder.repoBreach && !builder.held);
+}
+
 export function inventory() {
   const plans = ledger.read();
+  const policy = mergePolicy();
   return plans.map(p => {
     const builder = store.getThread(p.builder);
+    const effective = effectivePolicy(p.repo, policy);
+    const canMerge = effective === 'manual' && readyToMerge(p, builder) && !ship.isShipping(builder.id);
     const worker = t => ({ id: t.id, title: t.title, branch: t.repoBranch || t.talosBranch, step: t.activity || t.taskState || t.state });
     const waiting = missing(p, plans);
     const replaced = waiting.filter(id => plans.find(d => d.id === id)?.replacedBy);
@@ -125,7 +135,7 @@ export function inventory() {
     } else if (p.status === 'building') {
       step = builder?.activity || builder?.held?.reason || p.step;
       next = builder?.merging ? 'Publisher' : 'Builder';
-      if (p.step === 'Waiting for merge approval') { next = 'Florian'; reason = 'Automatic merge is disabled'; }
+      if (canMerge) { step = 'Waiting for merge approval'; next = 'Florian'; reason = 'Manual merge policy'; }
       if (builder?.remerge) { step = 'Scheduled publication retry'; reason = new Date(builder.remerge.at).toISOString(); next = 'Publisher'; }
       if (builder?.held) reason = builder.held.reason || builder.activity;
       if (p.step === 'Waiting for CI' && builder?.merging) { step = p.step; next = 'GitHub Actions'; reason = 'Required checks for the combined commit'; }
@@ -133,7 +143,7 @@ export function inventory() {
 
     } else if (needsHuman(p)) { reason = p.step; next = 'Florian'; }
     else if (terminal(p)) next = 'Complete';
-    return { ...p, step, reason, next, waiting, replaced, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
+    return { ...p, step, reason, next, waiting, replaced, effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
       workers: store.listThreads().filter(t => t.id === p.builder || (p.builder && t.stackOf === p.builder)).map(worker) };
   });
 }
@@ -187,6 +197,17 @@ export async function finish(id, review) {
 }
 
 export function action(id, name, predecessor, answer) {
+  if (name === 'merge') {
+    owner();
+    const plan = ledger.read().find(p => p.id === id);
+    if (!plan) throw Error('Unknown plan ' + id);
+    if (plan.status === 'merged' || ship.isShipping(plan.builder)) return { accepted: true };
+    const builder = store.getThread(plan.builder);
+    if (plan.candidate && !builder?.repoBranch && plan.status === 'building') return { accepted: true };
+    if (!readyToMerge(plan, builder) || effectivePolicy(plan.repo) !== 'manual') throw Error('This plan is not waiting for manual publication.');
+    ship.mergeApprovedPlan(builder.id).catch(err => log('Talos manual merge ' + id + ': ' + err.message));
+    return { accepted: true };
+  }
   const result = mutate(id, (p, plans) => {
     if (name === 'confirm') return acceptReplacement(plans, p, predecessor);
     if (name === 'answer' && ['stuck','decision'].includes(p.status) && p.builder && store.getThread(p.builder)) {
@@ -264,7 +285,7 @@ export function candidate(b, evidence) {
   });
 }
 
-async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
+async function advance(p, send, {isRunning = () => false}) {
   if (!ownsBuilds()) return;
   deliverOutcomes(p);
   if (p.status === 'reconcile' && !checkedLegacy.has(p.id)) {
@@ -332,8 +353,8 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
   }
   if (!ownsBuilds()) return;
   if (b.talosHead && b.repoBranch && !b.talosStop) {
-    if (autoMerge) ship.afterTurn(b.id).catch(() => {});
-    else if (p.step !== 'Waiting for merge approval') report(b.id, 'building', 'Waiting for merge approval', 'Florian can approve publication from the builder repo panel.');
+    if (effectivePolicy(p.repo) === 'auto') ship.afterTurn(b.id).catch(() => {});
+    else if (p.step !== 'Waiting for merge approval') report(b.id, 'building', 'Waiting for merge approval', 'Approve publication from the Talos overview.');
   } else if (!store.listThreads().some(t => t.stackOf === b.id && ['queued','running'].includes(t.taskState))) {
     const last = store.readMessages(b.id).filter(m => m.role === 'assistant').at(-1);
     const detail = b.talosStop || b.error || last?.parts?.filter(x => x.type === 'text').at(-1)?.text || 'No finished commit, scheduled retry, or active worker.';
