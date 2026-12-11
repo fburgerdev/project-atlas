@@ -104,7 +104,7 @@ async function poll() {
     if (sequence !== pollSequence || updating) return;
     el('update').disabled = s.running;
     el('status').textContent = s.running ? 'Updating Echo…' : s.error ? 'Update failed · ' + s.error :
-      s.lastSuccess ? 'Published ' + new Date(s.lastSuccess).toLocaleString() : 'Awaiting first publication';
+      s.queued ? 'Echo update queued' : s.lastSuccess ? 'Published ' + new Date(s.lastSuccess).toLocaleString() : 'Awaiting first publication';
     if (s.sha && s.sha !== sha) await refresh();
   } catch (error) {
     if (sequence === pollSequence && !updating) { el('status').textContent = error.message; el('update').disabled = false; }
@@ -117,6 +117,7 @@ el('update').onclick = async () => {
   el('status').textContent = 'Updating Echo…';
   try {
     const result = await api('update', 'POST');
+    if (result.queued) { el('status').textContent = 'Echo update queued'; return; }
     await treeRequest?.catch(() => {});
     await refresh();
     el('status').textContent = result.same ? 'Echo is up to date.' : 'Echo updated.';

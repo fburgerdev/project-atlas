@@ -80,7 +80,7 @@ test('headless reader handles empty, navigation, publication, failure and persis
     await writeFile(path.join(out, 'Core/Note.md'), '# ' + (updates === 1 ? 'First' : 'Second') +
       '\n<img src=x onerror=alert(1)>\n[unsafe](javascript:alert%281%29)');
   }, { remote, cacheDir, validate: async () => {} });
-  const job = createEchoJob({ publish });
+  const job = createEchoJob({ publish, now: () => updates * 300_000 });
   await job.run();
   const done = new Promise(resolve => { release = resolve; });
   const server = createServer(async (req, res) => {
