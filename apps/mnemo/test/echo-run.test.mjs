@@ -6,7 +6,8 @@ import os from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
 import { publishEcho, publishedEcho } from '../../atlas/echo-publish.mjs';
-import { createEchoJob } from '../lib/echo-run.mjs';
+import { createEchoJob, renderDataHomeEcho } from '../lib/echo-run.mjs';
+import { echoDiff } from '../../atlas/echo-diff.mjs';
 import { createServer } from '../server.mjs';
 
 test('Atlas publishes a complete tree, retains history and skips identical trees', async t => {
@@ -51,7 +52,8 @@ test('Atlas publishes a complete tree, retains history and skips identical trees
 
 test('manual runs join startup, retry after failure and expose the last success', async () => {
   let attempts = 0;
-  const job = createEchoJob({ publish: async () => {
+  let time = 0;
+  const job = createEchoJob({ now: () => time, publish: async () => {
     if (++attempts === 1) throw new Error('source unavailable');
     return { same: false, sha: 'abc' };
   } });
@@ -61,6 +63,8 @@ test('manual runs join startup, retry after failure and expose the last success'
     assert.equal(active, job.run());
     await assert.rejects(active, /source unavailable/);
     assert.equal(job.status.error, 'source unavailable');
+    assert.equal((await job.run()).queued, true);
+    time += 300_000;
     await job.run();
     job.setIntervalMinutes(5);
     assert.equal(job.status.intervalMinutes, 5);
@@ -69,6 +73,66 @@ test('manual runs join startup, retry after failure and expose the last success'
     assert.equal(job.status.error, null);
     assert.equal(job.status.running, false);
   } finally { job.stop(); }
+});
+
+test('batch clock survives restarts, retains concurrent saves and skips idle ticks', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'echo-batch-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const stateFile = path.join(dir, 'job.json');
+  let time = 0, renders = 0, job;
+  const wakes = [];
+  const options = { stateFile, now: () => time, wake: sha => wakes.push(sha), publish: async () => {
+    renders++;
+    if (renders === 1) job.changed();
+    return { sha: 'a', same: renders !== 1 };
+  } };
+  job = createEchoJob(options);
+  await job.tick();
+  assert.equal(job.status.queued, true);
+  job = createEchoJob(options);
+  assert.equal((await job.run()).queued, true);
+  time = 299999;
+  await job.tick();
+  assert.equal(renders, 1);
+  time++;
+  await job.tick();
+  time += 300000;
+  assert.deepEqual(await job.tick(), { idle: true });
+  time = 3600000;
+  await job.tick();
+  assert.equal(renders, 3);
+  assert.deepEqual(wakes, ['a']);
+  job.stop();
+});
+
+test('owner export yields stable attributed additions, edits and deletions between pinned revisions', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'echo-diff-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, 'apps/mnemo/Core'), { recursive: true });
+  const cacheDir = path.join(dir, 'cache.git'), remote = path.join(dir, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  const user = { id: 'm1', source: 'hestia', kind: 'turn', author: 'user', text: '[[original]]', threadId: 't1' };
+  const assistant = { ...user, id: 'm2', author: 'assistant' };
+  const answer = { ...user, id: 'm3', kind: 'clarification-answer', clarificationSource: 'athena', clarificationId: 'c1' };
+  const publish = records => publishEcho(output => renderDataHomeEcho(dir, output, async () => ({ records })),
+    { cacheDir, remote, validate: async () => {} });
+  const first = await publish([user, assistant]);
+  const edited = { ...user, text: '[[edited]]' };
+  const second = await publish([answer, edited]);
+  assert.equal((await publish([edited, answer])).same, true);
+  const changes = [];
+  let cursor = 0;
+  do {
+    const page = await echoDiff(cacheDir, { from: first.sha, to: second.sha, cursor, limit: 1 });
+    changes.push(...page.changes);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  assert.deepEqual(changes.sort((a,b) => a.record.id.localeCompare(b.record.id)), [
+    { op: 'edit', record: edited }, { op: 'delete', record: assistant }, { op: 'add', record: answer }]);
+  const initial = await echoDiff(cacheDir, { to: first.sha });
+  assert.ok(initial.changes.some(c => c.record.id === 'm1' && c.op === 'add'));
+  await assert.rejects(echoDiff(cacheDir, { from: second.sha, to: first.sha }), { statusCode: 409 });
+  await assert.rejects(echoDiff(cacheDir, { from: 'HEAD' }), { statusCode: 400 });
 });
 
 test('Mnemo forwards only the viewer operations to Atlas without needing a vault', async t => {

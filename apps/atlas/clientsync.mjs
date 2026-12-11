@@ -49,7 +49,7 @@ export function compare(a, b) {
   return da > db ? 1 : da < db ? -1 : 0;
 }
 
-export function createClientSync({ dir, folderFor, log = () => {} }) {
+export function createClientSync({ dir, folderFor, log = () => {}, onChange = () => {} }) {
   const appDir = (app) => (folderFor ? folderFor(app) : path.join(dir, 'apps', app));
   const itemFile = (app, kind, id) => path.join(appDir(app), 'items', kind, id + '.json');
   const deviceDir = (app, device) => path.join(dir, 'devices', device, app);
@@ -96,6 +96,7 @@ export function createClientSync({ dir, folderFor, log = () => {} }) {
     }
     writeAtomic(itemFile(app, kind, id), JSON.stringify(incoming, null, 1) + '\n');
     dropLegacy(app);
+    onChange(app);
     return { accepted: true, item: incoming };
   }
 
@@ -109,7 +110,10 @@ export function createClientSync({ dir, folderFor, log = () => {} }) {
   }
 
   function putDevice(app, device, file, body) {
+    const existing = getDevice(app, device, file);
+    if (existing && existing.equals(body)) return;
     writeAtomic(path.join(deviceDir(app, device), file), body);
+    onChange(app);
   }
 
   function getDevice(app, device, file) {

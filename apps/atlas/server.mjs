@@ -25,7 +25,9 @@ import { collectInstances, inspectService, serviceUrl } from './running.mjs';
 import { createStore } from './datarepo.mjs';
 import { reconcileCatalogue } from './catalogue.mjs';
 import { createDataHome } from './datahome.mjs';
-import { publishEcho, publishedEcho } from './echo-publish.mjs';
+import { publishEcho, publishedEcho, echoRevision } from './echo-publish.mjs';
+import { echoDiff } from './echo-diff.mjs';
+import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
@@ -154,11 +156,28 @@ if (active()) {
 }
 const homeReady = !!home?.status.ready;
 const echoCache = path.join(DATA, 'echo-published.git');
+async function echoOwnerRequest(app, endpoint, payload) {
+  const directory = appIntegration ? (await appIntegration.routes.directory()).apps :
+    localDirectory(await readRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
+  if (!directory[app]) throw new Error('Echo cannot reach the registered ' + app + ' owner');
+  const base = directory[app].replace(/\/$/, '') + '/';
+  const response = await fetch(new URL(endpoint, base), { method: payload ? 'POST' : 'GET',
+    headers: payload ? { 'Content-Type': 'application/json' } : {},
+    body: payload && JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(90_000) });
+  if (!response.ok) throw new Error('Echo ' + app + ' owner returned HTTP ' + response.status);
+  return payload ? response.body?.cancel() : response.json();
+}
 const echo = homeReady ? createEchoJob({
-  publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache })),
+  stateFile: path.join(home.folderFor('atlas'), 'echo-job.json'),
+  enabled: active,
+  epoch: () => director.status().epoch,
+  publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output,
+    () => echoOwnerRequest('hestia', 'api/echo/export')), { cacheDir: echoCache })),
+  wake: revision => echoOwnerRequest('athena', 'api/echo/wake', { revision }),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
+const stopEchoWatch = echo ? watchEchoSources(home.dir, () => { if (active()) echo.changed(); }, log) : null;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
 // local file (never the old data-atlas repo, which stays untouched once a data home is configured).
 const store = createStore({
@@ -1045,10 +1064,15 @@ async function dataRoute(p, url, req, res) {
   const body = async () => { const t = await readBody(req); return t ? JSON.parse(t) : {}; };
   try {
     if (p.startsWith('/api/echo/') && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return send(res, 403, { error: 'cross-origin request' });
+    if (['/api/echo/diff', '/api/echo/revision', '/api/echo/dirty'].includes(p) && !privateRequest(req))
+      return send(res, 403, { error: 'Private Echo client required' });
     if (p === '/api/echo/tree' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache));
+    if (p === '/api/echo/revision' && req.method === 'GET') return send(res, 200, { revision: await echoRevision(echoCache) });
+    if (p === '/api/echo/diff' && req.method === 'GET') return send(res, 200, await echoDiff(echoCache, Object.fromEntries(url.searchParams)));
     if (p === '/api/echo/file' && req.method === 'GET') return send(res, 200, await publishedEcho(echoCache, url.searchParams.get('path') || ''));
     if (p.startsWith('/api/echo/')) {
       if (!echo) return send(res, 503, { error: 'Echo requires the Atlas data home' });
+      if (p === '/api/echo/dirty' && req.method === 'POST') return send(res, 202, echo.changed());
       if (p === '/api/echo/update' && req.method === 'POST') return send(res, 200, await echo.run());
       if (p === '/api/echo/status' && req.method === 'GET') return send(res, 200, echo.status);
       if (p === '/api/echo/settings') {
@@ -1084,6 +1108,7 @@ async function dataRoute(p, url, req, res) {
     if (p === '/api/data/save' && req.method === 'POST') {
       if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
       const sha = await home.save((await body()).message || '');
+      if (sha) echo?.changed();
       return send(res, 200, { ok: true, sha, same: !sha });
     }
     if (p === '/api/data/restore' && req.method === 'POST') {
@@ -1107,6 +1132,7 @@ async function dataRoute(p, url, req, res) {
       if (!from || !path.isAbsolute(String(from)) || !existsSync(path.join(String(from), '.git'))) return send(res, 400, { error: 'from must be a local git repo' });
       if (!/^[A-Za-z0-9._/-]{1,100}$/.test(String(ref || ''))) return send(res, 400, { error: 'bad ref' });
       const sha = await home.mergeFrom(String(from), String(ref), String(message || ''));
+      if (sha) echo?.changed();
       return send(res, 200, { ok: true, sha, same: !sha });
     }
     if (p === '/api/run/open-desktop' && req.method === 'POST') {
@@ -1185,6 +1211,7 @@ async function shutdown(code = 0, reason = '') {
   if (shuttingDown) return;
   shuttingDown = true;
   echo?.stop();
+  stopEchoWatch?.();
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
   const force = setTimeout(() => process.exit(code), 25_000);
   try {
@@ -1197,7 +1224,8 @@ async function shutdown(code = 0, reason = '') {
 
 /* ---------- Client apps (Odysseus) sync their items and device files through Atlas: clientsync.mjs ---------- */
 
-const clientSync = homeReady ? (await import('./clientsync.mjs')).createClientSync({ dir: home.dir, folderFor: home.folderFor, log }) : null;
+const clientSync = homeReady ? (await import('./clientsync.mjs')).createClientSync({ dir: home.dir, folderFor: home.folderFor, log,
+  onChange: app => { if (app === 'odysseus') echo?.changed(); } }) : null;
 const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) : send(res, 503, { error: 'no data home on this machine' }));
 
 // Only these data contracts may cross the paired control channel.
@@ -1623,13 +1651,13 @@ setInterval(() => scheduleShared(checkContracts), 10 * 60_000).unref();
 
 // The apps start once Atlas has its port, so a second Atlas never starts them twice.
 async function startRunner() {
-  echo?.start();
+  if (echo && active() && echo.status.sha !== await echoRevision(echoCache).catch(() => null)) echo.changed();
   if (homeReady) {
     // The first tick right away: after a night off it makes the day commit for the day before.
     scheduleShared(() => home.tick());
     setInterval(() => scheduleShared(() => home.tick()), 15 * 60_000).unref();
   }
-  if (!runner) return;
+  if (!runner) { echo?.start(); return; }
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
@@ -1640,6 +1668,7 @@ async function startRunner() {
     }
   }
   await recordLocalInstalls().catch(e => log('installs:',e.message));
+  echo?.start();
   setInterval(() => {
     scheduleShared(() => runner.runTimers(name => name !== 'lyra' || !lyraManaged));
     if (lyra?.mayRun() && transfers.permitsRun('lyra'))
