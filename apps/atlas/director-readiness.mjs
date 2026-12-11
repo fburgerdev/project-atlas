@@ -1,6 +1,22 @@
 import path from 'node:path';
 import { access, readFile } from 'node:fs/promises';
 
+export async function verifyLyraService(options) {
+  await verifyDirectorService(options);
+  if (process.platform !== 'linux') return;
+  for (const unit of ['app-lyra.service', 'app-music-ai.service', 'app-music-ai-daily.timer',
+    'app-music-ai-plays.timer', 'app-music-ai-update.timer', 'app-music-ai-daily.service',
+    'app-music-ai-plays.service', 'app-music-ai-update.service']) {
+    const result = await options.run('systemctl', ['--user', 'show', unit,
+      '--property=LoadState,UnitFileState,ActiveState']);
+    const fields = Object.fromEntries(result.out.trim().split(/\r?\n/).map(line => line.split('=')));
+    if (fields.LoadState === 'not-found') continue;
+    if (!result.ok || !['inactive', 'failed'].includes(fields.ActiveState) ||
+        !['disabled', 'masked', 'static'].includes(fields.UnitFileState))
+      throw new Error('Disable the independent Lyra unit ' + unit + ' before preparing this peer');
+  }
+}
+
 export async function verifyDirectorService({root, run, unit = 'atlas.service'}) {
   if (process.platform === 'win32') {
     if (!process.env.APPDATA) throw new Error('Target Atlas requires a Windows startup profile');

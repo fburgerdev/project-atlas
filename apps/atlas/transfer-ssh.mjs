@@ -17,7 +17,7 @@ export function sshTransfer(target, id, op, record, execute = execFile) {
   `;
   return new Promise((resolve, reject) => {
     const child = execute('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-      '-o', 'ConnectTimeout=10', target, 'node -'], { windowsHide: true, timeout: op === 'instances' ? 10000 : op === 'status' ? 3500 : 180000 }, (err, stdout) => {
+      '-o', 'ConnectTimeout=10', target, 'node -'], { windowsHide: true, timeout: op === 'instances' ? 10000 : ['status','lyra-health'].includes(op) ? 3500 : 180000 }, (err, stdout) => {
       if (err) return reject(new Error('Cannot reach Atlas through trusted SSH on ' + target));
       try {
         const reply = JSON.parse(stdout);

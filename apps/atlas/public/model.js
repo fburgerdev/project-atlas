@@ -28,6 +28,10 @@ export function unmetRequired(app, registry, checks) {
 export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 
 export function launcherAction(app, live, runners = []) {
+  if (app.path === 'apps/lyra' && live.handovers?.lyra) {
+    const lyra = live.handovers.lyra;
+    return lyra.url ? { label: 'Open', url: lyra.url, device: lyra.owner } : { label: 'Details' };
+  }
   const transfer = live.handovers?.records?.[app.path?.split('/')[1]];
   if (transfer && !['here', 'checking'].includes(transfer.phase)) {
     const url = transfer.phase === 'away' && live.handovers.services?.[transfer.to]?.[transfer.app];

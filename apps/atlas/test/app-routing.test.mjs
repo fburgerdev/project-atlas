@@ -14,6 +14,7 @@ test('paired integration sends install and health receipts to the current direct
   const dir = await mkdtemp(path.join(os.tmpdir(), 'atlas-app-ledger-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const registry = { apps: [{ id: 'legacy', path: 'apps/athena', installs: [{ device: 'a' }] },
+    { id: 'echo', path: 'apps/lyra', installs: [{ device: 'a' }] },
     { id: 'other', installs: [{ device: 'a' }, { device: 'b' }] }] };
   const ledger = appOwnerLedger(path.join(dir, 'owners.json'));
   ledger.initialize(initialAppOwners(registry, {}));
@@ -29,6 +30,8 @@ test('paired integration sends install and health receipts to the current direct
       request: (target, op, body) => devices[target].receive(id, op, body) });
   }
   await assert.rejects(devices.b.install('athena'), /handover/);
+  ledger.install('lyra', 'a'); // A pre-migration owner ledger.
+  await assert.rejects(devices.b.install('lyra'), /peer handover/);
   assert.equal(await devices.b.canLaunch('athena'), false);
   director = 'b';
   assert.equal(await devices.a.canLaunch('athena'), true);

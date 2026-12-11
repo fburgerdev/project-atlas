@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, fork } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { randomBytes } from 'node:crypto';
+import { openDb } from '../../lyra/server/db.js';
+import { directorServiceFixture } from './fixtures/director-service.mjs';
+
+async function port() {
+  const listener = net.createServer().listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const value = listener.address().port;
+  await new Promise(resolve => listener.close(resolve));
+  return value;
+}
+
+test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
+  const children = [];
+  t.after(async () => {
+    await Promise.all(children.map(async child => {
+      if (child.exitCode !== null || child.signalCode) return;
+      const done = once(child, 'exit'); child.kill(); await done;
+    }));
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const git = (...args) => execFileSync('git', args, { stdio: 'pipe', windowsHide: true });
+  const remote = path.join(root,'origin.git'), seed = path.join(root,'seed');
+  git('init','--bare','-b','main',remote); git('init','-b','main',seed);
+  git('-C',seed,'-c','user.name=Atlas','-c','user.email=atlas@localhost','commit','--allow-empty','-m','seed');
+  git('-C',seed,'push',remote,'HEAD:main');
+  const token = randomBytes(32).toString('hex');
+  const origins = {}, services = {};
+  for (const id of ['a','b']) {
+    origins[id] = 'http://127.0.0.1:' + await port();
+    services[id] = 'http://127.0.0.1:' + await port();
+  }
+  const preload = path.join(root, 'fixture-network.mjs');
+  await fs.writeFile(preload, `const request = globalThis.fetch;
+    globalThis.fetch = (url, opts) => new URL(url).hostname === '127.0.0.1' ? request(url, opts) : Promise.reject(Error('offline fixture'));`);
+  const gitBin = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'],
+    { encoding:'utf8', windowsHide:true }).trim().split(/\r?\n/)[0];
+  for (const id of ['a','b']) {
+    const other = id === 'a' ? 'b' : 'a', dir = path.join(root,id), repo = path.join(dir,'repo');
+    const app = path.join(repo,'apps','lyra'), old = path.join(dir,'legacy');
+    await fs.cp(fileURLToPath(new URL('../../lyra/',import.meta.url)), app, {
+      recursive:true, filter: source => path.basename(source) !== 'node_modules',
+    });
+    const sdk = path.join(app,'node_modules','@anthropic-ai','sdk');
+    await fs.mkdir(sdk,{recursive:true});
+    await fs.writeFile(path.join(sdk,'package.json'),'{"type":"module","exports":"./index.js"}');
+    await fs.writeFile(path.join(sdk,'index.js'),'export default class {}');
+    const mf = path.join(app,'atlas.json'), manifest = JSON.parse(await fs.readFile(mf));
+    manifest.port = Number(new URL(services[id]).port);
+    await fs.writeFile(mf,JSON.stringify(manifest));
+    await fs.mkdir(old,{recursive:true});
+    await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
+    if (id === 'a') openDb(path.join(old,'music.db')).close();
+    await fs.writeFile(path.join(dir,'config.json'), JSON.stringify({ repo, dataHome: remote, handoverDevice:id,
+      lyraPeer:{initialOwner:'a',legacy:old}, handoverPeers:{[other]:{url:origins[other],
+        tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:{lyra:services[other]}}} }));
+    const service = await directorServiceFixture(dir);
+    let bin = path.dirname(gitBin);
+    if (process.platform !== 'win32') {
+      bin = path.join(dir,'service-bin');
+      await fs.symlink(gitBin,path.join(bin,'git'));
+      await fs.writeFile(path.join(bin,'systemctl'), '#!/bin/sh\ncase "$3" in atlas.service) echo UnitFileState=enabled; echo ActiveState=active; echo MainPID=$PPID; echo Restart=on-failure;; *) echo LoadState=not-found;; esac\n', {mode:0o755});
+    }
+    const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],env:{
+      SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
+      ATLAS_DATA:dir, ATLAS_PORT:new URL(origins[id]).port, ATLAS_HANDOVER_FIXTURE:token,
+      NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
+    }});
+    children.push(child); child.stdout.resume(); child.stderr.resume();
+    await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw Error('Fixture Atlas exited'); })]);
+  }
+  async function post(id, operation, body) {
+    const response = await fetch(origins[id]+'/api/handovers/'+operation,{method:'POST',
+      headers:{'Content-Type':'application/json',Origin:origins[id]},body:JSON.stringify(body)});
+    const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
+  }
+  for (const id of ['a','b']) {
+    for (let i=0; i<100; i++) {
+      try { await post(id,'prepare-local',{}); break; }
+      catch(error) { if (!/Runner is starting/.test(error.message) || i===99) throw error; await delay(50); }
+    }
+  }
+  const acquired = await post('b','acquire-lyra',{}).catch(async error => {
+    const tail = await fs.readFile(path.join(root,'a','logs','lyra.log'),'utf8').catch(() => '');
+    throw new Error(error.message + '\n' + tail.slice(-2400));
+  });
+  assert.equal(acquired.phase,'away');
+  assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
+  await assert.rejects(fetch(services.a+'/api/health'));
+  await post('a','move',{app:'lyra',bringBack:acquired.id});
+  assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
+  await assert.rejects(fetch(services.b+'/api/health'));
+});

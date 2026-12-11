@@ -92,3 +92,13 @@ The manifest (1) declares the app's side of all the others: which devices it run
 - The contracts live in `data-atlas`, as Atlas's ground truth. The apps carry only their manifest.
 - Contracts are added one by one by hand when an app is built or changed. Atlas doesn't suggest new ones itself.
 - The sweep runs on the Pi or the coming server. It only reads and never writes into the brain, so it doesn't touch the rule that the brain is written only at Update brain.
+
+## Lyra peer handover
+
+Both installations need a stable `handoverDevice`, the same `dataHome`, and an authenticated `handoverPeers` entry naming the other device. Configure its reachable Lyra URL in `handoverPeers.<device>.services.lyra`. Set `lyraPeer.initialOwner` on both devices to the device with the original library. A paired Atlas requires this setup to run Lyra. Hestia repository leases and Athena transfers retain their director contracts.
+
+In the Apps view, choose **Prepare this device** on the initial owner and then the receiver. Each installation uses its data checkout's `apps/lyra` as `MUSIC_DATA`. Preparation compares this folder with legacy locations under Atlas and the old music service's data directory. Set `lyraPeer.legacy` to an explicit legacy path when needed. Provision the receiver's private Spotify login locally, or configure `lyraPeer.credentialsDir` for a private backup. The Atlas login launcher or Linux service must be ready on both devices. A custom Linux Atlas service name can be set as `lyraPeer.serviceUnit`. Retire independent Lyra services and timers before preparation.
+
+The local dashboard accepts same-origin JSON POST requests at `/api/handovers/prepare-local`, `/api/handovers/move`, `/api/handovers/acquire-lyra` and `/api/handovers/publish-lyra`. Use the latest journal ID for retries. Each device reads its own launch grant and handover journal at startup. The source fences and drains its process before releasing the final revision. The receiver verifies the release, restores its private runtime and verifies service health before acknowledging. Discovery and the local Atlas route resolve the published owner and check its running instance. An unavailable owner has no advertised Lyra service.
+
+The owner checks for a checkpoint every 15 minutes. A failed publication remains pending across restart. The Apps view shows the error and offers a retry. Each checkpoint contains only the Lyra recipe's portable data. Source code and dependencies come from the deployment checkout.

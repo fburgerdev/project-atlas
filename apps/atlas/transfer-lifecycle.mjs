@@ -5,6 +5,16 @@ import net from 'node:net';
 
 // Only this audited implementation sends ready after binding and drained after its last write.
 export function transferReason(name, manifest, env = process.env) {
+  if (name === 'lyra') {
+    if (manifest?.transfer?.lifecycle !== 'lyra-ipc-v1' || manifest.transfer.data !== 'apps/lyra' ||
+        manifest.health !== '/api/health' ||
+        manifest.local?.dataEnv !== 'MUSIC_DATA' ||
+        JSON.stringify(manifest.local.start) !== '["node","server/index.js"]')
+      return 'Lyra requires the runner-managed IPC lifecycle';
+    if ([manifest.env, manifest.local.env].some(extra => extra && ('MUSIC_DATA' in extra || 'ATLAS_APP_DATA' in extra)))
+      return 'Lyra overrides its scoped data folder';
+    return null;
+  }
   if (name !== 'athena') return 'No verified drain and complete app data scope for ' + name;
   if (manifest?.transfer?.lifecycle !== 'athena-ipc-v1' || manifest.transfer.data !== 'apps/athena' ||
       manifest.local?.dataEnv !== 'ATHENA_DATA' || JSON.stringify(manifest.local.start) !== '["node","server.mjs"]')
