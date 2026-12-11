@@ -176,6 +176,7 @@ const views = {
   apps() {
     const tiles = sortedApps(reg.apps).map(app => {
       const action = launcherAction(app, live, data?.apps);
+      const owner = live.handovers?.owners?.[app.path?.split('/')[1] || app.id];
       const details = '#app/' + encodeURIComponent(app.id);
       let primary;
       if (action.url) primary = `<a class="launch-action" href="${esc(action.url)}" target="_blank" rel="noopener">Open</a>`;
@@ -186,7 +187,7 @@ const views = {
       return `<article class="ui-card card launcher-card"><div class="card-head">
         <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
         <div class="grow"><h2>${esc(app.name)}</h2><div class="card-about">${esc(app.about)}</div></div></div>
-        <div class="row foot">${primary}${action.device ? `<span class="card-about">${esc(deviceName(action.device))}</span>` : ''}
+        <div class="row foot">${primary}${owner ? `<span class="card-about">Owner · ${esc(deviceName(owner))}</span>` : action.device ? `<span class="card-about">${esc(deviceName(action.device))}</span>` : ''}
         ${action.label !== 'Details' ? `<a class="repo" href="${esc(details)}">Details</a>` : ''}</div>${handoverCard(app)}</article>`;
     }).join('');
     return `<header class="view"><h1>Apps</h1><button class="ui-quiet" data-add-app>Add app</button></header>
