@@ -28,6 +28,7 @@ let reason = 'off'; // why there are no secrets: '' once the key is read
 let values = new Map(); // name -> value
 let patterns = []; // [{ name, regex }], longest value first
 let stamp = '';
+let decrypted = false;
 
 const inside = (file, root) => {
   const rel = path.relative(path.resolve(root), path.resolve(file));
@@ -38,6 +39,7 @@ const inside = (file, root) => {
 export function initSecrets(config) {
   brainDir = config.brainDir || '';
   identities = [];
+  decrypted = false;
   values = new Map();
   patterns = [];
   stamp = '';
@@ -130,6 +132,13 @@ export function setSecrets(map) {
 
 // Reads Core/Secrets.md.age from the brain clone again when it changed. Cheap to call
 // often. Never throws: without the file or the key there are simply no values.
+export async function ensureExportRedaction() {
+  await refreshSecrets();
+  if (brainDir && fs.existsSync(path.join(brainDir, ...SECRETS_FILE.split('/'))) && (!decrypted || reason)) {
+    throw new Error('Echo export awaits the vault redaction key.');
+  }
+}
+
 export async function refreshSecrets() {
   if (reason || !brainDir) return status();
   const file = path.join(brainDir, ...SECRETS_FILE.split('/'));
@@ -140,10 +149,12 @@ export async function refreshSecrets() {
   try {
     const text = Buffer.from(await decryptBytes(fs.readFileSync(file))).toString('utf8');
     setSecrets(parseSecrets(text));
+    decrypted = true;
     stamp = now;
     log(`secrets: ${values.size} read from ${SECRETS_FILE}`);
   } catch (err) {
-    stamp = now;
+    decrypted = false;
+    stamp = '';
     log(`secrets: ${SECRETS_FILE} could not be decrypted with the key (${err.message})`);
   }
   return status();

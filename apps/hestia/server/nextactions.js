@@ -1,18 +1,7 @@
-// Next Actions as sleeping threads.
-//
-// A line in Core/Next Actions.md and a thread in the inbox are two states of the same
-// to-do: asleep ("I will do this, not now") and awake ("I am working on it").
-//
-//   wake    Florian starts a line: it becomes a thread in the inbox, opening with a
-//           brief. The line leaves the sleeping list at once and is taken out of the
-//           file by the next brain update.
-//   defer   Florian puts a thread to sleep: it is closed, and the next brain update
-//           files what it produced, writes its to-do into Next Actions.md under its
-//           project (with where he left off), and deletes the thread.
-//
-// The file stays the record. The app only remembers which lines are awake until the
-// brain update has taken them out. His click is the confirmation the vault asks for.
-
+import * as gtd from './gtd.js';
+// Athena commits each confirmed wake/defer under a repeatable operation ID.
+import path from 'node:path';
+import { DATA_DIR } from './config.js';
 import fs from 'node:fs';
 import * as brain from './brain.js';
 import * as store from './store.js';
@@ -37,43 +26,103 @@ export function parse(text) {
 
 const awake = () => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed);
 
-export function list() {
-  const file = brain.readVaultFile(actionsFile());
-  const lines = file ? parse(fs.readFileSync(file.full, 'utf8')) : [];
-  const woken = new Set(awake().map((t) => t.nextAction.text));
+export async function list() {
+  const lines = await sleeping();
+  const woken = new Set(awake().map((t) => t.nextAction.id || t.nextAction.text));
   return {
-    actions: lines.filter((l) => !woken.has(l.text)),
-    // Put to sleep, waiting for the brain update to write their line.
-    deferred: store.listThreads().filter((t) => t.deferred && !t.archived).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
+    actions: lines.filter((l) => !woken.has(l.id || l.text)),
+    // A deferred conversation remains available until its context has been filed.
+    deferred: store.listThreads().filter((t) => t.deferred && !t.archived && !t.athenaFiled).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
   };
 }
 
-export function wake({ project, text }) {
-  const file = brain.readVaultFile(actionsFile());
-  const line = file && parse(fs.readFileSync(file.full, 'utf8')).find((l) => l.text === text && (!project || l.project === project));
+async function sleeping() {
+  if (gtd.legacyFixture()) {
+    const file = brain.readVaultFile(actionsFile());
+    return file ? parse(fs.readFileSync(file.full, 'utf8')) : [];
+  }
+  const { actions } = await gtd.nextActions();
+  if (!Array.isArray(actions)) throw new Error('Invalid Athena action list');
+  const combined = new Map(actions.map(line => [line.id, line]));
+  for (const pending of Object.values(readPending())) combined.set(pending.line.id, pending.line);
+  return [...combined.values()];
+}
+
+const pendingFile = path.join(DATA_DIR, 'athena-pending-wakes.json');
+function readPending() {
+  try { return JSON.parse(fs.readFileSync(pendingFile, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+}
+function writePending(pending) {
+  fs.writeFileSync(pendingFile + '.tmp', JSON.stringify(pending));
+  fs.renameSync(pendingFile + '.tmp', pendingFile);
+}
+export async function wake({ id, project, text }) {
+  const matches = (await sleeping()).filter(l => id ? l.id === id : l.text === text && l.project === project);
+  if (matches.length > 1) throw new Error('Choose the exact action.');
+  const line = matches[0];
   if (!line) throw new Error('That line is not in Next Actions any more.');
-  if (awake().some((t) => t.nextAction.text === line.text)) throw new Error('That one is already awake.');
-  const thread = store.createThread({ title: line.show.slice(0, 100), kind: 'next-action', project: isKnownProject(line.project) ? line.project : '' });
-  store.updateThread(thread.id, { nextAction: { text: line.text, project: line.project, wokenAt: Date.now(), removed: false }, projectGuessed: true });
+  if (awake().some(t => line.id ? t.nextAction.id === line.id : t.nextAction.text === line.text)) throw new Error('That one is already awake.');
+  let threadId;
+  if (line.id) {
+    const pending = readPending();
+    let intent = pending[line.id];
+    if (!intent) {
+      intent = { threadId: store.newId(), line };
+      pending[line.id] = intent;
+      writePending(pending);
+    }
+    threadId = intent.threadId;
+    try { await gtd.act('wake', { id: line.id, threadId }); }
+    catch (error) {
+      if (error.status === 409) {
+        const remaining = readPending();
+        delete remaining[line.id];
+        writePending(remaining);
+      }
+      throw error;
+    }
+    if (store.getThread(threadId)?.messageCount) {
+      const remaining = readPending();
+      delete remaining[line.id];
+      writePending(remaining);
+      return store.getThread(threadId);
+    }
+  }
+  const thread = store.getThread(threadId) || store.createThread({ id: threadId, title: line.show.slice(0, 100), kind: 'next-action', project: line.id || isKnownProject(line.project) ? line.project : '' });
+  store.updateThread(thread.id, { nextAction: { id: line.id, text: line.text, project: line.project, wokenAt: Date.now(), removed: Boolean(line.id) }, projectGuessed: true });
   runner.sendMessage(thread.id, readPrompt('next-action.md', { text: line.show, project: line.project || 'no project' }), { auto: true });
+  if (line.id) {
+    const remaining = readPending();
+    delete remaining[line.id];
+    writePending(remaining);
+  }
   return store.getThread(thread.id);
 }
 
-export function defer(threadId, note = '') {
+export async function defer(threadId, note = '') {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   if (thread.state === 'working') throw new Error('Claude is still working on this thread.');
+  if (thread.deferred) return thread;
+  if (!gtd.legacyFixture()) {
+    const operationId = 'defer-' + (thread.deferredAt || thread.createdAt);
+    await gtd.act('defer', { threadId, operationId, project: thread.project || '', text: note.trim() || thread.title });
+    if (store.getThread(threadId)?.deferred) return store.getThread(threadId);
+  }
   if (note.trim()) store.appendMessage(threadId, { role: 'user', text: note.trim(), unanswered: true });
-  return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, deferredAt: Date.now(), archived: false, error: '', activity: '' });
+  return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, athenaFiled: !gtd.legacyFixture(), deferredAt: Date.now(), archived: false, error: '', activity: '' });
 }
 
-// After a brain update that saw these threads: woken lines are out of the file, and
-// deferred threads have become lines, so the threads go.
+// Keep filed conversations available to Echo after removing them from the inbox.
 export function afterUpdate(changed) {
   for (const c of changed) {
     const t = store.getThread(c.thread.id);
     if (!t) continue;
     if (t.nextAction && !t.nextAction.removed) store.updateThread(t.id, { nextAction: { ...t.nextAction, removed: true } });
-    if (c.thread.deferred && t.deferred && t.state === 'done' && (t.messageCount || 0) <= c.count) store.deleteThread(t.id);
+    if (c.thread.deferred && t.deferred && t.state === 'done' && (t.messageCount || 0) <= c.count) {
+      if (gtd.legacyFixture()) store.deleteThread(t.id);
+      else if (t.athenaFiled) store.updateThread(t.id, { archived: true });
+    }
   }
 }

@@ -203,6 +203,8 @@ test('a note renamed without a commit is found under its new name, and the old n
   const os = await import('node:os');
   const { execFileSync } = await import('node:child_process');
   const brain = await import('../server/brain.js');
+  const { init } = await import('../server/gtd.js');
+  init({ fake: true }); // This fixture exercises compatibility with the earlier vault outline.
   const { projectContext } = await import('../server/projects.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-ai-rename-'));
   const run = (...args) => execFileSync('git', args, { cwd: dir, windowsHide: true });

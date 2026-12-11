@@ -1,3 +1,4 @@
+import { ownership, protectedTreePaths, context as gtdContext } from './gtd.js';
 // Moves threads through their states.
 //
 //   ready    Claude has finished; the thread waits in the inbox for Florian
@@ -82,7 +83,7 @@ export function runPending(threadId) {
 // thrown away and the conversation stays unfiled, so the next brain update files it.
 
 const FILING_PROMPT = [
-  '[The app: this is the thread of a brain update (or of the night prune), so unlike other threads this turn writes the vault itself. What Florian says below answers the update\'s questions, corrects it, or adds something. File it now, directly in the vault (the folder you work in), with your file tools, under the vault\'s rules in the Instructions.md file named by AGENTS.md: attribution, edit in place, and the four action files only with his confirmation; his answer to a question that proposed a line is that confirmation.',
+  '[The app: this is the thread of a brain update (or of the night prune), so unlike other threads this turn writes the vault itself. What Florian says below answers the update\'s questions, corrects it, or adds something. File it now, directly in the vault (the folder you work in), with your file tools, under the vault\'s rules in the Instructions.md file named by AGENTS.md: attribution and editing durable context in place. Athena handles GTD confirmations.',
   '`Threads/` and `Archive/` are not yours to edit. You cannot move or delete files here; if something needs that, say so in one line and leave it for the next brain update. Do not commit or push: the app commits and pushes when this turn ends.',
   'If he wants the update run again ("retry", "try again"), call run_brain_update_again and end the turn. If he asks you to look into why it failed, do that like any thread (open the app\'s repo to fix code).',
   'Reply in one short sentence, plus a question only if one is still open. Do not say that the next brain update will file it: this turn does.]',
@@ -798,7 +799,7 @@ function threadInstructions(thread) {
     ? [
         `## This thread belongs to "${thread.project}"`,
         '',
-        `Its notes are included here in full, current as of this turn, so do not read them again: ${project.map((f) => `\`${f.path}\``).join(', ')}. Work from them; they are where this project's state lives.`,
+        `Its notes are included here in full, current as of this turn, so do not read them again: ${project.map((f) => `\`${f.path}\``).join(', ')}. Use them for durable project context. Athena supplies its status and membership.`,
         '',
         ...project.map((f) => `<vault-file path="${f.path}">\n${f.text.trim()}\n</vault-file>`),
         ...lastThreadNote(thread),
@@ -822,7 +823,7 @@ function threadInstructions(thread) {
     artifactsDir: store.artifactsDir(thread.id),
     workDir: store.workDir(thread.id),
     mail: google.mailConnected() ? readPrompt('mail-connected.md', { connection }) : readPrompt('mail-offline.md').trim(),
-    preload: [projectText, preloadText].filter(Boolean).join('\n\n'),
+    preload: [projectText, preloadText, ownership, gtdContext(thread.project)].filter(Boolean).join('\n\n'),
   });
 }
 
@@ -1158,7 +1159,7 @@ async function runTurn(threadId, prompt) {
 
     const base = {
       cwd: brain.brainDir(),
-      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
+      systemAppend: thread.filesItself ? `${threadInstructions(store.getThread(threadId))}\n\n${FILING_SYSTEM}\n${ownership}\n${chronos.enabled() ? chronos.filingPrompt : ''}`
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : threadInstructions(store.getThread(threadId)) + (thread.talosPlan
             ? '\nYou are the accountable Talos builder. Integrate workers, test, then review the combined change against the architecture guide as described above. Call finish_plan with the architecture review. Use build_progress for steps, decisions and obstacles.'
@@ -1174,7 +1175,7 @@ async function runTurn(threadId, prompt) {
       workDir,
       showFile,
       readDirs: [store.uploadsDir(threadId), ...(thread.project ? [projectFilesDir(thread.project)] : [])],
-      protectedPaths: thread.filesItself ? [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(chronos.enabled() ? [brain.corePath('Calendar.md')] : [])] : config.protectedPaths,
+      protectedPaths: thread.filesItself ? [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(chronos.enabled() ? [brain.corePath('Calendar.md')] : [])] : config.protectedPaths,
       vaultWrite: Boolean(filing),
       rerunBrain: thread.kind === 'brain-update' && typeof thread.brainOnly === 'string' && rerunBrain ? async () => {
         run.rerun = true;

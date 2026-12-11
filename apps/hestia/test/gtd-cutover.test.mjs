@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hestia-gtd-'));
+process.env.APP_AI_DATA = root;
+const { loadConfig } = await import('../server/config.js');
+loadConfig();
+const store = await import('../server/store.js');
+const { committedRecords } = await import('../server/echo.js');
+const { setSecrets } = await import('../server/secrets.js');
+const { answer, reconcile } = await import('../server/clarifications.js');
+const gtd = await import('../server/gtd.js');
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('saved turns, confirmations, edits and clarification answers retain authors and IDs across reload', () => {
+  setSecrets(new Map([['sample', 'private-value']]));
+  const t = store.createThread({ title: 'Topic private-value' });
+  store.appendMessage(t.id, {role:'user', auto:true, text:'internal startup'});
+  store.appendMessage(t.id, {role:'user', text:'my private-value'});
+  store.appendMessage(t.id, {role:'assistant', parts:[{type:'tool', text:'internal output'}, {type:'text', text:'response'}]});
+  store.appendMessage(t.id, {role:'user', event:true, text:'clicked', confirm:{ answer:'yes', line:'line', group:'group' }});
+  fs.writeFileSync(path.join(store.artifactsDir(t.id), 'page.md'), 'first');
+  store.scanArtifacts(t.id, 'claude', {serve:['page.md']});
+  store.saveArtifact(t.id, 'page.md', 'my edit');
+  reconcile('athena', [{id:'request', question:'Arrived?'}]);
+  answer(store.listThreads().find(t => t.card), {choice:'keep'});
+  const records = committedRecords();
+  assert.deepEqual(records.map(r => [r.kind,r.author]).sort(), [
+    ['turn','user'],['turn','assistant'],['turn','user'],['turn','user'],['clarification-answer','user']
+  ].sort());
+  assert.ok(records.every(r => r.source === 'hestia'));
+  assert.equal(records.find(r => r.kind === 'clarification-answer').clarificationId, 'request');
+  assert.doesNotMatch(JSON.stringify(records), /internal|private-value/);
+  assert.match(JSON.stringify(records), /secret:sample/);
+  store.loadThreads();
+  assert.deepEqual(committedRecords(), records);
+});
+
+test('project group membership and paused state come from the owner', async t => {
+  const tree = {revision:3,nodes:[{id:'a',title:'Area',type:'area'}, {id:'p',title:'Project',parent:'a',type:'project',state:'paused',condition:'Reply'}]};
+  const server = http.createServer((req,res) => {
+    assert.equal(req.url, '/api/trees/gtd');
+    res.end(JSON.stringify(tree));
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  gtd.init({athena:{url:'http://127.0.0.1:' + server.address().port}});
+  await gtd.refresh();
+  assert.equal(gtd.groups()[0].projects[0].paused, true);
+  assert.equal(gtd.groups()[0].projects[0].about, 'Reply');
+});
+
+test('filing tools preserve GTD exports and allow non-tree context', async () => {
+  const { buildPolicy } = await import('../server/policy.js');
+  const policy = buildPolicy({mode:'extract', cwd:root, protectedPaths:gtd.protectedTreePaths.map(p => 'Core/' + p)});
+  for (const p of ['Next Actions.md','Projects/Item.md','Horizons/Goals.md','Waiting For.md']) {
+    assert.equal((await policy('Write', {file_path:'Core/' + p})).behavior,'deny');
+    assert.equal((await policy('Bash', {command:'rm "Core/' + p + '"'})).behavior,'deny');
+  }
+  assert.equal((await policy('Write', {file_path:'Core/Context/Item.md'})).behavior,'allow');
+  assert.equal((await policy('Bash', {command:'rm "Core/People/Obsolete.md"'})).behavior,'allow');
+});
+
+test('defer retries through Athena with the same operation identity after a lost response', async t => {
+  const { defer, list } = await import('../server/nextactions.js');
+  const calls = [];
+  const server = http.createServer(async (req,res) => {
+    if (req.url === '/api/next-actions') return res.end(JSON.stringify({actions:[{id:'owner-id',project:'Office',text:'Send draft',show:'Send draft'}]}));
+    assert.equal(req.url, '/api/next-actions/defer');
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push(JSON.parse(body));
+    if (calls.length === 1) return res.writeHead(503).end();
+    res.end(JSON.stringify({id:'owner-id',revision:4}));
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  gtd.init({athena:{url:'http://127.0.0.1:' + server.address().port}});
+  const t1 = store.createThread({title:'Draft',project:'Office'});
+  await assert.rejects(defer(t1.id,'Send draft'), /503/);
+  assert.ok(!store.getThread(t1.id).deferred);
+  assert.equal((await defer(t1.id,'Send draft')).athenaFiled,true);
+  assert.deepEqual(calls[0],calls[1]);
+  assert.equal(calls[0].threadId,t1.id);
+  assert.equal((await list()).actions[0].id,'owner-id');
+});

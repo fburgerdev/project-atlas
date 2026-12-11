@@ -1,3 +1,4 @@
+import { protectedTreePaths } from './gtd.js';
 // The app's own clone of the brain vault.
 //
 // In the Claude app every session clones the vault from scratch. Here there is one clone
@@ -290,7 +291,8 @@ export function commitAndPush({ subject, body, verifyChanges, holderId }) {
     const restored = [];
     const protectedPaths = chronosEnabled() && writer !== 'Chronos'
       ? [...config.protectedPaths, corePath('Calendar.md')] : config.protectedPaths;
-    for (const p of protectedPaths) {
+    const treePaths = protectedTreePaths.map(p => corePath(p));
+    for (const p of [...protectedPaths, ...treePaths]) {
       const spec = `:(literal)${p}`;
       const touched = (await git(dir, ['status', '--porcelain', '--', spec])).trim();
       if (!touched) continue;
