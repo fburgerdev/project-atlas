@@ -40,8 +40,9 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     while (true) {
       const snapshot = read();
       if (snapshot.echo.evidence[key]) return;
-      const request = record.answerId && snapshot.echo.requests[record.answerId];
-      if (record.answerId && !request) return;
+      const answerId = record.kind === 'clarification-answer' ? record.clarificationId : undefined;
+      const request = answerId && snapshot.echo.requests[answerId];
+      if (answerId && !request) return;
       const data = { record, nodes: snapshot.nodes.map(({details,...node}) =>
         ({...node, ...(details && {details:details.text !== undefined ? {path:details.path} : details})})), instructions: snapshot.definition.instructions,
         types: snapshot.definition.types, request, prior: Object.values(snapshot.echo.evidence).filter(e =>
@@ -61,7 +62,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         if (tree.revision !== snapshot.revision) return;
         const affected = [];
         for (const [id, q] of Object.entries(tree.echo.requests)) {
-          if (id === record.answerId || (q.source === record.source && q.sourceId === record.id)) delete tree.echo.requests[id];
+          if (id === answerId || (q.source === record.source && q.sourceId === record.id)) delete tree.echo.requests[id];
         }
         if (decision.outcome === 'apply') {
           for (const command of commands) {
@@ -86,19 +87,32 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function reconcile() {
     await ready();
     while (true) {
-      const { cursor } = read().echo;
-      const page = await changes(cursor);
+      const { cursor, pending } = read().echo;
+      const page = await changes(cursor,pending);
       if (typeof page.cursor !== 'string' || !page.cursor || !Array.isArray(page.records)) throw Error('Invalid Echo changes');
       if (page.cursor === cursor) {
         if (page.records.length) throw Error('Echo cursor did not advance');
         return;
       }
-      for (const record of page.records) if (eligible(record)) await consume(record, page.cursor);
-      trees.transaction('gtd', tree => {
-        tree.echo.cursor = page.cursor;
+      if (pending && pending.to !== page.cursor) throw Error('Echo target changed during pagination');
+      const visited = pending?.visited || [];
+      if (page.nextCursor != null && (!['number','string'].includes(typeof page.nextCursor) ||
+        String(page.nextCursor) === '' || visited.includes(String(page.nextCursor)))) throw Error('Invalid Echo continuation');
+      if (!pending) trees.transaction('gtd', tree => {
+        tree.echo.pending = {to:page.cursor,visited:[]};
         return {};
       });
-      if (!page.more) return;
+      for (const record of page.records) if (eligible(record)) await consume(record, page.cursor);
+      trees.transaction('gtd', tree => {
+        if (page.nextCursor != null) tree.echo.pending = {to:page.cursor,nextCursor:page.nextCursor,
+          visited:[...visited,String(page.nextCursor)]};
+        else {
+          tree.echo.cursor = page.cursor;
+          delete tree.echo.pending;
+        }
+        return {};
+      });
+      if (page.nextCursor == null) return;
     }
   }
   const round = () => running ??= reconcile().finally(() => { running = undefined; });

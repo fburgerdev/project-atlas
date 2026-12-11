@@ -14,6 +14,9 @@ workflow clients read the local tree even while peers are offline.
 
 The [owner](lib/gtd-owner.mjs) reconciles on startup, every three minutes, on dashboard
 refresh and on `POST /api/echo/wake`. Concurrent callers share one reconciliation.
+Atlas supplies the current opaque revision at `GET /api/echo/revision`. Athena pins
+the target while consuming `GET /api/echo/diff?from=…&to=…` and persists the page
+continuation alongside the processed records. A restart resumes that revision pair.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
 signed-in Codex CLI. A clarification requests targeted context before creating a card.
 Hestia displays the pending requests from `GET /api/waiting/work`. Athena consumes replies

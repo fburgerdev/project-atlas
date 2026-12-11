@@ -4,11 +4,15 @@ import { codex } from './evidence.mjs';
 // Markdown file (thread, index, summary or generated dashboard) is never evidence.
 export function eligible(record) {
   if (!record || typeof record.id !== 'string' || !record.id || !record.version) return false;
-  if (record.source === 'hestia' && record.kind === 'answer')
-    return record.owner === 'athena' && typeof record.answerId === 'string' && !!record.answerId;
-  if (!['hestia','gmail','outlook','whatsapp','hermes'].includes(record.source) || record.automated === true
-    || record.generated === true || record.deleted === true || record.category === 'code') return false;
-  return record.kind === 'message' && ['user','human','contact','florian'].includes(record.role)
+  if (record.automated === true || record.generated === true || record.deleted === true || record.category === 'code') return false;
+  if (record.source === 'hestia') {
+    if (record.author !== 'user' || typeof record.text !== 'string' || !record.text.trim()) return false;
+    if (record.kind === 'clarification-answer') return record.clarificationSource === 'athena' &&
+      typeof record.clarificationId === 'string' && !!record.clarificationId;
+    return record.kind === 'turn';
+  }
+  if (!['gmail','outlook','whatsapp','hermes'].includes(record.source)) return false;
+  return record.kind === 'message' && ['user','human','contact','florian'].includes(record.author ?? record.role)
     && typeof record.text === 'string' && !!record.text.trim();
 }
 
@@ -32,8 +36,26 @@ before asking Florian. Commands are add(type,title,parent), rename(id,title), mo
 transition(id,state,condition), remove(id). Apply only the minimal warranted changes.`;
 
 export function echoClient({ get, atlas, mnemo, model = codex }) {
-  const boundary = async () => (await get(atlas,'/api/echo/tree')).sha;
-  const changes = cursor => get(atlas,'/api/echo/changes?' + new URLSearchParams({ since:cursor }));
+  async function boundary() {
+    const {revision} = await get(atlas,'/api/echo/revision');
+    if (typeof revision !== 'string' || !revision) throw Error('Missing published Echo revision');
+    return revision;
+  }
+  async function changes(from, pending) {
+    const to = pending?.to ?? await boundary();
+    if (to === from) return {cursor:from,records:[]};
+    const query = new URLSearchParams({from,to});
+    if (pending?.nextCursor != null) query.set('cursor',pending.nextCursor);
+    const page = await get(atlas,'/api/echo/diff?'+query);
+    if (page.from !== from || page.to !== to || !Array.isArray(page.changes)) throw Error('Invalid Echo diff');
+    const records = [];
+    for (const {op,record} of page.changes) {
+      if (op === 'delete') continue;
+      if (!['add','edit'].includes(op) || !record?.id) throw Error('Malformed Echo change');
+      records.push({...record, version:to});
+    }
+    return {cursor:to, records, nextCursor:page.nextCursor};
+  }
   const context = async (record, query) => {
     if (typeof query !== 'string' || !query.trim()) throw Error('Missing context query');
     const { results } = await get(mnemo,'/api/search?' + new URLSearchParams({q:query,in:'Core',limit:'5'}));

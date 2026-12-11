@@ -12,8 +12,8 @@ const routes = [
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
 ];
 const reads = [
-  ['boundary','atlas','/api/echo/tree','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
-  ['changes','atlas','/api/echo/changes','Read Echo changes','Read published records since the imported boundary.'],
+  ['boundary','atlas','/api/echo/revision','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
+  ['changes','atlas','/api/echo/diff','Read Echo changes','Read a page of changed records between pinned revisions.'],
   ['note','mnemo','/api/note','Read canonical notes','Athena imports the legacy GTD graph at its first published Echo boundary.'],
   ['search','mnemo','/api/search','Search for context','Athena searches Core for notes relevant to a waiting row.'],
   ['list','mnemo','/api/list','List graph sources','Athena lists area and project notes to assemble the GTD hierarchy.'],
@@ -32,7 +32,7 @@ export const catalog = {
   ],
 };
 for (const op of catalog.operations) {
-  op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',receipt:'JSON id and result',changes:'since and gmailSince cursors',original:'Provider and message evidence identifiers',answers:'source=athena',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',discovery:'Service name',assess:'Evidence and waiting-row context'}[op.id] || 'No parameters.';
+  op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
   op.access = op.id === 'health' ? 'Service health endpoint.' : op.to === 'athena' ?
     (op.id === 'refresh' || op.id === 'dashboard' ? 'Local dashboard client, same-origin browser requests allowed.' : 'Local service client without Origin or forwarding headers.') :
     ({codex:'Configured local Codex CLI.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);
