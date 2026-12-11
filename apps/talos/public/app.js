@@ -1,3 +1,4 @@
+import { mountFrame } from './lib-ui/frame.js';
 const view = document.querySelector('#view');
 const feedback = document.querySelector('#feedback');
 const embedded = location.pathname.startsWith('/talos/');
@@ -14,9 +15,7 @@ const link = (text, href) => { const a = el('a', text); a.href = href; return a;
 const planLink = id => link(inventory.find(p => p.id === id)?.title || id, '#' + encodeURIComponent(id));
 const conversation = (title, id) => link(title, (embedded ? '/' : '/conversation') + '?thread=' + encodeURIComponent(id));
 function renderPolicy() {
-  const settings = document.querySelector('#settings');
-  settings.hidden = !policy;
-  if (!policy) return;
+  if (!policy) { document.querySelector('#policies').textContent = 'Merge settings unavailable.'; return; }
   const form = document.querySelector('#policies');
   const repos = new Set([...Object.keys(policy.overrides), ...inventory.map(p => p.repo)]);
   form.replaceChildren(...[null, ...[...repos].sort()].map(repo => {
@@ -66,36 +65,48 @@ function control(title, p, name, data = {}) {
   };
   return button;
 }
+const pane = document.querySelector('#detail');
+const plans = document.querySelector('#plans');
+const settings = document.querySelector('#settings');
+let beforeSettings = '';
+let lastSelected = '';
+let listScroll = 0;
+const workspace = document.scrollingElement;
+function route() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch { return location.hash.slice(1); }
+}
 function render() {
-  const id = location.hash.slice(1);
-  const expanded = new Set([...view.querySelectorAll('details[open]')].map(d => d.dataset.id));
-  view.replaceChildren();
-  document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.hash.slice(1) === id ? 'page' : 'false'));
-  if (!id || id === 'history') {
-    const history = id === 'history';
-    const rows = inventory.filter(p => p.status !== 'deleted' && ['merged','superseded'].includes(p.status) === history);
-    view.append(el('h1', history ? 'Build history' : 'Active plans'));
-    if (!rows.length) { view.append(el('p', history ? 'No completed plans yet.' : 'No active plans.')); return; }
-    for (const p of rows) {
-      const [kind, symbol] = state(p);
-      const icon = el('span', symbol); icon.className = 'symbol ' + kind;
-      icon.setAttribute('role', 'img'); icon.setAttribute('aria-label', kind);
-      const title = el('span', el('strong', p.title), el('small', p.repo));
-      const summary = el('summary', icon, title, el('span', p.reason || p.step));
-      const detail = el('div'); detail.className = 'detail';
-      const disclosure = el('details', summary, detail); disclosure.dataset.id = p.id;
-      const fill = () => { if (disclosure.open && !detail.childElementCount) renderDetail(p, detail); };
-      disclosure.open = expanded.has(p.id); fill(); disclosure.ontoggle = fill;
-      const row = el('article', disclosure);
-      if (p.canMerge) row.append(control('Merge', p, 'merge'));
-      view.append(row);
-    }
-    return;
+  const id = route();
+  settings.hidden = id !== 'settings';
+  plans.hidden = !settings.hidden;
+  if (!settings.hidden) return;
+  const selected = inventory.find(p => p.id === id);
+  const historyView = id === 'history' || ['merged','superseded'].includes(selected?.status);
+  const destination = historyView ? '#history' : '#';
+  document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === destination ? 'page' : 'false'));
+  view.replaceChildren(el('h1', historyView ? 'Build history' : 'Active plans'));
+  const rows = inventory.filter(p => p.status !== 'deleted' && ['merged','superseded'].includes(p.status) === historyView);
+  if (!rows.length) view.append(el('p', historyView ? 'No completed plans yet.' : 'No active plans.'));
+  for (const p of rows) {
+    const [kind, symbol] = state(p);
+    const icon = el('span', symbol); icon.className = 'symbol ' + kind;
+    icon.setAttribute('role','img'); icon.setAttribute('aria-label',kind);
+    const rowLink = planLink(p.id);
+    rowLink.dataset.id = p.id;
+    rowLink.replaceChildren(icon, el('span',el('strong',p.title),el('small',p.repo)),el('small',p.reason || p.step));
+    if (p === selected) rowLink.setAttribute('aria-current','true');
+    const row = el('article', rowLink);
+    if (p.canMerge) row.append(control('Merge',p,'merge'));
+    view.append(row);
   }
-  const p = inventory.find(p => p.id === id);
-  if (!p || p.status === 'deleted') { view.append(el('h1', p ? 'Plan deleted' : 'Plan unavailable'), link('Active plans', '#')); return; }
-  view.append(link('← Active plans', '#'), el('h1', p.title), el('p', p.repo + ' · ' + p.step + ' · Next move: ' + p.next));
-  renderDetail(p, view);
+  pane.hidden = !id || id === 'history';
+  if (pane.hidden) return;
+  const back = link('← Back', destination); back.className = 'back';
+  pane.replaceChildren(back);
+  if (!selected || selected.status === 'deleted') { pane.append(el('h1',selected ? 'Plan deleted' : 'Plan unavailable')); return; }
+  pane.append(el('h1',selected.title),el('p',selected.repo + ' · ' + selected.step + ' · Next move: ' + selected.next));
+  if (selected.canMerge) pane.append(control('Merge',selected,'merge'));
+  renderDetail(selected,pane);
 }
 function renderDetail(p, view) {
   const section = (title, content) => view.append(el('h2', title), content);
@@ -145,15 +156,15 @@ async function refresh() {
     if (current !== previous) {
       const changedSettings = JSON.stringify([policy, inventory.map(p => p.repo)]) !== JSON.stringify([data.policy, data.plans.map(p => p.repo)]);
       const active = document.activeElement;
-      const planId = active.closest('article')?.querySelector('details')?.dataset.id;
-      const inView = view.contains(active);
+      const region = pane.contains(active) ? pane : view.contains(active) ? view : null;
       const selection = active.tagName === 'TEXTAREA' ? [active.selectionStart, active.selectionEnd] : null;
+      const top = pane.scrollTop;
       previous = current; inventory = data.plans; policy = data.policy;
       if (changedSettings) renderPolicy();
       render();
-      if (inView) {
-        const scope = planId ? [...view.querySelectorAll('article')].find(row => row.querySelector('details').dataset.id === planId) : view;
-        const next = [...(scope?.querySelectorAll('summary, button, a, textarea') || [])].find(e =>
+      pane.scrollTop = top;
+      if (region) {
+        const next = [...region.querySelectorAll('button, a, textarea')].find(e =>
           e.tagName === active.tagName && e.textContent === active.textContent && e.getAttribute('href') === active.getAttribute('href'));
         if (next) {
           next.focus({preventScroll:true});
@@ -161,8 +172,32 @@ async function refresh() {
         }
       }
     }
-  } catch (e) { feedback.textContent = e.message; }
+  } catch (e) { feedback.textContent = e.message; throw e; }
 }
-addEventListener('hashchange', render);
-await refresh();
-setInterval(refresh, 5000);
+view.addEventListener('click', e => {
+  const row = e.target.closest('a[data-id]');
+  if (row) { lastSelected = row.dataset.id; listScroll = workspace.scrollTop; }
+});
+function backFromSettings() { location.hash = beforeSettings; }
+settings.querySelector('.back').onclick = backFromSettings;
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('#frame-logo').getAttribute('aria-expanded') === 'true' && matchMedia('(max-width:700px)').matches) return;
+  if (!settings.hidden) backFromSettings();
+  else if (!pane.hidden) pane.querySelector('.back').click();
+});
+addEventListener('hashchange', e => {
+  const fromSettings = new URL(e.oldURL).hash === '#settings';
+  render();
+  if (!settings.hidden) settings.querySelector('.back').focus();
+  else if (fromSettings) document.querySelector('#frame-settings').focus();
+  else if (!pane.hidden) { pane.scrollTop = 0; pane.querySelector('.back').focus(); }
+  else {
+    workspace.scrollTop = listScroll;
+    view.querySelector('a[data-id="' + CSS.escape(lastSelected) + '"]')?.focus({preventScroll:true});
+  }
+});
+mountFrame({app:'Talos', refresh, settings() {
+  if (route() !== 'settings') { beforeSettings = location.hash; location.hash = 'settings'; }
+}});
+await refresh().catch(() => {});
+setInterval(() => refresh().catch(() => {}), 5000);

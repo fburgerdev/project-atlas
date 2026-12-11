@@ -11,7 +11,8 @@ const assets = new Map([
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
   ['/icon-192.png', ['public/icon-192.png', 'image/png']],
   ['/icon-512.png', ['public/icon-512.png', 'image/png']],
-  ...['tokens', 'components'].map(name => ['/lib-ui/' + name + '.css', ['../../packages/lib-ui/' + name + '.css', 'text/css']]),
+  ['/lib-ui/frame.js', ['../../packages/lib-ui/frame.js', 'text/javascript']],
+  ...['tokens', 'components', 'frame'].map(name => ['/lib-ui/' + name + '.css', ['../../packages/lib-ui/' + name + '.css', 'text/css']]),
 ]);
 
 // The runner's authenticated connection and handover stay on Hestia. The UI

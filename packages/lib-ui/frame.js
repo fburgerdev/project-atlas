@@ -39,7 +39,10 @@ export function mountFrame({app, refresh, settings}) {
   };
   document.addEventListener('pointermove', e => {
     if (phone.matches || pinned) return;
-    if (e.clientX <= 8 && e.clientY >= nav.getBoundingClientRect().top) open = true;
+    const bounds = nav.getBoundingClientRect();
+    // Keep the reveal open while the pointer crosses the panel's destination
+    // and its animated leading edge is still catching up.
+    if (e.clientX <= (open ? bounds.width : 8) && e.clientY >= bounds.top) open = true;
     else if (!nav.contains(e.target) && !nav.contains(document.activeElement)) open = false;
     draw();
   });
