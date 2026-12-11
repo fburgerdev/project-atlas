@@ -49,7 +49,7 @@ import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PORT = Number(process.env.ATLAS_PORT || 4700);
-const DATA = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas');
+const DATA = path.resolve(process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(process.env.HOME || ROOT, '.local', 'share'), 'atlas'));
 const LIB_UI = process.env.ATLAS_LIB_UI || 'fburgerdev/project-atlas';
 const CONNECTIONS = process.env.ATLAS_CONNECTIONS_DIR || path.join(os.homedir(), '.config', 'atlas', 'connections');
 const gmailAccessOptions = {
@@ -142,7 +142,7 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, device: directorDevice,
-  managedLyra: lyraManaged, stateFile: path.join(DATA, 'datahome.json'),
+  managedLyra: previouslyPaired || directorPeers.length > 0, stateFile: path.join(DATA, 'datahome.json'),
   log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init({standby:true}).catch(e => { home.status.error = e.message; });
 let director = initializeDirector();
@@ -461,6 +461,8 @@ async function localLyraHealth() {
 async function lyraRouteState() {
   const state = { ...(lyra?.status() || { prepared: false }), publication: home?.status.publication,
     equalPeers: Boolean(CONFIG.lyraPeer && !CONFIG.director) };
+  state.pending ||= Boolean(state.publication?.pending);
+  state.error ||= state.publication?.error || '';
   try {
     const owner = await requireLyra().owner();
     const local = owner === directorDevice;

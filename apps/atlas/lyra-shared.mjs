@@ -31,10 +31,11 @@ export function lyraShared({ api, runtime, atlasDir, device, recipe }) {
     finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
   }
   async function capture(fn) {
-    const { captureLyra } = await recipe();
+    const { captureLyra, validateLyra } = await recipe();
     return staged(async (dir, file) => {
       const files = captureLyra(runtime);
       if (!files['music.db']) throw new Error('No Lyra database to publish');
+      validateLyra(files);
       const bytes = Buffer.from(files['music.db'], 'base64');
       await fs.writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
       return normal(await fn(file, bytes));
@@ -59,7 +60,9 @@ export function lyraShared({ api, runtime, atlasDir, device, recipe }) {
       const record = await api.restore({ app, revision: expected.revision, file });
       if (record.owner !== device || record.epoch !== expected.epoch || record.snapshot !== expected.snapshot)
         throw new Error('Shared Lyra release changed before restore');
-      const files = { 'music.db': (await fs.readFile(file)).toString('base64') };
+      const bytes = await fs.readFile(file);
+      if (blob(bytes) !== record.snapshot) throw new Error('Fetched Lyra bytes disagree with the release');
+      const files = { 'music.db': bytes.toString('base64') };
       restoreLyra(runtime, files);
       if (JSON.stringify(captureLyra(runtime)) !== JSON.stringify(files)) throw new Error('Restored Lyra data disagrees with publication');
     }),
