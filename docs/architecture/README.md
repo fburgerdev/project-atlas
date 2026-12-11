@@ -1,5 +1,7 @@
 # Architecture index
 
+See [Atlas Managing Director](director.md) for cross-device authority, fencing and repository leases.
+
 For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos development cycle](development.md#dispatch). For an app change, start with the entry point responsible for its data.
 
 | Component and entry point | Responsibility, state and boundaries |
