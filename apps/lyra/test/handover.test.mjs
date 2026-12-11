@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { fork } from 'node:child_process';
 import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { captureLyra, migrateLyra, restoreLyra, restoreLyraCredentials, checkLyraCredentials } from '../server/handover.js';
 import { checkLaunch } from '../server/launch.js';
 import { openDb, setKv, logRun } from '../server/db.js';
@@ -33,9 +34,14 @@ test('capture reads committed WAL ratings, plays and history while excluding cur
     writer.exec("BEGIN; UPDATE tracks SET outcome='skip'");
     assert.ok(fs.statSync(file+'-wal').size);
     const snapshot = captureLyra(source);
-    const body = Buffer.from(snapshot['music.json'], 'base64').toString();
+    const bytes = Buffer.from(snapshot['music.db'], 'base64');
+    const body = bytes.toString();
+    const captured = path.join(root,'published.db');
+    fs.writeFileSync(captured,bytes);
+    const published = new DatabaseSync(captured,{readOnly:true});
+    try { assert.equal(published.prepare('SELECT outcome FROM tracks').get().outcome,'like'); }
+    finally { published.close(); }
     assert.doesNotMatch(body, /private-token|spotify_tokens|spotify_pkce/);
-    assert.match(body, /"like"/);
     writer.exec('ROLLBACK');
     writer.exec("VACUUM INTO '"+(file+'.snapshot').replaceAll("'", "''")+"'");
     migrateLyra(source, destination);
@@ -58,15 +64,32 @@ test('capture reads committed WAL ratings, plays and history while excluding cur
   } finally { writer.close(); }
 });
 
+test('checkout migration restores a snapshot-only database and identifies competing paths', t => {
+  const root = fixture(t);
+  const checkout = path.join(root,'data-project-atlas','apps','lyra');
+  const legacy = path.join(root,'legacy');
+  const db = openDb(path.join(legacy,'music.db'));
+  logRun(db,'daily',{today:'2026-12-11'});
+  db.close();
+  fs.mkdirSync(checkout,{recursive:true});
+  fs.copyFileSync(path.join(legacy,'music.db'),path.join(checkout,'music.db.snapshot'));
+  const changed = openDb(path.join(legacy,'music.db'));
+  logRun(changed,'later',{});
+  changed.close();
+  assert.throws(() => migrateLyra([legacy],checkout), e => e.message.includes(path.join(legacy,'music.db')) && e.message.includes(path.join(checkout,'music.db.snapshot')));
+  migrateLyra([],checkout);
+  const live = new DatabaseSync(path.join(checkout,'music.db'),{readOnly:true});
+  try { assert.equal(live.prepare('SELECT kind FROM runs').get().kind,'daily'); }
+  finally { live.close(); }
+});
+
 test('invalid data leaves a clean retry and a missing credential blocks a receiver', t => {
   const root = fixture(t);
   const source = path.join(root, 'source'), target = path.join(root, 'target');
   const db = openDb(path.join(source, 'music.db'));
   db.close();
   const files = captureLyra(source);
-  const state = JSON.parse(Buffer.from(files['music.json'], 'base64'));
-  state.artists.push([1,null,'seed',1,0,0,null,0]);
-  assert.throws(() => restoreLyra(target, {'music.json': Buffer.from(JSON.stringify(state)).toString('base64')}));
+  assert.throws(() => restoreLyra(target, {'music.db': Buffer.from('broken database').toString('base64')}));
   assert.deepEqual(captureLyra(target), {});
   assert.throws(() => checkLyraCredentials(target), /Spotify/);
   restoreLyra(target, files);
@@ -100,7 +123,7 @@ test('drain cancels scheduled jobs and awaits an admitted background write', asy
 
 test('paired direct entry refused and supervised child drains through IPC', {timeout: 20000}, async t => {
   const root = fixture(t);
-  const data = path.join(root, 'paired-apps', 'lyra');
+  const data = path.join(root, 'data-project-atlas', 'apps', 'lyra');
   fs.writeFileSync(path.join(root, 'director-paired'), '');
   fs.mkdirSync(data, {recursive:true, mode:0o700});
   fs.writeFileSync(path.join(data, 'spotify.local.json'), JSON.stringify({spotify_tokens:{refresh:'offline-fixture'}}), {mode:0o600});

@@ -11,7 +11,7 @@ export function checkLaunch(data, env = process.env, supervised = process.connec
     config.director?.peers?.length || Object.keys(config.handoverPeers || {}).length;
   if (!paired) return;
   if (fs.existsSync(path.join(atlas, 'timers.json.transfer-fences', 'lyra'))) throw new Error('Lyra launch fenced by transfer');
-  if (!supervised || !data || path.resolve(data) !== path.resolve(atlas, 'paired-apps', 'lyra') ||
+  if (!supervised || !data || path.resolve(data) !== path.resolve(atlas, 'data-project-atlas', 'apps', 'lyra') ||
       path.resolve(env.ATLAS_APP_DATA || '.') !== path.resolve(data))
     throw new Error('Paired Lyra requires its Atlas runner and private MUSIC_DATA');
   return true;
