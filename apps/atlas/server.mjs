@@ -8,6 +8,9 @@
 // the Project Atlas apps from the project-atlas clone, deploying what is merged into main (runner.mjs).
 
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import { createDirector } from './director.mjs';
+import { createDirectorTransport } from './director-transport.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
@@ -65,7 +68,22 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 // "brain" is "mnemo" (the brain's copy in the data home, <data home>/apps/mnemo) or a folder; without
 // it, Hestia's old clone of fburgerdev/brain. ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma
 // list) and ATLAS_BRAIN override it.
-const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch { return {}; } })();
+const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; } })();
+const directorDevice = CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
+const directorPeers = CONFIG.director?.peers ?? [];
+const directorFile = path.join(DATA, 'director.json');
+process.env.ATLAS_DIRECTOR_FILE = directorFile;
+const director = createDirector({
+  file: directorFile, device: directorDevice, peers: directorPeers,
+  initialDirector: CONFIG.director ? CONFIG.director.initialDirector : directorDevice,
+  request: (...args) => directorTransport.request(...args),
+  contract: process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '',
+  ready: async () => { await directorReady(); await home.targetReady(); return true; },
+  checkpoint: async () => { await directorReady(); return home.directorCheckpoint(); },
+  apply: point => home.acceptCheckpoint(point),
+});
+const active = () => director.status().active;
+const scheduleShared = fn => active() && director.run(fn).catch(e => log('director:', e.message));
 const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
 const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
@@ -85,11 +103,11 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
-if (home) await home.init().catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
+if (home) await home.init({standby:!active()}).catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
 const echoCache = path.join(DATA, 'echo-published.git');
 const echo = homeReady ? createEchoJob({
-  publish: () => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache }),
+  publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache })),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
@@ -119,8 +137,17 @@ function run(cmd, args, timeout = 15000) {
 /* ---------- Registry ---------- */
 
 const shippedApps = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8')).apps;
-const readRegistry = async () => reconcileCatalogue(await store.read(), shippedApps);
-const writeRegistry = (reg, message) => store.write(reg, message);
+async function currentDirector() {
+  const local = director.status();
+  if (local.active || directorPeers.length < 2) return local.owner;
+  const reports = await Promise.allSettled(directorPeers.map(id => directorTransport.request(id,'status',{})));
+  const owners = reports.flatMap((r,i) => r.status === 'fulfilled' && r.value.active && r.value.group === local.group
+    && r.value.device === directorPeers[i] && r.value.owner === r.value.device && r.value.epoch >= local.epoch ? [r.value.device] : []);
+  if (owners.length !== 1) throw new Error('Cannot verify current director');
+  return owners[0];
+}
+const readRegistry = async () => reconcileCatalogue(active() ? await store.read() : await directorTransport.request(await currentDirector(),'registry',{}), shippedApps);
+const writeRegistry = (reg, message) => director.run(() => store.write(reg, message));
 
 /* ---------- Installing over SSH ---------- */
 
@@ -211,6 +238,9 @@ const httpPeers = () => Object.keys(configuredPeers).filter(id => {
   } catch { return false; }
 });
 const peerIds = () => [...new Set([...httpPeers(), ...sshPeers.keys()])];
+const directorTransport = createDirectorTransport({device:directorDevice, peers:directorPeers, loopbackToken,
+  httpPeer:id => httpPeers().includes(id) && {url:configuredPeers[id].url, token:peerToken(configuredPeers[id])},
+  sshTarget:id => CONFIG.director?.ssh?.[id] || sshPeers.get(id)});
 const peerServices = Object.fromEntries(Object.entries(configuredPeers).map(([id, peer]) => [id, peer.services || {}]));
 const localDevice = selfDevice;
 let runnerReady = false;
@@ -762,9 +792,9 @@ async function versionIcon(body) {
   return body.toString('utf8').replace(/(["'])icon\.svg\1/g, `$1icon.svg?v=${v}$1`);
 }
 
-async function readBody(req) {
+async function readBody(req, limit = 2 << 20) {
   let s = '';
-  for await (const chunk of req) { s += chunk; if (s.length > 2 << 20) throw new Error('too large'); }
+  for await (const chunk of req) { s += chunk; if (s.length > limit) throw new Error('too large'); }
   return s;
 }
 
@@ -958,8 +988,31 @@ async function dataRoute(p, url, req, res) {
 
 /* ---------- Repo leases: who may work in which repo (leases.mjs) ---------- */
 
-const leases = createLeases({ file: path.join(DATA, 'leases.json'), log });
-setInterval(() => leases.sweep(), 10_000).unref();
+const leases = createLeases({ file: path.join(DATA, 'leases.json'), strict: directorPeers.length > 0, log });
+setInterval(() => scheduleShared(() => leases.sweep()), 10_000).unref();
+async function directorReady() {
+  if (!homeReady) throw new Error('Configured data home required for director handover');
+  if (leases.list().repos.length) throw new Error('Active or queued repository leases block handover');
+  if ([...jobs.values()].some(j => j.state === 'running')) throw new Error('Atlas job in progress');
+  const hestiaBase = process.platform === 'win32' ? process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData','Local')
+    : process.platform === 'darwin' ? path.join(os.homedir(),'Library','Application Support')
+    : process.env.XDG_DATA_HOME || path.join(os.homedir(),'.local','share');
+  const hestiaHomes = new Set([MIRRORS.hestia?.from, path.join(HOME_DIR,'apps','hestia'),
+    process.env.APP_AI_DATA || path.join(hestiaBase,'app-ai')].filter(Boolean));
+  async function occupied(dir, depth) {
+    const entries = await fs.readdir(dir,{withFileTypes:true}).catch(e => { if(e.code === 'ENOENT') return []; throw e; });
+    for (const entry of entries) {
+      if (!depth && entry.name === '_merge') continue; // Hestia keeps its detached merge checkout between turns.
+      if (!depth || !entry.isDirectory() || await occupied(path.join(dir,entry.name),depth-1)) return true;
+    }
+    return false;
+  }
+  for (const hestia of hestiaHomes) {
+    let config = {};
+    try { config = JSON.parse(await fs.readFile(path.join(hestia,'config.json'),'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (await occupied(config.worktreesDir || path.join(hestia,'worktrees'),2)) throw new Error('Hestia worktrees block director handover');
+  }
+}
 
 async function leasesRoute(p, req, res) {
   // Editing rights are for the apps on this machine only.
@@ -980,7 +1033,7 @@ async function shutdown(code = 0, reason = '') {
   const force = setTimeout(() => process.exit(code), 25_000);
   try {
     if (runner) await runner.stopAll();
-    if (homeReady) await (code === RESTART_CODE ? home.tick() : home.save('shutdown'));
+    if (homeReady && active()) await director.run(() => code === RESTART_CODE ? home.tick() : home.save('shutdown'));
   } catch (e) { log('stopping:', e.message); }
   clearTimeout(force);
   process.exit(code);
@@ -991,6 +1044,68 @@ async function shutdown(code = 0, reason = '') {
 const clientSync = homeReady ? (await import('./clientsync.mjs')).createClientSync({ dir: home.dir, folderFor: home.folderFor, log }) : null;
 const syncRoute = (req, res, p) => (clientSync ? clientSync.handle(req, res, p) : send(res, 503, { error: 'no data home on this machine' }));
 
+// Only these data contracts may cross the paired control channel.
+const sharedPath = p => /^\/api\/(?:leases(?:\/|$)|sync\/|echo\/|brain\/areas$|registry$|contracts$|data\/(?:echo|save|history)$)/.test(p);
+async function forwardShared(msg) {
+  const {method,url,body} = msg;
+  if (!['GET','POST','PUT','DELETE'].includes(method) || typeof url !== 'string' || !url.startsWith('/api/')
+    || !sharedPath(new URL(url,'http://localhost').pathname) || typeof body !== 'string') throw new Error('Unsupported shared request');
+  const req = Object.assign(Readable.from([Buffer.from(body,'base64')]), {url,method,headers:{host:'localhost','content-type':'application/json'}, socket:{remoteAddress:'127.0.0.1'}});
+  const result = {};
+  await director.run(() => handle(req,{writeHead(code,headers){result.code=code; result.type=headers['Content-Type'];},
+    end(data){result.body=Buffer.from(data ?? '').toString('base64');}}));
+  return result;
+}
+async function control(req,res) {
+  const p = new URL(req.url,'http://localhost').pathname;
+  try {
+    if (p === '/api/director' && req.method === 'GET') {
+      const state = director.status();
+      if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
+      return send(res,200,state);
+    }
+    if (p.startsWith('/api/director/')) {
+      if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(res,405,{error:'JSON POST required'});
+      const op = p.split('/').pop();
+      if (p === '/api/director/peer/' + op) {
+        const id = directorTransport.authenticate(req);
+        if (!id) return send(res,403,{error:'Paired device required'});
+        const msg = JSON.parse(await readBody(req, op === 'shared' ? 23 << 20 : 2 << 20));
+        if (op === 'shared') return send(res,200,await forwardShared(msg));
+        if (op === 'registry') return send(res,200,await director.run(() => store.read()));
+        if (op === 'move' || op === 'retry') return send(res,200,await (op === 'move' ? director.move(msg.target) : director.retry()));
+        return send(res,200,await director.receive(id,op,msg));
+      }
+      if (!privateRequest(req) || req.headers.origin !== 'http://' + req.headers.host) return send(res,403,{error:'Local dashboard required'});
+      if (!['/api/director/move','/api/director/retry'].includes(p)) return send(res,404,{error:'Unknown director operation'});
+      const msg = JSON.parse(await readBody(req));
+      const state = director.status();
+      const source = state.pending?.from ?? (op === 'retry' ? state.receipt?.from : null) ?? await currentDirector();
+      if (source !== directorDevice) await directorTransport.request(source,op,msg);
+      else if (op === 'move') await director.move(msg.target);
+      else await director.retry();
+      return send(res,200,director.status());
+    }
+    if (sharedPath(p)) {
+      if (!active()) {
+        const owner = await currentDirector();
+        if (owner === directorDevice) return send(res,409,{error:'Director is draining'});
+        if (!privateRequest(req) || (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host))
+          return send(res,403,{error:'Private request required'});
+        const chunks = []; let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length; if (size > 16 << 20) throw new Error('Shared request too large');
+          chunks.push(chunk);
+        }
+        const reply = await directorTransport.request(owner,'shared',{method:req.method,url:req.url,body:Buffer.concat(chunks).toString('base64')});
+        res.writeHead(reply.code,{'Content-Type':reply.type}); return res.end(Buffer.from(reply.body,'base64'));
+      }
+      return await director.run(() => handle(req,res));
+    }
+    if (/^\/api\/(?:conn\/|install$|uninstall$|data\/(?:restore|merge)$)/.test(p)) return await director.run(() => handle(req,res));
+    return await handle(req,res);
+  } catch(e) { if (!res.headersSent) send(res,409,{error:e.message}); }
+}
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
@@ -1096,7 +1211,7 @@ async function handle(req, res) {
     const msg = String(req.headers['x-atlas-message'] || '').replace(/[^\p{L}\p{N} .,:;'()@/+-]/gu, '').slice(0, 120);
     await writeRegistry(reg, 'atlas: ' + (msg || 'registry changed'));
     probes.clear();
-    checkContracts().catch(() => {});
+    scheduleShared(checkContracts);
     return send(res, 200, { ok: true });
   }
   if (p === '/api/contracts' && req.method === 'GET') {
@@ -1244,7 +1359,7 @@ async function handle(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  handle(req, res).catch((e) => { log('error', e); if (!res.headersSent) send(res, 500, { error: String(e.message || e) }); });
+  control(req, res).catch((e) => { log('error', e); if (!res.headersSent) send(res, 500, { error: String(e.message || e) }); });
 });
 
 server.on('error', (e) => {
@@ -1254,27 +1369,27 @@ server.on('error', (e) => {
 // A shutdown or logoff (SIGHUP on Windows), Ctrl+C or a stop from systemd: the data goes to GitHub first.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
-await store.init().catch((e) => log('data-atlas:', e.message));
-for (const [id, target] of Object.entries((await readRegistry()).deviceSsh || {})) {
+if (active()) await store.init().catch((e) => log('data-atlas:', e.message));
+for (const [id, target] of Object.entries((await store.read().catch(() => ({}))).deviceSsh || {})) {
   if (/^[a-z0-9][a-z0-9-]*$/.test(id) && typeof target === 'string' && /^[a-z0-9][a-z0-9.@_-]*$/i.test(target)) sshPeers.set(id, target);
 }
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
-if (store.status.mode === 'git') setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
+if (store.status.mode === 'git') setInterval(() => scheduleShared(() => store.pull().then(() => probes.clear())), 5 * 60_000).unref();
 
 // The contracts in data-atlas are the ground truth: the seed goes in once, at the first start with the repo.
-if ((store.status.mode === 'git' || store.status.mode === 'home') && !(await store.readText(CONTRACTS_FILE))) {
+if (active() && (store.status.mode === 'git' || store.status.mode === 'home') && !(await store.readText(CONTRACTS_FILE))) {
   await store.writeText(CONTRACTS_FILE, await fs.readFile(CONTRACTS_SEED, 'utf8'), 'atlas: first contracts, from the seed').catch((e) => log('contracts:', e.message));
 }
 // The sweep: every 10 minutes, so drift nobody commits (a token, a service down) shows too; a push is seen at the next one.
-setInterval(() => checkContracts().catch((e) => log('contracts:', e.message)), 10 * 60_000).unref();
+setInterval(() => scheduleShared(checkContracts), 10 * 60_000).unref();
 
 // The apps start once Atlas has its port, so a second Atlas never starts them twice.
 async function startRunner() {
   echo?.start();
   if (homeReady) {
     // The first tick right away: after a night off it makes the day commit for the day before.
-    home.tick().then((did) => log('data: start,', did));
-    setInterval(() => home.tick().catch(() => {}), 15 * 60_000).unref();
+    scheduleShared(() => home.tick());
+    setInterval(() => scheduleShared(() => home.tick()), 15 * 60_000).unref();
   }
   if (!runner) return;
   if (home && !homeReady) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
@@ -1286,8 +1401,8 @@ async function startRunner() {
       transfers.move(record.app, record.to, record.id).catch(error => log('handover:', record.app, error.message));
     }
   }
-  await recordLocalInstalls().catch((e) => log('run: recording installs:', e.message));
-  setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
+  await scheduleShared(recordLocalInstalls);
+  setInterval(() => scheduleShared(() => runner.runTimers()), 60_000).unref();
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
   const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
     .then(() => updateDesktopApps()).catch((e) => log('desktop:', e.message));
@@ -1296,10 +1411,10 @@ async function startRunner() {
 }
 
 server.listen(PORT, '127.0.0.1', () => {
-  if (sshPeers.size) writeFileSync(path.join(DATA, 'handover-loopback.json'), JSON.stringify({port:server.address().port, token:loopbackToken}), { mode:0o600 });
+  if (sshPeers.size || Object.keys(CONFIG.director?.ssh || {}).length) writeFileSync(path.join(DATA, 'handover-loopback.json'), JSON.stringify({port:server.address().port, token:loopbackToken}), { mode:0o600 });
   if (process.send) process.send({ listening: server.address().port });
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
   startRunner().catch((e) => log('run:', e.message));
-  liveState().then(() => checkContracts()).catch(() => {});
+  scheduleShared(() => liveState().then(() => checkContracts()));
   libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });

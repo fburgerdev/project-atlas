@@ -150,13 +150,14 @@ export function view(state, now, { solo = SOLO } = {}) {
 
 // ---------- the table, kept in leases.json ----------
 
-export function createLeases({ file, now = Date.now, ttlMs = TTL_MS, solo = SOLO, log = () => {} } = {}) {
+export function createLeases({ file, now = Date.now, ttlMs = TTL_MS, solo = SOLO, strict = false, log = () => {} } = {}) {
   let state = emptyState();
   if (file) {
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8'));
+      if (strict && (!Array.isArray(raw?.leases) || raw.leases.some(l => !l?.id || !REPO.test(String(l.repo))))) throw new Error('Unreadable lease table');
       if (raw && Array.isArray(raw.leases)) state = { seq: Number(raw.seq) || 0, leases: raw.leases.filter((l) => l && l.id && REPO.test(String(l.repo))) };
-    } catch { /* no file yet, or a broken one: start empty */ }
+    } catch (e) { if (strict && e.code !== 'ENOENT') throw e; }
   }
   const save = () => {
     if (!file) return;
@@ -165,7 +166,7 @@ export function createLeases({ file, now = Date.now, ttlMs = TTL_MS, solo = SOLO
       const tmp = `${file}.tmp`;
       writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
       renameSync(tmp, file);
-    } catch (e) { log('leases: could not save:', e.message); }
+    } catch (e) { if (strict) throw e; log('leases: could not save:', e.message); }
   };
   const opts = { ttlMs, solo };
   const changed = (fn) => { const before = JSON.stringify(state); const r = fn(); if (JSON.stringify(state) !== before) save(); return r; };

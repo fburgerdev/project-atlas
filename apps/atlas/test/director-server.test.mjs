@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, fork } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { once } from 'node:events';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+test('standby routes leases, blocks unsafe moves and can initiate and retry exact-checkpoint handover', {timeout:120000}, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'director-http-'));
+  const remote = path.join(root,'origin.git');
+  const git = (...args) => execFileSync('git',args,{cwd:root,windowsHide:true,stdio:'pipe'}).toString().trim();
+  git('init','--bare','-b','main',remote);
+  git('init','-b','main','seed');
+  git('-C','seed','-c','user.name=Atlas','-c','user.email=a@example.test','commit','--allow-empty','-m','seed');
+  git('-C','seed','push',remote,'HEAD:main');
+  const urls = {}, children = [], token = randomUUID();
+  t.after(async () => {
+    await Promise.all(children.map(async child => { if (child.exitCode !== null || child.signalCode) return; const done = once(child,'exit'); child.kill(); await done; }));
+    await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});
+  });
+  for (const id of ['a','b']) {
+    const listener = net.createServer().listen(0,'127.0.0.1');
+    await once(listener,'listening');
+    urls[id] = 'http://127.0.0.1:' + listener.address().port;
+    await new Promise(resolve => listener.close(resolve));
+  }
+  for (const id of ['a','b']) {
+    const peer = id === 'a' ? 'b' : 'a', dir = path.join(root,id);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir,'config.json'),JSON.stringify({dataHome:remote,handoverDevice:id,
+      director:{device:id,initialDirector:'a',peers:[peer]},handoverPeers:{[peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_TEST'}}}));
+    const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],
+      env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:new URL(urls[id]).port,ATLAS_HANDOVER_TEST:token,ATLAS_PROJECT_REPO:'',ATLAS_RUN:'',ATLAS_LIB_UI_DIR:''}});
+    children.push(child); child.stdout.resume(); child.stderr.resume();
+    await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw new Error('Atlas startup failed'); })]);
+  }
+  const call = (id,url,method,body) => fetch(urls[id]+url,{method,headers:{'Content-Type':'application/json',Origin:urls[id]},body:body && JSON.stringify(body)});
+  const lease = await (await call('b','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'1'}})).json();
+  assert.ok(lease.granted,JSON.stringify(lease));
+  const move = await call('b','/api/director/move','POST',{target:'b'});
+  assert.match((await move.json()).error,/leases/);
+  assert.equal((await call('b','/api/leases/'+lease.id,'DELETE')).status,200);
+  const hestiaWork = path.join(root,'a','data-project-atlas','apps','hestia','worktrees','test','project','thread');
+  await fs.mkdir(hestiaWork,{recursive:true});
+  const busy = await call('b','/api/director/retry','POST',{});
+  assert.match((await busy.json()).error,/worktrees/);
+  await fs.rmdir(hestiaWork);
+  const retry = await call('b','/api/director/retry','POST',{});
+  const result = await retry.json();
+  assert.equal(result.active,true,JSON.stringify(result));
+  assert.equal(git('-C',path.join(root,'b','data-project-atlas'),'rev-parse','HEAD'),git('--git-dir',remote,'rev-parse','main'));
+  assert.equal((await (await call('a','/api/director','GET')).json()).active,false);
+  for (const id of ['a','b']) {
+    const journal = JSON.parse(await fs.readFile(path.join(root,id,'director.json'),'utf8'));
+    assert.equal(journal.active,id === 'b');
+    assert.equal(journal.owner,'b');
+    assert.equal(journal.epoch,1);
+  }
+  const rejected = await call('b','/api/director/peer/activate','POST',{});
+  assert.equal(rejected.status,403);
+  const exited = once(children[1],'exit');
+  children[1].kill();
+  await exited;
+  const unavailable = await call('a','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'2'}});
+  assert.equal(unavailable.ok,false);
+  assert.equal(JSON.parse(await fs.readFile(path.join(root,'a','leases.json'))).leases.length,0);
+});
