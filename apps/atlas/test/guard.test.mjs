@@ -10,7 +10,9 @@ import { createDataHome } from '../datahome.mjs';
 const text = (s) => () => Buffer.from(s);
 
 test('names, documents, contents and sizes are judged; encrypted and allowed files pass', () => {
-  const check = makeCheck({ allow: ['apps/foo/logo.png'] });
+  const check = makeCheck({ allow: ['apps/foo/logo.png','apps/lyra/'] });
+  for (const name of ['spotify.local.json','spotify.local.json.tmp','music.db-wal','music.db-shm','music.db-journal'])
+    assert.match(check('apps/lyra/'+name,10,text('data')),/device-local/);
   assert.match(check('apps/hestia/threads/t/uploads/Chrome Passwords Private.csv', 10, text('x')), /password/);
   assert.match(check('apps/x/server.pem', 10, text('x')), /key or certificate/);
   assert.match(check('apps/x/.env', 10, text('X=1')), /environment/);

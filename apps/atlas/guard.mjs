@@ -48,6 +48,8 @@ const CONTENT = [
 
 // The first reason a file must not be saved, or null. `read(max)` gives the file's first bytes as a Buffer.
 export function inspect(rel, { size = 0, read = () => null, allow = () => false, documentsOk = () => false } = {}) {
+  if (/^apps\/lyra\/.*(?:\.local\.json(?:\.tmp)?|\.(?:db|sqlite)-(?:wal|shm|journal))$/i.test(rel))
+    return 'a device-local Lyra credential or SQLite sidecar';
   if (/\.age$/i.test(rel)) return null; // encrypted: meant to be saved
   if (allow(rel)) return null;
   for (const [re, why] of NAME) if (re.test(rel)) return why;
