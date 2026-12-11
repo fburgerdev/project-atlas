@@ -7,6 +7,7 @@
 # (the app lives in apps/lyra of project-atlas since 06-12-2026; the services keep the name app-music-ai)
 set -eu
 APP="$(cd "$(dirname "$0")/.." && pwd)"
+node "$APP/server/launch.js" || exit 1
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/app-music-ai"
 CONF="$HOME/.config/app-music-ai"
 PORT="${PORT:-4800}"

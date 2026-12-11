@@ -42,7 +42,7 @@ export async function next(db, api) {
   return h;
 }
 
-export function loop(db, api, log = () => {}) {
+export function loop(db, api, log = () => {}, scheduler = { later: setTimeout, cancel: clearTimeout }) {
   let timer = null, handedDuring = null;
   async function tick() {
     let wait = 30e3;
@@ -62,8 +62,8 @@ export function loop(db, api, log = () => {}) {
         } else wait = 10e3;
       }
     } catch (e) { log(`queue: ${e.message}`); wait = 20e3; }
-    timer = setTimeout(tick, wait);
+    timer = scheduler.later(tick, wait);
   }
-  tick();
-  return { kick() { clearTimeout(timer); timer = setTimeout(tick, 300); } };
+  timer = scheduler.later(tick, 0);
+  return { kick() { scheduler.cancel(timer); timer = scheduler.later(tick, 300); } };
 }
