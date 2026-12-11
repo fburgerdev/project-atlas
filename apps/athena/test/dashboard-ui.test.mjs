@@ -94,7 +94,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>server.close());
+  t.after(server[Symbol.asyncDispose].bind(server));
   const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
   t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {
