@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 const peers = { hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',whatsapp:'WhatsApp',github:'GitHub' };
 const operations = [];
@@ -43,6 +44,24 @@ for (const [id,to,method,route,title] of [
   ['tokens','github','GET','/repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css','Refresh shared styles']
 ]) operations.push({id,from:'hermes',to,method,route,title,description:title+' during provider setup, synchronization or a requested read.'});
 operations.push({id:'socket',from:'whatsapp',to:'hermes',method:'CALL',route:'messages.upsert',title:'Receive linked chat messages',description:'The linked device delivers messages. Hermes saves them by chat and classifies settled conversations on its timer.'});
+const previews = {
+  accounts:[[],['accounts']], grant:[['action','versioned','revision'],['allowed','revision']],
+  broker:[['action','method','body'],['messages','threads','history','labels','resultSizeEstimate','payload','data','size','labelIds']],
+  'oauth-code':[['scope'],['interval','expires_in','error']], 'oauth-token':[['grant_type'],['expires_in','scope','error']],
+  profile:[['select'],['id','mail']], folder:[['select'],['id']], messages:[['select','top'],['value']],
+  delta:[['select'],['value']], message:[['select'],['hasAttachments','body','subject']], attachments:[['select'],['value']],
+  'wa-version':[[],['version','isLatest']], 'wa-group':[['group'],['participants','subject']],
+  'wa-connect':[['version','browser','syncFullHistory'],['ev']], classify:[['model','messages'],['content','usage']],
+  tokens:[[],['bytes']], socket:[['fromMe','group','text'],['stored']]
+};
+for (const op of operations) {
+  if (previews[op.id]) [op.requestFields,op.responseFields] = previews[op.id];
+  if (op.id === 'broker') op.requestPolicy = {method:{enum:['GET','POST']},action:{enum:['inbox-sync','read']}};
+  if (op.id === 'grant') op.responsePolicy = {allowed:'boolean'};
+  if (op.id === 'wa-connect') op.requestPolicy = {syncFullHistory:'boolean'};
+  if (op.id === 'tokens') op.responsePolicy = {bytes:'number'};
+  if (op.id === 'socket') op.responsePolicy = {stored:'boolean'};
+}
 export const catalog = {app:'hermes', nodes:Object.entries(peers).map(([id,title])=>({id,title})), operations};
 export function match(method,path,headers) {
   const matches = routes.filter(r=>r.method===method && r.pattern.test(path));
@@ -50,7 +69,33 @@ export function match(method,path,headers) {
 }
 let observer;
 export function observe(inspector) { observer = inspector; }
-export function outgoing(id,work) { return observer ? observer.outgoing(id,work) : work(); }
+const inspection = new AsyncLocalStorage();
+export function inspectorRead(work) { return inspection.run(true,work); }
+export function outgoing(id,work,request) {
+  if (!observer || inspection.getStore()) return work();
+  const payload = {request};
+  return observer.outgoing(id,async () => {
+    const result = await work();
+    payload.response = result;
+    return result;
+  },payload);
+}
+// Parse once on the caller's normal path. Return the transport status to the journal
+// while leaving existing response validation and error mapping with the client.
+export async function jsonExchange(id,work,request,parseErrorBody = false) {
+  const payload = {request};
+  let parseError;
+  async function receive() {
+    const response = await work();
+    if (response.ok || parseErrorBody) {
+      try { payload.response = await response.json(); }
+      catch (error) { parseError = error; }
+    }
+    return response;
+  }
+  const response = observer && !inspection.getStore() ? await observer.outgoing(id,receive,payload) : await receive();
+  return {response,data:payload.response,parseError};
+}
 
 const key = value => createHash('sha256').update(value).digest('hex');
 export function childrenFor(items) {

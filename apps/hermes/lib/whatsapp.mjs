@@ -91,7 +91,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
     let version;
     try { version = (await outgoing('wa-version', () => fetchLatestBaileysVersion())).version; } catch {}
     st.status = 'connecting';
-    sock = await outgoing('wa-connect', () => makeWASocket({
+    const options = {
       auth: state,
       ...(version ? { version } : {}),
       browser: Browsers.macOS('Hermes'),
@@ -99,7 +99,8 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
       syncFullHistory: false,
       printQRInTerminal: false,
       logger: quiet,
-    }));
+    };
+    sock = await outgoing('wa-connect', () => makeWASocket(options),options);
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async (u) => {
       if (u.qr) { st.status = 'qr'; st.qr = await QR.toDataURL(u.qr, { margin: 1, width: 260 }); }
@@ -132,7 +133,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
           let groupName = '';
           const jid = msg.key?.remoteJid || '';
           if (jid.endsWith('@g.us')) {
-            if (!groups.has(jid)) groups.set(jid, (await outgoing('wa-group', () => sock.groupMetadata(jid)).catch(() => null))?.subject || '');
+            if (!groups.has(jid)) groups.set(jid, (await outgoing('wa-group', () => sock.groupMetadata(jid),{group:jid}).catch(() => null))?.subject || '');
             groupName = groups.get(jid);
           }
           const rec = toMessage(msg, { groupName, me: sock.user?.id || '' });

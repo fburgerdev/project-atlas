@@ -2,6 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertOperationCoverage } from '../../../packages/lib-ui/inspector-coverage.mjs';
 import { catalog, match } from '../inspector.mjs';
+import { inspectorRead, observe, outgoing } from '../inspector.mjs';
+import { createInspector } from '../../../packages/lib-ui/inspector-server.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+test('inspection suppression stays inside one async task and provider previews survive restart',async t=>{
+  const directory = await mkdtemp(path.join(tmpdir(),'hermes-journal-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const journal = createInspector({catalog,directory});
+  observe(journal);
+  t.after(()=>observe(null));
+  let release;
+  const gate = new Promise(resolve=>{release=resolve;});
+  const read = inspectorRead(async ()=>{
+    await gate;
+    return outgoing('accounts',async ()=>({accounts:['private-mailbox']}));
+  });
+  try {
+    await outgoing('classify',async ()=>({content:[{text:'private-output'}]}),{messages:[{content:'private-input'}]});
+    await outgoing('wa-group',async ()=>({participants:['private-person']}),{group:'private-chat'});
+  } finally { release(); }
+  assert.deepEqual(await read,{accounts:['private-mailbox']});
+  const rows = await createInspector({catalog,directory}).exchanges();
+  assert.deepEqual(rows.map(row=>row.operation),['wa-group','classify']);
+  assert.deepEqual(rows[0].response.participants,{items:1});
+  assert.deepEqual(rows[1].request.messages,{items:1});
+  assert.deepEqual(rows[1].response.content,{items:1});
+  assert.ok(!JSON.stringify(rows).includes('private-'));
+});
 
 test('all handler and client operations connect their map locations', () => {
   const inventory = [];
