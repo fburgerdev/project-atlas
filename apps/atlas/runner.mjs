@@ -260,6 +260,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   }
 
   async function runTimers() {
+    const pending = [];
     const now = new Date();
     for (const a of apps.values()) {
       const timers = (a.manifest?.local?.timers || []).map((t) => ({ ...t, id: `${a.name}:${t.post}` }));
@@ -271,10 +272,11 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
         last[t.id] = t.at ? key(now) : now.toISOString();
         saveLast();
         log(`run: ${a.name} timer ${t.post}`);
-        fetch(`http://127.0.0.1:${a.port}${t.post}`, { method: 'POST', signal: AbortSignal.timeout((t.timeoutMin || 5) * 60_000) })
-          .then((r) => { if (!r.ok) log(`run: ${a.name} ${t.post} answered ${r.status}`); }, (e) => log(`run: ${a.name} ${t.post}: ${e.message}`));
+        pending.push(fetch(`http://127.0.0.1:${a.port}${t.post}`, { method: 'POST', signal: AbortSignal.timeout((t.timeoutMin || 5) * 60_000) })
+          .then((r) => { if (!r.ok) log(`run: ${a.name} ${t.post} answered ${r.status}`); }, (e) => log(`run: ${a.name} ${t.post}: ${e.message}`)));
       }
     }
+    await Promise.all(pending);
   }
 
   // The git object id of a path at the clone's HEAD: '' when the path is not there, null when the

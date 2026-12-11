@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync, writeFileSync, openSync, closeSync, fsyncSync, renameSync } from 'node:fs';
 import path from 'node:path';
 
@@ -9,7 +10,7 @@ function check(condition, message) {
 }
 
 // One coordinator per Atlas process. The journal belongs to this device and must live outside replicated data.
-export function createDirector({ file, device, initialDirector, peers = [], request, ready = () => true }) {
+export function createDirector({ file, device, initialDirector, peers = [], request, contract = '', ready = () => true, checkpoint = async () => null, apply = async () => {} }) {
   const members = [device, ...peers].sort();
   peers = [...peers];
   check(members.every(id => typeof id === 'string' && deviceName.test(id))
@@ -17,6 +18,7 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
   const group = JSON.stringify([initialDirector, members]);
   let state;
   function persist(next) {
+    next = { ...next, paired: peers.length > 0, active: next.owner === device && ['stable','checking'].includes(next.phase) };
     const fd = openSync(file + '.tmp', 'w', 0o600);
     try { writeFileSync(fd, JSON.stringify(next)); fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(file + '.tmp', file);
@@ -52,14 +54,15 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
   'Inconsistent director phase');
   let busy = false;
   const work = new Set();
+  const admitted = new AsyncLocalStorage();
   const active = () => state.owner === device && ['stable','checking'].includes(state.phase);
   const status = () => {
     const { received, ...publicState } = state;
-    return structuredClone({ ...publicState, active: active(), peers, inFlight: work.size });
+    return structuredClone({ ...publicState, active: active(), paired: peers.length > 0, peers, inFlight: work.size });
   };
   async function run(fn) {
-    check(active(), 'Director is inactive or draining');
-    const task = Promise.resolve().then(fn);
+    check(active() || work.has(admitted.getStore()), 'Director is inactive or draining');
+    const task = Promise.resolve().then(() => admitted.run(task, fn));
     work.add(task);
     try { return await task; } finally { work.delete(task); }
   }
@@ -73,7 +76,7 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
     check(peers.includes(from), 'Unpaired director peer');
     if (op === 'status') return status();
     return exclusive(async () => {
-      check(validTransfer(t) && t.from === from && t.to === device, 'Invalid director transfer');
+      check(validTransfer(t) && t.from === from && t.to === device && t.contract === contract, 'Incompatible director transfer');
       if (op === 'activate' && matches(state.received[t.id],t))
         return { ...status(), receipt: state.received[t.id] };
       check(t.epoch > state.epoch && state.owner !== device, 'Director epoch or owner conflict');
@@ -85,6 +88,7 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
       } else {
         check(op === 'activate' && state.phase === 'prepared' && matches(state.pending,t), 'Matching preparation required');
         check(await ready() === true, 'Target director is not ready');
+        await apply(t.checkpoint);
         persist({ ...state, owner: device, epoch: t.epoch, phase: 'stable', pending: null, receipt: t,
           received: { ...state.received, [t.id]: t } });
       }
@@ -100,10 +104,13 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
       persist({ ...state, phase: 'draining' });
     }
     if (state.phase === 'draining') {
-      await Promise.allSettled([...work]);
-      persist({ ...state, phase: 'fenced' });
+      while (work.size) await Promise.allSettled([...work]);
+      let revision;
+      try { revision = await checkpoint(); }
+      catch (error) { persist({ ...state, phase: 'checking' }); throw error; }
+      persist({ ...state, phase: 'fenced', pending: { ...t, checkpoint: revision } });
     }
-    const ack = await request(t.to, 'activate', t);
+    const ack = await request(t.to, 'activate', state.pending);
     check(ack?.device === t.to && ack.epoch >= t.epoch && matches(ack.receipt,t), 'Invalid director activation receipt');
     persist({ ...state, phase: 'stable', pending: null, owner: t.to, epoch: t.epoch, receipt: t });
     return status();
@@ -112,7 +119,7 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
   function move(target) {
     return exclusive(async () => {
       check(peers.includes(target) && state.phase === 'stable' && active(), 'Director cannot move to this target');
-      const t = { group, id: randomUUID(), from: device, to: target, epoch: state.epoch + 1 };
+      const t = { group, contract, id: randomUUID(), from: device, to: target, epoch: state.epoch + 1 };
       persist({ ...state, phase: 'checking', pending: t });
       return advance();
     });

@@ -34,7 +34,7 @@ function viaSsh(target, device, op, body, execute) {
   `;
   return new Promise((resolve,reject) => {
     const child = execute('ssh', ['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-      '-o','ConnectTimeout=10',target,'node -'], {windowsHide:true, timeout:45000}, (error,stdout) => {
+      '-o','ConnectTimeout=10',target,'node -'], {windowsHide:true, timeout:45000, maxBuffer:24 << 20}, (error,stdout) => {
       if (error) return reject(new Error('Cannot reach director peer over trusted SSH'));
       try {
         const reply = JSON.parse(stdout);

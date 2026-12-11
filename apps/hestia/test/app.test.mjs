@@ -94,11 +94,17 @@ const call = async (method, url, body) => {
 const state = async () => (await call('GET', '/api/state')).data;
 const thread = async (id) => (await call('GET', `/api/threads/${id}`)).data;
 const ready = (id) => until(async () => { const t = await thread(id); return t.thread.state === 'ready' ? t : null; }, `thread ${id} ready`);
-const lastRun = (n, observe) => until(async () => {
+const finishedRun = (threadId, observe, previous = new Set()) => until(async () => {
   if (observe) await observe();
   const { runs } = (await call('GET', '/api/brain/runs')).data;
-  return runs.length === n && runs[0].finishedAt ? runs[0] : null;
-}, `brain update ${n}`);
+  return runs.find(run => run.threadId === threadId && !previous.has(run.id) && run.finishedAt);
+}, `brain update for ${threadId}`);
+const pressAndFinish = async () => {
+  const { runs } = (await call('GET', '/api/brain/runs')).data;
+  const { data } = await call('POST', '/api/brain/extract', {});
+  assert.equal(data.started, true, data.reason);
+  return finishedRun(data.threadId, undefined, new Set(runs.map(run => run.id)));
+};
 const artifactText = async (id, name, v) => (await fetch(`${base}/api/threads/${id}/artifact?name=${encodeURIComponent(name)}${v ? `&v=${v}` : ''}`)).text();
 
 let mailThread;
@@ -350,7 +356,7 @@ test('update brain raises the water level to the press, files the notes and empt
   };
   // A message sent during the update stays below the line.
   await call('POST', `/api/threads/${planThread}/messages`, { text: 'one more thing, after the press' });
-  const run = await lastRun(1, observe);
+  const run = await finishedRun(started.threadId, observe);
   assert.equal(run.status, 'updated');
   assert.equal(run.notes, true);
   assert.ok(seen.length > 0, 'the update\'s thread was looked at while it ran');
@@ -744,8 +750,7 @@ test('the Talk page can listen and speak through the server', async () => {
 });
 
 test('the app\'s state is pushed to its own repo, without secrets', async () => {
-  await call('POST', '/api/brain/extract', {});
-  await lastRun(2);
+  await pressAndFinish();
   const files = await until(async () => {
     const list = git(dataRemote, 'ls-tree', '-r', '--name-only', 'main').split('\n');
     return list.includes('cards/log.jsonl') && list.some((f) => f.startsWith('extractions/')) ? list : null;
@@ -766,20 +771,17 @@ test('the app\'s state is pushed to its own repo, without secrets', async () => 
 test('blocked filing preserves the batch and advancing its checkpoint consumes exactly the saved notes', async () => {
   const pad = '/api/pads/notes';
   await call('PUT', pad, { text: 'BRAIN-BLOCK-TEST' });
-  await call('POST', '/api/brain/extract', {});
-  const failed = await lastRun(3);
+  const failed = await pressAndFinish();
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /Core\/App Test.md: edit denied/);
   assert.equal((await call('GET', pad)).data.text, 'BRAIN-BLOCK-TEST');
   await call('PUT', pad, { text: 'BRAIN-BLOCK-TEST\nBRAIN-NOTHING-TEST' });
-  await call('POST', '/api/brain/extract', {});
-  const retry = await lastRun(4);
+  const retry = await pressAndFinish();
   assert.equal(retry.status, 'updated');
   assert.equal(retry.filingCount, 1);
   assert.equal(retry.startedAt, failed.startedAt);
   assert.equal((await call('GET', pad)).data.text, 'BRAIN-NOTHING-TEST');
-  await call('POST', '/api/brain/extract', {});
-  const noop = await lastRun(5);
+  const noop = await pressAndFinish();
   assert.equal(noop.status, 'nothing');
   assert.equal(noop.filingCount, 0);
   assert.equal((await call('GET', pad)).data.text, '');
