@@ -13,6 +13,10 @@ const routes = [
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
 ];
 const reads = [
+  ['hermes-changes','hermes','/api/mail/changes','Read inbox changes','Consume each authorized provider cursor.'],
+  ['hermes-original','hermes','/api/mail/evidence','Read original message','Resolve an exact scoped message for an incoming wait.'],
+  ['hermes-waiting','hermes','/api/mail/waiting','Read outgoing requests','Read open outgoing requests for this account.'],
+  ['hermes-done','hermes','/api/mail/waiting/:id/done','Acknowledge outgoing request','Confirm the durable decision for this request.'],
   ['boundary','atlas','/api/echo/revision','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
   ['changes','atlas','/api/echo/diff','Read Echo changes','Read a page of changed records between pinned revisions.'],
   ['note','mnemo','/api/note','Read canonical notes','Athena imports the legacy GTD graph at its first published Echo boundary.'],
@@ -21,12 +25,12 @@ const reads = [
 ];
 export const catalog = {
   app:'athena',
-  nodes:Object.entries({athena:'Athena',atlas:'Atlas',mnemo:'Mnemo',hestia:'Hestia',chronos:'Chronos',client:'Local client',codex:'Codex CLI'}).map(([id,title])=>({id,title})),
+  nodes:Object.entries({athena:'Athena',atlas:'Atlas',hermes:'Hermes',mnemo:'Mnemo',hestia:'Hestia',chronos:'Chronos',client:'Local client',codex:'Codex CLI'}).map(([id,title])=>({id,title})),
   operations:[
     ...routes.map(([id,from,method,route,title,description])=>({id,from,to:'athena',method,route,title,description,
       requestFields:['op','revision','result'],responseFields:['ok','revision','nodes','workflows','requests','resolutions','errors','error'],
       responsePolicy:{ok:'boolean',revision:'number'}})),
-    ...reads.map(([id,to,route,title,description])=>({id,from:'athena',to,method:'GET',route,title,description,
+    ...reads.map(([id,to,route,title,description])=>({id,from:'athena',to,method:id==='hermes-done'?'POST':'GET',route,title,description,
       responseFields:['changes','answers','results','notes','text','url','messages','error']})),
     {id:'assess',from:'athena',to:'codex',method:'CALL',route:'codex exec',title:'Assess evidence',
       description:'Athena checks messages and clarification answers with Codex before saving its assessment.'},
@@ -47,7 +51,7 @@ export function observedFetch(inspector, fetcher = fetch) {
   return (url,options) => {
     const path = new URL(url).pathname;
     const route = path.includes('/api/discovery/') ? '/api/discovery/:name' : path.slice(path.lastIndexOf('/api/'));
-    const operation = reads.find(row=>row[2]===route);
+    const operation = reads.find(row=>row[2]===route.replace(/(\/api\/mail\/waiting\/)\w[\w-]*(\/done)$/,'$1:id$2'));
     if (!operation) return fetcher(url,options);
     const payload = {};
     return inspector.outgoing(operation[0],async () => {

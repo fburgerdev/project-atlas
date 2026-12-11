@@ -21,3 +21,8 @@ Hestia sends `Authorization: Bearer <hestia.key>` and `X-Atlas-Account: <id>` to
 `changes` reports `gmailRead: { allowed, account }`; the account is null when withheld. Handoff and waiting retain their arrays and report `X-Atlas-Gmail-Read: allowed` or `denied`. Pure Gmail routes fail closed. Gmail items and removals carry `provider: "gmail"` and the opaque account. Use the published `messageIds` for evidence. The inbox item ID for acknowledgements and handoff receipts includes the account.
 
 For independent progress, send both `since` (other providers) and `gmailSince`. Persist `fetchedAt` and `gmailFetchedAt` respectively after consuming the batch. When Gmail is withheld the Gmail cursor stays fixed. A single-cursor caller receives a fixed `fetchedAt` if the batch withheld scoped Gmail changes and must tolerate replay of other providers. Reset the Gmail cursor on account change and bind pending Gmail work to the account that published it.
+
+Athena also uses its credential to list open outgoing requests at `GET /api/mail/waiting`.
+It passes the account from the authorized feed as the `account` query parameter for Gmail.
+After saving a request it posts a JSON `result` to `/api/mail/waiting/:id/done` with the
+same account. Hermes checks authorization again before acknowledging a Gmail event.
