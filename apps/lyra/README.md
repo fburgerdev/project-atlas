@@ -67,6 +67,14 @@ Spotify: a Development Mode app (developer.spotify.com/dashboard) with the redir
 `https://pi.<tailnet>.ts.net:9443/api/spotify/callback` and the Web API ticked; its
 Client ID goes into the page. The app's owner needs Spotify Premium.
 
+## Atlas peer handover
+
+Atlas runs the owner with supervised IPC and sets `MUSIC_DATA` to its private Lyra runtime. Before pairing, retire the independent Lyra systemd service, update job and both timers on each device. Stop and disable them, remove their unit files and reload the user service manager. Keep a private backup of the existing data and Spotify login.
+
+On each peer install the locked dependencies with `npm ci --omit=dev` in this folder. With `MUSIC_DATA` set to the absolute runtime path, run `node server/readiness.js source` on the owner and `node server/readiness.js target` on the receiver. These offline checks verify the dependency, local credential file and source storage. To restore an existing Spotify login, point `LYRA_PRIVATE_BACKUP` at a private, same-account backup directory containing `spotify.local.json` and run `node server/readiness.js restore`. Use a user-only directory and file on Windows and mode 0600 for the file on Linux. A missing login blocks handover. The Claude connection, when used, is supplied separately on each device.
+
+Atlas can call `migrateLyra(source, destination)` once per device to stage the legacy runtime locally. `captureLyra(dir)` reads library, play, swipe, history, queue and portable settings rows within one SQLite transaction. `restoreLyra(dir, files)` replaces the rows transactionally while retaining the receiver's private login. Legacy token and PKCE rows, deleted pages, journal files and credential files stay outside the portable snapshot. A drain stops admission, waits for admitted HTTP and background work, closes SQLite and acknowledges over IPC. The daily date and successful hourly poll survive transfer.
+
 ## Tests
 
 `npm test` runs a fake Deezer and a fake Spotify through whole mornings.

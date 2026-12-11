@@ -10,6 +10,7 @@ const secretKeys = ['spotify_tokens', 'spotify_pkce'];
 const portableKeys = new Set(('claude_last_run hs_synced_at last_playlist last_playlist_on lib_refreshed_at mood paused plays_hour prefs spotify_client_id spotify_playlist_id spotify_playlist_url spotify_user swipes_since_claude').split(' '));
 const fileName = 'music.json';
 const privateFile = 'spotify.local.json';
+const migrated = '.lyra-migrated';
 function schema(file) {
   const db = openDb(file);
   library(db);
@@ -24,12 +25,13 @@ const model = schema(':memory:');
 const columns = new Map(tables(model).map(name => [name, model.prepare('PRAGMA table_info('+name+')').all().map(row => row.name)]));
 model.close();
 
-function checkDirectory(dir) {
+function checkDirectory(dir, legacy = false) {
   if (!fs.existsSync(dir)) return;
   if (path.relative(fs.realpathSync(dir), path.resolve(dir))) throw new Error('Linked Lyra data directory');
   for (const name of fs.readdirSync(dir)) {
     const info = fs.lstatSync(path.join(dir, name));
-    if (!info.isFile() || info.nlink !== 1 || !['music.db', 'music.db-shm','music.db-wal','music.db-journal',privateFile].includes(name))
+    const snapshot = legacy && ['music.db.snapshot', 'music.db.snapshot.tmp'].includes(name);
+    if (!info.isFile() || info.nlink !== 1 || (!snapshot && !['music.db', 'music.db-shm','music.db-wal','music.db-journal',privateFile,migrated].includes(name)))
       throw new Error('Unsupported Lyra storage layout');
   }
 }
@@ -67,8 +69,9 @@ export function restoreLyraCredentials(dir, privateBackupDir) {
 }
 
 function readState(dir, localLogin) {
-  checkDirectory(dir);
-  const file = path.join(dir, 'music.db');
+  checkDirectory(dir, !!localLogin);
+  let file = path.join(dir, 'music.db');
+  if (localLogin && !fs.existsSync(file)) file += '.snapshot';
   if (!fs.existsSync(file)) return {};
   const db = new DatabaseSync(file, { readOnly: true });
   try {
@@ -110,7 +113,20 @@ export function restoreLyra(dir, files) {
   const state = decode(files);
   checkDirectory(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const db = schema(path.join(dir, 'music.db'));
+  const file = path.join(dir, 'music.db');
+  if (fs.existsSync(file)) return replaceRows(file, state);
+  // Keep the receiver's previous (empty) state visible until the initial
+  // database is complete. A failed restore can therefore pass preflight again.
+  const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.lyra-restore-'));
+  try {
+    const staged = path.join(stage, 'music.db');
+    replaceRows(staged, state);
+    fs.renameSync(staged, file);
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+}
+
+function replaceRows(file, state) {
+  const db = schema(file);
   try {
     db.exec('BEGIN IMMEDIATE');
     for (const [table, fields] of columns) {
@@ -129,10 +145,14 @@ export function restoreLyra(dir, files) {
 // Only the initial migration copies credentials, locally, outside the transfer snapshot.
 // The final directory appears in a single rename. A retry leaves an installed runtime intact.
 export function migrateLyra(source, destination) {
-  if (fs.existsSync(destination)) { checkDirectory(destination); return destination; }
-  checkDirectory(source);
+  checkDirectory(destination);
+  if (fs.existsSync(path.join(destination, migrated))) return destination;
+  checkDirectory(source, true);
   const login = readLogin(source);
   const files = readState(source, login);
+  const installed = captureLyra(destination);
+  if (files[fileName] && installed[fileName] && files[fileName] !== installed[fileName])
+    throw new Error('Legacy and runtime Lyra databases disagree');
   const parent = path.dirname(destination);
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
   const stage = fs.mkdtempSync(path.join(parent, '.lyra-'));
@@ -140,7 +160,17 @@ export function migrateLyra(source, destination) {
     if (files[fileName]) restoreLyra(stage, files);
     if (Object.keys(login).length) fs.writeFileSync(path.join(stage, privateFile), JSON.stringify(login), { mode: 0o600, flush: true });
     if (JSON.stringify(captureLyra(stage)) !== JSON.stringify(files)) throw new Error('Lyra migration verification failed');
-    fs.renameSync(stage, destination);
+    fs.writeFileSync(path.join(stage, migrated), '1', { mode: 0o600, flush: true });
+    if (!fs.existsSync(destination)) fs.renameSync(stage, destination);
+    else {
+      // A receiver may already have a privately provisioned login. Install
+      // complete files individually and write the completion marker last.
+      for (const name of [privateFile, 'music.db', migrated]) {
+        const from = path.join(stage, name);
+        const to = path.join(destination, name);
+        if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+      }
+    }
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   return destination;
 }
