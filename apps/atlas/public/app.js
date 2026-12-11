@@ -35,13 +35,21 @@ async function loadContracts(refresh = false) {
 /* ---------- Data ---------- */
 
 async function load(refresh = false) {
-  const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
-  if (!res.ok) throw new Error('state ' + res.status);
-  ({ registry: reg, live } = await res.json());
+  let director;
   try {
     const response = await fetch('/api/director');
-    live.director = response.ok ? await response.json() : null;
-  } catch { live.director = null; }
+    if (response.ok) director = await response.json();
+  } catch {}
+  live.director = director;
+  const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
+  if (!res.ok && director && !gmailRoute(location.hash)) {
+    reg = null;
+    viewBody.innerHTML = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>';
+    return;
+  }
+  if (!res.ok) throw new Error('state ' + res.status);
+  ({ registry: reg, live } = await res.json());
+  live.director = director;
   const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const s = live.sync || {};
   const h = live.home;
@@ -66,7 +74,7 @@ async function save(message) {
 
 const checks = () => live.checks || {};
 const appById = (id) => reg.apps.find((a) => a.id === id);
-const deviceName = (id) => reg.deviceNames?.[id] || live.devices.find((d) => d.id === id)?.hostname || id;
+const deviceName = (id) => reg?.deviceNames?.[id] || live.devices.find((d) => d.id === id)?.hostname || id;
 const knownDevices = () => {
   const devices = [...live.devices];
   if (live.selfDevice && !devices.some(d => d.id === live.selfDevice))
@@ -162,7 +170,7 @@ function installRow(app, i, label, extra = '') {
 
 function directorPanel() {
   const state = live.director;
-  if (!state?.owner) return '<p role="status">Managing Director status unavailable</p>';
+  if (!state?.owner) return `<p role="status">Managing Director unavailable. ${esc(state?.reason || '')}</p>`;
   const destinations = [state.device, ...(state.peers || [])].filter(id => id !== state.owner);
   const controls = state.pending
     ? `<span>${esc(state.phase)} · ${esc(deviceName(state.pending.from))} → ${esc(deviceName(state.pending.to))}</span>

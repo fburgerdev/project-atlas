@@ -1,5 +1,7 @@
 # Atlas Managing Director
 
+For pairing, both Atlas configurations name the same existing data-home owner in `director.initialDirector`. Each sets its own stable `director.device` and lists the other device in `director.peers`. The existing handover peer configuration supplies transport credentials. The receiving service must pass [platform readiness checks](../../apps/atlas/director-readiness.mjs). Windows checks the installed login launcher. Linux checks that the enabled user service runs the current process with a restart policy. The receiver checks the data-home remote with a Git push dry run. The source reports outstanding leases, jobs or Hestia worktrees before transferring authority.
+
 The [director coordinator](../../apps/atlas/director.mjs) records the current owner, ownership epoch and pending transfer on each device. It drains admitted work before fencing the source. The receiver persists its activation receipt before acknowledging the transfer. Replaying a matching activation after a lost reply returns that receipt.
 
 The [peer transport](../../apps/atlas/director-transport.mjs) authenticates director control requests. Each device keeps its own journal outside the replicated data home so restoring application data cannot roll back its fence.

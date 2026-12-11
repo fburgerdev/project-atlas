@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { directorServiceFixture } from './fixtures/director-service.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -77,9 +78,12 @@ for (const paired of [false, true]) test(paired
       ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a' } } }),
       handoverPeers: { [peer]: { url: urls[peer], tokenEnv: 'ATLAS_HANDOVER_PAIR', services: { athena: 'http://127.0.0.1:' + services[peer] + '/' } } },
     }));
+    const service = paired ? await directorServiceFixture(dir) : {env:{}};
+    const childPath = process.platform === 'win32' ? path.dirname(git)
+      : [path.join(dir, 'service-bin'), bin].join(path.delimiter);
     boot[id] = async () => {
       const child = fork(new URL('../server.mjs', import.meta.url), [], { windowsHide: true, silent: true, execArgv: [],
-        env: { SystemRoot: process.env.SystemRoot || '', PATH: process.platform === 'win32' ? path.dirname(git) : bin,
+        env: { SystemRoot: process.env.SystemRoot || '', ...service.env, PATH: childPath,
           HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
           ATLAS_CONNECTIONS_DIR: path.join(dir, 'connections'), ATLAS_AGE: age, ATLAS_AGE_KEYGEN: keygen, ATLAS_AGE_IDENTITY: key } });
       children.push(child); child.stdout.resume(); child.stderr.resume();
