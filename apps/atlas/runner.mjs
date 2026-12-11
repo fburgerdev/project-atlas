@@ -158,13 +158,14 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     });
   }
 
-  async function install(name, force = false) {
+  async function install(name, force = false, ignoreScripts = false) {
     const cwd = path.join(repo, 'apps', name);
     const pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8'));
     if (!Object.keys(pkg.dependencies || {}).length) return true;
     if (!force && fs.existsSync(path.join(cwd, 'node_modules'))) return true;
     log(`run: ${name}: npm ci`);
-    return npm(cwd, fs.existsSync(path.join(cwd, 'package-lock.json')) ? ['ci', '--omit=dev', '--no-audit', '--no-fund'] : ['install', '--omit=dev', '--no-audit', '--no-fund']);
+    const command = fs.existsSync(path.join(cwd, 'package-lock.json')) ? 'ci' : 'install';
+    return npm(cwd, [command, '--omit=dev', '--no-audit', '--no-fund', ...(ignoreScripts ? ['--ignore-scripts'] : [])]);
   }
 
   async function start(name) {
@@ -467,5 +468,6 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       }
     },
   };
-  return { transfer, status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove, has: (n) => apps.has(n), names: () => [...names] };
+  return { transfer, status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove,
+    installDependencies: name => install(name, false, true), has: (n) => apps.has(n), names: () => [...names] };
 }

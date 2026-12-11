@@ -20,7 +20,8 @@ async function port() {
   return value;
 }
 
-test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
+for (const install of [false, true]) test(install ? 'install twice prepares a standby without starting Lyra' :
+  'two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
   const children = [];
   t.after(async () => {
@@ -49,6 +50,12 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
   for (const id of ['a','b']) {
     const other = id === 'a' ? 'b' : 'a', dir = path.join(root,id), repo = path.join(dir,'repo');
     const app = path.join(repo,'apps','lyra'), old = path.join(dir,'legacy');
+    if (install) {
+      const generic = path.join(repo,'apps','chronos');
+      await fs.mkdir(generic,{recursive:true});
+      await fs.writeFile(path.join(generic,'package.json'),'{}');
+      await fs.writeFile(path.join(generic,'atlas.json'), JSON.stringify({ port: 4705, local:{start:['node','must-not-start.mjs']} }));
+    }
     await fs.cp(fileURLToPath(new URL('../../lyra/',import.meta.url)), app, {
       recursive:true, filter: source => path.basename(source) !== 'node_modules',
     });
@@ -63,6 +70,7 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
     await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
     if (id === 'a') openDb(path.join(old,'music.db')).close();
     await fs.writeFile(path.join(dir,'config.json'), JSON.stringify({ repo, dataHome: remote, handoverDevice:id,
+      ...(install && { director: {device:id, initialDirector:'a', peers:[other]} }),
       lyraPeer:{initialOwner:'a',legacy:old}, handoverPeers:{[other]:{url:origins[other],
         tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:{lyra:services[other]}}} }));
     const service = await directorServiceFixture(dir);
@@ -85,7 +93,7 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
       headers:{'Content-Type':'application/json',Origin:origins[id]},body:JSON.stringify(body)});
     const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
   }
-  for (const id of ['a','b']) {
+  for (const id of (install ? ['a'] : ['a','b'])) {
     for (let i=0; i<100; i++) {
       try {
         await post('a', id === 'a' ? 'prepare-local' : 'prepare-peer', { target: id });
@@ -93,6 +101,47 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
       }
       catch(error) { if (!/Runner is starting/.test(error.message) || i===99) throw error; await delay(50); }
     }
+  }
+  if (install) {
+    for (const [app, device] of [['echo','unpaired'], ['browser','b']]) {
+      const response = await fetch(origins.a + '/api/install', {method:'POST',
+        headers:{'Content-Type':'application/json', Origin:origins.a}, body:JSON.stringify({app, device})});
+      assert.equal(response.status,400,await response.text());
+    }
+    async function installOn(app, device) {
+      const response = await fetch(origins.a + '/api/install', {method:'POST',
+        headers:{'Content-Type':'application/json', Origin:origins.a}, body:JSON.stringify({app, device})});
+      const receipt = await response.json();
+      assert.equal(response.status,202,JSON.stringify(receipt));
+      let job;
+      for (let n = 0; n < 300; n++) {
+        job = await (await fetch(origins.a + '/api/jobs/' + receipt.job)).json();
+        if (job.state !== 'running') break;
+        await delay(100);
+      }
+      assert.equal(job.state,'done',JSON.stringify(job));
+    }
+    for (let click = 0; click < 2; click++) {
+      await installOn('echo','b');
+      assert.equal((await fetch(services.a + '/api/health')).ok,true);
+      await assert.rejects(fetch(services.b + '/api/health'));
+      const standby = JSON.parse(await fs.readFile(path.join(root,'b','lyra-peer.json')));
+      assert.equal(standby.owner,'a');
+      assert.equal(standby.prepared,true);
+      assert.ok(!JSON.parse(await fs.readFile(path.join(root,'b','config.json'))).run?.includes('lyra'));
+      const timers = await fs.readFile(path.join(root,'b','timers.json'),'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return '{}';
+      });
+      assert.ok(!Object.keys(JSON.parse(timers)).some(id => id.startsWith('lyra:')));
+      const { registry } = await (await fetch(origins.a + '/api/state')).json();
+      assert.equal(registry.apps.find(app => app.path === 'apps/lyra').installs.filter(i => i.device === 'b' && i.prepared).length,1);
+    }
+    for (const device of ['a','b']) {
+      await installOn('chronos',device);
+      assert.ok(!JSON.parse(await fs.readFile(path.join(root,device,'config.json'))).run?.includes('chronos'));
+    }
+    return;
   }
   const acquired = await post('b','acquire-lyra',{}).catch(async error => {
     const tail = await fs.readFile(path.join(root,'a','logs','lyra.log'),'utf8').catch(() => '');
