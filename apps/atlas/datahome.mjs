@@ -394,7 +394,7 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     return rows.filter((r) => !seen.has(r.sha) && seen.add(r.sha)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit + 200);
   }
 
-  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom };
+  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom, withExclusive: serial };
 }
 
 export function mirrorRestoreRefusal(app, from) {
