@@ -1,4 +1,7 @@
 import http from 'node:http';
+import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
+import { catalog, children, incomingOperation } from './inspector.mjs';
+import { accessToken } from './lib/atlas-connect.mjs';
 import fs from 'node:fs/promises';
 import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -58,13 +61,15 @@ export function createServer(opts = {}) {
     );
   const secret = () => opts.serviceKey ?? key();
   const atlas = opts.atlas || atlasBase();
+  const inspector = createInspector({catalog, directory:dir, children:parent=>children(service,parent)});
+  const tracedFetch = (id,url,init) => inspector.outgoing(id,()=>fetch(url,init));
   async function writeCalendar(body) {
     const origin = new URL(process.env.HESTIA_URL || 'http://127.0.0.1:4317');
     if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))
       throw fail(503, 'Local Hestia writer required');
     const token = await secret();
     if (!token) throw fail(503, 'Vault writer credential unavailable');
-    const res = await fetch(new URL('/api/chronos/calendar-write', origin), {
+    const res = await tracedFetch('write',new URL('/api/chronos/calendar-write', origin), {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(90000),
@@ -76,19 +81,28 @@ export function createServer(opts = {}) {
   const service = calendarService({
     dir,
     core,
-    provider: opts.provider || googleProvider(),
+    provider: opts.provider || googleProvider((url,init) => {
+      const item = !new URL(url).pathname.endsWith('/events');
+      const id = {GET:item?'read':'list',POST:'create',PATCH:'update',DELETE:'delete'}[init.method];
+      return tracedFetch(id,url,init);
+    },()=>accessToken('google',(url,init)=>tracedFetch('renew',url,init))),
     writeCalendar: opts.writeCalendar || writeCalendar,
     atlas,
-    lookups: opts.lookups || atlasSources(atlas),
+    lookups: opts.lookups || atlasSources(atlas,tracedFetch),
   });
   return http.createServer(async (req, res) => {
+    const payload = {};
     const send = (status, value, type = 'application/json') => {
+      payload.response = value;
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
       res.end(type === 'application/json' ? JSON.stringify(value) : value);
     };
     try {
       const url = new URL(req.url, 'http://localhost'),
         p = url.pathname;
+      if (await inspector.handle(req,res)) return;
+      const operation = incomingOperation(req.method,p);
+      if (operation) inspector.incoming(operation,res,payload);
       if (p === '/api/health') return send(200, { ok: true, app: 'chronos' });
       if (p === '/api/view/refresh' && req.method === 'POST') {
         const host = req.headers.host, port = req.socket.localPort;
@@ -124,6 +138,7 @@ export function createServer(opts = {}) {
           } catch {
             throw fail(400, 'Invalid JSON');
           }
+          payload.request = reqBody;
           const result = await service.mutate(reqBody);
           return send(result.conflict ? 409 : result.queued ? 202 : 200, result);
         }
@@ -185,7 +200,7 @@ export function createServer(opts = {}) {
           throw fail(400, 'Expected YYYY-MM-DD range');
         return send(200, { entries: from ? inRange(entries, from, to) : entries });
       }
-      const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
+      const rel = p === '/' || p === '/index.html' ? 'inspector.html' : p === '/calendar' ? 'index.html' : decodeURIComponent(p.slice(1));
       if (rel.includes('..') || rel.includes('\\')) throw fail(404, 'File not found');
       const assets = ['frame.css', 'frame.js'].includes(rel) ? '../../packages/lib-ui' : 'public';
       const body = await fs.readFile(path.join(here, assets, rel));

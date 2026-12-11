@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chronos</title><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/packages/lib-ui/tokens.css"><link rel="stylesheet" href="/packages/lib-ui/inspector.css">
+<style>body{background:var(--sunken);color:var(--text)}main{width:min(calc(100% - 2rem),60rem);margin:1.5rem auto}</style></head>
+<body><main><h1>Chronos</h1><a href="/calendar">Open calendar</a><div id="inspector"></div></main>
+<script type="module">import {mountInspector} from '/packages/lib-ui/inspector.js';mountInspector(document.querySelector('#inspector'));</script></body></html>
