@@ -79,6 +79,13 @@ test('two Atlas HTTP servers preflight both devices and hand Athena there and ba
   const body = { app: 'athena', target: 'b' };
   const spoof = await post(urls.b, '/api/handovers/peer/prepare', {}, { 'X-Atlas-Device': 'a' });
   assert.equal(spoof.status, 403);
+  const inventory = '/api/handovers/peer/instances';
+  assert.equal((await post(urls.a, inventory, {}, { 'X-Atlas-Device': 'b' })).status, 403);
+  const dashboard = await (await fetch(urls.b + '/api/state?refresh=1')).json();
+  const remoteApp = dashboard.live.runningInstances.find(row => row.key === 'legacy@a');
+  assert.equal(remoteApp?.status, 'running');
+  assert.equal(remoteApp.openUrl, null);
+  assert.equal(remoteApp.previewUrl, null);
   assert.equal((await post(urls.a, '/api/handovers/move', body, { Origin: 'http://elsewhere.test' })).status, 403);
   const provide = async id => {
     const dir = path.join(root, id, 'connections');

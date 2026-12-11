@@ -1,0 +1,56 @@
+import { installKey } from './public/model.js';
+
+export function serviceUrl(value, remote) {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    const host = url.hostname.replace(/\.$/, '');
+    if (remote && /^(?:127\.|0\.|localhost$|.*\.localhost$|\[(?:::1|::|::ffff:[0-9a-f:]+)\]$)/i.test(host)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+export async function inspectService(url) {
+  if (!url) return {};
+  try {
+    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(3500) });
+    await response.body?.cancel();
+    const headers = response.headers;
+    return { up: true, preview: response.ok && headers.get('content-type')?.includes('text/html')
+      && !headers.has('x-frame-options') && !/frame-ancestors/i.test(headers.get('content-security-policy') || '') };
+  } catch { return {}; }
+}
+
+export async function collectInstances({ registry, here, peers, request, inspectLocal, inspect = inspectService, services, remembered = new Map() }) {
+  const reports = new Map(await Promise.all(peers.filter(id => id !== here).map(async id => {
+    try { return [id, await request(id)]; } catch { return [id, null]; }
+  })));
+  const installs = new Map(registry.apps.flatMap(app => (app.installs || []).map(install =>
+    [installKey(app.id, install.device), { app, install }])));
+  for (const [device, report] of reports) {
+    if (report) {
+      const discovered = Object.entries(report).flatMap(([key, row]) => {
+        if (!row || !/^[a-z0-9][a-z0-9-]*$/.test(row.appId) || key !== installKey(row.appId, device)) return [];
+        return [[key, { app: { id: row.appId, name: String(row.name || row.appId) },
+          install: { device, desktop: row.native === true } }]];
+      });
+      remembered.set(device, discovered);
+    }
+    for (const [key, entry] of remembered.get(device) || []) {
+      if (!installs.has(key)) installs.set(key, entry);
+    }
+  }
+  return Promise.all([...installs.values()].map(async ({ app, install }) => {
+    const device = install.device, key = installKey(app.id, device);
+    const local = device === here;
+    const url = serviceUrl(install.url, !local) || (!local && serviceUrl(services[device]?.[app.path?.split('/').pop() || app.id], true)) || null;
+    const report = local ? await inspectLocal(app, install) : reports.get(device)?.[key];
+    const service = local ? report : await inspect(url);
+    const status = service?.up || report?.status === 'running' ? 'running'
+      : report?.status === 'stopped' ? 'stopped' : 'unverified';
+    const openUrl = status === 'running' ? url : null;
+    return { key, appId: app.id, name: app.name, device, deviceName: registry.deviceNames?.[device] || device,
+      status, checkedAt: new Date().toISOString(), openUrl, previewUrl: app.id !== 'atlas' && service?.preview ? openUrl : null,
+      native: !!install.desktop, icon: '/api/icon/' + encodeURIComponent(app.id) };
+  }));
+}
