@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { appRuntimeFolder } from './app-runtime.mjs';
 import { promisify } from 'node:util';
 import { inspect } from './guard.mjs';
 
@@ -75,7 +76,7 @@ export function createTransferData({ repo, stateDir, dataFor, secrets, withExclu
       if (!supportsTransferData(app)) throw new Error('Unsupported app data contract');
       if (!remote || (!path.isAbsolute(remote) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(remote))) throw new Error('No supported app data remote');
       if (!secrets || secrets.state?.available === false) throw new Error('Transfer encryption unavailable');
-      const dir = path.resolve(dataFor(app));
+      const dir = path.resolve(appRuntimeFolder(path.dirname(stateDir), app, dataFor));
       if (app === 'athena' && process.env.ATHENA_WORKFLOWS &&
           path.resolve(process.env.ATHENA_WORKFLOWS) !== path.join(dir, 'workflows')) throw new Error('External Athena workflows require their own storage adapter');
       await fs.mkdir(dir, { recursive: true });

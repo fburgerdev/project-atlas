@@ -15,6 +15,7 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { appRuntimeFolder } from './app-runtime.mjs';
 import { assertPortFree, drainChild, transferFences, transferReason } from './transfer-lifecycle.mjs';
 
 export const RESTART_CODE = 75;
@@ -184,7 +185,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const local = manifest.local || {};
     if (!local.start) { a.state = 'broken'; a.error = 'atlas.json has no local.start'; return; }
     a.port = manifest.port;
-    const data = dataFor(name);
+    const data = appRuntimeFolder(path.dirname(stateFile), name, dataFor);
     const env = { ...process.env, ...envFor(manifest, { port: a.port, data, brain, repo }) };
     const [bin, ...args] = local.start;
     fs.mkdirSync(logDir, { recursive: true });
