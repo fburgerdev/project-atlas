@@ -354,7 +354,7 @@ async function advance(p, send, {isRunning = () => false}) {
     if (b.state === 'working' || isRunning(b.id) || ship.isShipping(b.id)) return;
     if (!store.readMessages(b.id).some(m => m.id === p.reply.id)) {
       store.updateThread(b.id, { talosHead: null, talosStop: '', auto: null });
-      send(b.id, p.reply.text, { auto: true, eventId: p.reply.id });
+      send(b.id, p.reply.text, { auto: true, humanReply: true, eventId: p.reply.id });
     }
     mutate(p.id, now => { delete now.reply; return now; });
     return;

@@ -1,9 +1,17 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { echoRevision } from './echo-publish.mjs';
 
 const exec = promisify(execFile);
 const records = 'Echo/records/';
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+
+// Called after the private-client and director checks in the Atlas router.
+export function readEchoChanges(cacheDir, url) {
+  if (url.pathname === '/api/echo/revision') return echoRevision(cacheDir).then(revision => ({ revision }));
+  if (url.pathname === '/api/echo/diff') return echoDiff(cacheDir, Object.fromEntries(url.searchParams));
+  throw bad('Unknown Echo changes endpoint', 404);
+}
 
 // Resolve both ends against the published branch. A retry or later page can pin
 // its target even if a newer publication landed in the meantime.

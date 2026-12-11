@@ -14,7 +14,7 @@ import * as brain from './brain.js';
 import * as store from './store.js';
 import * as runner from './runner.js';
 import * as stack from './stack.js';
-import { publication, observeSaves } from './echo.js';
+import { registerEchoExport, observeSaves } from './echo.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as chronos from './chronos.js';
@@ -1271,11 +1271,7 @@ app.put('/api/threads/:id/notes', (req, res) => {
 });
 
 // ---------- cards ----------
-app.get('/api/echo/export', async (req, res, next) => {
-  if (!isLocal(req) || req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return res.sendStatus(403);
-  res.set('Cache-Control', 'no-store');
-  try { res.json(await publication()); } catch (error) { next(error); }
-});
+registerEchoExport(app, isLocal);
 if (!config.fake) observeSaves(config);
 
 app.get('/api/clarifications/answers', (req, res) => res.json({ answers: clarifications.answers(req.query.source) }));

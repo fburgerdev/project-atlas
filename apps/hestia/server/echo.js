@@ -3,33 +3,47 @@ import * as store from './store.js';
 import { redact, ensureExportRedaction } from './secrets.js';
 import { log } from './config.js';
 
+const visibleUserTurn = message => message.role === 'user' && (!message.auto || message.confirm || message.humanReply);
+
 // Project only persisted, user-visible material. Drafts, model inputs, tools,
 // copied spin-off history and worker threads never cross this boundary.
 export function committedRecords() {
   const records = [];
   for (const thread of store.listThreads()) {
     if (thread.stackOf || thread.kind === 'stack-merge') continue;
-    const add = (key, kind, author, text, ts) => {
+    const add = (key, kind, author, text, ts, metadata = {}) => {
       if (!text) return;
       records.push({ id: 'hestia:' + thread.id + ':' + key, threadId: thread.id, source: 'hestia',
-        project: redact(thread.project || ''), title: redact(thread.title || ''), kind, author, text: redact(text), ts });
+        project: redact(thread.project || ''), title: redact(thread.title || ''), kind, author, text: redact(text), ts, ...metadata });
     };
     if (thread.card?.type === 'clarification' && thread.card.answer) {
       const { choice, text } = thread.card.answer;
-      add('answer', 'clarification-answer', 'user', text || choice, thread.doneAt);
-      Object.assign(records.at(-1), { clarificationId: thread.card.id, clarificationSource: thread.card.source, choice, question: redact(thread.card.question) });
+      add('answer', 'clarification-answer', 'user', text || choice, thread.doneAt, {
+        clarificationId: thread.card.id, clarificationSource: thread.card.source, choice, question: redact(thread.card.question) });
     }
     const messages = thread.kind === 'card' ? [] : store.readMessages(thread.id).slice(thread.spunAt || 0);
     const artifacts = store.listArtifacts(thread.id);
     const ownEdit = v => v.by === 'you' && (!thread.spunFrom || v.ts >= thread.createdAt);
-    if (!messages.some(m => m.role === 'user' && !m.auto) && !thread.notes?.text && !artifacts.some(a => a.versions.some(ownEdit))) continue;
+    if (!messages.some(visibleUserTurn) && !thread.notes?.text && !artifacts.some(a => a.versions.some(ownEdit))) continue;
+    let previousReply;
+    const replies = new Map();
     for (const m of messages) {
       if (m.role === 'assistant') {
-        add(m.id, 'turn', 'assistant', (m.parts || []).filter(p => p.type === 'text').map(p => p.text).join('\n\n'), m.ts);
-      } else if (m.role === 'user' && (!m.auto || m.confirm)) {
-        add(m.id, 'turn', m.event && !m.confirm ? 'system' : 'user', m.text, m.ts);
-        if (m.confirm && m.text) Object.assign(records.at(-1), { confirmation: {
-          answer: m.confirm.answer, group: redact(m.confirm.group), line: redact(m.confirm.line), mid: m.confirm.mid || '' } });
+        const text = (m.parts || []).filter(p => p.type === 'text').map(p => p.text).join('\n\n');
+        add(m.id, 'turn', 'assistant', text, m.ts);
+        if (text) {
+          previousReply = { id: m.id, author: 'assistant', text: redact(text).slice(-8000) };
+          replies.set(m.id, previousReply);
+        }
+      } else if (visibleUserTurn(m)) {
+        const author = m.event && !m.confirm ? 'system' : 'user';
+        const reply = m.confirm?.mid ? replies.get(m.confirm.mid) : previousReply;
+        const text = m.text || (m.files || []).map(file => 'Attached file: ' + file.name).join('\n');
+        add(m.id, 'turn', author, text, m.ts, {
+          ...(author === 'user' && reply && { replyTo: reply }),
+          ...(m.confirm && { confirmation: { answer: redact(m.confirm.answer), group: redact(m.confirm.group),
+            line: redact(m.confirm.line), mid: m.confirm.mid || '' } })
+        });
       }
     }
     if (thread.notes?.text) add('note', 'turn', 'user', thread.notes.text, thread.notes.ts);
@@ -46,6 +60,14 @@ export function committedRecords() {
 export async function publication() {
   await ensureExportRedaction();
   return { version: 1, records: committedRecords() };
+}
+
+export function registerEchoExport(app, isLocal) {
+  app.get('/api/echo/export', async (req, res, next) => {
+    if (!isLocal(req) || req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return res.sendStatus(403);
+    res.set('Cache-Control', 'no-store');
+    try { res.json(await publication()); } catch (error) { next(error); }
+  });
 }
 
 export function observeSaves(config) {

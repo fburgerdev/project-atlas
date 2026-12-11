@@ -44,7 +44,8 @@ test('all handler and client operations connect their map locations', () => {
   add('operator','hermes','POST','/api/ack /api/sync /api/whatsapp/link /api/outlook/connect /api/outlook/finish /api/outlook/add /api/outlook/remove /api/outlook/disconnect /api/code/:id/copied');
   add('hestia','hermes','GET','/api/mail/changes /api/mail/evidence /api/mail/since /api/mail/search /api/mail/handoff /api/mail/waiting /api/mail/whatsapp/since /api/mail/whatsapp/message /api/mail/thread/:id /api/mail/message/:id /api/mail/attachment/:id/:part /api/text/:id');
   add('hestia','hermes','POST','/api/mail/handoff/:id/taken /api/mail/waiting/:id/done');
-  add('athena','hermes','GET','/api/mail/changes /api/mail/evidence');
+  add('athena','hermes','GET','/api/mail/changes /api/mail/evidence /api/mail/waiting');
+  add('athena','hermes','POST','/api/mail/waiting/:id/done');
   add('hermes','atlas','GET','/api/gmail-access');
   add('hermes','atlas','POST','/api/gmail-access/check /api/gmail-access/request');
   add('hermes','microsoft','POST','/:tenant/oauth2/v2.0/devicecode /:tenant/oauth2/v2.0/token');

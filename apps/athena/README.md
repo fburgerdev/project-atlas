@@ -22,6 +22,14 @@ signed-in Codex CLI. A clarification requests targeted context before creating a
 Hestia displays the pending requests from `GET /api/waiting/work`. Athena consumes replies
 to its questions through Echo and applies waiting changes to its own tree.
 
+The same round checks [Hermes Waiting For evidence](lib/hermes-waiting.mjs) directly
+at `HERMES_URL` (default loopback port 4950). Athena tracks the categorized inbox
+cursor and each authorized Gmail account's cursor separately. For incoming deliveries
+it reads the exact published messages and checks active person waits that predate
+the message. For outgoing requests it consumes Hermes's open `asked` events and
+acknowledges each event after its tree receipt is durable. Trigger waits stay separate.
+Authentication codes are excluded from assessment. Scoped Gmail never passes through Echo.
+
 Tree edits, evidence, outstanding questions and idempotent action receipts share the
 atomically replaced `trees/gtd.json`. A failed model or context read leaves the revision
 available for retry. Records already applied in that revision keep their receipts.

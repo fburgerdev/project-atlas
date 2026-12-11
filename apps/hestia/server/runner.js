@@ -172,7 +172,7 @@ function promptFor(threadId, text, files) {
 // `answers` are the ones he picked with buttons; `typed` is what he wrote besides them.
 // `text` holds both already (answersText), so everything that reads a message reads them;
 // the two are kept only to show the message as answers.
-export function sendMessage(threadId, text, { eventId, auto = false, files = [], doneAfter = false, tier = '', mode = '', answers = [], typed = '' } = {}) {
+export function sendMessage(threadId, text, { eventId, auto = false, humanReply = false, files = [], doneAfter = false, tier = '', mode = '', answers = [], typed = '' } = {}) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   assertExecution(thread);
@@ -203,6 +203,7 @@ export function sendMessage(threadId, text, { eventId, auto = false, files = [],
   const heldQueued = !night && !auto && !doneAfter && thread.state !== 'working' && thread.queued?.length ? takeQueued(threadId) : [];
   const stored = { role: 'user', text, ...(eventId && { id: eventId }), ...(answers.length ? { answers, typed } : {}) };
   if (auto) stored.auto = true;
+  if (humanReply) stored.humanReply = true;
   if (files.length) stored.files = files;
   if (doneAfter && !auto) stored.unanswered = true;
   const message = store.appendMessage(threadId, stored);

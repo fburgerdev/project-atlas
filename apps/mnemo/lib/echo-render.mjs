@@ -148,8 +148,16 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
         typeof raw.id !== 'string' || !raw.id || typeof raw.threadId !== 'string' || !raw.threadId)
       throw new Error('Invalid attributed Hestia record');
     const row = { id: raw.id, source: raw.source, kind: raw.kind, author: raw.author, text: raw.text, threadId: raw.threadId };
-    for (const field of ['clarificationSource', 'clarificationId']) {
+    for (const field of ['clarificationSource', 'clarificationId', 'question', 'choice', 'project', 'title']) {
       if (typeof raw[field] === 'string') row[field] = raw[field];
+    }
+    if (Number.isFinite(raw.ts)) row.ts = raw.ts;
+    for (const flag of ['automated', 'generated']) if (raw[flag] === true) row[flag] = true;
+    if (raw.replyTo?.author === 'assistant' && typeof raw.replyTo.text === 'string')
+      row.replyTo = { id: raw.replyTo.id, author: 'assistant', text: raw.replyTo.text };
+    if (raw.confirmation) {
+      row.confirmation = Object.fromEntries(['answer', 'group', 'line', 'mid']
+        .filter(field => typeof raw.confirmation[field] === 'string').map(field => [field, raw.confirmation[field]]));
     }
     const content = JSON.stringify(row) + '\n';
     if (Buffer.byteLength(content) > (2 << 20)) throw new Error('Hestia record exceeds Echo page limit');

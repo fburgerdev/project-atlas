@@ -25,6 +25,8 @@ incoming('hestia','POST','/api/mail/waiting/:id/done','Mark waiting event filed'
 incoming('hestia','POST','/api/mail/handoff/:id/taken','Record accepted handoff');
 incoming('athena','GET','/api/mail/changes','Read feed changes');
 incoming('athena','GET','/api/mail/evidence','Resolve message evidence');
+incoming('athena','GET','/api/mail/waiting','Read outgoing request events');
+incoming('athena','POST','/api/mail/waiting/:id/done','Acknowledge outgoing request');
 for (const [id,to,method,route,title] of [
   ['accounts','atlas','GET','/api/gmail-access','Discover Gmail account'],
   ['grant','atlas','POST','/api/gmail-access/check','Verify Gmail permission'],
