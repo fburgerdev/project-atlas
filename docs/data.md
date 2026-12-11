@@ -18,6 +18,8 @@ Florian's decisions:
 
 ## Layout
 
+Atlas checks pending Echo changes every five minutes and uses the same creation timer for manual refresh. Before rendering, it reads Hestia's redacted export of saved turns. Changed content produces a published revision and wakes Athena. Athena pins both ends of a paginated diff and records its progress locally, so it can also catch up after a missed wake. See the [publisher](../apps/atlas/echo-publish.mjs) and [consumer](../apps/athena/lib/echo-client.mjs).
+
 Athena stores the personal GTD tree in `apps/athena/trees/gtd.json`. Its import boundary, consumed Echo revision, evidence receipts and open questions travel with the nodes. Mnemo keeps project context and stable note references. Chronos owns calendar rows. Hestia exports redacted conversation evidence independently of Update Brain. Atlas publishes changed snapshots and serves pinned revision diffs. See the [Athena contracts](../apps/athena/README.md), [Hestia integration](../apps/hestia/docs/athena-gtd.md) and [Hermes evidence contract](../apps/hermes/docs/inbox-feed.md).
 
 ```

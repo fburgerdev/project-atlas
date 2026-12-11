@@ -64,6 +64,7 @@ const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinu
 test('at sleep time: the running turn finishes, what he sends waits, and goes out when it ends', async () => {
   await until(async () => (await call('GET', '/api/state')).data?.brain.brain.ready, 'brain ready');
   // A turn that started before the sleep time.
+  await call('PUT', '/api/settings', { sleep: { on: false } });
   const slow = (await call('POST', '/api/threads', { text: 'Render the long one SLOW-TEST' })).data.thread.id;
   await until(async () => (await thread(slow)).thread.state === 'working', 'the slow turn runs');
 
