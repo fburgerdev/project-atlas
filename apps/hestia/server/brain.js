@@ -297,8 +297,10 @@ export function commitAndPush({ subject, body, verifyChanges, holderId }) {
       const touched = (await git(dir, ['status', '--porcelain', '--', spec])).trim();
       if (!touched) continue;
       restored.push(p);
+      await git(dir, ['reset', '--quiet', 'HEAD', '--', spec]);
       await gitOk(dir, ['checkout', 'HEAD', '--', spec]);
-      await gitOk(dir, ['clean', '-fdq', '--', spec]);
+      await git(dir, ['clean', '-fdq', '--', spec]);
+      if ((await git(dir, ['status', '--porcelain', '--', spec])).trim()) throw Error('Could not restore protected path: ' + p);
     }
     if (restored.length) log(`brain update touched protected paths, put back: ${restored.join(', ')}`);
 

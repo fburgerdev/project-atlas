@@ -113,7 +113,8 @@ test('owner export yields stable attributed additions, edits and deletions betwe
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
   const user = { id: 'm1', source: 'hestia', kind: 'turn', author: 'user', text: '[[original]]', threadId: 't1' };
   const assistant = { ...user, id: 'm2', author: 'assistant' };
-  const answer = { ...user, id: 'm3', kind: 'clarification-answer', clarificationSource: 'athena', clarificationId: 'c1' };
+  const answer = { ...user, id: 'm3', kind: 'clarification-answer', clarificationSource: 'athena', clarificationId: 'c1',
+    choice:'keep', question:'Has the offer arrived?', text:'keep', ts:12345, project:'Office', title:'Offer' };
   const publish = records => publishEcho(output => renderDataHomeEcho(dir, output, async () => ({ records })),
     { cacheDir, remote, validate: async () => {} });
   const first = await publish([user, assistant]);
