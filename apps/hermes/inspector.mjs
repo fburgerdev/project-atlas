@@ -63,6 +63,26 @@ for (const op of operations) {
   if (op.id === 'socket') op.responsePolicy = {stored:'boolean'};
 }
 export const catalog = {app:'hermes', nodes:Object.entries(peers).map(([id,title])=>({id,title})), operations};
+for (const op of operations) {
+  const params = [...op.route.matchAll(/:(\w+)/g)].map(match => match[1]);
+  const query = {'/api/mail/search':'q and optional max','/api/mail/changes':'since and optional gmailSince',
+    '/api/mail/evidence':'Provider and scoped message identifiers','/api/mail/since':'t timestamp','/api/mail/whatsapp/since':'t timestamp',
+    '/api/mail/whatsapp/message':'chat and id','/api/ack':'JSON ids','/api/outlook/connect':'Mailbox kind',
+    '/api/outlook/add':'Mailbox address','/api/outlook/remove':'Mailbox address','/api/mail/waiting/:id/done':'JSON result',
+    '/api/mail/handoff/:id/taken':'JSON thread'}[op.route];
+  op.inputs = [...params,...(query ? [query] : []),...(previews[op.id]?.[0] || [])].join(', ') || 'No parameters.';
+  if (op.route === '/api/mail/evidence') op.inputs = 'provider, conversationId, messageId, mailbox for Outlook, account for scoped Gmail reads';
+  if (op.id === 'oauth-code') op.inputs = 'Tenant, client_id and requested scope.';
+  if (op.id === 'oauth-token') op.inputs = 'Tenant, client_id, grant_type and the matching device code or refresh token.';
+  if (op.from === 'hermes') op.access = {atlas:'Atlas broker; Gmail operations use the applicable account grant.',microsoft:op.id.startsWith('oauth-') ? 'Configured Microsoft OAuth client.' : 'Authorized Outlook mailbox.',whatsapp:'WhatsApp provider client.',anthropic:'Configured Anthropic API key.',github:'Repository contents access.'}[op.to];
+  else if (op.from === 'athena') op.access = 'Athena service credential, Hermes key when configured, and the applicable source grant.';
+  else if (op.from === 'hestia') op.access = 'Hermes key when configured. Gmail reads require the applicable account grant.';
+  else if (op.from === 'whatsapp') op.access = 'Linked WhatsApp session.';
+  else if (op.route.startsWith('/api/outlook/') && op.method === 'POST') op.access = 'JSON request from Outlook settings; cross-site requests rejected.';
+  else op.access = op.from === 'operator' ? 'Hermes operator interface. Gmail actions require a local UI request and account grant.' : 'Service health endpoint.';
+  if (op.id === 'broker') op.sequence = [['hermes','atlas','Request authorized Gmail operation'],['atlas','Gmail','Call Gmail for authorized account'],['atlas','hermes','Return broker result']];
+  if (op.route === '/api/sync') op.sequence = [['operator','hermes','Request sync'],['hermes','microsoft','Sync configured Outlook mailboxes'],['hermes','atlas','Request authorized Gmail sync when configured'],['hermes','operator','Report completion']];
+}
 export function match(method,path,headers) {
   const matches = routes.filter(r=>r.method===method && r.pattern.test(path));
   return (matches.find(r=>headers['x-atlas-athena']!==undefined && r.from==='athena' || headers.authorization && r.from==='hestia') || matches[0])?.id;

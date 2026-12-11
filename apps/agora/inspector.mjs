@@ -12,6 +12,11 @@ export const catalog = {
   ],
 };
 
+for (const op of catalog.operations) {
+  op.inputs = 'No parameters.';
+  op.access = op.id === 'health' ? 'Service health endpoint.' : 'Local Host with no Origin or forwarding headers.';
+  if (op.id === 'hierarchy') op.sequence = [['chronos','agora','Request hierarchy'],['agora','Vault','Read index and contact fields'],['agora','chronos','Return groups and people']];
+}
 export function dataChildren(nodes,parent) {
   function person(p) { return {id:p.id,title:p.title,hasChildren:true}; }
   if (parent == null) return nodes.filter(n => n.type === 'group' || !n.parentId)

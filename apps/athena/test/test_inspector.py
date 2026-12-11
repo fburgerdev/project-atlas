@@ -39,6 +39,7 @@ class AthenaMap(unittest.TestCase):
                         page.get_by_text("Workflow trees", exact=True).press("Enter")
                         expect(page.get_by_text("gtd", exact=True)).to_be_visible()
                         page.get_by_role("button", name="Hestia to Athena", exact=True).press("Enter")
+                        page.get_by_role("button", name="GET /api/waiting/work → Collect waiting work", exact=True).press("Enter")
                         expect(page.get_by_text("Collect waiting work", exact=True)).to_be_visible()
                         expect(page.get_by_text("Read clarification answers", exact=True)).to_have_count(0)
                         page.get_by_role("button", name="Mnemo", exact=True).click()

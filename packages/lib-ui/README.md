@@ -127,4 +127,6 @@ Load `/packages/lib-ui/tokens.css` and `/packages/lib-ui/inspector.css`. Import 
 
 See [Agora](../../apps/agora/README.md) for a complete integration and its route coverage test.
 
+Each operation supplies `access` and `inputs` as brief descriptions from its handler. Multi-step operations can supply `sequence`, an ordered array of `[sender, recipient, action]` triples using static participant IDs and labels. Selecting one renders a local Mermaid sequence diagram. A relationship with several operations opens a menu of individually selectable arrows labelled by method, route and action. Peer views offer direction and failure filters. Examples come from redacted local history.
+
 Use the [coverage assertion](inspector-coverage.mjs) in each application's tests. Pass `assertOperationCoverage(catalog, inventory)` an independently enumerated array of `{from,to,method,route}` entries from incoming dispatch and outgoing peer clients. Include scheduled calls and failure paths in the corresponding service tests.
