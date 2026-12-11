@@ -46,7 +46,7 @@ export function waitingServer(service, trees, dashboard, inspector) {
       const op = incomingId(req.method,pathname);
       if (op) inspector?.incoming(op,res,payload);
       if (req.method === 'GET') {
-        if (pathname === '/api/health') return json(200, { ok: true, app: 'athena', workflow: 'waiting' });
+        if (pathname === '/api/health') return json(200, { ok: true, app: 'athena', workflow: 'gtd' });
         if (dashboardAssets.has(pathname)) {
           const [type, body] = asset('../public' + pathname, dashboardAssets.get(pathname));
           return res.writeHead(200, { 'Content-Type': type }).end(body);
@@ -65,11 +65,27 @@ export function waitingServer(service, trees, dashboard, inspector) {
         (dashboardRoute && req.headers['sec-fetch-site'] === 'cross-site')) return json(403, { error: 'Local clients only' });
       if (dashboardRoute && req.method === 'GET' && pathname === '/api/dashboard') return json(200, await dashboard.read());
       if (dashboardRoute && req.method === 'POST' && pathname === '/api/dashboard/refresh') return json(200, await dashboard.refresh());
-      if (req.method === 'GET' && pathname === '/api/waiting/work') return json(200, await service.work());
+      if (req.method === 'POST' && pathname === '/api/echo/wake') {
+        await service.round();
+        return json(200, { ok:true });
+      }
+      if (req.method === 'GET' && pathname === '/api/waiting/work') {
+        await service.ready?.();
+        return json(200, await service.work());
+      }
+      if (req.method === 'GET' && pathname === '/api/next-actions') {
+        await service.ready();
+        return json(200,service.actions());
+      }
       if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
-      if (tree && req.method === 'GET') return json(200, trees.read(tree[1]));
-      if (req.method === 'POST' && (tree || pathname === '/api/waiting/applied')) {
+      if (tree?.[1] === 'gtd') await service.ready?.();
+      if (tree && req.method === 'GET') {
+        const {definition,nodes,revision} = trees.read(tree[1]);
+        return json(200,{definition,nodes,revision});
+      }
+      const action = pathname.match(/^\/api\/next-actions\/(wake|defer)$/);
+      if (req.method === 'POST' && (tree || action || pathname === '/api/waiting/applied')) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { error: 'JSON required' });
         let body = '';
         for await (const chunk of req) {
@@ -79,8 +95,12 @@ export function waitingServer(service, trees, dashboard, inspector) {
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
         payload.request = receipt;
+        if (action) {
+          await service.ready();
+          return json(200,service.act(action[1],receipt));
+        }
         if (tree) return json(200, trees.apply(tree[1], receipt));
-        const ok = await service.applied(receipt?.id, receipt?.result);
+        const ok = await service.applied?.(receipt?.id, receipt?.result);
         return json(ok ? 200 : 409, { ok });
       }
       return json(404, { error: 'Unknown route' });

@@ -13,7 +13,7 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
   const directory=await mkdtemp(path.join(tmpdir(),'athena-inspector-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const trees=treeStore(path.join(directory,'trees'));
-  const service={work:async()=>({requests:[],resolutions:[]}),applied:async()=>true};
+  const service={work:async()=>({requests:[],resolutions:[]}), ready:async()=>{},round:async()=>{},actions:()=>({actions:[]}),act:()=>({id:'id'})};
   const dashboard={read:async()=>({}),refresh:async()=>({})};
   const inspector=createInspector({directory,catalog,children:p=>dataChildren(trees,service,p)});
   const server=waitingServer(service,trees,dashboard,inspector);
@@ -23,11 +23,11 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
   const incoming=[
     ['atlas','GET','/api/health'],['client','GET','/api/dashboard'],['client','POST','/api/dashboard/refresh'],
     ['chronos','GET','/api/trees'],['chronos','GET','/api/trees/:workflow'],['client','POST','/api/trees/:workflow'],
-    ['hestia','GET','/api/waiting/work'],['hestia','POST','/api/waiting/applied'],
+    ['hestia','GET','/api/waiting/work'],['hestia','GET','/api/next-actions'],['hestia','POST','/api/next-actions/wake'],
+    ['hestia','POST','/api/next-actions/defer'],['atlas','POST','/api/echo/wake'],
   ];
   const outgoing=[
-    ['atlas','/api/discovery/:name'],['mnemo','/api/note'],['mnemo','/api/list'],['mnemo','/api/search'],
-    ['hermes','/api/mail/changes'],['hermes','/api/mail/evidence'],['hestia','/api/clarifications/answers'],
+    ['mnemo','/api/note'],['mnemo','/api/list'],['mnemo','/api/search'],['atlas','/api/echo/tree'],['atlas','/api/echo/changes'],
   ];
   assertOperationCoverage(catalog,[...incoming.map(([from,method,route])=>({from,to:'athena',method,route})),
     ...outgoing.map(([to,route])=>({from:'athena',to,method:'GET',route})),

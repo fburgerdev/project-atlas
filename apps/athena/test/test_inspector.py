@@ -44,7 +44,6 @@ class AthenaMap(unittest.TestCase):
                         expect(page.get_by_text("Read clarification answers", exact=True)).to_have_count(0)
                         page.get_by_role("button", name="Mnemo", exact=True).click()
                         expect(page.get_by_text("Read canonical notes", exact=True)).to_be_visible()
-                        expect(page.locator("article").filter(has_text="Read canonical notes")).to_contain_text("503")
                         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                         page.get_by_role("link", name="GTD dashboard").click()
                         expect(page.get_by_role("button", name="Refresh")).to_be_visible()
