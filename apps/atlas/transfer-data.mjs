@@ -34,6 +34,10 @@ async function snapshot(app, dir, pendingFiles = {}) {
     if (!(await fs.lstat(folder)).isDirectory()) throw new Error('Linked app storage');
     for (const e of await fs.readdir(folder, { withFileTypes: true })) {
       const file = rel ? rel + '/' + e.name : e.name;
+      // Traffic history belongs to this device. A live preflight can also
+      // observe the inspector's temporary file during an atomic replacement.
+      if (app === 'athena' && e.isFile() &&
+          /^inspector-exchanges\.json(?:\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$/.test(file)) continue;
       if (e.isFile() && file.endsWith('.atlas-transfer.tmp') &&
           Object.hasOwn(pendingFiles, file.slice(0, -'.atlas-transfer.tmp'.length))) {
         await fs.unlink(path.join(dir, file));
