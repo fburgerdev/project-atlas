@@ -1,25 +1,31 @@
 <!doctype html>
 <html lang="en">
 <head>
-<link rel="manifest" href="manifest.webmanifest">
+  <link rel="manifest" href="manifest.webmanifest">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agora</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../../../packages/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/packages/lib-ui/inspector.css">
   <style>
-    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: var(--sunken); color: var(--text); }
-    main { max-width: 34rem; padding: 1.5rem; text-align: center; }
-    img { display: block; margin: auto; }
-    h1 { margin: 1rem 0 0; font: 500 2rem var(--serif); }
+    body { margin: 0; min-height: 100svh; background: var(--sunken); color: var(--text); }
+    main { width:min(calc(100% - 2rem),60rem); margin:1.5rem auto; }
+    header { display:flex; align-items:center; gap:1rem; }
+    h1 { margin: 0; font: 500 2rem var(--serif); }
     p { margin: 1rem auto 0; line-height: 1.6; text-wrap: pretty; }
   </style>
 </head>
 <body>
   <main>
-    <img src="icon.svg" alt="" width="96" height="96">
+    <header><img src="icon.svg" alt="" width="48" height="48">
     <h1>Agora</h1>
-    <p>Agora gives every person in the workspace a name the other apps recognise. It shows who belongs to each team, so people can find one another and know whom to bring into the work.</p>
+    </header>
+    <div id="inspector"></div>
+    <script type="module">
+      import {mountInspector} from '/packages/lib-ui/inspector.js';
+      mountInspector(document.querySelector('#inspector'));
+    </script>
   </main>
 </body>
 </html>

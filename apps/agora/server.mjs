@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
+import { catalog, dataChildren } from './inspector.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const key = (type, name) => type + '-' + createHash('sha256').update(name.normalize('NFC')).digest('hex').slice(0, 32);
@@ -17,7 +19,7 @@ const assets = new Map([
 ]);
 
 // The index groups actual person notes. Links in explanatory prose and roster pointers aren't people.
-export async function peopleHierarchy(brain) {
+async function peopleIndex(brain) {
   const dir = path.join(brain, 'Core', 'People');
   const [files, index] = await Promise.all([fs.readdir(dir), fs.readFile(path.join(dir, 'People Index.md'), 'utf8')]);
   const names = new Set(files.filter(f => f.endsWith('.md')).map(f => f.slice(0, -3)));
@@ -44,21 +46,43 @@ export async function peopleHierarchy(brain) {
     }
     nodes.set(id, person);
   }
-  await Promise.all([...nodes.values()].filter(n => n.type === 'person').map(async person => {
-    const note = await fs.readFile(path.join(dir, person.aliases[0] + '.md'), 'utf8');
-    // Only the person's own labelled contact field, never an address quoted in their history.
-    for (const line of note.split(/\r?\n/)) {
-      const field = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:e-?)?mail(?:\*\*)?:\s*(?:\*\*)?(.*)$/i.exec(line);
-      if (field) person.emails.push(...(field[1].match(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/ig) || []));
-    }
-  }));
   return [...nodes.values()];
 }
 
-export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MNEMO_VAULT || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain') } = {}) {
+async function readContact(brain, person) {
+  const dir = path.join(brain, 'Core', 'People');
+  const note = await fs.readFile(path.join(dir, person.aliases[0] + '.md'), 'utf8');
+  // Only the person's own labelled contact field, never an address quoted in their history.
+  for (const line of note.split(/\r?\n/)) {
+    const field = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:e-?)?mail(?:\*\*)?:\s*(?:\*\*)?(.*)$/i.exec(line);
+    if (field) person.emails.push(...(field[1].match(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/ig) || []));
+  }
+}
+
+export async function peopleHierarchy(brain) {
+  const nodes = await peopleIndex(brain);
+  await Promise.all(nodes.filter(n => n.type === 'person').map(person => readContact(brain,person)));
+  return nodes;
+}
+
+export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MNEMO_VAULT || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain'),
+  directory = process.env.AGORA_DATA || path.join(os.homedir(), '.local','share','agora') } = {}) {
+  const inspector = createInspector({ catalog, directory, children: async parent => {
+    const nodes = await peopleIndex(brain);
+    const person = nodes.find(n => n.id === parent && n.type === 'person');
+    if (person) await readContact(brain,person);
+    return dataChildren(nodes,parent);
+  } });
+  const routes = new Map(catalog.operations.map(op => [op.route,op.id]));
   return http.createServer(async (req, res) => {
-    const json = (code, obj) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(obj));
+    const payload = {};
+    const json = (code, obj) => {
+      payload.response = obj;
+      res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(obj));
+    };
     const route = req.url.split('?')[0];
+    if (await inspector.handle(req,res)) return;
+    if (req.method === 'GET' && routes.has(route)) inspector.incoming(routes.get(route),res,payload);
     if (req.method !== 'GET') return json(405, { error: 'GET required' });
     if (route === '/api/health') return json(200, { ok: true, app: 'agora' });
     try {
