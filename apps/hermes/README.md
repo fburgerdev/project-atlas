@@ -50,3 +50,9 @@ Installed by Atlas from `atlas.json` (port 4950, `npm ci --omit=dev`, `node serv
 | `lib/ai.mjs` | the Haiku calls: sorting, and whether a sent message asks for something |
 | `lib/brain.mjs` | projects, senders and Waiting For from the vault |
 | `public/` | the page |
+
+## Relationship inspector
+
+Open Hermes on its loopback address to browse sources, expand conversations or select a peer to inspect its API operations. Gmail branches verify the current account and its sync grant on every expansion. Outlook shows stored inbox items. WhatsApp shows retained messages grouped by chat. The inbox and source settings remain available at `/index.html`.
+
+The [catalog and tree adapter](inspector.mjs) connect the [HTTP server](server.mjs) to lib-ui. Hestia reads mail and marks handoffs or waiting events complete. Athena reads changes and resolves evidence. For Gmail, Hermes discovers the account, checks the grant, then forwards the provider request through Atlas. Microsoft device authorization establishes a mailbox session, and periodic Graph delta reads identify messages to fetch. Linked WhatsApp delivers messages for local storage and later sorting. Anthropic classifies activity during synchronization. The bounded exchange journal in the Hermes data directory retains status, timing and allowlisted field shapes.

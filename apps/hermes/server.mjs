@@ -2,6 +2,8 @@
 // Atlas brokers Gmail requests and provides the sorting model connection.
 
 import http from 'node:http';
+import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
+import { catalog, match, childrenFor, observe } from './inspector.mjs';
 import { createOutlook } from './lib/outlook.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -35,6 +37,19 @@ const KEY = process.env.HERMES_KEY || '';
 
 const store = openStore(DATA);
 const chats = openChats(DATA);
+const inspector = createInspector({ catalog, directory:DATA, children:childrenFor(async source => {
+  if (source === 'whatsapp') return Object.values(chats.data.messages).map(rec => ({
+    id:rec.id, chat:rec.chat, subject:chats.data.names[rec.chat] || rec.chatName || rec.chat, summary:rec.text
+  }));
+  let account;
+  if (source === 'gmail') {
+    account = await currentAccount();
+    if (!account) return [];
+    await check(syncScope(account));
+  }
+  return Object.values(store.data.items).filter(item => source === 'gmail' ? item.provider === source && item.account === account : item.source === source || item.provider === source);
+}) });
+observe(inspector);
 const outlook = createOutlook({ dir: DATA, store, clientId: process.env.HERMES_MICROSOFT_CLIENT_ID || connection('microsoft-client-id')?.key });
 const otherProvider = item => item?.source === 'whatsapp' || item?.provider === 'outlook' || item?.source === 'outlook';
 const visibleTo = (item, account) => otherProvider(item) || Boolean(account && item?.provider === 'gmail' && item.account === account);
@@ -52,6 +67,7 @@ const whatsapp = createWhatsApp({
   dir: DATA,
   log,
   onMessage(rec) {
+    void inspector.record('socket',200,Date.now());
     try { addMessage(store, chats, rec); } catch (e) { log('whatsapp store:', e.message); }
   },
 });
@@ -99,31 +115,48 @@ async function sync(reason) {
 }
 
 // lib-ui's tokens, fetched at start like Atlas does; the bundled copy as fallback.
+const tokenStart = Date.now();
 if (process.env.HERMES_NO_SYNC !== '1') execFile('gh', ['api', 'repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
+  void inspector.record('tokens',err ? 503 : 200,tokenStart);
   if (!err && String(out).includes(':root')) { writeFileSync(TOKENS_CACHE, out); log('tokens.css taken from lib-ui'); }
 });
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
-const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+const send = (res, code, body) => {
+  if (res.inspectorPayload) res.inspectorPayload.response = body;
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+};
 const readBody = (req) => new Promise((ok) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 1e6) req.destroy(); }); req.on('end', () => ok(b)); });
+async function readJson(req, empty = '') {
+  const body = JSON.parse(await readBody(req) || empty);
+  if (req.inspectorPayload) req.inspectorPayload.request = body;
+  return body;
+}
 
 export const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
     const serviceRequest = ['authorization', 'x-atlas-account', 'x-atlas-delegate', 'x-atlas-athena'].some(h => req.headers[h] !== undefined);
+    const operation = match(req.method,p,req.headers);
+    if (operation) {
+      req.inspectorPayload = res.inspectorPayload = {request:Object.fromEntries(url.searchParams)};
+      inspector.incoming(operation,res,res.inspectorPayload);
+    }
     // The browser identifies its local UI calls explicitly. A service request with
     // missing credentials must never acquire sync authority on a UI route.
     const localUI = req.headers['x-hermes-ui'] === '1' && !serviceRequest && !req.headers['x-hermes-key'] &&
       req.headers['sec-fetch-site'] !== 'cross-site' &&
       (!req.headers.origin || new URL(req.headers.origin).host === req.headers.host);
     if (serviceRequest && !p.startsWith('/api/mail/') && !decodeURIComponent(p).startsWith('/api/text/wa:')) throw denied();
+    if (await inspector.handle(req,res)) return;
     if (p === '/api/health') return send(res, 200, { ok: true });
     if (p.startsWith('/api/outlook/')) {
       if (p === '/api/outlook/status') return send(res, 200, outlook.status());
       if (req.method !== 'POST' || req.headers['content-type']?.split(';')[0] !== 'application/json' ||
           req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'Use Hermes Outlook settings.' });
-      const { kind, mailbox } = JSON.parse(await readBody(req) || '{}');
+      const { kind, mailbox } = await readJson(req,'{}');
       if (p === '/api/outlook/connect') return send(res, 200, await outlook.start(kind));
       if (p === '/api/outlook/finish') return send(res, 200, await outlook.finish());
       if (p === '/api/outlook/add') return send(res, 200, await outlook.add(mailbox));
@@ -147,7 +180,7 @@ export const server = http.createServer(async (req, res) => {
       await sync('by hand'); return send(res, 200, { ok: true });
     }
     if (p === '/api/ack' && req.method === 'POST') {
-      let ids; try { ids = JSON.parse(await readBody(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
+      let ids; try { ids = (await readJson(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids missing' });
       const marked = [], failed = [];
       for (const id of ids.map(String)) {
@@ -255,7 +288,7 @@ export const server = http.createServer(async (req, res) => {
       // Waiting For events: rows answered, rows to add. Hestia files them and says done.
       let mw = /^\/api\/mail\/waiting\/([\w-]+)\/done$/.exec(p);
       if (mw && req.method === 'POST') {
-        let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        let body; try { body = await readJson(req,'{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
         const event = store.data.waiting.find(e => e.id === mw[1]);
         if (event && !otherProvider(event) && !visibleTo(event, await readableAccount())) throw denied();
         if (!waitingDone(store, mw[1], body.result)) return send(res, 404, { error: 'no such event' });
@@ -265,7 +298,7 @@ export const server = http.createServer(async (req, res) => {
       // A WhatsApp item's id is "wa:<id>", sent encoded.
       let mm = /^\/api\/mail\/handoff\/((?:wa:)?[\w-]+)\/taken$/.exec(decodeURIComponent(p));
       if (mm && req.method === 'POST') {
-        let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
+        let body; try { body = await readJson(req,'{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
         const item = store.data.items[mm[1]];
         if (item && !otherProvider(item) && !visibleTo(item, await readableAccount())) throw denied();
         if (!markHanded(store, mm[1], { thread: body.thread })) return send(res, 404, { error: 'no such item' });
@@ -319,7 +352,7 @@ export const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/css' });
       return res.end(await readFile(file));
     }
-    const rel = p === '/' ? 'index.html' : p.slice(1);
+    const rel = p === '/' ? 'inspector.html' : p.slice(1);
     const file = path.join(PUBLIC, path.normalize(rel));
     if (!file.startsWith(PUBLIC) || !existsSync(file)) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
