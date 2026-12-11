@@ -343,7 +343,8 @@ async function handoverState() {
     const s = runner.transfer.inspect(name);
     return s.reason ? [[name, s.reason]] : [];
   }));
-  return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers };
+  const owners = appIntegration ? await appIntegration.readOwners() : {};
+  return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers, owners };
 }
 function localManifest(app) {
   const folder = folderOf(app);

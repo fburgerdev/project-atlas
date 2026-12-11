@@ -47,6 +47,8 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   }
   const call = (id,url,method,body) => fetch(urls[id]+url,{method,headers:{'Content-Type':'application/json',Origin:urls[id]},body:body && JSON.stringify(body)});
   const stable = urls.b + '/api/apps/sample/';
+  const dashboard = await (await call('b','/api/state','GET')).json();
+  assert.equal(dashboard.live?.handovers?.owners?.sample,'a',JSON.stringify(dashboard.error));
   assert.equal((await (await call('b','/api/discovery','GET')).json()).apps.sample,stable);
   assert.equal(await (await fetch(stable+'before')).text(),'device a /before');
   const lease = await (await call('b','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'1'}})).json();
