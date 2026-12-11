@@ -3,7 +3,8 @@
   "name": "Lyra",
   "about": "Music player",
   "port": 4800,
-  "health": "/",
+  "health": "/api/health",
+  "transfer": { "lifecycle": "lyra-ipc-v1", "data": "apps/lyra" },
   "serve": true,
   "env": {},
   "linux": {
