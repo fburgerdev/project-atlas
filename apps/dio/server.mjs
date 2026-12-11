@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 const pages = new Map([
   ['/', ['text/html; charset=utf-8', readFileSync(new URL('./public/index.html', import.meta.url))]],
   ['/icon.svg', ['image/svg+xml', readFileSync(new URL('./public/icon.svg', import.meta.url))]],
+  ['/manifest.webmanifest', ['application/manifest+json', readFileSync(new URL('./public/manifest.webmanifest', import.meta.url))]],
+  ['/icon-192.png', ['image/png', readFileSync(new URL('./public/icon-192.png', import.meta.url))]],
+  ['/icon-512.png', ['image/png', readFileSync(new URL('./public/icon-512.png', import.meta.url))]],
 ]);
 
 createServer((req, res) => {

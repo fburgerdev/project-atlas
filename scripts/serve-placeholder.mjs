@@ -5,6 +5,9 @@ const app = JSON.parse(readFileSync('atlas.json', 'utf8'));
 const assets = new Map([
   ['/', ['text/html; charset=utf-8', readFileSync('public/index.html')]],
   ['/icon.svg', ['image/svg+xml', readFileSync('public/icon.svg')]],
+  ['/manifest.webmanifest', ['application/manifest+json', readFileSync('public/manifest.webmanifest')]],
+  ['/icon-192.png', ['image/png', readFileSync('public/icon-192.png')]],
+  ['/icon-512.png', ['image/png', readFileSync('public/icon-512.png')]],
   ['/packages/lib-ui/tokens.css', ['text/css', readFileSync('../../packages/lib-ui/tokens.css')]],
   ['/api/health', ['application/json', JSON.stringify({ ok: true })]],
 ]);

@@ -6,6 +6,9 @@ const asset = (file, type) => [type, readFileSync(new URL(file, import.meta.url)
 const assets = new Map([
   ['/', asset('../public/index.html', 'text/html; charset=utf-8')],
   ['/icon.svg', asset('../public/icon.svg', 'image/svg+xml')],
+  ['/manifest.webmanifest', asset('../public/manifest.webmanifest', 'application/manifest+json')],
+  ['/icon-192.png', asset('../public/icon-192.png', 'image/png')],
+  ['/icon-512.png', asset('../public/icon-512.png', 'image/png')],
   ['/packages/lib-ui/tokens.css', asset('../../../packages/lib-ui/tokens.css', 'text/css')],
 ]);
 
