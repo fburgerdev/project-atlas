@@ -56,7 +56,7 @@
     {
       "id": "agora",
       "name": "Agora",
-      "about": "People and teams",
+      "about": "People, teams and permissions",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/agora",
       "requires": [],
@@ -66,7 +66,7 @@
     {
       "id": "athena",
       "name": "Athena",
-      "about": "GTD productivity management",
+      "about": "Productivity management",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/athena",
       "requires": [],
@@ -86,7 +86,7 @@
     {
       "id": "atlas",
       "name": "Atlas",
-      "about": "This workspace",
+      "about": "Workspace management",
       "repo": "fburgerdev/project-atlas",
       "requires": [
         "network",
@@ -104,7 +104,7 @@
     {
       "id": "browser",
       "name": "Odysseus",
-      "about": "The browser",
+      "about": "Web browser",
       "repo": "fburgerdev/project-atlas",
       "requires": [],
       "optional": [
@@ -116,7 +116,7 @@
     {
       "id": "dot",
       "name": "Hestia",
-      "about": "Threads, inbox and the brain",
+      "about": "Everyday workflow",
       "repo": "fburgerdev/project-atlas",
       "requires": [
         "llm",
@@ -141,7 +141,7 @@
     {
       "id": "dio",
       "name": "Dio",
-      "about": "Films, series and videos",
+      "about": "Video player",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/dio",
       "requires": [],
@@ -151,7 +151,7 @@
     {
       "id": "echo",
       "name": "Lyra",
-      "about": "Music",
+      "about": "Music player",
       "repo": "fburgerdev/project-atlas",
       "requires": [
         "music"
@@ -165,7 +165,7 @@
     {
       "id": "hermes",
       "name": "Hermes",
-      "about": "Mail, read and sorted",
+      "about": "Message centralization",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/hermes",
       "requires": [
@@ -178,7 +178,7 @@
     {
       "id": "mnemo",
       "name": "Mnemo",
-      "about": "The brain, read",
+      "about": "Knowledge management",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/mnemo",
       "requires": [],
@@ -195,7 +195,7 @@
     {
       "id": "ktesios",
       "name": "Ktesios",
-      "about": "Private server files and their versions",
+      "about": "File server",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/ktesios",
       "requires": [],
@@ -205,7 +205,7 @@
     {
       "id": "chronos",
       "name": "Chronos",
-      "about": "The calendar",
+      "about": "Calendar and time",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/chronos",
       "requires": [
@@ -217,7 +217,7 @@
     {
       "id": "talos",
       "name": "Talos",
-      "about": "Approved implementation plans and builds",
+      "about": "Coding management",
       "repo": "fburgerdev/project-atlas",
       "path": "apps/talos",
       "requires": [],

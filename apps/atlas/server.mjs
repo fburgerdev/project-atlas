@@ -15,6 +15,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
+import { reconcileCatalogue } from './catalogue.mjs';
 import { createDataHome } from './datahome.mjs';
 import { publishEcho, publishedEcho } from './echo-publish.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
@@ -116,15 +117,8 @@ function run(cmd, args, timeout = 15000) {
 
 /* ---------- Registry ---------- */
 
-const readRegistry = async () => {
-  const registry = await store.read();
-  const missing = ['ktesios', 'talos'].filter(id => !registry.apps.some(app => app.id === id));
-  if (missing.length) {
-    const seed = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8'));
-    registry.apps.push(...seed.apps.filter(app => missing.includes(app.id)));
-  }
-  return registry;
-};
+const shippedApps = JSON.parse(await fs.readFile(path.join(ROOT, 'seed', 'registry.json'), 'utf8')).apps;
+const readRegistry = async () => reconcileCatalogue(await store.read(), shippedApps);
 const writeRegistry = (reg, message) => store.write(reg, message);
 
 /* ---------- Installing over SSH ---------- */

@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Mnemo",
-  "about": "The brain, read: search, notes, links, context and history",
+  "about": "Knowledge management",
   "port": 4730,
   "health": "/api/health",
   "serve": true,

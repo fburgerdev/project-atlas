@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Talos",
-  "about": "Implementation plans and builds",
+  "about": "Coding management",
   "port": 4790,
   "health": "/api/health",
   "serve": true,

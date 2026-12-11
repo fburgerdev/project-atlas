@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Dio",
-  "about": "Films, series and videos",
+  "about": "Video player",
   "port": 4740,
   "health": "/",
   "serve": true,
