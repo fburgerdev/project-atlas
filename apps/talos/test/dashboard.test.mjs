@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -42,7 +42,7 @@ async function connect(profile, url) {
   throw Error('Browser debugger did not open the dashboard');
 }
 
-for (const width of [1280, 390]) test('overview expands by keyboard at ' + width + 'px', { skip: !browser }, async t => {
+for (const width of [1280, 390]) test('plan detail and settings restore context at ' + width + 'px', { skip: !browser }, async t => {
   const base = { repo:'owner/repo', source:'discussion', activity:[], workers:[], replaced:[], dependencies:[], waiting:[], reason:'' };
   const plans = [
     { ...base, id:'a', title:'Implement change', step:'Running focused tests', next:'Builder', status:'building' },
@@ -52,6 +52,7 @@ for (const width of [1280, 390]) test('overview expands by keyboard at ' + width
     { ...base, id:'d', title:'Draft', step:'Saved draft', next:'Florian', status:'draft', canDelete:true },
     { ...base, id:'e', title:'Completed', step:'Merged', next:'Complete', status:'merged' },
   ];
+  let reads = 0;
   const policy = { default:'auto', overrides:{} };
   const executor = http.createServer(async (req,res) => {
     if (req.url === '/api/talos/policy' && req.method === 'POST') {
@@ -61,14 +62,20 @@ for (const width of [1280, 390]) test('overview expands by keyboard at ' + width
       if (repo) policy.overrides[repo] = mode; else policy.default = mode;
       return res.end(JSON.stringify(policy));
     }
+    reads++;
     res.end(JSON.stringify({owner:true,plans,policy}));
   });
   executor.listen(0,'127.0.0.1'); await once(executor,'listening');
   t.after(() => executor.close());
   const ui = createServer({ hestia: 'http://127.0.0.1:' + executor.address().port });
+  // Hestia mounts the same static UI and library below /talos/.
+  const embedded = width === 390;
+  if (embedded) ui.prependListener('request', req => {
+    if (req.url.startsWith('/talos/')) req.url = req.url.slice('/talos'.length);
+  });
   ui.listen(0,'127.0.0.1'); await once(ui,'listening');
   t.after(() => ui.close());
-  const url = 'http://127.0.0.1:' + ui.address().port + '/';
+  const url = 'http://127.0.0.1:' + ui.address().port + (embedded ? '/talos/' : '/');
   const profile = await mkdtemp(path.join(tmpdir(),'talos-ui-'));
   t.after(() => rm(profile,{recursive:true,force:true,maxRetries:5}));
   async function exercise() {
@@ -81,27 +88,43 @@ for (const width of [1280, 390]) test('overview expands by keyboard at ' + width
         if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
         return result.value;
       };
-      for (let i=0; i<100 && !await run("document.querySelector('article summary') !== null"); i++) await delay(30);
-      assert.deepEqual(await run("[...document.querySelectorAll('summary .symbol')].map(e=>e.ariaLabel)"), ['working','waiting','waiting','idle']);
+      const wait = async expression => {
+        for (let i=0; i<100; i++) { if (await run(expression)) return; await delay(30); }
+        assert.fail(expression);
+      };
+      await wait("!!document.querySelector('article a')");
+      assert.deepEqual(await run("[...document.querySelectorAll('article .symbol')].map(e=>e.ariaLabel)"), ['working','waiting','waiting','idle']);
       assert.equal(await run("getComputedStyle(document.querySelector('.working')).animationName"), 'none');
-      assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true);
-      assert.ok(await run("[...document.querySelectorAll('article > button')].some(b=>b.textContent === 'Merge')"));
-      await run("document.querySelector('article summary').focus()");
-      for (const [key, code] of [['Tab',9],['Enter',13]]) {
-        for (const type of ['rawKeyDown', ...(key === 'Enter' ? ['char'] : []), 'keyUp']) await call('Input.dispatchKeyEvent', {type,key,code:key,windowsVirtualKeyCode:code, ...(type === 'char' ? {text:'\r'} : {})});
-        assert.equal(await run("document.activeElement.closest('details')?.dataset.id"), 'b');
+      await run("document.querySelector('[data-id=b]').focus()");
+      for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+      await wait("document.activeElement.matches('#detail .back')");
+      assert.equal(await run("document.querySelector('#detail pre').textContent"), plans[1].markdown);
+      assert.equal(await run("document.querySelector('#detail a:nth-of-type(2)').getAttribute('href')"), embedded ? '/?thread=discussion' : '/conversation?thread=discussion');
+      assert.equal(await run("!!document.querySelector('#view').offsetWidth"), width > 700);
+      assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"), true);
+      const before = reads;
+      await run("document.querySelector('#frame-refresh').click()");
+      await wait("document.querySelector('.frame-status').textContent === 'Refreshed'");
+      assert.ok(reads > before);
+      assert.equal(await run("location.hash"), '#b');
+      if (process.env.TALOS_CAPTURE_PILOT === '1') {
+        const dir = new URL('../docs/pilot/', import.meta.url);
+        await mkdir(dir,{recursive:true});
+        const shot = await call('Page.captureScreenshot',{format:'png'});
+        await writeFile(new URL('talos-'+width+'.png',dir),Buffer.from(shot.data,'base64'));
       }
-      assert.equal(await run("document.querySelector('details[open]')?.dataset.id"), 'b');
-      for (let i=0; i<50 && !await run("!!document.querySelector('details[open] pre')"); i++) await delay(20);
-      assert.equal(await run("document.querySelector('details[open] pre').textContent"), plans[1].markdown);
-      assert.match(await run("document.querySelector('details[open]').innerText"), /Implement change · unsatisfied/);
-      assert.equal(await run("document.querySelector('details[open] a').getAttribute('href')"), '/conversation?thread=discussion');
-      await run("document.querySelector('nav a[href=\"#history\"]').click()");
-      for (let i=0; i<25 && !await run("!!document.querySelector('.completed')"); i++) await delay(30);
-      assert.equal(await run("document.querySelector('.completed').ariaLabel"), 'completed');
-      await run("document.querySelector('#settings summary').click(); const select=document.querySelector('#policies select'); select.value='manual'; select.dispatchEvent(new Event('change'))");
+      await run("document.querySelector('#frame-settings').click()");
+      await wait("document.activeElement.matches('#settings .back')");
+      await run("const select=document.querySelector('#policies select'); select.value='manual'; select.dispatchEvent(new Event('change'))");
       for (let i=0; i<50 && !await run("document.querySelector('#policies').innerText.includes('Inherit (Manual)')"); i++) await delay(20);
       assert.equal(policy.default, 'manual');
+      await run("document.querySelector('#settings .back').click()");
+      await wait("location.hash === '#b' && document.activeElement.id === 'frame-settings'");
+      await run("document.querySelector('#detail .back').click()");
+      await wait("document.activeElement.dataset.id === 'b'");
+      if (width <= 700) await run("document.querySelector('#frame-logo').click()");
+      await run("document.querySelector('nav a[href$=history]').click()");
+      await wait("!!document.querySelector('.completed')");
     } finally { close(); }
   }
   await headlessResult(browser,['--remote-debugging-port=0','--no-sandbox','--disable-gpu','--user-data-dir='+profile,url],exercise());

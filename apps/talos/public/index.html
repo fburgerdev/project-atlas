@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="en"><head>
 <link rel="manifest" href="manifest.webmanifest"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Talos · Builds</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="lib-ui/tokens.css"><link rel="stylesheet" href="lib-ui/components.css"><link rel="stylesheet" href="style.css"></head>
-<body><header><a class="brand" href="#"><img src="icon.svg" width="38" height="38" alt="">Talos</a><nav aria-label="Plans"><a href="#">Active plans</a><a href="#history">History</a></nav></header>
-<main><p id="feedback" role="status"></p><details id="settings" hidden><summary>Merge settings</summary><div id="policies"></div></details><section id="view" aria-label="Build plans"></section></main>
+<title>Talos · Builds</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="lib-ui/tokens.css"><link rel="stylesheet" href="lib-ui/components.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="lib-ui/frame.css"></head>
+<body class="admin-frame">
+<header class="frame-header"><button id="frame-logo"><img src="icon.svg" width="32" height="32" alt="">Talos</button><button id="frame-refresh" aria-label="Refresh" title="Refresh">↻</button><button id="frame-settings" aria-label="Settings" title="Settings">⚙</button></header>
+<nav id="frame-nav" aria-label="Plans"><a href="#">Active plans</a><a href="#history">History</a></nav>
+<main class="frame-workspace"><p id="feedback" role="status"></p><section id="settings" hidden><button class="back">← Back</button><h1>Settings</h1><h2>Merge settings</h2><div id="policies"></div></section><div id="plans"><section id="view" aria-label="Build plans"></section><aside id="detail" aria-label="Plan detail" hidden></aside></div></main>
 <script type="module" src="app.js"></script></body></html>
