@@ -21,7 +21,9 @@ const post = (url, suffix, body, headers = {}) => fetch(url + suffix, { method: 
   headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 
-test('two Atlas HTTP servers preflight both devices and hand Athena there and back through the card API', { timeout: 90000 }, async t => {
+for (const paired of [false, true]) test(paired
+  ? 'paired Atlas servers move the director and Athena independently and retain stable app URLs'
+  : 'two Atlas HTTP servers preflight both devices and hand Athena there and back through the card API', { timeout: 180000 }, async t => {
   const locate = name => execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [name],
     { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/)[0];
   let age, keygen;
@@ -47,6 +49,16 @@ test('two Atlas HTTP servers preflight both devices and hand Athena there and ba
   const trust = randomBytes(32).toString('hex');
   const urls = { a: 'http://127.0.0.1:' + await port(), b: 'http://127.0.0.1:' + await port() };
   const services = { a: await port(), b: await port() };
+  const homeRepo = path.join(root, 'home.git');
+  if (paired) {
+    const seed = path.join(root, 'seed');
+    const run = (...args) => execFileSync(git, args, { windowsHide: true, stdio: 'pipe' });
+    run('init', '--bare', '-b', 'main', homeRepo);
+    run('init', '-b', 'main', seed);
+    run('-C', seed, '-c', 'user.name=Atlas', '-c', 'user.email=a@example.test', 'commit', '--allow-empty', '-m', 'seed');
+    run('-C', seed, 'push', homeRepo, 'HEAD:main');
+  }
+  const boot = {};
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
@@ -62,14 +74,18 @@ test('two Atlas HTTP servers preflight both devices and hand Athena there and ba
     ], connections: [], places: [] }));
     await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena'] : [],
       handoverRepo: remote, handoverDevice: id,
+      ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a' } } }),
       handoverPeers: { [peer]: { url: urls[peer], tokenEnv: 'ATLAS_HANDOVER_PAIR', services: { athena: 'http://127.0.0.1:' + services[peer] + '/' } } },
     }));
-    const child = fork(new URL('../server.mjs', import.meta.url), [], { windowsHide: true, silent: true, execArgv: [],
-      env: { SystemRoot: process.env.SystemRoot || '', PATH: process.platform === 'win32' ? path.dirname(git) : bin,
-        HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
-        ATLAS_CONNECTIONS_DIR: path.join(dir, 'connections'), ATLAS_AGE: age, ATLAS_AGE_KEYGEN: keygen, ATLAS_AGE_IDENTITY: key } });
-    children.push(child); child.stdout.resume(); child.stderr.resume();
-    await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas exited at startup'); })]);
+    boot[id] = async () => {
+      const child = fork(new URL('../server.mjs', import.meta.url), [], { windowsHide: true, silent: true, execArgv: [],
+        env: { SystemRoot: process.env.SystemRoot || '', PATH: process.platform === 'win32' ? path.dirname(git) : bin,
+          HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
+          ATLAS_CONNECTIONS_DIR: path.join(dir, 'connections'), ATLAS_AGE: age, ATLAS_AGE_KEYGEN: keygen, ATLAS_AGE_IDENTITY: key } });
+      children.push(child); child.stdout.resume(); child.stderr.resume();
+      await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas exited at startup'); })]);
+    };
+    await boot[id]();
   }
   const state = id => fetch(urls[id] + '/api/handovers').then(r => r.json());
   for (let i = 0; i < 200 && !(await state('a')).eligible.includes('athena'); i++) await delay(50);
@@ -98,12 +114,62 @@ test('two Atlas HTTP servers preflight both devices and hand Athena there and ba
   const retry = (await state('a')).records.athena.id;
   assert.equal((await fetch('http://127.0.0.1:' + services.a + '/api/health')).status, 200);
   await provide('b');
+  const stable = Object.fromEntries(Object.entries(urls).map(([id, url]) => [id, url + '/api/apps/athena/']));
+  const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
+  async function checkRoutes() {
+    for (const id of ['a','b']) {
+      assert.equal((await ready(await fetch(urls[id] + '/api/discovery/athena'))).url, stable[id]);
+      await ready(await fetch(stable[id] + 'api/health'));
+    }
+  }
+  async function directorMove(id, target) {
+    return ready(await post(urls[id], '/api/director/move', { target }, { Origin: urls[id] }));
+  }
+  if (paired) {
+    await checkRoutes();
+    const change = {revision:0,op:'add',type:'area',title:'paired fixture'};
+    assert.equal((await post(stable.b, 'api/trees/gtd', change)).status,403);
+    await ready(await post(stable.a, 'api/trees/gtd', change));
+  }
   const moved = await move({ ...body, retry });
   assert.equal(moved.status, 200, await moved.text());
   const lookup = await (await fetch(urls.a + '/api/discovery/athena')).json();
-  assert.equal(lookup.url, 'http://127.0.0.1:' + services.b + '/');
+  assert.equal(lookup.url, paired ? stable.a : 'http://127.0.0.1:' + services.b + '/');
+  if (paired) {
+    await checkRoutes();
+    assert.equal((await ready(await fetch(stable.b + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');
+    const lease = await ready(await post(urls.b, '/api/leases', {repo:'test/pair',holder:{app:'test',id:'fixture'}}));
+    assert.ok(lease.granted);
+    const blocked = await post(urls.b,'/api/director/move',{target:'b'},{Origin:urls.b});
+    const targetChanges = execFileSync(git, ['-C', path.join(root,'b','data-project-atlas'), 'status', '--porcelain', '--untracked-files=all'], {encoding:'utf8',windowsHide:true});
+    assert.match((await blocked.json()).error,/leases/, 'Expected lease blocker. Target changes: ' + targetChanges);
+    assert.equal((await fetch(urls.b + '/api/leases/' + lease.id,{method:'DELETE'})).status,200);
+    await ready(await post(urls.b,'/api/director/retry',{}, {Origin:urls.b}));
+    assert.equal((await ready(await fetch(urls.a + '/api/director'))).active,false);
+    await checkRoutes();
+    const old = children[0], done = once(old,'exit');
+    old.kill(); await done;
+    await ready(await fetch(stable.b + 'api/health'));
+    await boot.a();
+    assert.equal((await ready(await fetch(urls.a + '/api/director'))).active,false);
+    await assert.rejects(fetch('http://127.0.0.1:' + services.a + '/api/health'));
+    await checkRoutes();
+    const current = children[1], offline = once(current, 'exit');
+    current.kill(); await offline;
+    assert.equal((await fetch(stable.a + 'api/health')).status,503);
+    const refused = await post(urls.a, '/api/leases', {repo:'test/disconnected',holder:{app:'test',id:'offline'}});
+    assert.equal(refused.ok,false);
+    await boot.b();
+    for (let i = 0; i < 200 && !(await state('b')).eligible.includes('athena'); i++) await delay(50);
+    await checkRoutes();
+    await directorMove('a','a');
+  }
   const returned = await move({ app: 'athena', bringBack: retry });
   assert.equal(returned.status, 200, await returned.text());
   assert.equal((await state('a')).records.athena.phase, 'here');
   assert.equal((await state('b')).records.athena.phase, 'away');
+  if (paired) {
+    await checkRoutes();
+    assert.equal((await ready(await fetch(stable.a + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');
+  }
 });
