@@ -54,6 +54,10 @@ test('baseline, same-batch edits, removal, late mail and restart', async t => {
   put('a', 'partial', 104, 'updated');
   await service.poll();
   const question = (await service.work()).requests[0];
+  const [waitingRow] = service.evidenceChildren('evidence');
+  assert.match(waitingRow.title,/Signed contract/);
+  assert.equal(waitingRow.hasChildren,true);
+  assert.match(service.evidenceChildren(waitingRow.id)[0].title,/Does the unsigned copy suffice/);
   service = open();
   await service.poll();
   assert.equal((await service.work()).requests[0].id, question.id);

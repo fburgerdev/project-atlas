@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { createVault } from './lib/vault.mjs';
 import { historyOf, versionOf } from './lib/history.mjs';
 
+import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
+import { catalog, children } from './inspector.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -25,11 +28,12 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.svg':
 const DEFAULT_VAULT = process.env.MNEMO_VAULT || path.join(os.homedir(), 'AppData', 'Local', 'app-ai', 'brain');
 
 const send = (res, code, body, type = 'application/json') => {
+  if (res.inspectorPayload && type === 'application/json') res.inspectorPayload.response = body;
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(type === 'application/json' ? JSON.stringify(body) : body);
 };
 
-export function createServer({ vaultDir = DEFAULT_VAULT, vault, atlasUrl = process.env.ATLAS_URL || 'http://127.0.0.1:' + (process.env.ATLAS_PORT || 4700) } = {}) {
+export function createServer({ vaultDir = DEFAULT_VAULT, vault, directory = process.env.MNEMO_DATA || path.join(os.homedir(), '.local', 'share', 'mnemo'), atlasUrl = process.env.ATLAS_URL || 'http://127.0.0.1:' + (process.env.ATLAS_PORT || 4700) } = {}) {
   let v = vault || null;
   let error = null;
   const get = () => {
@@ -38,9 +42,17 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault, atlasUrl = proce
     return v;
   };
 
+  const inspector = createInspector({catalog, directory, children: parent => children(get(), parent)});
+  const routes = new Map(catalog.operations.filter(op => op.to === 'mnemo').map(op => [op.method+' '+op.route,op.id]));
+
   async function handle(req, res) {
+    if (await inspector.handle(req,res)) return;
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
+    const id = routes.get(req.method+' '+p);
+    const payload = {request:Object.fromEntries(url.searchParams)};
+    if (id) inspector.incoming(id,res,payload);
+    res.inspectorPayload = payload;
     const q = (k) => url.searchParams.get(k) || '';
     if (p.startsWith('/api/echo/')) {
       const methods = { tree: ['GET'], file: ['GET'], status: ['GET'], update: ['POST'], settings: ['GET', 'PUT'] };
@@ -57,10 +69,16 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault, atlasUrl = proce
         }
       }
       try {
-        const upstream = await fetch(new URL(p + url.search, atlasUrl), {
-          method: req.method, headers: body ? { 'Content-Type': 'application/json' } : {}, body, redirect: 'error',
-        });
-        return send(res, upstream.status, await upstream.json());
+        if (body) { try { payload.request = JSON.parse(body); } catch { /* Atlas validates settings. */ } }
+        const forwarded = {request:payload.request};
+        const upstream = await inspector.outgoing('forward-'+id,async () => {
+          const result = await fetch(new URL(p + url.search, atlasUrl), {
+            method: req.method, headers: body ? { 'Content-Type': 'application/json' } : {}, body, redirect: 'error',
+          });
+          forwarded.response = await result.json();
+          return result;
+        },forwarded);
+        return send(res, upstream.status, forwarded.response);
       } catch { return send(res, 503, { error: 'Atlas Echo is unavailable' }); }
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Mnemo only reads' });
@@ -101,7 +119,7 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault, atlasUrl = proce
     }
 
     // The page.
-    const file = p === '/' ? 'index.html' : p.slice(1);
+    const file = p === '/' ? 'inspector.html' : p.slice(1);
     if (file.includes('..') || file.includes('\\')) return send(res, 404, 'not found', 'text/plain');
     try {
       const body = await fs.readFile(path.join(PUBLIC, file));

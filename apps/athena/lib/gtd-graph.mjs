@@ -20,11 +20,11 @@ function cells(line) {
   return values.map(value => value.trim());
 }
 
-export async function readGtdGraph(mnemoUrl) {
+export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
   async function get(route, params, optional = false) {
     const url = new URL('/api/' + route, mnemoUrl);
     url.search = new URLSearchParams(params);
-    const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    const response = await fetcher(url, { signal: AbortSignal.timeout(15000) });
     if (response.status === 404 && optional) return null;
     if (!response.ok) throw new Error('Mnemo ' + route + ' returned HTTP ' + response.status);
     return response.json();

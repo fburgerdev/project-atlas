@@ -63,7 +63,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui/tokens.css'])
+    for (const rel of ['apps/athena', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     const mf = path.join(repo, 'apps/athena/atlas.json');
     const manifest = JSON.parse(await fs.readFile(mf));

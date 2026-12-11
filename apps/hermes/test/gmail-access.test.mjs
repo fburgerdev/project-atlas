@@ -80,11 +80,24 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     const res = await get(p, headers, body); assert.equal(res.status, 200, p); return res.json();
   };
   const grant = (app, allowed) => access.setGrant({ account, app, action: app === 'hermes' ? 'inbox-sync' : 'read', allowed });
+  assert.equal((await get('/api/inspector/catalog',{'x-forwarded-for':'192.0.2.1'})).status,403);
+  const tree = '/api/inspector/data?parent=';
+  const history = () => json('/api/inspector/exchanges',{});
+  const initialHistory = await history();
+  const conversations = await json(tree+'gmail',{});
+  assert.ok(conversations.nodes.some(node=>node.title==='First mailbox'));
+  assert.ok(!JSON.stringify(conversations).includes('Unattributed'));
+  await json(tree+conversations.nodes[0].id,{});
+  assert.deepEqual(await history(),initialHistory);
   assert.equal((await get('/settings/gmail')).headers.get('location'), env.ATLAS_URL + '/#connections/gmail?app=hermes');
   const feed = '/api/mail/changes?since=0';
   const routes = ['/api/mail/since?t=1', '/api/mail/message/m1', '/api/mail/thread/t1', '/api/mail/search?q=in:sent',
     '/api/mail/attachment/m1/0', '/api/mail/evidence?provider=gmail&messageId=m1&conversationId=t1'];
   assert.equal((await json(routes[1], delegated)).messageId, 'm1');
+  const {rows} = await history();
+  assert.ok(rows.some(row=>row.operation==='grant' && row.response.allowed?.value===true));
+  assert.ok(rows.some(row=>row.operation==='broker' && row.request.action?.value==='read' && row.response.payload==='object'));
+  assert.ok(!JSON.stringify(rows).includes('123456'));
   assert.deepEqual((await json(feed, delegated)).changes.map(c => c.item.id).sort(), ['outlook-m-o','scoped','wa:w']);
   const scoped = 'gmail-' + account + '-m1';
   for (const headers of [transport, { ...delegated, authorization: 'bad' }, { ...delegated, 'x-atlas-account': 'wrong' }]) {
@@ -158,6 +171,9 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/modify')));
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/trash')));
   grant('hermes', false);
+  const beforeDeniedRead = await history();
+  assert.equal((await get(tree + conversations.nodes[0].id,{})).status,503);
+  assert.deepEqual(await history(),beforeDeniedRead);
   assert.equal((await get(routes[1], delegated)).status, 403);
   assert.ok(!(await json('/api/state', ui)).open.some(i => i.provider === 'gmail'));
   connect('replacement');

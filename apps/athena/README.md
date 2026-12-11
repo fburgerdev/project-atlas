@@ -1,8 +1,12 @@
 # Athena
 
+## Relationship map
+
+The opening page maps inbound callers and outbound dependencies. Select Athena to expand local workflow trees and waiting rows with their evidence decisions. Select a peer or a directed edge to inspect its operations and recent status history. The loopback-only inspector reads committed state without polling or applying changes. Its bounded redacted journal is stored in `inspector-exchanges.json` in Athena's data directory.
+
 ## Dashboard
 
-Open the loopback Athena address (default `http://127.0.0.1:4760/`). The dashboard requests the current GTD graph from Mnemo on every load. **Refresh** reads Mnemo again and runs Athena's Hermes feed and Hestia answer checks. A refresh during a scheduled check joins that run. Connection statuses describe the last checks, including failures in services they depend on. The settings link opens the Connections view in Atlas (`ATLAS_URL`, default loopback port 4700).
+Open **GTD dashboard** from the map, or visit `/dashboard`. The dashboard loads the current graph from Mnemo. **Refresh** also joins the scheduled Hermes and Hestia checks. The settings link opens the Connections view in Atlas.
 
 `GET /api/dashboard` and `POST /api/dashboard/refresh` return the graph, instructions, recent changes, connection statuses, settings URL and panel errors. A failed graph read returns empty nodes and an error. Athena keeps the last successful comparison snapshot and the latest 40 graph changes and manual refresh outcomes in `dashboard-history.json` in its data directory.
 

@@ -78,3 +78,53 @@ Each app keeps a copy in its repo, in `lib-ui/`: `tokens.css`, `components.css`,
 Once the app has started, `sync.mjs` asks GitHub once whether lib-ui changed; if it did, the new files go into a cache in the app's data folder and are used from the next load (Florian, 06-12-2026: only at start, and only after the app has booted, so loading is never slower). The check is one request when nothing changed; a file that looks wrong is not taken. Usage is at the top of `sync.mjs`. A new `sync.mjs` itself reaches an app only when its copy is updated in its repo.
 
 Taken up so far: Atlas.
+
+## Relationship inspector
+
+The [Node adapter](inspector-server.mjs) owns a bounded journal and read-only HTTP endpoints. The [browser module](inspector.js) renders a local Mermaid flowchart, a lazy tree for the app's data and one exchange history per operation on a selected peer. The packaged Mermaid 11.17.2 browser build and its [license](vendor/mermaid-LICENSE) live in `vendor/`. All browser requests stay on the app's origin.
+
+### Register the application
+
+Create one inspector per process and app-specific writable directory. Supply the catalog from application source. Each operation names the actual caller and callee. For an incoming endpoint the caller identifies its documented consumer, not an authenticated identity. Model background jobs through the same outgoing operations as interactive requests. Use separate operation IDs for methods sharing a route.
+
+```js
+import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
+const catalog = {
+  app: 'example',
+  nodes: [{ id: 'example', title: 'Example' }, { id: 'atlas', title: 'Atlas' }],
+  operations: [{
+    id: 'discover', from: 'example', to: 'atlas', method: 'GET',
+    route: '/api/discovery', title: 'Discover apps',
+    description: 'Resolve installed service locations.', responseFields: ['apps']
+  }]
+};
+const inspector = createInspector({ catalog, directory, children, limit: 100 });
+```
+
+Use stable lowercase IDs beginning with a letter. Available methods are GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS and CALL. Use a route template for a dynamic resource. `limit` is a row count from 1 to 1000. Writes run serially and replace a single file atomically. Use a directory with a single writer. Optional `onError(message)` receives a fixed diagnostic for a journal I/O failure.
+
+#### Preview field policy
+
+Each operation can list up to twelve approved top-level keys per side in `requestFields` and `responseFields`. By default these produce type labels or array lengths. To preserve specific public protocol values, supply a matching `requestPolicy` or `responsePolicy`. For example, `responseFields: ['ok','count','phase','error'], responsePolicy: {ok:'boolean', count:'number', phase:{enum:['ready','busy']}}` preserves a strict boolean, a finite number and an exact listed string of at most 64 characters. Select only non-sensitive fields for these rules. Unrecognised strings including error messages stay redacted. Credential-like keys are excluded even when listed. Nested objects, headers and query strings are never copied. Approved literal values appear as `{value:…}` in the API and as formatted values in the viewer. Restoring a journal validates every literal against the current operation policy. Older shape-only entries remain readable.
+
+Buffers, typed arrays, ArrayBuffers and Blobs are represented by a binary marker. For a streamed body set `payload.requestBinary` or `payload.responseBinary` to true. For a partial body set `payload.requestTruncated` or `payload.responseTruncated` to true. The adapter can set both flags without reading any bytes. The viewer also flags clipping when a present approved field exceeds the twelve-field limit or a redacted string exceeds 4096 characters. The journal uses `$body` for whole-body markers and `$truncated: true` for clipping. All marker values are validated on restore.
+
+### Capture at the service boundary
+
+For incoming requests call `inspector.incoming(operationId, res, payload)` once before the handler or its access checks. Supply an optional plain object and assign `payload.request` and `payload.response` to the parsed bodies when available. Finish or disconnect records exactly one outcome. For outbound work call `await inspector.outgoing(operationId, async () => { … }, payload)`. Its callback returns the original result, optionally with a numeric HTTP `status`, or throws the original exception. Set the payload on the normal parse path. A thrown failure records 503, and a disconnected incoming response records 499. For clients with custom error handling, `await inspector.record(operationId, numericStatus, startTimeInEpochMs, payload)` records directly. Instrument each boundary once. Journal records include only operation, numeric status, completion epoch milliseconds, duration milliseconds and the two redacted field summaries.
+
+### Mount the inspector
+
+Call `if (await inspector.handle(req, res)) return;` inside the app's HTTP server after any applicable app-wide authorization and before its fallback route. The adapter serves an exact allowlist of public static assets and three loopback-only read endpoints. The loopback check also inspects Host, Origin, proxy and fetch-site headers. Preserve each application's own access checks when integrating. Inspector requests never enter the traffic journal.
+
+| GET endpoint | Response |
+| --- | --- |
+| `/api/inspector/catalog` | The catalog object above |
+| `/api/inspector/data?parent=<opaque id>` | `{nodes:[{id,title,hasChildren}]}` from the async `children(parent)` adapter. An absent parent is passed as `null`. Return direct children only, and resolve opaque IDs against authorized app records. |
+| `/api/inspector/exchanges?operation=<id>` | `{rows:[…]}`, newest first. Omitting the filter returns all retained rows. |
+
+Load `/packages/lib-ui/tokens.css` and `/packages/lib-ui/inspector.css`. Import `mountInspector` from `/packages/lib-ui/inspector.js` and pass the workspace element once it exists. The module loads the same-origin Mermaid build on demand. Buttons provide keyboard access to each diagram location. Run the [headless inspector test](test/test_inspector.py) using the Playwright setup described under Admin frame.
+
+See [Agora](../../apps/agora/README.md) for a complete integration and its route coverage test.
+
+Use the [coverage assertion](inspector-coverage.mjs) in each application's tests. Pass `assertOperationCoverage(catalog, inventory)` an independently enumerated array of `{from,to,method,route}` entries from incoming dispatch and outgoing peer clients. Include scheduled calls and failure paths in the corresponding service tests.

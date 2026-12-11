@@ -1,0 +1,11 @@
+.relationship-inspector pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.relationship-inspector { width: min(100%, 60rem); margin-inline: auto; font: 1rem/1.5 var(--sans,system-ui); color: var(--text); overflow-wrap:anywhere; }
+.relationship-inspector svg { display:block; width:100%; max-height:40vh; margin:auto }
+.relationship-inspector nav { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 0; border-bottom:1px solid var(--line) }
+.relationship-inspector button { color:inherit; background:var(--panel); border:1px solid var(--line); padding:.5rem .85rem; border-radius:8px; cursor:pointer }
+.relationship-inspector button[aria-pressed=true] { border-color:var(--amber); color:var(--amber) }
+.relationship-inspector article { padding: .5rem 0 1rem; border-bottom:1px solid var(--line) }
+.relationship-inspector summary { cursor:pointer; padding:.45rem 0; }
+.relationship-inspector details > div { margin-left:1rem; border-left:1px solid var(--line); padding-left:.75rem }
+.relationship-inspector section { padding-bottom:1.5rem }
+.relationship-inspector section p { margin:.5em 0 }

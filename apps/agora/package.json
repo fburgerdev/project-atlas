@@ -2,7 +2,7 @@
   "name": "agora",
   "private": true,
   "scripts": {
-    "test": "node --test ../../scripts/placeholder-page.test.mjs",
+    "test": "node --test ../../scripts/placeholder-page.test.mjs test/inspector.test.mjs",
     "start": "node server.mjs"
   }
 }

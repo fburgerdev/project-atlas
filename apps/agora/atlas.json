@@ -11,6 +11,7 @@
     "start": "node server.mjs"
   },
   "local": {
+    "dataEnv": "AGORA_DATA",
     "start": [
       "node",
       "server.mjs"

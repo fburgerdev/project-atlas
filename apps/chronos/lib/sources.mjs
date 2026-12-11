@@ -2,21 +2,21 @@ export const sourceNames = ['athena', 'agora'];
 const fold = value => String(value ?? '').normalize('NFC').trim().toLowerCase();
 const tokens = value => (fold(value).match(/[\p{L}\p{N}]+/gu) || []).join(' ');
 
-async function get(base, route) {
+async function get(base, route, id, request) {
   const url = new URL(base);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Invalid Atlas service URL');
-  const res = await fetch(new URL(route.slice(1), url), { redirect: 'error', signal: AbortSignal.timeout(3500) });
+  const res = await request(id,new URL(route.slice(1), url), { redirect: 'error', signal: AbortSignal.timeout(3500) });
   if (!res.ok) throw new Error(route + ' returned HTTP ' + res.status);
   return res.json();
 }
 
-async function athenaNodes(base) {
-  const { workflows } = await get(base, '/api/trees');
+async function athenaNodes(base, request) {
+  const { workflows } = await get(base, '/api/trees','trees',request);
   if (!Array.isArray(workflows) || workflows.some(w => typeof w !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(w)))
     throw new Error('Invalid Athena workflows');
   return (await Promise.all(workflows.map(async workflow => {
-    const tree = await get(base, '/api/trees/' + workflow);
+    const tree = await get(base, '/api/trees/' + workflow,'tree',request);
     return tree.nodes.map(({ id, title, type, parent }) => ({ id, parentId: parent ?? null, title, type, workflow }));
   }))).flat();
 }
@@ -41,7 +41,7 @@ export function manageLink(atlas, view) {
   } catch { return null; }
 }
 
-export function atlasSources(atlas = atlasBase()) {
+export function atlasSources(atlas = atlasBase(), request = (_id,url,init)=>fetch(url,init)) {
   const manageUrl = manageLink(atlas, 'apps');
   const locations = new Map();
   const empty = () => ({ enabled: false, nodes: [], refreshedAt: null, error: null, manageUrl });
@@ -51,7 +51,7 @@ export function atlasSources(atlas = atlasBase()) {
     if (atlas === 'off') return snapshot;
     let apps;
     try {
-      ({ apps } = await get(atlas, '/api/discovery'));
+      ({ apps } = await get(atlas, '/api/discovery','discover',request));
       if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('Invalid Atlas directory');
     } catch (e) {
       return Object.fromEntries(sourceNames.map(name => [name, { ...snapshot[name], error: 'Atlas discovery: ' + e.message }]));
@@ -64,7 +64,7 @@ export function atlasSources(atlas = atlasBase()) {
       const previous = locations.get(name) === apps[name] ? snapshot[name] : empty();
       locations.set(name, apps[name]);
       try {
-        const nodes = validate(name === 'athena' ? await athenaNodes(apps[name]) : (await get(apps[name], '/api/hierarchy')).nodes);
+        const nodes = validate(name === 'athena' ? await athenaNodes(apps[name],request) : (await get(apps[name], '/api/hierarchy','people',request)).nodes);
         return [name, { enabled: true, nodes, refreshedAt: new Date().toISOString(), error: null, manageUrl }];
       } catch (e) {
         return [name, { ...previous, enabled: true, error: e.message }];

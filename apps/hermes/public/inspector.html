@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes</title><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/packages/lib-ui/tokens.css"><link rel="stylesheet" href="/packages/lib-ui/inspector.css">
+<style>body{margin:0;background:var(--sunken);color:var(--text)}main{width:min(calc(100% - 2rem),60rem);margin:1.5rem auto}header{display:flex;align-items:center;gap:1rem}header a{margin-inline-start:auto;color:inherit}</style>
+</head><body><main><header><img src="/icon.svg" width="48" height="48" alt=""><h1>Hermes</h1><a href="/index.html">Inbox and source settings</a></header>
+<div id="inspector"></div></main><script type="module">
+import {mountInspector} from '/packages/lib-ui/inspector.js';
+if (['#read','#inbox'].includes(location.hash)) location.replace('/index.html'+location.hash);
+else mountInspector(document.querySelector('#inspector'));
+</script></body></html>

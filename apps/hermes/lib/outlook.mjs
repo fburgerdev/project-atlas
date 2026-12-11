@@ -1,4 +1,5 @@
 import { outlookCredentials } from './outlook-credentials.mjs';
+import { jsonExchange } from '../inspector.mjs';
 import { classifyMail } from './sync.mjs';
 
 const graph = 'https://graph.microsoft.com/v1.0';
@@ -54,9 +55,9 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     mailboxes: auth ? Object.entries(state().boxes).map(([name,b]) => ({ name, error: b.error || '' })) : [] });
   async function oauth(tenant, endpoint, params) {
     if (!['organizations', 'consumers'].includes(tenant)) throw error(400, 'Unknown Microsoft account type.');
-    const r = await request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST', redirect: 'error',
-      body: new URLSearchParams({ client_id: clientId, ...params }), signal: AbortSignal.timeout(30000) });
-    const data = await r.json().catch(() => { throw error(502, 'Invalid Microsoft sign-in response.'); });
+    const {response:r,data,parseError} = await jsonExchange(endpoint === 'token' ? 'oauth-token' : 'oauth-code', () => request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST', redirect: 'error',
+      body: new URLSearchParams({ client_id: clientId, ...params }), signal: AbortSignal.timeout(30000) }),params,true);
+    if (parseError) throw error(502, 'Invalid Microsoft sign-in response.');
     if (!r.ok) {
       const code = ['authorization_pending','slow_down','expired_token','authorization_declined','invalid_grant','invalid_client','unauthorized_client'].includes(data.error) ? data.error : 'authorization_failed';
       throw Object.assign(error(400, 'Microsoft sign-in: ' + code + '. Check registration or reconnect.'), { code });
@@ -64,16 +65,22 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     return data;
   }
   async function get(url, token) {
-    graphPath(url);
-    const r = await request(url, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {
-      Authorization: 'Bearer ' + token, Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", odata.maxpagesize=50' } });
+    const parts = graphPath(url);
+    const resource = parts.slice(parts[0].toLowerCase() === 'users' ? 2 : 1).map(s => s.toLowerCase());
+    const operation = !resource.length ? 'profile' : resource[0] === 'messages' ?
+      (resource.length === 2 ? 'message' : 'attachments') : ({2:'folder',3:'messages',4:'delta'})[resource.length];
+    const query = new URL(url).searchParams;
+    const fields = Object.fromEntries(['select','top'].filter(key=>query.has('$'+key)).map(key=>[key,query.get('$'+key)]));
+    const {response:r,data,parseError} = await jsonExchange(operation, () => request(url, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {
+      Authorization: 'Bearer ' + token, Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", odata.maxpagesize=50' } }),fields);
     if (r.status === 429 || r.status === 503) {
       const retry = Number(r.headers.get('Retry-After')) || 0;
       throw Object.assign(error(r.status, 'Microsoft Graph returned ' + r.status + '. Hermes will retry.'), { retry });
     }
     if (!r.ok) throw error(r.status, r.status === 403 ? 'Microsoft denied Inbox access. Check delegated Inbox permission and Exchange sharing.' :
       r.status === 404 ? 'Microsoft could not find this mailbox or message.' : 'Microsoft Graph returned ' + r.status + '.');
-    return r.json().catch(() => { throw error(502, 'Invalid Microsoft Graph response.'); });
+    if (parseError) throw error(502, 'Invalid Microsoft Graph response.');
+    return data;
   }
   async function graphGet(url) {
     if (!auth || auth.clientId !== clientId) throw error(409, 'Reconnect Outlook using the configured Microsoft registration.');

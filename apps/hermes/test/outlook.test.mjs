@@ -135,11 +135,16 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base='http://127.0.0.1:'+server.address().port;
   const call=(route,data)=>httpFetch(base+route,{method:data?'POST':'GET',headers:{'Content-Type':'application/json',...(route.startsWith('/api/mail/') ? {'x-hermes-key':'test-key'} : {'x-hermes-ui':'1'})},body:data && JSON.stringify(data)});
-  assert.match(await (await call('/')).text(),/Outlook settings/);
+  assert.match(await (await call('/')).text(),/mountInspector/);
+  assert.match(await (await call('/index.html')).text(),/Outlook settings/);
   assert.equal((await call('/api/outlook/connect',{kind:'work'})).status,200);
   assert.equal((await call('/api/outlook/finish',{})).status,200);
   await call('/api/outlook/add',{mailbox:'shared@example.org'});
   await call('/api/sync',{});
+  const {rows} = await (await call('/api/inspector/exchanges')).json();
+  assert.ok(rows.some(row=>row.operation==='oauth-code' && row.request.scope==='text'));
+  assert.ok(rows.some(row=>row.operation==='delta' && Number.isInteger(row.response.value?.items)));
+  assert.ok(!JSON.stringify(rows).includes('shared@example.org'));
   const feed=await (await call('/api/mail/changes?since=0')).json();
   const i=feed.changes.map(c=>c.item).find(i=>i.mailboxName==='shared@example.org');
   assert.equal(i.category,'invoice');

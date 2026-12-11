@@ -1,10 +1,12 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { CommandError } from './tree.mjs';
+import { incomingId } from './inspector.mjs';
 
 const asset = (file, type) => [type, readFileSync(new URL(file, import.meta.url))];
 const assets = new Map([
-  ['/', asset('../public/index.html', 'text/html; charset=utf-8')],
+  ['/', asset('../public/inspector.html', 'text/html; charset=utf-8')],
+  ['/dashboard', asset('../public/index.html', 'text/html; charset=utf-8')],
   ['/icon.svg', asset('../public/icon.svg', 'image/svg+xml')],
   ['/manifest.webmanifest', asset('../public/manifest.webmanifest', 'application/manifest+json')],
   ['/icon-192.png', asset('../public/icon-192.png', 'image/png')],
@@ -17,7 +19,7 @@ const dashboardAssets = new Map([
   ['/dashboard.css', 'text/css; charset=utf-8'],
 ]);
 
-export function waitingServer(service, trees, dashboard) {
+export function waitingServer(service, trees, dashboard, inspector) {
   const pending = new Set();
   let draining = false;
   const server = createServer((req, res) => {
@@ -33,9 +35,16 @@ export function waitingServer(service, trees, dashboard) {
   return server;
 
   async function handle(req, res) {
-    const json = (code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
+    const payload = {};
+    function json(code,value) {
+      payload.response = value;
+      res.writeHead(code, { 'Content-Type':'application/json', 'Cache-Control':'no-store' }).end(JSON.stringify(value));
+    }
     const pathname = req.url.split('?')[0];
     try {
+      if (await inspector?.handle(req,res)) return;
+      const op = incomingId(req.method,pathname);
+      if (op) inspector?.incoming(op,res,payload);
       if (req.method === 'GET') {
         if (pathname === '/api/health') return json(200, { ok: true, app: 'athena', workflow: 'waiting' });
         if (dashboardAssets.has(pathname)) {
@@ -69,6 +78,7 @@ export function waitingServer(service, trees, dashboard) {
         }
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
+        payload.request = receipt;
         if (tree) return json(200, trees.apply(tree[1], receipt));
         const ok = await service.applied(receipt?.id, receipt?.result);
         return json(ok ? 200 : 409, { ok });
