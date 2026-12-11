@@ -16,6 +16,7 @@ export async function inspectService(url) {
     const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(3500) });
     await response.body?.cancel();
     const headers = response.headers;
+    if (headers.has('x-atlas-loopback')) return {};
     return { up: true, preview: response.ok && headers.get('content-type')?.includes('text/html')
       && !headers.has('x-frame-options') && !/frame-ancestors/i.test(headers.get('content-security-policy') || '') };
   } catch { return {}; }
