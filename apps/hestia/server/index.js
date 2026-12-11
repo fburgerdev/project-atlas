@@ -1,3 +1,4 @@
+import * as gtd from './gtd.js';
 // The local server: serves the interface and the API it talks to.
 // Bound to this computer only (127.0.0.1); nothing here is reachable from outside.
 
@@ -13,6 +14,7 @@ import * as brain from './brain.js';
 import * as store from './store.js';
 import * as runner from './runner.js';
 import * as stack from './stack.js';
+import { publication, observeSaves } from './echo.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as chronos from './chronos.js';
@@ -65,6 +67,7 @@ import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 
 const config = loadConfig();
+gtd.init(config);
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
 
@@ -128,8 +131,8 @@ app.use((req, res, next) => {
 const pruner = createPruner({
   stateFile: path.join(DATA_DIR, 'prune-run.json'),
   vaultDir: config.brainDir,
-  protectedPaths: config.protectedPaths,
-  runAgent: (params) => runAgent({ ...params, fake: config.fake, usageKind: 'prune' }),
+  protectedPaths: [...config.protectedPaths, ...gtd.protectedTreePaths.map(p => brain.corePath(p))],
+  runAgent: (params) => runAgent({ ...params, systemAppend: [params.systemAppend, gtd.ownership].join('\n'), fake: config.fake, usageKind: 'prune' }),
   withWriter: brain.withWriter,
   pullForWriting: brain.pullForWriting,
   commitAndPush: brain.commitAndPush,
@@ -137,12 +140,13 @@ const pruner = createPruner({
   // A dry run of the push, or (the vault on Mnemo) an Atlas that answers as the data home.
   checkPush: () => brain.checkPublish(),
   checkPolicy: async () => {
-    const policy = buildPolicy({ mode: 'extract', cwd: config.brainDir, artifactsDir: null, protectedPaths: config.protectedPaths });
+    const protectedPaths = [...config.protectedPaths, ...gtd.protectedTreePaths.map(p => brain.corePath(p))];
+    const policy = buildPolicy({ mode: 'extract', cwd: config.brainDir, artifactsDir: null, protectedPaths });
     const probes = [
       ['Write', { file_path: path.join(config.brainDir, brain.coreName(), 'People', 'x.md'), content: 'x' }],
-      ['Edit', { file_path: path.join(config.brainDir, brain.coreName(), 'Projects Index.md'), old_string: 'a', new_string: 'b' }],
+      ['Edit', { file_path: path.join(config.brainDir, brain.coreName(), 'People', 'People Index.md'), old_string: 'a', new_string: 'b' }],
       ['Bash', { command: `rm "${brain.coreName()}/People/x.md"` }],
-      ['Bash', { command: `git mv "${brain.coreName()}/Projects/a.md" "Archive/Projects/a.md"` }],
+      ['Bash', { command: `git mv "${brain.coreName()}/People/a.md" "${brain.coreName()}/People/b.md"` }],
     ];
     for (const [tool, input] of probes) {
       const r = await policy(tool, input);
@@ -442,11 +446,15 @@ app.post('/api/speech/say', async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
-app.get('/api/projects', (req, res) => res.json(projects.projectTree()));
+app.get('/api/projects', async (req, res) => {
+  try { if (!gtd.legacyFixture()) await gtd.refresh(); res.json(projects.projectTree()); }
+  catch (error) { res.status(503).json({ error: error.message }); }
+});
 
 // Threads on every active project, every paused one, or on areas (one, or all).
-app.post('/api/projects/start', (req, res) => {
+app.post('/api/projects/start', async (req, res) => {
   try {
+    if (!gtd.legacyFixture()) await gtd.refresh();
     res.json(checkins.startCheckins(String(req.body.which || ''), String(req.body.name || '')));
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
@@ -688,9 +696,8 @@ app.put('/api/drafts/:key', (req, res) => {
 });
 store.events.on('thread-deleted', ({ id }) => { try { drafts.dropDraft(id); } catch { /* nothing to drop */ } });
 
-// Defer: not now, but it is his. The thread sleeps; the next brain update turns it into
-// a line in Next Actions.md and deletes it. Text sent along is kept as where he left off.
-app.post('/api/threads/:id/defer', (req, res) => {
+// A defer click commits the action to Athena before closing the thread.
+app.post('/api/threads/:id/defer', async (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
@@ -698,7 +705,7 @@ app.post('/api/threads/:id/defer', (req, res) => {
     const blocked = store.stackClosureError(thread);
     if (blocked) return res.status(409).json({ error: blocked });
     queue.recordDecision('requeued', thread);
-    res.json({ thread: nextActions.defer(thread.id, String(req.body?.text || '')) });
+    res.json({ thread: await nextActions.defer(thread.id, String(req.body?.text || '')) });
     drafts.clearDraft(thread.id); // what was in the box went along as where he left off
     runner.sign(thread.id, { again: true }).catch(() => {});
   } catch (err) { res.status(409).json({ error: err.message }); }
@@ -765,13 +772,15 @@ app.post('/api/threads/:id/retry', (req, res) => {
   try { res.json(runner.tryAgain(thread.id)); } catch (err) { res.status(409).json({ error: err.message }); }
 });
 // Next Actions, as sleeping threads; waking one makes it a thread in the inbox.
-app.get('/api/next-actions', (req, res) => res.json(nextActions.list()));
+app.get('/api/next-actions', async (req, res) => {
+  try { res.json(await nextActions.list()); } catch (error) { res.status(503).json({ error: error.message }); }
+});
 // An event that has not opened yet, opened now because he wants to prepare already.
 app.post('/api/events/:id/open', (req, res) => {
   try { res.json({ thread: events.openNow(req.params.id) }); } catch (err) { res.status(404).json({ error: err.message }); }
 });
-app.post('/api/next-actions/wake', (req, res) => {
-  try { res.json({ thread: nextActions.wake({ project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
+app.post('/api/next-actions/wake', async (req, res) => {
+  try { res.json({ thread: await nextActions.wake({ id: req.body?.id, project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
 });
 app.get('/api/usage', (req, res) => res.json(usageOverview()));
 // How much of the plan's five-hour and weekly limits is used (server/plan.js); null when unknown.
@@ -1262,6 +1271,13 @@ app.put('/api/threads/:id/notes', (req, res) => {
 });
 
 // ---------- cards ----------
+app.get('/api/echo/export', async (req, res, next) => {
+  if (!isLocal(req) || req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return res.sendStatus(403);
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await publication()); } catch (error) { next(error); }
+});
+if (!config.fake) observeSaves(config);
+
 app.get('/api/clarifications/answers', (req, res) => res.json({ answers: clarifications.answers(req.query.source) }));
 app.post('/api/threads/:id/clarification', (req, res) => {
   try { res.json({ thread: clarifications.answer(store.getThread(req.params.id), req.body) }); }
@@ -1388,8 +1404,13 @@ days.initDays(config, { mayRun: link.mayRunBackground, notesChanged: () => store
 events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.mailConnected() });
 // Mail Hermes marked "reply needed" becomes a reply thread within minutes (handoff.js).
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
-// Waiting For rows Hermes found answered or asked are changed in the brain within minutes (waitingfor.js).
-if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, brainRepo: config.brainRepo, config });
+// Refresh the Athena projection and reconcile its open questions on the active host.
+if (!gtd.legacyFixture()) {
+  const refreshTree = () => gtd.refresh().then(() => link.mayRunBackground() && nextActions.reconcileEarlierClicks()).catch(e => log('Athena GTD: ' + e.message));
+  refreshTree();
+  setInterval(refreshTree, 60_000).unref();
+}
+if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, config });
 if (!config.fake) {
   let busy = false;
   const poll = async () => {

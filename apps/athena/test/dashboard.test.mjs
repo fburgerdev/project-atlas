@@ -15,15 +15,10 @@ async function fixture(t) {
   const trees = treeStore(path.join(dir, 'trees'), directory);
   const counts = { reads: 0, polls: 0, answers: 0 };
   const service = {
-    async poll() { counts.polls++; },
-    async pullAnswers() { counts.answers++; },
+    async ready() { counts.reads++; },
+    async round() { counts.polls++; },
   };
-  const options = { dir, trees, service, settingsUrl: 'http://localhost:4700/#connections', mnemoUrl: 'http://mnemo.test',
-    readGraph: async url => {
-      assert.equal(url, options.mnemoUrl);
-      counts.reads++;
-      return { nodes: [{ id: 'p', parent: null, type: 'project', title: 'Graph ' + counts.reads }], source: 'Mnemo' };
-    } };
+  const options = { dir, trees, service, settingsUrl: 'http://localhost:4700/#connections' };
   const dashboard = dashboardService(options);
   const server = waitingServer(service, trees, dashboard);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -31,8 +26,9 @@ async function fixture(t) {
   return { dir, directory, trees, service, dashboard, counts, options, url: 'http://127.0.0.1:' + server.address().port };
 }
 
-test('browser load and refresh refetch Mnemo and share a scheduled check', async t => {
-  const { url, counts, dashboard, options, service } = await fixture(t);
+test('browser load reads the canonical tree and refresh shares a scheduled check', async t => {
+  const { url, counts, dashboard, options, service, trees } = await fixture(t);
+  const {id} = trees.apply('gtd',{op:'add',revision:0,type:'project',title:'Graph 1'});
   const first = await (await fetch(url + '/api/dashboard')).json();
   assert.equal(first.graph.nodes[0].title, 'Graph 1');
   assert.ok(first.instructions.app.includes('Athena'));
@@ -40,14 +36,15 @@ test('browser load and refresh refetch Mnemo and share a scheduled check', async
   assert.deepEqual(first.errors, []);
   let release, started;
   const entered = new Promise(resolve => { started = resolve; });
-  service.poll = () => { counts.polls++; started(); return new Promise(resolve => { release = resolve; }); };
+  service.round = () => { counts.polls++; started(); return new Promise(resolve => { release = resolve; }); };
   const scheduled = dashboard.round();
   await entered;
   const manual = dashboard.refresh();
   release();
   await Promise.all([scheduled, manual]);
-  assert.deepEqual(counts, { reads: 2, polls: 1, answers: 1 });
-  service.poll = async () => { counts.polls++; };
+  assert.deepEqual(counts, { reads: 2, polls: 1, answers: 0 });
+  service.round = async () => { counts.polls++; };
+  trees.apply('gtd',{op:'rename',revision:1,id,title:'Graph 3'});
   const fresh = await (await fetch(url + '/api/dashboard/refresh', { method: 'POST', headers: { origin: url } })).json();
   assert.equal(fresh.graph.nodes[0].title, 'Graph 3');
   assert.ok(fresh.changes.some(change => change.summary.includes('1 edited')));
@@ -71,14 +68,14 @@ test('offline graph and failed feed preserve other panels and answer reconsidera
   const { options, service, directory } = await fixture(t);
   await dashboardService(options).read();
   writeFileSync(path.join(directory, 'gtd.json'), 'broken');
-  service.poll = async () => { throw Error('unreachable'); };
-  const offline = dashboardService({ ...options, readGraph: async () => { throw Error('offline'); } });
+  service.round = async () => { throw Error('unreachable'); };
+  const offline = dashboardService(options);
   const payload = await offline.refresh();
-  assert.deepEqual(payload.graph, { source: 'Mnemo', nodes: [] });
+  assert.deepEqual(payload.graph, { source: 'Athena', nodes: [] });
   assert.ok(payload.instructions.app);
   assert.equal(payload.errors.length, 3);
-  assert.ok(payload.changes.some(change => change.summary.includes('Loaded 1')));
-  assert.equal(payload.connections.find(c => c.name === 'Hestia answers').status, 'Last check succeeded');
+  assert.ok(payload.changes.some(change => change.summary.includes('Loaded 0')));
+  assert.equal(payload.connections.find(c => c.name === 'Echo').status, 'Check failed');
 });
 
 test('active definition edits survive startup alongside existing trees and overrides', async t => {

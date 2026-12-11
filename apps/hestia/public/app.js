@@ -757,7 +757,7 @@ function nextNodes(withHead = false) {
     armedWake = '';
     button.disabled = true;
     try {
-      const out = await api('POST', '/api/next-actions/wake', { project: a.project, text: a.text });
+      const out = await api('POST', '/api/next-actions/wake', { id: a.id, project: a.project, text: a.text });
       S.threads.set(out.thread.id, out.thread);
       S.next = { ...S.next, actions: S.next.actions.filter((x) => x !== a) };
       openThread(out.thread.id);

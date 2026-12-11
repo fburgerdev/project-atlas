@@ -44,6 +44,7 @@ import { logToolRead } from './reads.js';
 import { readCardLog } from './cards.js';
 import { saveNow } from './datasync.js';
 import { getState, readPad, setState, writePad } from './state.js';
+import { ownership, protectedTreePaths } from './gtd.js';
 import * as nextActions from './nextactions.js';
 import { exportThreads } from './threadexport.js';
 import { exportWorkFiles } from './workfiles.js';
@@ -109,7 +110,7 @@ function setStep(step, tool = '') {
 // Threads with something Florian said or did that no brain update has seen yet.
 // Cards are not conversations; their outcomes are filed from the card log.
 // A deferred thread, or one woken from Next Actions, has something to file even with
-// nothing new said: its line in Next Actions.md.
+// nothing new said: preserve its context and completion in the transcript.
 const needsFiling = (t) => store.isUnfiled(t) || (t.deferred && !t.archived) || (t.nextAction && !t.nextAction.removed);
 const unfiledThreads = () => store.listThreads().filter((t) => t.kind !== 'card' && needsFiling(t));
 
@@ -250,8 +251,8 @@ async function writeThreads(dir, changed) {
       `Started: ${dateTimeDMY(thread.createdAt)}`,
       `Project or area: ${thread.project || 'none named'}`,
       `Closed by Florian: ${thread.state === 'done' ? 'yes' : 'no, still open'}`,
-      ...(thread.nextAction && !thread.nextAction.removed ? [`Woken from Next Actions: Florian started this thread from the line "${thread.nextAction.text}" under "${thread.nextAction.project || 'no project'}" in \`${brain.corePath('Next Actions.md')}\`. Remove that line from the file.`] : []),
-      ...(thread.deferred ? [`Deferred by Florian, ${dateTimeDMY(thread.deferredAt)}: he put this thread to sleep. File what it produced, then write its to-do as one line into \`${brain.corePath('Next Actions.md')}\` (see "Next actions" in your instructions). The app deletes the thread afterwards.`] : []),
+      ...(thread.nextAction ? [`Woken from Next Actions: Florian started this thread from the line "${thread.nextAction.text}" under "${thread.nextAction.project || 'no project'}".`] : []),
+      ...(thread.deferred ? [`Deferred by Florian on ${dateTimeDMY(thread.deferredAt)}.`] : []),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
       '',
       '## Files Claude made in this thread',
@@ -651,7 +652,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       provider,
       resume,
       cwd: brain.brainDir(),
-      systemAppend: 'You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
+      systemAppend: ownership + ' You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
       model: state.model,
       effort: state.effort,
       mode: 'extract',
@@ -660,7 +661,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       readDirs: [dir],
       // Threads/ is written by the app's export alone, and what is in Archive/ is frozen:
       // a note is moved there (git mv), never edited there.
-      protectedPaths: [...config.protectedPaths, brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(calendar ? [brain.corePath('Calendar.md')] : [])],
+      protectedPaths: [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(calendar ? [brain.corePath('Calendar.md')] : [])],
       title: `${mailOnly ? 'Gmail update' : 'Brain update'} ${dateDMY()}`,
       fake: config.fake,
       onEvent: (ev) => {

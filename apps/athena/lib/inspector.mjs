@@ -1,25 +1,27 @@
 const routes = [
   ['health','atlas','GET','/api/health','Check Athena availability','Atlas checks readiness and receives the workflow identity.'],
-  ['dashboard','client','GET','/api/dashboard','Read GTD dashboard','The dashboard loads the Mnemo graph and adds local instructions and connection results.'],
-  ['refresh','client','POST','/api/dashboard/refresh','Refresh GTD and evidence','Refresh joins the scheduled Hermes and Hestia checks before returning the updated graph.'],
-  ['work','hestia','GET','/api/waiting/work','Collect waiting work','Hestia requests pending questions and resolutions after Athena reconciles the Mnemo rows.'],
-  ['receipt','hestia','POST','/api/waiting/applied','Acknowledge resolution','Hestia reports the outcome after applying a resolution. Athena persists the receipt.'],
+  ['dashboard','client','GET','/api/dashboard','Read GTD dashboard','The dashboard reads the canonical Athena tree and local instructions.'],
+  ['refresh','client','POST','/api/dashboard/refresh','Refresh GTD and evidence','Refresh joins the scheduled Echo reconciliation before reading the tree.'],
+  ['work','hestia','GET','/api/waiting/work','Collect waiting work','Hestia presents pending questions.'],
+  ['receipt','hestia','POST','/api/waiting/applied','Acknowledge a legacy waiting decision','Legacy waiting services accept matching receipts. The GTD owner returns a conflict.'],
+  ['actions','hestia','GET','/api/next-actions','List sleeping actions','Return available next actions.'],
+  ['wake-action','hestia','POST','/api/next-actions/wake','Wake an action','Consume a sleeping action.'],
+  ['defer-action','hestia','POST','/api/next-actions/defer','Defer a thread','Place a confirmed next action into the tree.'],
+  ['echo-wake','atlas','POST','/api/echo/wake','Consume Echo publication','Reconcile published records from the durable cursor.'],
   ['workflows','chronos','GET','/api/trees','List workflows','Chronos enumerates workflows before reading their trees.'],
   ['tree','chronos','GET','/api/trees/:workflow','Read a workflow tree','Chronos reads ordered nodes with their definition and revision.'],
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
 ];
 const reads = [
-  ['discovery','atlas','/api/discovery/:name','Locate evidence sources','Athena resolves Hermes and Mnemo before retrieving evidence.'],
-  ['changes','hermes','/api/mail/changes','Poll changed messages','The scheduled check requests messages since its saved cursor.'],
-  ['original','hermes','/api/mail/evidence','Read original evidence','Athena requests the original message before assessing a potential match.'],
-  ['answers','hestia','/api/clarifications/answers','Read clarification answers','Athena checks Hestia for answers and reconsiders pending resolutions.'],
-  ['note','mnemo','/api/note','Read canonical notes','Athena retrieves waiting rows, GTD graph inputs and evidence context.'],
+  ['boundary','atlas','/api/echo/revision','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
+  ['changes','atlas','/api/echo/diff','Read Echo changes','Read a page of changed records between pinned revisions.'],
+  ['note','mnemo','/api/note','Read canonical notes','Athena imports the legacy GTD graph at its first published Echo boundary.'],
   ['search','mnemo','/api/search','Search for context','Athena searches Core for notes relevant to a waiting row.'],
   ['list','mnemo','/api/list','List graph sources','Athena lists area and project notes to assemble the GTD hierarchy.'],
 ];
 export const catalog = {
   app:'athena',
-  nodes:Object.entries({athena:'Athena',atlas:'Atlas',mnemo:'Mnemo',hermes:'Hermes',hestia:'Hestia',chronos:'Chronos',client:'Local client',codex:'Codex CLI'}).map(([id,title])=>({id,title})),
+  nodes:Object.entries({athena:'Athena',atlas:'Atlas',mnemo:'Mnemo',hestia:'Hestia',chronos:'Chronos',client:'Local client',codex:'Codex CLI'}).map(([id,title])=>({id,title})),
   operations:[
     ...routes.map(([id,from,method,route,title,description])=>({id,from,to:'athena',method,route,title,description,
       requestFields:['op','revision','result'],responseFields:['ok','revision','nodes','workflows','requests','resolutions','errors','error'],
@@ -31,12 +33,11 @@ export const catalog = {
   ],
 };
 for (const op of catalog.operations) {
-  op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',receipt:'JSON id and result',changes:'since and gmailSince cursors',original:'Provider and message evidence identifiers',answers:'source=athena',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',discovery:'Service name',assess:'Evidence and waiting-row context'}[op.id] || 'No parameters.';
+  op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
   op.access = op.id === 'health' ? 'Service health endpoint.' : op.to === 'athena' ?
     (op.id === 'refresh' || op.id === 'dashboard' ? 'Local dashboard client, same-origin browser requests allowed.' : 'Local service client without Origin or forwarding headers.') :
     ({codex:'Configured local Codex CLI.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);
-  if (op.id === 'refresh') op.sequence = [['client','athena','Refresh dashboard'],['athena','hermes','Poll changed messages'],['athena','hestia','Read clarification answers'],['athena','client','Return refreshed dashboard']];
-  if (op.id === 'dashboard') op.sequence = [['client','athena','Request dashboard'],['athena','mnemo','Read GTD graph'],['athena','client','Return graph with local instructions and connection status']];
+  if (op.id === 'refresh') op.sequence = [['client','athena','Refresh dashboard'],['athena','atlas','Read Echo changes'],['athena','client','Return refreshed dashboard']];
 }
 export function incomingId(method,path) {
   const template = /^\/api\/trees\/[a-z0-9-]+$/.test(path) ? '/api/trees/:workflow' : path;
@@ -69,7 +70,8 @@ export function dataChildren(trees,service,parent) {
   if (parent==='evidence' || parent.startsWith('evidence/')) return service.evidenceChildren(parent);
   const names=trees.workflows();
   if (parent==='trees') return names.map(name=>node('workflow/'+name,name));
-  const [prefix,name,id]=parent.split('/');
+  const [prefix,name,...parts]=parent.split('/');
+  const id = parts.length ? parts.join('/') : null;
   if(prefix!=='workflow' || !names.includes(name)) return [];
   const {nodes}=trees.read(name);
   const parents = new Set(nodes.map(n=>n.parent));

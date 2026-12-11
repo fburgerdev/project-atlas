@@ -180,6 +180,19 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
         return allow(input);
       }
       const command = String(input.command || '');
+      // Codex routes parsed reads through Read. Claude has Read/Glob/Grep.
+      // Keep just the literal single-file moves and removals needed for filing.
+      if (mode === 'extract' && protectedPaths.some(p => p.endsWith('/Next Actions.md'))) {
+        const bare = command.replace(/^cd "([^"]+)" && /, (prefix, dir) => path.resolve(dir) === path.resolve(cwd) ? '' : prefix);
+        const match = /^(git mv|git rm|rm) ("[^"]+"|'[^']+'|[^\s]+)(?: ("[^"]+"|'[^']+'|[^\s]+))?$/.exec(bare);
+        if (!match || Boolean(match[3]) !== (match[1] === 'git mv')) return deny('Use file tools for filing and reads. Shell only moves or removes named context files.');
+        for (const arg of match.slice(2).filter(Boolean)) {
+          const value = arg.replace(/^["']|["']$/g, '');
+          if (!/^[\p{L}\p{N}_/ .(),-]+\.md$/u.test(value) || value.startsWith('-')) return deny('Expected a literal Markdown path.');
+          const file = path.resolve(cwd, value);
+          if (!isInside(file, cwd) || protectedPaths.some(p => isInside(file, path.join(cwd, p)))) return deny('That path is protected.');
+        }
+      }
       if (GIT_HISTORY.test(command)) {
         return deny('Do not use git here beyond "git mv" and "git rm": the app commits and pushes when you finish.');
       }

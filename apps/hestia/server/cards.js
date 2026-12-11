@@ -1,3 +1,4 @@
+import * as gtd from './gtd.js';
 // Opportunity and chase cards.
 //
 // A card is one finished message in the queue: a LinkedIn note, a first mail, a
@@ -199,6 +200,8 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     const mailAccount = google.gmailJob({ onAccount: account => { gmailAccount = account; } });
     const result = await runAgent({
       prompt: readPrompt('cards.md', {
+        actions: JSON.stringify(gtd.snapshot().nodes.filter(n => n.type === 'next-action' && n.state === 'active' && !n.archived)),
+        waiting: JSON.stringify(gtd.snapshot().nodes.filter(n => n.type === 'waiting-for' && n.state === 'waiting' && !n.archived)),
         today: todayLine(),
         count: String(wantCards ? Math.max(1, Number(config.cards.perRun) || 3) : 0),
         calendar: calendarOn() ? readPrompt('cards-calendar.md').trim() : 'The calendar is not connected. Skip this part.',

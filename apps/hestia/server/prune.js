@@ -82,7 +82,7 @@ export function coreFolder(vaultDir) {
 const actionFiles = (core) => ['Calendar', 'Next Actions', 'Waiting For', 'Someday'].map((n) => `${core}/${n}.md`);
 
 // The parts, from what is in the vault right now. Fixed when the run starts.
-export function planParts(vaultDir, size = PART_SIZE) {
+export function planParts(vaultDir, size = PART_SIZE, protectedPaths = []) {
   const parts = [];
   const chunked = (label, files) => {
     const n = Math.max(1, Math.ceil(files.length / size));
@@ -111,7 +111,9 @@ export function planParts(vaultDir, size = PART_SIZE) {
       `Also read the four action files (${ACTION_FILES.map((f) => `\`${f}\``).join(', ')}) against the rest of \`${core}/\`: a line that is plainly done, overtaken or past its date goes under Questions. Do not change them.`,
     ].join('\n\n'),
   });
-  return parts.map((p, i) => ({ key: `p${i + 1}`, ...p, status: 'pending', attempts: 0, commit: '', pushed: false, written: '', questions: '', error: '' }));
+  const permitted = f => !protectedPaths.some(p => f === p || f.startsWith(p + '/'));
+  const planned = parts.map(p => ({ ...p, files: p.files.filter(permitted), ...(protectedPaths.length && p.extra ? { extra: 'Bring the listed non-GTD indexes up to date.' } : {}) })).filter(p => p.files.length);
+  return planned.map((p, i) => ({ key: `p${i + 1}`, ...p, status: 'pending', attempts: 0, commit: '', pushed: false, written: '', questions: '', error: '' }));
 }
 
 // The final message of one part.
@@ -388,7 +390,7 @@ export function createPruner(deps) {
         loop();
         return { started: true, resumed: true };
       }
-      const parts = planParts(vaultDir);
+      const parts = planParts(vaultDir, PART_SIZE, deps.protectedPaths);
       run = { id: new Date(now()).toISOString().replace(/[:.]/g, '-'), startedAt: now(), deadline: Number(deadline) || deadlineAfter(now()), checked: 0, parts, waits: [] };
       save();
       log(`prune: starting, ${parts.length} parts, deadline ${new Date(run.deadline).toISOString()}`);

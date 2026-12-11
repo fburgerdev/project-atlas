@@ -1,3 +1,4 @@
+import * as gtd from './gtd.js';
 // The vault's areas and projects, as the app shows them.
 //
 // The list is read from Core/Projects/Projects Index.md in the app's clone. The app
@@ -77,10 +78,10 @@ function noteChanged(name) {
 // whether it has open threads, and when Florian last dealt with it (his latest message
 // in one of its threads, or the last change to its note in the vault).
 export function projectTree() {
-  const file = indexFile();
-  if (!file) return { groups: [], missing: true };
+  const file = gtd.legacyFixture() && indexFile();
+  if (gtd.legacyFixture() && !file) return { groups: [], missing: true };
   try { followRenames(); } catch { /* the outline shows what it can */ }
-  const groups = withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8')));
+  const groups = file ? withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8'))) : gtd.groups();
   const threads = store.listThreads().filter((t) => t.project && t.kind !== 'card');
   const stats = (name) => {
     const mine = threads.filter((t) => t.project === name);
@@ -92,7 +93,7 @@ export function projectTree() {
   for (const g of groups) {
     if (g.isArea) Object.assign(g, stats(g.name));
     for (const p of g.projects) {
-      const status = statusOf(p.name);
+      const status = p.status || statusOf(p.name);
       Object.assign(p, stats(p.name), { status, paused: status === 'paused' || status === 'blocked' });
     }
     if (g.isArea) g.touched = Math.max(g.touched, ...g.projects.map((p) => p.touched));
@@ -165,6 +166,7 @@ export function peopleList() {
 
 let somedayCache = { head: null, list: [] };
 export function somedayList() {
+  if (!gtd.legacyFixture()) return gtd.snapshot().nodes.filter(n => !n.archived && (n.type === 'someday' || n.state === 'someday')).map(n => ({ text: n.title, short: n.title, parked: false, touched: 0 }));
   const head = brain.brainStatus().head;
   if (somedayCache.head === head && head) return somedayCache.list;
   const SOMEDAY = brain.corePath('Someday.md');
@@ -202,7 +204,16 @@ export function projectContext(name) {
     // thread starts without it, rather than not at all.
     try { out.push({ path: f.path, text: fs.readFileSync(f.full, 'utf8') }); } catch { /* gone this moment */ }
   };
+  if (!gtd.legacyFixture() && !/[\\/]/.test(name)) {
+    const f = brain.readVaultFile(brain.corePath('Context/' + name + '.md'));
+    if (f) out.push({ path: brain.corePath('Context/' + name + '.md'), text: fs.readFileSync(f.full, 'utf8') });
+  }
   add(name);
+  if (!gtd.legacyFixture()) {
+    const area = gtd.groups().find(g => g.isArea && g.projects.some(p => p.name === name));
+    if (area) add(area.name);
+    return out;
+  }
   const file = indexFile();
   if (file) {
     const area = parseIndex(fs.readFileSync(file.full, 'utf8')).find((g) => g.isArea && g.projects.some((p) => p.name === name));
@@ -258,6 +269,7 @@ export function renamedTo(name) {
 // when nothing changed: it looks at the history once per vault state.
 let followedAt = null;
 export function followRenames() {
+  if (!gtd.legacyFixture()) return 0;
   const head = brain.brainStatus().head;
   if (!head || followedAt === head) return 0;
   followedAt = head;
@@ -275,6 +287,15 @@ export function followRenames() {
 // The GitHub repo a project or area note names on its optional `repo:` line, or ''.
 export function repoOf(name) {
   if (!name) return '';
+  if (!gtd.legacyFixture()) {
+    const node = gtd.snapshot().nodes.find(n => n.title === name && ['project', 'area'].includes(n.type));
+    const context = projectContext(name).filter(f => f.path.endsWith('/' + name + '.md')).map(f => f.text);
+    for (const text of [...context, node?.details?.text || '']) {
+      const repo = /^repo:\s*`?([^`\s,]+)`?/im.exec(text)?.[1];
+      if (repo) return repo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
+    }
+    return '';
+  }
   const f = brain.resolveWikilink(name);
   if (!f) return '';
   try {
@@ -287,17 +308,21 @@ export function repoOf(name) {
 export function isKnownProject(name) {
   if (!name) return false;
   if (name === 'Someday' || peopleList().some((p) => p.name === name)) return true;
+  if (!gtd.legacyFixture()) return gtd.groups().some(g => g.isArea && g.name === name || g.projects.some(p => p.name === name));
   const file = indexFile();
   if (!file) return false;
   return withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8'))).some((g) => (g.isArea && g.name === name) || g.projects.some((p) => p.name === name));
 }
 
 // Every project and area with the area it belongs to (an area with itself).
-export function areaOfProject() {
+function projectGroups() {
+  if (!gtd.legacyFixture()) return gtd.groups();
   const file = indexFile();
+  return file ? withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8'))) : [];
+}
+export function areaOfProject() {
   const out = new Map();
-  if (!file) return out;
-  for (const g of withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8')))) {
+  for (const g of projectGroups()) {
     if (g.isArea) out.set(g.name, g.name);
     for (const p of g.projects) if (!out.has(p.name)) out.set(p.name, g.isArea ? g.name : '');
   }
@@ -307,10 +332,8 @@ export function areaOfProject() {
 // Every project and area by name, with what the index says about it, for telling which
 // one a thread is about.
 export function projectChoices() {
-  const file = indexFile();
-  if (!file) return [];
   const out = [];
-  for (const g of withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8')))) {
+  for (const g of projectGroups()) {
     if (g.isArea) out.push({ name: g.name, line: `${g.name} (area)` });
     for (const p of g.projects) out.push({ name: p.name, line: `${p.name}${p.about ? `: ${p.about}` : ''}${g.isArea ? ` (in ${g.name})` : ''}` });
   }
@@ -339,6 +362,7 @@ export function parseRanks(text) {
   return out;
 }
 export function areaRanks() {
+  if (!gtd.legacyFixture()) return parseRanks(gtd.snapshot().nodes.find(n => n.type === 'horizon-30000')?.details?.text || '');
   const file = brain.readVaultFile(brain.corePath('Horizons/30,000 ft Goals.md'));
   if (!file) return new Map();
   try { return parseRanks(fs.readFileSync(file.full, 'utf8')); } catch { return new Map(); }

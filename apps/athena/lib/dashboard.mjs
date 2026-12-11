@@ -7,8 +7,7 @@ function shared(task) {
   return () => running ??= Promise.resolve().then(task).finally(() => { running = undefined; });
 }
 
-export function dashboardService({ dir, service, trees, mnemoUrl, settingsUrl,
-  readGraph = async base => (await import('./gtd-graph.mjs')).readGtdGraph(base),
+export function dashboardService({ dir, service, trees, settingsUrl,
   appFile = new URL('../AGENTS.md', import.meta.url) }) {
   const file = path.join(dir, 'dashboard-history.json');
   let state = { changes: [], graph: null };
@@ -33,10 +32,10 @@ export function dashboardService({ dir, service, trees, mnemoUrl, settingsUrl,
     } catch { saveError = 'Cannot save dashboard history'; }
   }
   const graphRead = shared(async () => {
-    const graph = await readGraph(mnemoUrl);
-    if (graph?.source !== 'Mnemo' || !Array.isArray(graph.nodes)) throw new Error('Invalid graph response');
+    await service.ready();
+    const graph = {source:'Athena', nodes:trees.read('gtd').nodes};
     const previous = state.graph;
-    if (!previous) record('Loaded ' + graph.nodes.length + ' GTD items from Mnemo', graph.nodes);
+    if (!previous) record('Loaded ' + graph.nodes.length + ' GTD items from Athena', graph.nodes);
     else if (JSON.stringify(previous) !== JSON.stringify(graph.nodes)) {
       const before = new Map(previous.map(node => [node.id, JSON.stringify(node)]));
       let added = 0, edited = 0;
@@ -51,36 +50,27 @@ export function dashboardService({ dir, service, trees, mnemoUrl, settingsUrl,
     }
     return graph;
   });
-  let checks = [
-    { name: 'Hermes feed', status: 'Not checked yet' },
-    { name: 'Hestia answers', status: 'Not checked yet' },
-  ];
+  let checks = [{ name: 'Echo', status: 'Not checked yet' }];
   let roundErrors = [];
   const round = shared(async () => {
-    const results = [], errors = [];
-    for (const [name, method] of [['Hermes feed', 'poll'], ['Hestia answers', 'pullAnswers']]) {
-      try {
-        await service[method]();
-        results.push({ name, status: 'Last check succeeded' });
-      } catch (error) {
-        console.error(method === 'poll' ? 'Athena feed:' : 'Athena answers:', error.message);
-        results.push({ name, status: 'Check failed' });
-        errors.push(name + ' check failed');
-      }
+    try {
+      await service.round();
+      checks = [{name:'Echo',status:'Last check succeeded'}];
+      roundErrors = [];
+    } catch (error) {
+      console.error('Athena Echo:', error.message);
+      checks = [{name:'Echo',status:'Check failed'}];
+      roundErrors = ['Echo check failed'];
     }
-    checks = results;
-    roundErrors = errors;
   });
   async function snapshot(refresh = false) {
     const errors = [];
-    const [graph] = await Promise.all([
-      graphRead().catch(() => {
-        errors.push('Could not read the current GTD graph from Mnemo');
-        return { source: 'Mnemo', nodes: [] };
-      }),
-      refresh ? round() : undefined,
-    ]);
-    const connections = [{ name: 'Mnemo', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks];
+    if (refresh) await round();
+    const graph = await graphRead().catch(() => {
+      errors.push('Could not read the current GTD graph from Athena');
+      return { source:'Athena', nodes:[] };
+    });
+    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks];
     errors.push(...roundErrors);
     if (refresh) record(errors.length ? 'Refresh incomplete: ' + errors.join('. ') : 'Refreshed GTD, checked the feed and reconsidered answers');
     const instructions = { app: '', workflow: '' };
