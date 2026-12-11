@@ -8,6 +8,9 @@ const assets = new Map([
   ['/app.js', ['public/app.js', 'text/javascript']],
   ['/style.css', ['public/style.css', 'text/css']],
   ['/icon.svg', ['public/icon.svg', 'image/svg+xml']],
+  ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
+  ['/icon-192.png', ['public/icon-192.png', 'image/png']],
+  ['/icon-512.png', ['public/icon-512.png', 'image/png']],
   ...['tokens', 'components'].map(name => ['/lib-ui/' + name + '.css', ['../../packages/lib-ui/' + name + '.css', 'text/css']]),
 ]);
 

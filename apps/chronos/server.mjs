@@ -15,7 +15,7 @@ const types = {
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.svg': 'image/svg+xml',
-  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json',
 };
 const keyFile = () =>
   process.env.CHRONOS_KEY_FILE || path.join(os.homedir(), '.config', 'atlas', 'chronos.key');
