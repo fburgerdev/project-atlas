@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CommandError, editTree } from './tree.mjs';
 import { eligible } from './echo-client.mjs';
+import { mergeGtdImport } from './gtd-graph.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const requireInput = (ok, message) => { if (!ok) throw new CommandError(message); };
@@ -17,19 +18,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     const { nodes } = await importGraph(cursor);
     trees.transaction('gtd', (tree, definition) => {
       if (tree.echo) return;
-      const ids = new Set(tree.nodes.map(n => n.id));
-      for (const node of nodes) {
-        if (ids.has(node.id)) {
-          const existing = tree.nodes.find(n => n.id === node.id);
-          if (existing.type !== node.type) throw Error('Conflicting imported node identity');
-          existing.details = {...node.details,...existing.details};
-          continue;
-        }
-        const type = definition.types[node.type];
-        if (!type) throw Error('Unknown imported GTD type');
-        tree.nodes.push({ state: type.initial, ...node });
-        ids.add(node.id);
-      }
+      tree.nodes = mergeGtdImport(tree.nodes, nodes, definition);
       tree.echo = { boundary: cursor, cursor, evidence: {}, requests: {}, actions: {} };
       return {};
     });

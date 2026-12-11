@@ -91,7 +91,8 @@ export function workflowDirectory(dataHome, override) {
   const active = JSON.parse(readFileSync(file,'utf8'));
   const defaults = JSON.parse(readFileSync(new URL('gtd.json',bundled),'utf8'));
   const missing = Object.keys(defaults.types).filter(type => !Object.hasOwn(active.types,type));
-  if (missing.length) {
+  if (missing.length || Object.hasOwn(active.types, 'calendar')) {
+    delete active.types.calendar;
     for (const type of missing) active.types[type] = defaults.types[type];
     writeFileSync(file+'.tmp',JSON.stringify(active,null,2)+'\n',{flush:true});
     renameSync(file+'.tmp',file);
@@ -108,6 +109,7 @@ export function treeStore(directory, definitions = bundled) {
       const definition = JSON.parse(readFileSync(source, 'utf8'));
       if (workflow === 'gtd') {
         const defaults = JSON.parse(readFileSync(new URL(filename, bundled), 'utf8'));
+        delete definition.types.calendar;
         for (const [type, spec] of Object.entries(defaults.types)) definition.types[type] ??= spec;
       }
       return definition;
@@ -126,6 +128,7 @@ export function treeStore(directory, definitions = bundled) {
       if (error.code !== 'ENOENT') throw error;
       tree = { revision: 0, nodes: [] };
     }
+    if (workflow === 'gtd') tree.nodes = tree.nodes.filter(node => node.type !== 'calendar');
     return { definition, ...tree };
   }
   function transaction(workflow, fn) {

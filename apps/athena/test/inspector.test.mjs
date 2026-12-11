@@ -27,6 +27,7 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
     ['hestia','POST','/api/next-actions/defer'],['atlas','POST','/api/echo/wake'],
   ];
   const outgoing=[
+    ['atlas','/api/discovery/:name'],['chronos','/api/entries'],
     ['hermes','/api/mail/changes'],['hermes','/api/mail/evidence'],['hermes','/api/mail/waiting'],['hermes','/api/mail/waiting/:id/done','POST'],
     ['mnemo','/api/note'],['mnemo','/api/list'],['mnemo','/api/search'],['atlas','/api/echo/revision'],['atlas','/api/echo/diff'],
   ];
