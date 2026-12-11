@@ -9,6 +9,7 @@
   "env": {},
   "linux": {
     "install": [
+      "node server/launch.js",
       "npm ci --omit=dev"
     ],
     "start": "node server/index.js"

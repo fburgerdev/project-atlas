@@ -20,6 +20,7 @@ import * as spotify from './spotify.js';
 import * as pi from './pi.js';
 import { lifecycle } from './lifecycle.js';
 import { checkLaunch } from './launch.js';
+import { checkLyraCredentials } from './handover.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.PORT || 4800);
@@ -27,7 +28,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DATA = process.env.MUSIC_DATA || path.join(os.homedir(), '.local/share/app-music-ai');
 const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 
-checkLaunch(DATA);
+if (checkLaunch(DATA)) checkLyraCredentials(DATA);
 const jobs = lifecycle();
 const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
@@ -366,7 +367,7 @@ if (process.send) {
 }
 server.listen(PORT, HOST, () => {
   if (jobs.closed) return;
-  if (process.connected) process.send({ atlas: 'ready' });
+  if (process.connected) process.send({ atlas: 'ready', port: server.address().port });
   log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
   jobs.run(pollPlayer);
   if (spotify.connected(db)) queueLoop = queue.loop(db, spApi, log, jobs);

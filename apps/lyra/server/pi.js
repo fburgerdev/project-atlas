@@ -32,10 +32,12 @@ export async function ensureSpeaker({ waitMs = 14000 } = {}) {
   if (!s) return { ok: true, speaker: null };
   if (await isConnected(s.mac)) return { ok: true, speaker: s.name };
   const t0 = Date.now();
-  bt(['connect', s.mac], waitMs);
-  while (Date.now() - t0 < waitMs) {
-    await sleep(1500);
-    if (await isConnected(s.mac)) { await sleep(800); return { ok: true, speaker: s.name }; }
-  }
-  return { ok: false, speaker: s.name };
+  const connecting = bt(['connect', s.mac], waitMs);
+  try {
+    while (Date.now() - t0 < waitMs) {
+      await sleep(1500);
+      if (await isConnected(s.mac)) { await sleep(800); return { ok: true, speaker: s.name }; }
+    }
+    return { ok: false, speaker: s.name };
+  } finally { await connecting; }
 }
