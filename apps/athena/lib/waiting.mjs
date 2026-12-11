@@ -196,6 +196,17 @@ export function waitingService({ dir, note, changes, answers, assessMessage, ass
     }
     return false;
   });
-  return { poll, pullAnswers, work, applied };
+  function evidenceChildren(parent) {
+    if (parent === 'evidence') {
+      const assessed = new Set(Object.values(state.items).flatMap(item=>item.decisions.map(d=>d.rowId)));
+      return Object.values(state.rows).map(({row}) => ({
+        id:'evidence/'+row.id, title:row.person+' · '+row.waitingOn, hasChildren:assessed.has(row.id)
+      }));
+    }
+    const id = parent.slice('evidence/'.length);
+    if (!Object.hasOwn(state.rows,id)) return [];
+    return decisions(state,id).map(d => ({id:d.id,title:[d.outcome,d.reason,d.question].filter(Boolean).join(' · '),hasChildren:false}));
+  }
+  return { poll, pullAnswers, work, applied, evidenceChildren };
 }
 

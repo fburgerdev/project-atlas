@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Athena</title><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/packages/lib-ui/tokens.css"><link rel="stylesheet" href="/packages/lib-ui/inspector.css">
+<style>body{background:var(--sunken);color:var(--text);margin:0}main{max-width:60rem;margin:1.5rem auto;padding:0 1rem}header{display:flex;align-items:center;gap:1rem}header a{margin-left:auto;color:inherit}</style></head>
+<body><main><header><img src="/icon.svg" width="48" height="48" alt=""><h1>Athena</h1><a href="/dashboard">GTD dashboard</a></header>
+<div id="inspector"></div></main><script type="module">
+import {mountInspector} from '/packages/lib-ui/inspector.js';
+mountInspector(document.querySelector('#inspector'));
+</script></body></html>

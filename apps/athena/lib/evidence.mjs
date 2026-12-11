@@ -24,7 +24,7 @@ clarify for a genuinely ambiguous answer. Interpret yes/no against the actual qu
 
 // Hestia's installation supplies the signed-in Codex CLI. A standalone Athena can
 // point at its executable or use codex on PATH. Prompt data travels over stdin.
-async function codex(instructions, data) {
+export async function codex(instructions, data) {
   let bin = process.env.ATHENA_CODEX_BIN || process.env.APP_AI_CODEX_BIN;
   const args = [];
   if (!bin) {
