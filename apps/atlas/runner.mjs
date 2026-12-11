@@ -15,6 +15,7 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertPortFree, drainChild, transferFences, transferReason } from './transfer-lifecycle.mjs';
 
 export const RESTART_CODE = 75;
 
@@ -82,13 +83,18 @@ function commandLine(pid) {
   });
 }
 
-export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', log = () => {}, onSelfChanged = () => {} }) {
+export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', launchAllowed = () => true, log = () => {}, onSelfChanged = () => {} }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
   try { last = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
   const saveLast = () => { try { fs.writeFileSync(stateFile, JSON.stringify(last, null, 2)); } catch {} };
   let stopping = false;
+  let initialized = false;
+  const fences = transferFences(stateFile + '.transfer-fences');
+  const acquiredAthena = stateFile + '.acquired-athena';
+  const emptyApp = name => ({ name, manifest: null, port: null, child: null, state: 'stopped', since: 0, restarts: 0, error: null, stopped: false });
+  const idleWhenFenced = new Set();
 
   const savePids = () => {
     const pids = Object.fromEntries([...apps.values()].filter((a) => a.child).map((a) => [a.name, a.child.pid]));
@@ -103,6 +109,24 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     try { pids = JSON.parse(fs.readFileSync(pidFile, 'utf8')); } catch { return; }
     for (const [name, pid] of Object.entries(pids)) {
       if (!names.includes(name)) continue;
+      if (fences.held(name)) continue;
+      if (name === 'athena') {
+        // A supervised Athena drains on IPC disconnect. Its HTTP listener can close
+        // before the final write. Wait for the process itself, including on Windows.
+        const alive = () => {
+          if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+          try { process.kill(pid, 0); return true; }
+          catch (e) { return e.code !== 'ESRCH'; }
+        };
+        const until = Date.now() + 15000;
+        while (alive() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100));
+        if (alive()) {
+          fences.hold(name);
+          apps.get(name).error = 'Cannot verify exit of Athena from previous runner';
+          log('run: Athena fenced because its previous process may still be writing');
+        }
+        continue;
+      }
       const line = (await commandLine(pid)).toLowerCase();
       if (!line || !line.includes('node')) continue;
       if (!(await portHeldBy(apps.get(name), pid))) continue;
@@ -144,6 +168,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   function start(name) {
     const a = apps.get(name);
     if (!a || a.child || stopping) return;
+    if (fences.held(name) || !launchAllowed(name)) { a.state = 'fenced'; return; }
     let manifest;
     try { manifest = a.manifest = manifestOf(name); } catch (e) { a.state = 'broken'; a.error = 'atlas.json: ' + e.message; return; }
     const local = manifest.local || {};
@@ -155,7 +180,12 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     fs.mkdirSync(logDir, { recursive: true });
     const out = fs.openSync(path.join(logDir, `${name}.log`), 'a');
     fs.writeSync(out, `\n=== ${new Date().toISOString()} start\n`);
-    const child = spawn(bin === 'node' ? process.execPath : bin, args, { cwd: path.join(repo, 'apps', name), env, windowsHide: true, stdio: ['ignore', out, out] });
+    const ipc = name === 'athena' && manifest.transfer?.lifecycle === 'athena-ipc-v1';
+    const child = spawn(bin === 'node' ? process.execPath : bin, args, { cwd: path.join(repo, 'apps', name), env, windowsHide: true, stdio: ipc ? ['ignore', out, out, 'ipc'] : ['ignore', out, out] });
+    a.ipcReady = false;
+    if (ipc) child.on('message', msg => {
+      if (msg?.atlas === 'ready' && a.child === child) a.ipcReady = true;
+    });
     fs.closeSync(out);
     a.child = child; a.state = 'starting'; a.since = Date.now(); a.error = null;
     a.version = undefined;
@@ -167,6 +197,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     child.on('exit', (code, signal) => {
       a.child = null;
       savePids();
+      if (fences.held(name)) { a.state = 'fenced'; return; }
       if (stopping || a.stopped) { a.state = 'stopped'; return; }
       a.state = 'crashed';
       a.error = `stopped with ${signal || 'code ' + code}`;
@@ -183,7 +214,13 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     if (!a) return Promise.resolve();
     clearTimeout(a.retry);
     a.stopped = true;
+    if (a.drain) return a.drain;
+    if (fences.held(name) && a.child) return transfer.quiesce(name);
     if (!a.child) { a.state = 'stopped'; return Promise.resolve(); }
+    if (a.child.send && name === 'athena') {
+      a.drain = drainChild(a.child).finally(() => { a.drain = null; });
+      return a.drain;
+    }
     return new Promise((resolve) => {
       const c = a.child;
       const done = setTimeout(() => { try { c.kill('SIGKILL'); } catch {} resolve(); }, 8000);
@@ -193,6 +230,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   }
 
   async function restart(name, { reinstall = false } = {}) {
+    if (fences.held(name)) return;
     await stop(name);
     const a = apps.get(name);
     a.stopped = false; a.restarts = 0;
@@ -204,7 +242,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const a = apps.get(name);
     if (!a?.child || !a.port) return false;
     const h = a.manifest?.health || '/';
-    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) }).then((r) => r.status < 500, () => false);
+    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) }).then((r) => name === 'athena' ? r.ok : r.status < 500, () => false);
     if (a.child) a.state = ok ? 'up' : (Date.now() - a.since < 60_000 ? 'starting' : 'not answering');
     return ok;
   }
@@ -213,10 +251,11 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const now = new Date();
     for (const a of apps.values()) {
       const timers = (a.manifest?.local?.timers || []).map((t) => ({ ...t, id: `${a.name}:${t.post}` }));
-      if (!timers.length || !a.child) continue;
+      if (!timers.length || !a.child || fences.held(a.name)) continue;
       const due = dueTimers(timers, last, now);
       if (!due.length || !(await health(a.name))) continue;
       for (const t of due) {
+        if (fences.held(a.name)) break;
         last[t.id] = t.at ? key(now) : now.toISOString();
         saveLast();
         log(`run: ${a.name} timer ${t.post}`);
@@ -278,13 +317,16 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   }
 
   async function init() {
-    for (const name of names) apps.set(name, { name, manifest: null, port: null, child: null, state: 'stopped', since: 0, restarts: 0, error: null, stopped: false });
+    if (fs.existsSync(acquiredAthena) && !names.includes('athena')) names.push('athena');
+    for (const name of names) apps.set(name, emptyApp(name));
     await clearLeftovers();
     for (const name of names) {
+      if (fences.held(name)) { apps.get(name).state = 'fenced'; continue; }
       if (!fs.existsSync(path.join(repo, 'apps', name, 'atlas.json'))) { apps.get(name).state = 'broken'; apps.get(name).error = 'no such app in the repo'; continue; }
       if (!(await install(name))) { apps.get(name).state = 'broken'; apps.get(name).error = 'npm ci failed'; continue; }
       start(name);
     }
+    initialized = true;
   }
 
   async function stopAll() { stopping = true; await Promise.all([...apps.keys()].map(stop)); }
@@ -292,9 +334,10 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   // Installing on this machine from Atlas: the app joins the ones run here, and starts.
   async function add(name) {
     if (!/^[a-z0-9-]+$/.test(name)) throw new Error('bad app name');
+    if (fences.held(name)) throw new Error('App launch fenced by transfer');
     if (!fs.existsSync(path.join(repo, 'apps', name, 'atlas.json'))) throw new Error('no such app in the repo');
     if (apps.has(name) && apps.get(name).child) return;
-    apps.set(name, { name, manifest: null, port: null, child: null, state: 'stopped', since: 0, restarts: 0, error: null, stopped: false });
+    apps.set(name, emptyApp(name));
     if (!names.includes(name)) names.push(name);
     if (!(await install(name))) { apps.get(name).state = 'broken'; apps.get(name).error = 'npm ci failed'; throw new Error('npm ci failed'); }
     start(name);
@@ -302,7 +345,9 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
 
   // Taking it off this machine: it stops and is no longer run here; its data stays.
   async function remove(name) {
+    if (fences.held(name)) throw new Error('App is fenced by transfer');
     await stop(name);
+    if (name === 'athena') fs.rmSync(acquiredAthena, { force: true });
     apps.delete(name);
     const i = names.indexOf(name);
     if (i >= 0) names.splice(i, 1);
@@ -313,5 +358,76 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     return [...apps.values()].map((a) => ({ name: a.name, port: a.port, state: a.state, since: a.since ? new Date(a.since).toISOString() : null, error: a.error, pid: a.child?.pid || null }));
   }
 
-  return { status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove, has: (n) => apps.has(n), names: () => [...names] };
+  function inspect(name) {
+    const a = apps.get(name);
+    let reason;
+    if (!initialized || stopping) reason = 'Runner is starting or shutting down';
+    else if (!a && name !== 'athena') reason = 'App is outside the configured Atlas runner';
+    else {
+      try { reason = transferReason(name, manifestOf(name)); }
+      catch { reason = 'App manifest is unavailable'; }
+    }
+    if (!reason && a?.child && !a.ipcReady) reason = 'App has not acknowledged supervised startup';
+    return { supported: !reason, reason, running: !!a?.child, fenced: fences.held(name) };
+  }
+
+  const transfer = {
+    inspect,
+    fence(name) {
+      const state = inspect(name);
+      if (!state.supported) throw new Error(state.reason);
+      if (!state.fenced) {
+        fences.hold(name);
+        if (!state.running) idleWhenFenced.add(name);
+      }
+      if (!apps.has(name)) apps.set(name, emptyApp(name));
+      clearTimeout(apps.get(name).retry);
+    },
+    async quiesce(name) {
+      if (!fences.held(name)) throw new Error('Fence the app before quiescing it');
+      if (transferReason(name, manifestOf(name))) throw new Error('Unsupported app lifecycle');
+      if (!apps.has(name)) apps.set(name, emptyApp(name));
+      const a = apps.get(name);
+      if (!fences.drained(name)) {
+        if (a.child) {
+          if (!a.ipcReady) throw new Error('Unverified app process');
+          await (a.drain ??= drainChild(a.child).finally(() => { a.drain = null; }));
+        } else if (!idleWhenFenced.has(name)) throw new Error('Previous app drain could not be verified');
+        await assertPortFree(manifestOf(name).port);
+        fences.finish(name);
+        idleWhenFenced.delete(name);
+      } else await assertPortFree(manifestOf(name).port);
+      a.state = 'fenced';
+    },
+    async activate(name) {
+      const state = inspect(name);
+      if (!state.supported) throw new Error(state.reason);
+      if (state.running && !state.fenced) return;
+      if (!state.fenced || !fences.drained(name)) throw new Error('Activation requires a verified drain');
+      await assertPortFree(manifestOf(name).port);
+      if (!apps.has(name)) apps.set(name, emptyApp(name));
+      const a = apps.get(name);
+      if (stopping) throw new Error('Runner is shutting down');
+      a.stopped = false;
+      if (!names.includes(name)) {
+        fs.writeFileSync(acquiredAthena, '', { flush: true });
+        names.push(name);
+      }
+      fences.release(name);
+      try {
+        start(name);
+        const child = a.child;
+        const deadline = Date.now() + 15000;
+        while (child && child === a.child && !a.ipcReady && Date.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 50));
+        if (!child || child !== a.child || !a.ipcReady || !(await health(name))) throw new Error('Target app startup was not verified');
+      } catch (error) {
+        fences.hold(name);
+        clearTimeout(a.retry);
+        if (a.child && a.ipcReady) await transfer.quiesce(name);
+        throw error;
+      }
+    },
+  };
+  return { transfer, status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove, has: (n) => apps.has(n), names: () => [...names] };
 }

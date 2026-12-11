@@ -1,0 +1,31 @@
+import { execFile } from 'node:child_process';
+
+// SSH authenticates the remote OS account. Its helper reads that Atlas
+// instance's loopback credential locally. Only the API reply crosses back.
+export function sshTransfer(target, id, op, record, execute = execFile) {
+  if (!/^[a-z0-9][a-z0-9.@_-]*$/i.test(target)) throw new Error('Invalid SSH target');
+  const payload = JSON.stringify({ id, op, record });
+  const script = `
+    const fs = require('node:fs'), path = require('node:path');
+    const {id, op, record} = JSON.parse(Buffer.from('${Buffer.from(payload).toString('base64')}', 'base64'));
+    const dir = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), '.local', 'share'), 'atlas');
+    const {port, token} = JSON.parse(fs.readFileSync(path.join(dir, 'handover-loopback.json')));
+    fetch('http://127.0.0.1:' + port + '/api/handovers/peer/' + op, {
+      method:'POST', redirect:'error', headers:{'Content-Type':'application/json','X-Atlas-Device':id, Authorization:'Bearer ' + token},
+      body:JSON.stringify(record)
+    }).then(async r => console.log(JSON.stringify({ok:r.ok, body:await r.json()}))).catch(() => process.exitCode = 1);
+  `;
+  return new Promise((resolve, reject) => {
+    const child = execute('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+      '-o', 'ConnectTimeout=10', target, 'node -'], { windowsHide: true, timeout: op === 'status' ? 3500 : 180000 }, (err, stdout) => {
+      if (err) return reject(new Error('Cannot reach Atlas through trusted SSH on ' + target));
+      try {
+        const reply = JSON.parse(stdout);
+        if (!reply.ok) throw new Error(reply.body.error || 'Peer rejected transfer');
+        resolve(reply.body);
+      } catch (error) { reject(error); }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(script);
+  });
+}

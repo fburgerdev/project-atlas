@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createTransferData } from '../transfer-data.mjs';
+import { createSecrets } from '../secrets.mjs';
+
+// Stand-in for the separately tested age service. No test needs installed identities or credentials.
+const marker = '-----BEGIN AGE ENCRYPTED FILE-----\n';
+const secrets = {
+  encrypt: async obj => marker + Buffer.from(JSON.stringify(obj)).toString('base64'),
+  decrypt: async text => JSON.parse(Buffer.from(text.slice(marker.length), 'base64')),
+};
+const git = (cwd, ...args) => execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide: true}).trim();
+async function setup(t, crypt = secrets) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-handover-test-'));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const repo = path.join(root, 'remote.git');
+  git(root, 'init', '-q', '--bare', repo);
+  function device(name) {
+    const dataFor = app => path.join(root, name, 'apps', app);
+    const stateDir = path.join(root, name, 'private');
+    return {...createTransferData({repo, stateDir, dataFor, secrets: crypt}), dir: dataFor('athena'), stateDir};
+  }
+  const a = device('a'), b = device('b');
+  await fs.mkdir(a.dir, {recursive: true});
+  return {a, b, repo};
+}
+test('exact encrypted snapshot, unchanged head, reverse handover including deletions', async t => {
+  const {a,b,repo} = await setup(t);
+  const {revision: base} = await a.preflight('athena');
+  await fs.writeFile(path.join(a.dir, 'waiting.json'), '{"updated":true}\n');
+  await fs.mkdir(path.join(a.dir, 'workflows'));
+  await fs.writeFile(path.join(a.dir, 'workflows', 'weekly.json'), '{"nodes":[]}\n');
+  const first = await a.publish('athena', base);
+  assert.match(first.revision, /^[0-9a-f]{40}$/);
+  assert.equal(git(repo, 'ls-tree', '--name-only', first.revision), 'state.age');
+  assert.deepEqual(await a.publish('athena', base), first);
+  await b.preflight('athena', {role: 'target'});
+  await b.receive('athena', first.revision);
+  assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), '{"updated":true}\n');
+  await fs.unlink(path.join(b.dir, 'waiting.json'));
+  const next = await b.publish('athena', first.revision);
+  assert.notEqual(next.revision, first.revision);
+  await assert.rejects(a.receive('athena', first.revision), /remote head/);
+  await a.receive('athena', next.revision);
+  await assert.rejects(fs.stat(path.join(a.dir, 'waiting.json')), {code:'ENOENT'});
+  assert.deepEqual(await a.receive('athena', next.revision), next);
+});
+test('failed remote push leaves local data intact and retryable', async t => {
+  const {a,repo} = await setup(t);
+  const hook = path.join(repo, 'hooks', 'pre-receive');
+  await fs.writeFile(hook, '#!/bin/sh\nexit 1\n', {mode:0o755});
+  await fs.writeFile(path.join(a.dir,'waiting.json'), '{}');
+  await assert.rejects(a.publish('athena', null), /push failed/);
+  assert.equal(git(repo, 'for-each-ref'), '');
+  assert.equal(await fs.readFile(path.join(a.dir,'waiting.json'), 'utf8'), '{}');
+  await fs.unlink(hook);
+  assert.ok((await a.publish('athena', null)).revision);
+});
+test('refuses divergent destination data, secret files and unsupported apps', async t => {
+  const {a,b} = await setup(t);
+  await fs.writeFile(path.join(a.dir, 'waiting.json'), '{"a":1}');
+  const {revision} = await a.publish('athena', null);
+  await fs.mkdir(b.dir, {recursive: true});
+  await fs.writeFile(path.join(b.dir, 'waiting.json'), '{"b":1}');
+  await assert.rejects(b.receive('athena', revision), /local changes/);
+  await assert.rejects(b.publish('athena', null), /head changed/);
+  assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), '{"b":1}');
+  await fs.writeFile(path.join(a.dir, '.env'), 'local=yes');
+  await assert.rejects(a.preflight('athena'), /storage layout/);
+  await assert.rejects(a.preflight('ktesios'), /Unsupported/);
+});
+
+test('real age round trip with a disposable identity', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-age-test-'));
+  t.after(() => fs.rm(tmp, {recursive:true, force:true}));
+  const key = path.join(tmp, 'identity');
+  try { execFileSync('age-keygen', ['-o', key], {windowsHide:true, stdio:'ignore'}); }
+  catch (error) { if (error.code === 'ENOENT') return t.skip('age-keygen unavailable'); throw error; }
+  const previous = process.env.ATLAS_AGE_IDENTITY, recipient = process.env.ATLAS_AGE_RECIPIENT;
+  process.env.ATLAS_AGE_IDENTITY = key;
+  delete process.env.ATLAS_AGE_RECIPIENT;
+  const crypt = createSecrets();
+  if (previous === undefined) delete process.env.ATLAS_AGE_IDENTITY;
+  else process.env.ATLAS_AGE_IDENTITY = previous;
+  if (recipient !== undefined) process.env.ATLAS_AGE_RECIPIENT = recipient;
+  assert.equal((await crypt.init()).available, true);
+  const {a,b,repo} = await setup(t, crypt);
+  const bytes = '{"test":"age round trip"}';
+  await fs.writeFile(path.join(a.dir, 'waiting.json'), bytes);
+  const {revision} = await a.publish('athena', null);
+  const blob = git(repo, 'show', revision + ':state.age');
+  assert.ok(blob.startsWith(marker));
+  assert.ok(!blob.includes(bytes));
+  await b.receive('athena', revision);
+  assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), bytes);
+});
