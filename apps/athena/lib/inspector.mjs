@@ -3,6 +3,7 @@ const routes = [
   ['dashboard','client','GET','/api/dashboard','Read GTD dashboard','The dashboard reads the canonical Athena tree and local instructions.'],
   ['refresh','client','POST','/api/dashboard/refresh','Refresh GTD and evidence','Refresh joins the scheduled Echo reconciliation before reading the tree.'],
   ['work','hestia','GET','/api/waiting/work','Collect waiting work','Hestia presents pending questions.'],
+  ['receipt','hestia','POST','/api/waiting/applied','Acknowledge a legacy waiting decision','Legacy waiting services accept matching receipts. The GTD owner returns a conflict.'],
   ['actions','hestia','GET','/api/next-actions','List sleeping actions','Return available next actions.'],
   ['wake-action','hestia','POST','/api/next-actions/wake','Wake an action','Consume a sleeping action.'],
   ['defer-action','hestia','POST','/api/next-actions/defer','Defer a thread','Place a confirmed next action into the tree.'],

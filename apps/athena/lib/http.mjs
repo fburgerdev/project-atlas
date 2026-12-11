@@ -79,7 +79,8 @@ export function waitingServer(service, trees, dashboard, inspector) {
       }
       if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
-      if (tree?.[1] === 'gtd') await service.ready?.();
+      // Local revisions remain accessible during handover and before the first
+      // import. The importer merges against the latest committed tree.
       if (tree && req.method === 'GET') {
         const {definition,nodes,revision} = trees.read(tree[1]);
         return json(200,{definition,nodes,revision});
