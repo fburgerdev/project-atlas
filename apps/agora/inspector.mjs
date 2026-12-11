@@ -5,7 +5,8 @@ export const catalog = {
   ],
   operations: [
     {id:'health',from:'atlas',to:'agora',method:'GET',route:'/api/health',title:'Check availability',
-      description:'Atlas checks whether Agora is running. The response identifies the service.',responseFields:['ok','app','error']},
+      description:'Atlas checks whether Agora is running. The response identifies the service.',responseFields:['ok','app','error'],
+      responsePolicy:{ok:'boolean',app:{enum:['agora']}}},
     {id:'hierarchy',from:'chronos',to:'agora',method:'GET',route:'/api/hierarchy',title:'Read people and groups',
       description:'Chronos reads the local hierarchy to match calendar participants to people and groups.',responseFields:['nodes','error']},
   ],

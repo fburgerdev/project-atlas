@@ -87,9 +87,13 @@ export async function mountInspector(root) {
             const detail = el('details');
             detail.append(el('summary', new Date(row.at).toLocaleString() + ' · ' + row.status + ' · ' + row.durationMs + ' ms'));
             for (const side of ['request','response']) {
-              const fields = Object.entries(row[side] || {}).map(([key,v]) =>
-                key + ' (' + (typeof v === 'string' ? v : v.items + ' items') + ')');
-              detail.append(el('p',side + ' · ' + (fields.join(', ') || 'No captured fields')));
+              const fields = Object.entries(row[side] || {}).map(([key,v]) => {
+                if (key === '$body') return v === 'binary' ? '[binary body omitted]' : '[text body redacted]';
+                if (key === '$truncated') return '[truncated]';
+                if (typeof v === 'object' && Object.hasOwn(v,'value')) return key + ': ' + JSON.stringify(v.value);
+                return key + ': ' + (typeof v === 'string' ? '[' + v + ' omitted]' : v.items + ' items');
+              });
+              detail.append(el('strong',side),el('pre',fields.join('\n') || 'No captured fields'));
             }
             log.append(detail);
           }
