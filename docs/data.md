@@ -145,6 +145,16 @@ Florian, 07-12-2026, after two Chrome password exports and signed documents from
 - The guard looks at what goes in. A commit already made is not rewritten: what an earlier run committed before the guard existed stays in history.
 - It is the last of three layers: the app (Hestia redacts secret values and keeps uploads in `threads/*/uploads/`), the mirror's exclude list (so they are not even copied), and the guard.
 
+## Paired Lyra data on shared main
+
+Version 1 keeps the runnable SQLite file at `apps/lyra/music.db` and the ownership record at `atlas/ownership/lyra.json`. The record's `owner` names the device. Its `epoch` increases on handover, its `revision` increases on every accepted publication, and `snapshot` names the Git blob of the exact SQLite capture. A release stores its `transferId` for acknowledgement replay. A bootstrap without a capture reserves ownership and leaves the previous folder available for migration. Exact restoration requires a published snapshot.
+
+Both Atlas peers use the [publication API](../apps/atlas/app-publication.mjs) through `home.publication`. Read the record **before capturing**. Pass its owner, epoch, revision and layout version together with the closed, immutable SQLite capture to `publish`, or to `release` with the destination and transfer ID. Release publishes the final file and the next owner in one commit. A fresh private Git index starts at the latest main tree and replaces the Lyra folder with the single allowed file. The publisher checks SQLite integrity and the Lyra credential keys before writing the blob. Credentials, sidecars and obsolete files stay outside that tree. Both main and checkpoint advance in one atomic conditional push. A changed unrelated tree causes a fresh comparison. A changed ownership or snapshot revision requires a fresh capture.
+
+`restore({app, revision, file})` retrieves that exact published revision into a new staging file. The coordinator installs it with the local worker stopped. Director snapshots overlay the authoritative Lyra folder and ownership record in a private index before publication. Director checkout updates leave the live database in place. Historical restores of migrated Lyra go through the app coordinator.
+
+The [local publication queue](../apps/atlas/app-publication-queue.mjs) stores the pending capture and its expected revision beside the data clone in `pending-lyra-publication/`. Atlas retries it after a restart or connection failure. The data home's `status.publication` exposes the pending base revision, last observed published revision and any error. Both devices must run the updated Atlas writer before migration. An older process with unrestricted remote credentials can force-write its old checkpoint.
+
 ## Secrets beside data
 
 An app may keep a credential beside its data in a `*.local.json` file. Git ignores these, so they stay on the server. Lyra keeps its Spotify login in `spotify.local.json`: it moved out of `music.db` on 07-12-2026, so the database can be saved.
