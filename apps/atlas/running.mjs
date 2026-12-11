@@ -32,7 +32,7 @@ export async function collectInstances({ registry, here, peers, request, inspect
       const discovered = Object.entries(report).flatMap(([key, row]) => {
         if (!row || !/^[a-z0-9][a-z0-9-]*$/.test(row.appId) || key !== installKey(row.appId, device)) return [];
         return [[key, { app: { id: row.appId, name: String(row.name || row.appId) },
-          install: { device, desktop: row.native === true } }]];
+          install: { device, desktop: row.native === true, url: serviceUrl(row.url, true) } }]];
       });
       remembered.set(device, discovered);
     }
@@ -48,7 +48,7 @@ export async function collectInstances({ registry, here, peers, request, inspect
     const service = local ? report : await inspect(url);
     const status = service?.up || report?.status === 'running' ? 'running'
       : report?.status === 'stopped' ? 'stopped' : 'unverified';
-    const openUrl = status === 'running' ? url : null;
+    const openUrl = service?.up ? url : null;
     return { key, appId: app.id, name: app.name, device, deviceName: registry.deviceNames?.[device] || device,
       status, checkedAt: new Date().toISOString(), openUrl, previewUrl: app.id !== 'atlas' && service?.preview ? openUrl : null,
       native: !!install.desktop, icon: '/api/icon/' + encodeURIComponent(app.id) };

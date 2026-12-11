@@ -562,7 +562,11 @@ function webUrl(value) {
 }
 function showRunning(visible, delta = 0) {
   panel.hidden = !visible;
-  const rows = visible ? live.runningInstances || [] : [];
+  const inventory = visible ? live.runningInstances || [] : [];
+  const rows = inventory.filter(instance => instance.status === 'running');
+  $('.running-checks', panel).textContent = inventory.filter(instance => instance.status !== 'running')
+    .map(instance => instance.name + ' on ' + instance.deviceName + ' · ' + instance.status
+      + ' · Checked ' + new Date(instance.checkedAt).toLocaleString()).join('\n');
   const { row, index, available, preview } = runningSlide(rows, runningKey, delta);
   if (visible) runningKey = row?.key;
   const buttons = panel.querySelectorAll('button');

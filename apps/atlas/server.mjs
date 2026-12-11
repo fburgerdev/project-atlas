@@ -592,7 +592,7 @@ const localInstances = cached(5000, async () => {
   const [reg, here] = await Promise.all([readRegistry(), selfDevice()]);
   const entries = reg.apps.flatMap(app => (app.installs || []).filter(i => i.device === here)
     .map(async i => [installKey(app.id, here), { ...await inspectLocal(app, i), appId: app.id,
-      name: app.name, native: !!i.desktop }]));
+      name: app.name, native: !!i.desktop, url: serviceUrl(i.url, true) }]));
   return Object.fromEntries(await Promise.all(entries));
 });
 
