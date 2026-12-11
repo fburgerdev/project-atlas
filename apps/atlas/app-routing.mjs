@@ -30,7 +30,9 @@ export function appRouting({ registry, device, owners, peerServices, port }) {
       let address = local ? install?.url : peerAddress || install?.url;
       // Only a configured tunnel can give a remote owner a loopback address.
       if (!local && !peerAddress && address && URL.canParse(address) && loopback(new URL(address).hostname)) address = null;
-      entries.set(name, { owner, address, local });
+      // Reconciled catalogues can contain both a historical ID and the
+      // shipped ID for the same app path. Keep the configured installation.
+      if (!entries.get(name)?.address) entries.set(name, { owner, address, local });
     }
     return entries;
   }
