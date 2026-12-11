@@ -102,13 +102,14 @@ async function getClient() {
 }
 
 async function ask(c, system, user, schema) {
-  const res = await outgoing('classify', () => c.messages.create({
+  const request = {
     model: MODEL,
     max_tokens: 4096,
     system,
     output_config: { effort: EFFORT, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content: user }],
-  }));
+  };
+  const res = await outgoing('classify', () => c.messages.create(request),request);
   if (res.stop_reason === 'refusal') return null;
   const block = (res.content || []).find((b) => b.type === 'text');
   if (!block) return null;

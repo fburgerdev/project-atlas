@@ -141,6 +141,10 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   assert.equal((await call('/api/outlook/finish',{})).status,200);
   await call('/api/outlook/add',{mailbox:'shared@example.org'});
   await call('/api/sync',{});
+  const {rows} = await (await call('/api/inspector/exchanges')).json();
+  assert.ok(rows.some(row=>row.operation==='oauth-code' && row.request.scope==='text'));
+  assert.ok(rows.some(row=>row.operation==='delta' && Number.isInteger(row.response.value?.items)));
+  assert.ok(!JSON.stringify(rows).includes('shared@example.org'));
   const feed=await (await call('/api/mail/changes?since=0')).json();
   const i=feed.changes.map(c=>c.item).find(i=>i.mailboxName==='shared@example.org');
   assert.equal(i.category,'invoice');

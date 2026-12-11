@@ -3,7 +3,7 @@
 
 import http from 'node:http';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
-import { catalog, match, childrenFor, observe } from './inspector.mjs';
+import { catalog, match, childrenFor, observe, inspectorRead } from './inspector.mjs';
 import { createOutlook } from './lib/outlook.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -43,9 +43,12 @@ const inspector = createInspector({ catalog, directory:DATA, children:childrenFo
   }));
   let account;
   if (source === 'gmail') {
-    account = await currentAccount();
+    account = await inspectorRead(async () => {
+      const current = await currentAccount();
+      if (current) await check(syncScope(current));
+      return current;
+    });
     if (!account) return [];
-    await check(syncScope(account));
   }
   return Object.values(store.data.items).filter(item => source === 'gmail' ? item.provider === source && item.account === account : item.source === source || item.provider === source);
 }) });
@@ -67,8 +70,14 @@ const whatsapp = createWhatsApp({
   dir: DATA,
   log,
   onMessage(rec) {
-    void inspector.record('socket',200,Date.now());
-    try { addMessage(store, chats, rec); } catch (e) { log('whatsapp store:', e.message); }
+    const start = Date.now();
+    try {
+      addMessage(store, chats, rec);
+      void inspector.record('socket',200,start,{request:rec,response:{stored:true}});
+    } catch (e) {
+      void inspector.record('socket',503,start,{request:rec,response:{stored:false}});
+      log('whatsapp store:', e.message);
+    }
   },
 });
 
@@ -117,7 +126,7 @@ async function sync(reason) {
 // lib-ui's tokens, fetched at start like Atlas does; the bundled copy as fallback.
 const tokenStart = Date.now();
 if (process.env.HERMES_NO_SYNC !== '1') execFile('gh', ['api', 'repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
-  void inspector.record('tokens',err ? 503 : 200,tokenStart);
+  void inspector.record('tokens',err ? 503 : 200,tokenStart,{response:{bytes:Buffer.byteLength(out || '')}});
   if (!err && String(out).includes(':root')) { writeFileSync(TOKENS_CACHE, out); log('tokens.css taken from lib-ui'); }
 });
 

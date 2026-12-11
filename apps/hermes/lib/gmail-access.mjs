@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { outgoing } from '../inspector.mjs';
+import { jsonExchange } from '../inspector.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,14 +24,16 @@ async function call(route, payload, scope) {
   const headers = payload && { 'Content-Type': 'application/json', Authorization: 'Bearer ' + serviceKey(),
     ...(scope?.delegate !== undefined && { 'X-Atlas-Delegate': scope.delegate }),
     ...(scope?.athena !== undefined && { 'X-Atlas-Athena': scope.athena }) };
-  let res;
+  let exchange;
   try {
     const operation = route === '' ? 'accounts' : route === '/check' ? 'grant' : 'broker';
-    res = await outgoing(operation, () => fetch(origin() + '/api/gmail-access' + route, { redirect: 'error', signal: AbortSignal.timeout(60000),
-      ...(payload && { method: 'POST', headers, body: JSON.stringify(payload) }) }));
+    exchange = await jsonExchange(operation, () => fetch(origin() + '/api/gmail-access' + route, { redirect: 'error', signal: AbortSignal.timeout(60000),
+      ...(payload && { method: 'POST', headers, body: JSON.stringify(payload) }) }),payload);
   } catch { throw fail(503, 'Local Atlas unavailable'); }
+  const {response:res,data,parseError} = exchange;
   if (!res.ok) throw fail(res.status, res.status === 403 ? 'Personal Gmail access denied' : 'Atlas Gmail request failed');
-  return res.json();
+  if (parseError) throw parseError;
+  return data;
 }
 export async function currentAccount() {
   const { accounts } = await call('');
