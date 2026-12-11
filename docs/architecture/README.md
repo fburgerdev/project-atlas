@@ -18,4 +18,6 @@ For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos 
 | [Dio](../../apps/dio/server.mjs) | Static media-app placeholder serving a page and icon. |
 | [Deadalus](../../apps/deadalus/atlas.json) | Artifact-improvement placeholder launched by the [shared placeholder server](../../scripts/serve-placeholder.mjs). |
 
+Atlas documents how it [migrates the catalogue, reports running instances and supports web installation](../../apps/atlas/docs/contracts.md#catalogue-installation-and-running-apps).
+
 [lib-ui](../../packages/lib-ui/README.md) owns shared design tokens, components and icon conventions. The [development launcher](../../scripts/dev.mjs) selects apps and supplies isolated development settings.

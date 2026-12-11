@@ -2,6 +2,14 @@
 
 **Abstract.** Atlas holds the contracts: the ground truth that every app, device and connection has to match. Atlas checks them and never bends them. When an app breaks a contract, Atlas brings the app back into line. It doesn't write the code itself: it raises the break in one repair thread for all apps, which Hestia shows, or Atlas's own backup chat if Hestia is down. Florian repairs Atlas by hand. The whole thing is a graph, and Atlas shows it as one. The first thing to build is the app manifest, the checker and the graph view.
 
+## Catalogue, installation and running apps
+
+The [registry seed](../seed/registry.json) lists shipped apps under stable IDs, including legacy IDs. On each registry load the [catalogue migration](../catalogue.mjs) restores missing entries and upgrades known default descriptions. The next registry save persists those changes. Each app's atlas.json describes how Atlas runs it. Each web app also links its own browser manifest from its public launch page. The [localhost installation checks](../checks/installable-apps.mjs) start the twelve services and read their launch pages, manifests and icons. Odysseus installs through Electron.
+
+The [server](../server.mjs) exposes live.runningInstances on GET /api/state. It asks authenticated peers for device-local service and process checks. The [inventory collector](../running.mjs) joins those reports to registry installs by app ID and device, probes reachable web URLs and keeps discovered peer installs in memory between checks. An unreachable peer can leave an instance unverified. checkedAt records when Atlas checked. Loopback launch links are available only on the owning device.
+
+The [dashboard](../public/app.js) keeps the selected running instance by install key across refreshes. It embeds the selected web page when the response permits a preview. Atlas and native apps use status cards. Other status checks remain available below the slides.
+
 ## Principles (Florian, 06-12-2026)
 
 - Contracts are Project Atlas's ground truth. They are never fixed to suit an app; the app is fixed to suit them.
