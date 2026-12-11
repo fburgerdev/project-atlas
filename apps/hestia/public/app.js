@@ -436,7 +436,7 @@ const pinPlace = (t) => t.pinAt ?? t.event?.start ?? t.createdAt ?? 0;
 // Two kinds, kept apart: events always first and always by date (their order is the
 // information, like a calendar's), then the threads he pinned, in the order he gave them.
 const pinnedEvents = () => all().filter((t) => isPinned(t) && t.event && t.state !== 'done').sort((a, b) => a.event.start - b.event.start);
-const pinnedThreads = () => all().filter((t) => isPinned(t) && !t.event && t.state !== 'done').sort((a, b) => pinPlace(a) - pinPlace(b));
+const pinnedThreads = () => all().filter((t) => !t.talosWaiting && isPinned(t) && !t.event && t.state !== 'done').sort((a, b) => pinPlace(a) - pinPlace(b));
 const pinned = () => [...pinnedEvents(), ...pinnedThreads()];
 // A pin of his own whose last turn he has not seen yet: one acknowledge-only line at the
 // top of Next up (server/pings.js). In Focus on one project, only that project's.
@@ -480,9 +480,9 @@ function inbox() {
   const pos = new Map(S.queue.order.map((id, i) => [id, i]));
   return ready.sort((a, b) => (pos.get(a.id) ?? 1e6) - (pos.get(b.id) ?? 1e6));
 }
-const working = () => all().filter((t) => t.state === 'working' && !isPinned(t)).sort((a, b) => a.updatedAt - b.updatedAt);
+const working = () => all().filter((t) => t.talosWaiting || (t.state === 'working' && !isPinned(t))).sort((a, b) => a.updatedAt - b.updatedAt);
 // Done lists only what is not in the brain yet: a brain update archives the rest.
-const done = () => all().filter((t) => t.state === 'done' && t.kind !== 'card' && !t.archived && !t.deferred).sort((a, b) => (b.doneAt || b.updatedAt) - (a.doneAt || a.updatedAt));
+const done = () => all().filter((t) => !t.talosWaiting && t.state === 'done' && t.kind !== 'card' && !t.archived && !t.deferred).sort((a, b) => (b.doneAt || b.updatedAt) - (a.doneAt || a.updatedAt));
 const nextReady = (exceptId) => inbox().find((t) => t.id !== exceptId) || null;
 const isUnfiled = (t) => t.kind !== 'card' && (t.lastUserAt || 0) > (t.extractedCount || 0);
 
@@ -549,6 +549,7 @@ function railItem(t) {
   else if (t.state === 'working' && t.held) sub = `${t.held.kind && t.held.kind !== 'limit' ? 'Carries on by itself' : 'Held: carries on'} at ${holdClock(t.held.until)}${t.doneAfter ? ', closes when finished' : ''}`;
   else if (t.state === 'working') sub = `${t.activity || 'Working'}${t.activityAt && Date.now() - t.activityAt > 60_000 ? ` · ${ago(t.activityAt)}` : ''}${t.doneAfter ? ', closes when finished' : ''}`;
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
+  else if (t.talosWaiting) sub = t.talosStep || 'Talos is working';
   else if (t.state === 'ready' && t.interrupted) sub = 'Restarted mid-turn · carries on by itself';
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
   else sub = isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
@@ -620,7 +621,9 @@ function queueLists() {
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')),
   ], null, 'queue'));
-  if (busy.length) parts.push(section('Claude is working', busy.length, busy.map(railItem)));
+  if (busy.length) parts.push(section('Working', busy.length, busy.map(t => t.talosWaiting && t.talosLatest
+    ? h('div', {class: 'talos-working-row'}, railItem(t), h('a', {class: 'link', href: '/talos/#' + encodeURIComponent(t.talosLatest), 'aria-label': 'Open ' + t.title + ' in Talos'}, 'Talos'))
+    : railItem(t))));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
   parts.push(section('Done', closed.length, [
     h('p', { class: 'group-drop' }, 'Drop a thread here to close it'),
@@ -5274,7 +5277,7 @@ function onThread(t) {
   // A pin he is sitting in while Claude finishes: he sees the reply there, so no ping.
   if (t.ping && t.id === S.current && !S.pad && !document.hidden) clearPing(t);
   if (t.id === S.current && !S.pad) {
-    if (!before || before.state !== t.state || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
+    if (!before || before.state !== t.state || before.talosLatest !== t.talosLatest || before.talosWaiting !== t.talosWaiting || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');
       if (!editing) renderHead();
     }
@@ -5292,7 +5295,7 @@ function onThread(t) {
   const here = S.current && !S.pad ? S.threads.get(S.current) : null;
   if (t.stackOf && t.id !== S.current && here && (here.id === t.stackOf || here.stackOf === t.stackOf) && (!before || before.taskState !== t.taskState || before.state !== t.state)) renderHead();
   // On the empty screen with nothing typed, the first thread to finish opens by itself.
-  const arrived = t.state === 'ready' && (!before || before.state === 'working');
+  const arrived = t.state === 'ready' && !t.talosWaiting && (!before || before.state === 'working' || before.talosWaiting);
   // A pinned event or a thread waiting for later is not in the queue: nothing opens then.
   const firstUp = inbox()[0];
   if (arrived && firstUp && S.current === null && !S.pad && !els.input.value.trim() && !S.newProject) openThread(firstUp.id, { byQueue: true });

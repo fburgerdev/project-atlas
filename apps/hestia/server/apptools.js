@@ -30,6 +30,10 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
           }),
         ...[
           ['list_plans', 'Inspect the active and completed Talos plans across repositories.', {}, () => repoTools.plans()],
+          ...(repoTools.handoff ? [['implement_markdown', 'Submit the intended Markdown to Talos when Florian requests implementation, explicitly or clearly by implication. Select a thread artifact (optionally its version) or give the exact text. Discussion alone keeps it a draft.', {
+            repo: z.string().optional(), title: z.string(), scopes: z.array(z.string()).min(1), proposed: z.array(z.string()).optional(),
+            artifact: z.string().optional(), version: z.number().int().positive().optional(), markdown: z.string().optional(),
+          }, args => repoTools.handoff(args)]] : []),
           ['propose_plan', 'Save the exact Markdown for Florian to approve with build. Name affected paths and proposed predecessor IDs.', {
             repo: z.string().optional(), title: z.string(), markdown: z.string(), scopes: z.array(z.string()).min(1),
             proposed: z.array(z.string()).optional(), replaces: z.string().optional(),
