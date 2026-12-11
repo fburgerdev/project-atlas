@@ -81,7 +81,15 @@ dialog h2 { margin: 12px 0 20px; font: 500 30px/1.18 var(--serif) }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; border-top: var(--hairline); padding-top: 16px; margin: 0 }
 dt { color: var(--muted) }
 dd { margin: 0; white-space: pre-wrap; min-width: 0 }
-@media (max-width:760px) {
+.frame-workspace { min-width: 0; width: 100%; max-width: none }
+.frame-workspace:has(#details[open]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 30%); align-content: start; align-items: start; column-gap: 18px }
+.frame-workspace #notice { grid-column: 1/-1 }
+#calendar { min-width: 0 }
+#details[open] { position: sticky; inset: auto; top: 12px; margin: 0; width: 100%; max-width: none; overflow: auto }
+@media (max-width:700px) {
+  .frame-workspace:has(#details[open]) { display: block }
+  .frame-workspace:has(#details[open]) #calendar { display: none }
+  #details[open] { position: static; max-height: none }
   .mast { min-height: 56px; justify-content: space-between }
   .controls { gap: 8px 12px; margin-block: 16px 12px }
   .controls label { font-size: 12px }

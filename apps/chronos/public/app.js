@@ -1,10 +1,11 @@
+import { mountFrame } from './frame.js';
 import { addDaysLocal, columns, hm, pad, ymd } from './layout.js';
 import { dayEntries, hierarchy, kindOf, matches, readable, relationLabel, sources, tint, visibleDays, whenLabel } from './view.js';
 
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const names = { commitment: 'Commitment', landscape: 'Landscape', task: 'Task', 'follow-up': 'Follow-up', athena: 'Athena', agora: 'Agora' };
-const mobile = matchMedia('(max-width: 760px)');
+const mobile = matchMedia('(max-width: 700px)');
 const state = {
   anchor: new Date(), view: mobile.matches ? 'day' : 'week', filters: {}, color: '', chase: false,
   entries: [], lookups: {}, status: null, busy: false, viewRefreshedAt: null,
@@ -107,7 +108,12 @@ function details(id) {
     data.append(link);
     $('detail-data').append(term, data);
   }
-  $('details').showModal();
+  if (!$('details').open) {
+    detailScroll = window.scrollY;
+    $('details').show();
+    $('close').focus();
+  }
+  $('details').dataset.entry = id;
 }
 
 function stamp(value) {
@@ -149,7 +155,7 @@ async function request(path, method = 'GET') {
   return res.json();
 }
 async function load(refresh) {
-  if (state.busy) return;
+  if (state.busy) throw new Error('Calendar refresh already in progress');
   state.busy = true;
   $('refresh').disabled = true;
   $('notice').textContent = refresh ? 'Refreshing the view…' : 'Loading calendar…';
@@ -184,9 +190,15 @@ async function load(refresh) {
   $('notice').classList.toggle('error', !!messages.length);
   $('refresh').disabled = false;
   state.busy = false;
+  if ($('details').open) {
+    if (state.entries.some(e => e.id === $('details').dataset.entry)) details($('details').dataset.entry);
+    else $('details').close();
+  }
+  if (refresh && messages.length) throw new Error(messages.join(' / '));
 }
 
 function route() {
+  if ($('details').open) $('details').close();
   const active = location.hash === '#connections' ? 'connections' : 'calendar';
   for (const name of ['calendar', 'connections']) {
     $(name).hidden = active !== name;
@@ -198,12 +210,24 @@ function route() {
 for (const s of sources) $(s).onchange = () => { state.filters[s] = $(s).value; calendar(); };
 $('color').onchange = () => { state.color = $('color').value; calendar(); };
 $('chase').onchange = () => { state.chase = $('chase').checked; calendar(); };
-$('refresh').onclick = () => load(true);
-$('close').onclick = () => $('details').close();
+$('refresh').onclick = () => $('frame-refresh').click();
+mountFrame({app: 'Chronos', refresh: () => load(true), settings: () => { location.hash = 'connections'; }});
+let opener;
+let detailScroll = 0;
+function closeDetails() {
+  $('details').close();
+  const replacement = Array.from($('calendar').querySelectorAll('[data-entry]')).find(el => el.dataset.entry === $('details').dataset.entry);
+  (opener?.isConnected ? opener : replacement || $('today')).focus({preventScroll: true});
+  window.scrollTo(0, detailScroll);
+}
+$('close').onclick = closeDetails;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('details').open) closeDetails();
+});
 $('calendar').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  if (button.dataset.entry) return details(button.dataset.entry);
+  if (button.dataset.entry) { opener = button; return details(button.dataset.entry); }
   if (button.dataset.view) state.view = button.dataset.view;
   else if (button.id === 'today') state.anchor = new Date();
   else if (['prev', 'next'].includes(button.id)) state.anchor = addDaysLocal(state.anchor, (button.id === 'next' ? 1 : -1) * (state.view === 'week' ? 7 : 1));

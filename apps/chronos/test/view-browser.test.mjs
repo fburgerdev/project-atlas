@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,49 @@ const browser = process.env.CHRONOS_TEST_BROWSER || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find(existsSync);
 const run = promisify(execFile);
+
+async function screenshot(args, profile, url, width, file) {
+  const child = spawn(browser, [...args.filter(arg => !arg.startsWith('--virtual-time-budget')), '--remote-debugging-port=0', url], {windowsHide:true, stdio:'ignore'});
+  let socket;
+  try {
+    let port;
+    for (let i = 0; i < 200 && !port; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      port = await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').then(s => s.split('\n')[0].trim()).catch(() => '');
+    }
+    let page;
+    for (let i = 0; i < 100 && !page; i++) {
+      const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+      page = pages.find(p => p.url === url);
+      if (!page) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(page, 'fixture tab opened');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve,reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    let id = 0;
+    function command(method, params = {}) {
+      return new Promise((resolve,reject) => {
+        const request = ++id;
+        socket.onmessage = ({data}) => {
+          const msg = JSON.parse(data);
+          if (msg.id === request) msg.error ? reject(Error(msg.error.message)) : resolve(msg.result);
+        };
+        socket.send(JSON.stringify({id:request, method, params}));
+      });
+    }
+    await command('Emulation.setDeviceMetricsOverride', {width, height:800, deviceScaleFactor:1, mobile:false});
+    let ready;
+    for (let i = 0; i < 100 && !ready; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      ready = (await command('Runtime.evaluate', {expression:'Boolean(document.querySelector("[data-entry=meet]"))'})).result.value;
+    }
+    if (!ready) throw Error((await command('Runtime.evaluate', {expression:'location.href + " " + document.body.innerText.slice(0,200)'})).result.value);
+    const {data} = await command('Page.captureScreenshot');
+    await fs.writeFile(file, Buffer.from(data, 'base64'));
+    socket.send(JSON.stringify({id:++id, method:'Browser.close'}));
+    await new Promise(resolve => child.once('exit', resolve));
+  } finally { socket?.close(); child.kill(); }
+}
 
 // Exercise the shipped page in a local browser. Serve fixture responses for every API request.
 async function exercise() {
@@ -28,7 +71,12 @@ async function exercise() {
     await wait(() => by('board').querySelector('[data-entry="meet"]'));
     document.body.dataset.view = document.querySelector('[aria-pressed=true]').dataset.view;
     check(document.documentElement.scrollWidth <= innerWidth, 'page overflows viewport');
-    check(document.querySelector('[aria-pressed=true]').dataset.view === (matchMedia('(max-width:760px)').matches ? 'day' : 'week'), 'viewport default');
+    const phone = matchMedia('(max-width:700px)').matches;
+    check(document.querySelector('[aria-pressed=true]').dataset.view === (phone ? 'day' : 'week'), 'viewport default');
+    for (const view of ['day','week',phone ? 'day' : 'week']) {
+      document.querySelector('button[data-view="'+view+'"]').click();
+      check(by('board').querySelectorAll('.day-head').length === (view === 'day' ? 1 : 7), 'view switch');
+    }
     check(!by('board').querySelector('[data-entry="chase-a"]'), 'follow-ups hidden initially');
     by('chase').click();
     check(by('board').querySelector('.cell [data-entry="chase-a"]'), 'follow-up lane');
@@ -39,13 +87,15 @@ async function exercise() {
     check(by('agora-field').hidden && !by('color').querySelector('[value=agora]'), 'disabled source options');
     const card = by('board').querySelector('[data-entry="meet"]');
     card.focus(); card.click();
+    check(phone ? getComputedStyle(by('calendar')).display === 'none' :
+      by('details').getBoundingClientRect().left >= by('board').getBoundingClientRect().right, 'responsive entry detail');
     check(by('details').open && by('detail-data').textContent.includes('Parent › Child'), 'read-only details');
     by('close').click();
     check(document.activeElement === card, 'focus restored');
     by('next').click();
     check(!by('board').querySelector('[data-entry="meet"]'), 'next period');
     by('today').click();
-    by('connections-link').click();
+    by('frame-settings').click();
     await wait(() => !by('connections').hidden);
     check(by('sources').textContent.includes('Disconnected'), 'real connection state');
     const cards = [...by('sources').querySelectorAll('article')];
@@ -98,24 +148,32 @@ for (const width of [1150, 420]) test('read-only calendar in headless browser at
       res.writeHead(Object.hasOwn(responses, req.url) ? 200 : 404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(responses[req.url] || {}));
     }
-    const filename = req.url === '/' ? 'index.html' : req.url.slice(1);
+    const filename = req.url === '/' || req.url === '/?preview' ? 'index.html' : req.url.slice(1);
     if (!/^[\w.-]+$/.test(filename)) { res.writeHead(404); return res.end(); }
     try {
-      let body = await fs.readFile(new URL('../public/' + filename, import.meta.url), 'utf8');
-      if (filename === 'index.html') body = body.replace('</body>', '<script type="module">(' + exercise.toString() + ')()</script></body>');
+      const assets = ['frame.css', 'frame.js'].includes(filename) ? '../../../packages/lib-ui/' : '../public/';
+      let body = await fs.readFile(new URL(assets + filename, import.meta.url), 'utf8');
+      if (filename === 'index.html' && !req.url.includes('preview')) body = body.replace('</body>', '<script type="module">(' + exercise.toString() + ')()</script></body>');
       res.setHeader('Content-Type', { '.js':'text/javascript', '.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml' }[path.extname(filename)] || 'application/json');
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
-  const { stdout } = await run(browser, ['--headless=new','--disable-gpu','--disable-extensions','--disable-background-networking',
+  const args = ['--headless=new','--disable-gpu','--disable-extensions','--disable-background-networking',
     ...(process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' ? ['--no-sandbox'] : []),
     '--no-first-run','--no-default-browser-check','--user-data-dir=' + profile, '--window-size=' + width + ',800',
-    '--disable-component-update','--virtual-time-budget=7000','--dump-dom','http://127.0.0.1:' + server.address().port],
-    { windowsHide: true, timeout: 120000 });
+    '--disable-component-update','--virtual-time-budget=7000'];
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const options = { windowsHide: true, timeout: 120000 };
+  if (process.env.CHRONOS_PILOT_SCREENSHOTS) {
+    const dir = path.resolve(process.env.CHRONOS_PILOT_SCREENSHOTS);
+    await fs.mkdir(dir, {recursive:true});
+    await screenshot(args, profile, url + '/?preview', width, path.join(dir, width > 700 ? 'desktop.png' : 'phone.png'));
+  }
+  const { stdout } = await run(browser, [...args,'--dump-dom',url], options);
   assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1], 'passed');
-  assert.equal(stdout.match(/<body[^>]*data-view="([^"]+)"/)?.[1], width > 760 ? 'week' : 'day');
+  assert.equal(stdout.match(/<body[^>]*data-view="([^"]+)"/)?.[1], width > 700 ? 'week' : 'day');
   assert.equal(refreshes, 2);
   assert.deepEqual(calls.filter(([method]) => method !== 'GET'), Array(2).fill(['POST','/api/view/refresh']));
 });

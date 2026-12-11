@@ -187,7 +187,8 @@ export function createServer(opts = {}) {
       }
       const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
       if (rel.includes('..') || rel.includes('\\')) throw fail(404, 'File not found');
-      const body = await fs.readFile(path.join(here, 'public', rel));
+      const assets = ['frame.css', 'frame.js'].includes(rel) ? '../../packages/lib-ui' : 'public';
+      const body = await fs.readFile(path.join(here, assets, rel));
       return send(200, body, types[path.extname(rel)] || 'application/octet-stream');
     } catch (e) {
       send(e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.message });
