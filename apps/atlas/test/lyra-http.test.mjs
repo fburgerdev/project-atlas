@@ -94,14 +94,30 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
       catch(error) { if (!/Runner is starting/.test(error.message) || i===99) throw error; await delay(50); }
     }
   }
+  async function checkStandby(id) {
+    // The old worker releases the port before Atlas binds its navigation listener.
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      let response;
+      try { response = await fetch(services[id] + '/api/health'); }
+      catch (error) {
+        if (error.cause?.code !== 'ECONNREFUSED' || Date.now() >= deadline) throw error;
+        await delay(100);
+        continue;
+      }
+      assert.equal(response.status, 403);
+      assert.equal(response.headers.get('x-atlas-loopback'), 'lyra');
+      return;
+    }
+  }
   const acquired = await post('b','acquire-lyra',{}).catch(async error => {
     const tail = await fs.readFile(path.join(root,'a','logs','lyra.log'),'utf8').catch(() => '');
     throw new Error(error.message + '\n' + tail.slice(-2400));
   });
   assert.equal(acquired.phase,'away');
   assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.a+'/api/health'));
+  await checkStandby('a');
   await post('a','move',{app:'lyra',bringBack:acquired.id});
   assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.b+'/api/health'));
+  await checkStandby('b');
 });
