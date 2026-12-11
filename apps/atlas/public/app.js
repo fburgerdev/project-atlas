@@ -99,6 +99,44 @@ function capChip(cap, required) {
 const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui-off', '': '' };
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
+function handoverCard(app) {
+  const name = app.path?.split('/')[1];
+  const h = live.handovers;
+  const r = h?.records[name];
+  const button = (label, retry = '') => `<button data-handover="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
+  if (r && r.phase !== 'here') {
+    const text = r.phase === 'away' ? 'Active on ' + deviceName(r.to)
+      : deviceName(r.from) + ' → ' + deviceName(r.to) + ' · ' + r.phase;
+    return `<div class="row foot" role="status">${esc(text)} ${esc(r.error || '')}
+      ${r.phase === 'away' || (r.to === h.device && r.previous)
+        ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">${r.phase === 'away' ? 'Bring here' : 'Retry return'}</button>`
+        : r.from === h.device ? button('Retry', r.id) : ''}</div>`;
+  }
+  if (!h?.eligible.includes(name) || !h.peers.length) return '';
+  return `<div class="row foot">${button('Hand over')}</div>`;
+}
+
+function handover(name, retry, bringBack) {
+  const h = live.handovers;
+  const submit = device => {
+    const pending = post('/api/handovers/move', { app: name, target: device, retry, bringBack });
+    const poll = setInterval(async () => {
+      try {
+        const response = await fetch('/api/handovers');
+        if (response.ok) { live.handovers = await response.json(); render(); }
+      } catch {}
+    }, 1500);
+    pending.catch(error => toast(error.message, true)).finally(() => {
+      clearInterval(poll);
+      load().catch(() => {});
+    });
+  };
+  if (retry || bringBack) return submit(h.records[name].to);
+  openDialog({ title: 'Hand over ' + name, okText: 'Hand over',
+    fields: [{ name: 'device', label: 'Destination', type: 'select', options: h.peers.map(id => [id, deviceName(id)]) }],
+    onSave: values => submit(values.device) });
+}
+
 function installRow(app, i, label, extra = '') {
   const st = installState(app, i, reg, checks(), live.probes);
   // A desktop app with new code: rebuilt by Atlas (at once, or once it is closed).
@@ -130,7 +168,7 @@ const views = {
         <div class="app-mark"><img src="/api/icon/${esc(app.id)}" alt="" onerror="this.onerror=null;this.src='app-icon.svg'"></div>
         <div class="grow"><h2>${esc(app.name)}</h2><div class="card-about">${esc(app.about)}</div></div></div>
         <div class="row foot">${primary}${action.device ? `<span class="card-about">${esc(deviceName(action.device))}</span>` : ''}
-        ${action.label !== 'Details' ? `<a class="repo" href="${esc(details)}">Details</a>` : ''}</div></article>`;
+        ${action.label !== 'Details' ? `<a class="repo" href="${esc(details)}">Details</a>` : ''}</div>${handoverCard(app)}</article>`;
     }).join('');
     return `<header class="view"><h1>Apps</h1><button class="ui-quiet" data-add-app>Add app</button></header>
       <div class="grid">${tiles || '<p>No apps yet.</p>'}</div>`;
@@ -867,6 +905,8 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
+  if (d.handover) return handover(d.handover, d.retry);
+  if (d.returnApp) return handover(d.returnApp, null, d.transfer);
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }
   else if (d.gmailApp) gmail.toggle(d.account, d.gmailApp);
   else if (d.gmailDevice !== undefined) connectionDevices(reg.connections.find(c => c.id === 'google'), true);
