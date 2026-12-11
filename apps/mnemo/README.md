@@ -26,7 +26,11 @@ writes, leases and commits are Atlas's, the thinking is Hestia's (`docs/mnemo.md
 | `/api/list?prefix=Core/Projects` | the notes under a folder |
 | `/api/history?path=…`, `/api/version?path=…&sha=…` | the commits that changed a note, the note at one of them |
 
-The page (`/`) searches, shows a note with what links to it and its history.
+## Relationship inspector
+
+The [HTTP entry point](server.mjs) opens the shared inspector at `/`. Select Mnemo for vault folders, note text and revision history. Search vault returns up to 50 matching notes. The [operation catalog and tree adapter](inspector.mjs) describe incoming vault reads and both sides of Echo forwarding. Select a map edge for one direction, or a peer for both. Athena reads notes and searches Core. The Echo viewer calls Mnemo, which forwards to Atlas. Atlas owns scheduled publication.
+
+The shared adapter restricts inspector data and exchanges to local clients. Its bounded, redacted journal lives outside the vault in `MNEMO_DATA` (default `~/.local/share/mnemo`). The existing Echo viewer, update button and refresh interval settings remain at `/index.html`. Existing root links with a file fragment open that viewer.
 
 ## Tests
 

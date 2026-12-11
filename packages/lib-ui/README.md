@@ -101,7 +101,13 @@ const catalog = {
 const inspector = createInspector({ catalog, directory, children, limit: 100 });
 ```
 
-Use stable lowercase IDs beginning with a letter. Available methods are GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS and CALL. Use a route template for a dynamic resource. The optional `requestFields` and `responseFields` arrays are static top-level key allowlists. The journal stores field types and array lengths. Text, object contents, headers, query strings, identifiers and exception messages are omitted. Credential-like field names are excluded. At most twelve keys per side survive. `limit` is a row count from 1 to 1000. Writes run serially and replace a single file atomically. Use a directory with a single writer. Optional `onError(message)` receives a fixed diagnostic for a journal I/O failure.
+Use stable lowercase IDs beginning with a letter. Available methods are GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS and CALL. Use a route template for a dynamic resource. `limit` is a row count from 1 to 1000. Writes run serially and replace a single file atomically. Use a directory with a single writer. Optional `onError(message)` receives a fixed diagnostic for a journal I/O failure.
+
+#### Preview field policy
+
+Each operation can list up to twelve approved top-level keys per side in `requestFields` and `responseFields`. By default these produce type labels or array lengths. To preserve specific public protocol values, supply a matching `requestPolicy` or `responsePolicy`. For example, `responseFields: ['ok','count','phase','error'], responsePolicy: {ok:'boolean', count:'number', phase:{enum:['ready','busy']}}` preserves a strict boolean, a finite number and an exact listed string of at most 64 characters. Select only non-sensitive fields for these rules. Unrecognised strings including error messages stay redacted. Credential-like keys are excluded even when listed. Nested objects, headers and query strings are never copied. Approved literal values appear as `{value:…}` in the API and as formatted values in the viewer. Restoring a journal validates every literal against the current operation policy. Older shape-only entries remain readable.
+
+Buffers, typed arrays, ArrayBuffers and Blobs are represented by a binary marker. For a streamed body set `payload.requestBinary` or `payload.responseBinary` to true. For a partial body set `payload.requestTruncated` or `payload.responseTruncated` to true. The adapter can set both flags without reading any bytes. The viewer also flags clipping when a present approved field exceeds the twelve-field limit or a redacted string exceeds 4096 characters. The journal uses `$body` for whole-body markers and `$truncated: true` for clipping. All marker values are validated on restore.
 
 ### Capture at the service boundary
 

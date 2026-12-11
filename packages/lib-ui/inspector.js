@@ -87,9 +87,13 @@ export async function mountInspector(root) {
             const detail = el('details');
             detail.append(el('summary', new Date(row.at).toLocaleString() + ' · ' + row.status + ' · ' + row.durationMs + ' ms'));
             for (const side of ['request','response']) {
-              const fields = Object.entries(row[side] || {}).map(([key,v]) =>
-                key + ' (' + (typeof v === 'string' ? v : v.items + ' items') + ')');
-              detail.append(el('p',side + ' · ' + (fields.join(', ') || 'No captured fields')));
+              const fields = Object.entries(row[side] || {}).map(([key,v]) => {
+                if (key === '$body') return v === 'binary' ? '[binary body omitted]' : '[text body redacted]';
+                if (key === '$truncated') return '[truncated]';
+                if (typeof v === 'object' && Object.hasOwn(v,'value')) return key + ': ' + JSON.stringify(v.value);
+                return key + ': ' + (typeof v === 'string' ? '[' + v + ' omitted]' : v.items + ' items');
+              });
+              detail.append(el('strong',side),el('pre',fields.join('\n') || 'No captured fields'));
             }
             log.append(detail);
           }
@@ -119,10 +123,20 @@ export async function mountInspector(root) {
     const {svg} = await mermaid.render('relationship-map-' + (++sequence),lines.join('\n'));
     map.innerHTML = svg;
     directions.forEach((op,i) => {
-      const edge = map.querySelector('#edge' + i);
+      const edge = map.querySelector('path[data-id="edge' + i + '"]');
       if (edge) {
         edge.style.cursor = 'pointer';
-        edge.addEventListener('click',() => select(op.from === catalog.app ? op.to : op.from,op));
+        edge.setAttribute('tabindex','0');
+        edge.setAttribute('role','button');
+        edge.setAttribute('aria-label',names.get(op.from) + ' to ' + names.get(op.to));
+        const activate = () => select(op.from === catalog.app ? op.to : op.from,op);
+        edge.addEventListener('click',activate);
+        edge.addEventListener('keydown',event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activate();
+          }
+        });
       }
     });
     for (const n of catalog.nodes) {
