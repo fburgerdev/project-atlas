@@ -5,6 +5,7 @@
   "port": 4760,
   "health": "/api/health",
   "serve": true,
+  "transfer": { "lifecycle": "athena-ipc-v1", "data": "apps/athena" },
   "env": {},
   "linux": {
     "install": [],
