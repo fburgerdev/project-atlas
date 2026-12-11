@@ -328,7 +328,7 @@ const lyra = lyraManaged && CONFIG.lyraPeer && runner ? createLyraIntegration({
   repoReady: () => verifyLyraWriteAccess(HOME_DIR),
   legacy: CONFIG.lyraPeer.legacy || [path.join(DATA, 'paired-apps', 'lyra'), path.join(DATA, 'apps', 'lyra'),
     path.join(os.homedir(), '.local', 'share', 'app-music-ai')],
-  service: () => verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit }),
+  service: options => verifyLyraService({ ...options, root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit }),
   runtimeReady: async role => {
     await runner.transfer.prepare('lyra');
     if (role) await verifyLyraRuntime(role);
@@ -1306,7 +1306,7 @@ async function handle(req, res) {
     if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
       return send(res, 405, { error: 'JSON POST required' });
     try {
-      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances|lyra-health|request-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances|lyra-health|prepare-lyra|request-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -1317,6 +1317,10 @@ async function handle(req, res) {
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'prepare-lyra') {
+          await transfers.localWrite('lyra', () => requireLyra().prepare());
+          return send(res, 200, lyra.status());
+        }
         if (peerRoute[1] === 'lyra-health') return send(res, 200, await localLyraHealth());
         if (peerRoute[1] === 'request-lyra') {
           if (!requireLyra().mayRun()) throw new Error('Lyra is owned by another peer');
@@ -1350,6 +1354,11 @@ async function handle(req, res) {
       if (p === '/api/handovers/acquire-lyra') {
         await requireLyra().preflight('target');
         return send(res, 200, await requestTransfer(await lyra.owner(), 'request-lyra', {}));
+      }
+      if (p === '/api/handovers/prepare-peer') {
+        const { target } = JSON.parse(await readBody(req));
+        if (!peerIds().includes(target)) throw new Error('Choose a paired device');
+        return send(res, 200, await requestTransfer(target, 'prepare-lyra', {}));
       }
       if (p === '/api/handovers/publish-lyra') {
         await transfers.localWrite('lyra', () => requireLyra().tick());

@@ -4,13 +4,26 @@ import { access, readFile } from 'node:fs/promises';
 export async function verifyLyraService(options) {
   await verifyDirectorService(options);
   if (process.platform !== 'linux') return;
-  for (const unit of ['app-lyra.service', 'app-music-ai.service', 'app-music-ai-daily.timer',
-    'app-music-ai-plays.timer', 'app-music-ai-update.timer', 'app-music-ai-daily.service',
-    'app-music-ai-plays.service', 'app-music-ai-update.service']) {
-    const result = await options.run('systemctl', ['--user', 'show', unit,
+  await reconcileLyraUnits(options.run, options.prepare === true);
+}
+
+export async function reconcileLyraUnits(run, prepare) {
+  for (const unit of ['app-music-ai-update.timer', 'app-music-ai-daily.timer', 'app-music-ai-plays.timer',
+    'app-music-ai-update.service', 'app-music-ai-daily.service', 'app-music-ai-plays.service',
+    'app-lyra.service', 'app-music-ai.service']) {
+    const inspect = () => run('systemctl', ['--user', 'show', unit,
       '--property=LoadState,UnitFileState,ActiveState']);
-    const fields = Object.fromEntries(result.out.trim().split(/\r?\n/).map(line => line.split('=')));
+    let result = await inspect();
+    const parse = () => Object.fromEntries(result.out.trim().split(/\r?\n/).map(line => line.split('=')));
+    let fields = parse();
     if (fields.LoadState === 'not-found') continue;
+    if (prepare && result.ok && fields.LoadState === 'loaded' &&
+        (!['inactive', 'failed'].includes(fields.ActiveState) || !['disabled','static','masked'].includes(fields.UnitFileState))) {
+      const args = ['static','disabled'].includes(fields.UnitFileState) ? ['stop'] : ['disable','--now'];
+      if (!(await run('systemctl', ['--user', ...args, unit])).ok) throw new Error('Cannot retire ' + unit);
+      result = await inspect();
+      fields = parse();
+    }
     if (!result.ok || !['inactive', 'failed'].includes(fields.ActiveState) ||
         !['disabled', 'masked', 'static'].includes(fields.UnitFileState))
       throw new Error('Disable the independent Lyra unit ' + unit + ' before preparing this peer');

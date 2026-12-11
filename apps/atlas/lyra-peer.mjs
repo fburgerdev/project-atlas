@@ -46,7 +46,7 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     async prepare() {
       return exclusive(async () => {
         if (state && state.device !== device) throw new Error('Lyra device identity changed. Restore the original device journal');
-        await service();
+        await service({ prepare: true });
         await repoReady();
         await prepare();
         await credentials();

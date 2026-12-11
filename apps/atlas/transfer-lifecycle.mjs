@@ -4,8 +4,10 @@ import os from 'node:os';
 import net from 'node:net';
 
 // Only this audited implementation sends ready after binding and drained after its last write.
-export function transferReason(name, manifest, env = process.env) {
+export function transferReason(name, manifest, env = process.env, nodeVersion = process.versions.node) {
   if (name === 'lyra') {
+    const [major, minor] = nodeVersion.split('.').map(Number);
+    if (!(major > 22 || (major === 22 && minor >= 13))) return 'Lyra requires Node 22.13 or later with node:sqlite';
     if (manifest?.transfer?.lifecycle !== 'lyra-ipc-v1' || manifest.transfer.data !== 'apps/lyra' ||
         manifest.health !== '/api/health' ||
         manifest.local?.dataEnv !== 'MUSIC_DATA' ||

@@ -87,7 +87,10 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
   }
   for (const id of ['a','b']) {
     for (let i=0; i<100; i++) {
-      try { await post(id,'prepare-local',{}); break; }
+      try {
+        await post('a', id === 'a' ? 'prepare-local' : 'prepare-peer', { target: id });
+        break;
+      }
       catch(error) { if (!/Runner is starting/.test(error.message) || i===99) throw error; await delay(50); }
     }
   }

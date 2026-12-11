@@ -1,5 +1,13 @@
 # Atlas Managing Director
 
+## Lyra peer handover
+
+Either dashboard can prepare the other device over the authenticated peer transport. The [HTTP handlers](../../apps/atlas/server.mjs) bind local preparation, publication and transfer requests to the configured peers. The [transfer coordinator](../../apps/atlas/transfer-coordinator.mjs) journals each phase, fences the source and checks receiver health. The [device-local grant](../../apps/atlas/lyra-peer.mjs) records the verified owner epoch and revision across restarts.
+
+The [publisher](../../apps/atlas/app-publication.mjs) conditionally updates shared main and its checkpoint using a private Git index. A release commits the ownership record and the cleaned SQLite database together. The [Lyra recipe](../../apps/lyra/server/handover.js) reads committed rows from the owner's data checkout and restores portable state on the receiver. Spotify credentials are provisioned locally. See the [dashboard and configuration contract](../../apps/atlas/docs/contracts.md#lyra-peer-handover).
+
+## Director handover
+
 For pairing, both Atlas configurations name the same existing data-home owner in `director.initialDirector`. Each sets its own stable `director.device` and lists the other device in `director.peers`. The existing handover peer configuration supplies transport credentials. The receiving service must pass [platform readiness checks](../../apps/atlas/director-readiness.mjs). Windows checks the installed login launcher. Linux checks that the enabled user service runs the current process with a restart policy. The receiver checks the data-home remote with a Git push dry run. The source reports outstanding leases, jobs or Hestia worktrees before transferring authority.
 
 The [director coordinator](../../apps/atlas/director.mjs) records the current owner, ownership epoch and pending transfer on each device. It drains admitted work before fencing the source. The receiver persists its activation receipt before acknowledging the transfer. Replaying a matching activation after a lost reply returns that receipt.

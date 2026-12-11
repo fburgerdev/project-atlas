@@ -95,6 +95,8 @@ The manifest (1) declares the app's side of all the others: which devices it run
 
 ## Lyra peer handover
 
+The Lyra card also offers **Prepare** for each named peer. The local dashboard posts the selected device to `/api/handovers/prepare-peer`. Atlas authenticates the request to that device, which stages its own runtime and returns its readiness result. Remote preparation leaves the standby stopped.
+
 Both installations need a stable `handoverDevice`, the same `dataHome`, and an authenticated `handoverPeers` entry naming the other device. Configure its reachable Lyra URL in `handoverPeers.<device>.services.lyra`. Set `lyraPeer.initialOwner` on both devices to the device with the original library. A paired Atlas requires this setup to run Lyra. Hestia repository leases and Athena transfers retain their director contracts.
 
 In the Apps view, choose **Prepare this device** on the initial owner and then the receiver. Each installation uses its data checkout's `apps/lyra` as `MUSIC_DATA`. Preparation compares this folder with legacy locations under Atlas and the old music service's data directory. Set `lyraPeer.legacy` to an explicit legacy path when needed. Provision the receiver's private Spotify login locally, or configure `lyraPeer.credentialsDir` for a private backup. The Atlas login launcher or Linux service must be ready on both devices. A custom Linux Atlas service name can be set as `lyraPeer.serviceUnit`. Retire independent Lyra services and timers before preparation.

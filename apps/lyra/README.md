@@ -69,7 +69,7 @@ Client ID goes into the page. The app's owner needs Spotify Premium.
 
 ## Atlas peer handover
 
-Both peers use `apps/lyra` inside their own Atlas data checkout as `MUSIC_DATA`. Atlas starts the owner with supervised IPC. Before pairing, retire the independent Lyra systemd service, update job and both timers on each device. Stop and disable them, remove their unit files and reload the user service manager. Keep a private backup of the existing data and Spotify login.
+Both peers use `apps/lyra` inside their own Atlas data checkout as `MUSIC_DATA`. Atlas starts the owner with supervised IPC. On Linux, preparation checks the user service manager, retires the known legacy Lyra timers and services, and verifies they are inactive. Their unit files can remain installed. Keep a private backup of the existing data and Spotify login.
 
 On each peer install the locked dependencies with `npm ci --omit=dev` in this folder. With `MUSIC_DATA` set to the absolute runtime path, run `node server/readiness.js source` on the owner and `node server/readiness.js target` on the receiver. These offline checks verify the dependency, local credential file and source storage. To restore an existing Spotify login, point `LYRA_PRIVATE_BACKUP` at a private, same-account backup directory containing `spotify.local.json` and run `node server/readiness.js restore`. Use a user-only directory and file on Windows and mode 0600 for the file on Linux. A missing login blocks handover. The Claude connection, when used, is supplied separately on each device.
 

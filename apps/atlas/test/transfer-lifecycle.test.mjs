@@ -13,6 +13,13 @@ import { drainChild, transferReason } from '../transfer-lifecycle.mjs';
 
 const source = fileURLToPath(new URL('../../../', import.meta.url));
 
+test('Lyra rejects Node 20 and Node 22 before 22.13 during runner preparation', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(source, 'apps/lyra/atlas.json')));
+  for (const version of ['20.19.0','22.12.0'])
+    assert.match(transferReason('lyra', manifest, {}, version), /Node 22\.13/);
+  assert.equal(transferReason('lyra', manifest, {}, '22.13.0'), null);
+});
+
 test('Athena drains an admitted request even after the caller disconnects', async () => {
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
   let written = false;

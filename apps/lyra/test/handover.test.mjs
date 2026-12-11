@@ -76,7 +76,13 @@ test('checkout migration restores a snapshot-only database and identifies compet
   const changed = openDb(path.join(legacy,'music.db'));
   logRun(changed,'later',{});
   changed.close();
-  assert.throws(() => migrateLyra([legacy],checkout), e => e.message.includes(path.join(legacy,'music.db')) && e.message.includes(path.join(checkout,'music.db.snapshot')));
+  const second = path.join(root,'second');
+  fs.mkdirSync(second);
+  fs.copyFileSync(path.join(checkout,'music.db.snapshot'),path.join(second,'music.db'));
+  assert.throws(() => migrateLyra([legacy,second],checkout), e => e.message.includes(path.join(legacy,'music.db')) && e.message.includes(path.join(second,'music.db')));
+  const adopted = path.join(root,'adopted');
+  migrateLyra([checkout,legacy],adopted);
+  assert.deepEqual(captureLyra(adopted), captureLyra(legacy));
   migrateLyra([],checkout);
   const live = new DatabaseSync(path.join(checkout,'music.db'),{readOnly:true});
   try { assert.equal(live.prepare('SELECT kind FROM runs').get().kind,'daily'); }
@@ -129,6 +135,9 @@ test('paired direct entry refused and supervised child drains through IPC', {tim
   fs.writeFileSync(path.join(data, 'spotify.local.json'), JSON.stringify({spotify_tokens:{refresh:'offline-fixture'}}), {mode:0o600});
   const env = { ...process.env, MUSIC_DATA:data, ATLAS_DATA:root, ATLAS_APP_DATA:data, PORT:'0', HOST:'127.0.0.1' };
   assert.throws(() => checkLaunch(data, env, false), /runner/);
+  assert.throws(() => checkLaunch(data, env, true), /ownership grant/);
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({handoverDevice:'laptop'}));
+  fs.writeFileSync(path.join(root, 'lyra-peer.json'), JSON.stringify({device:'laptop',owner:'laptop',prepared:true,epoch:1,revision:1}));
   const child = fork(new URL('../server/index.js', import.meta.url), { env, stdio:['ignore','ignore','pipe','ipc'], execArgv:[] });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   const exit = once(child, 'exit');

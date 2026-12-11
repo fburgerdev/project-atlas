@@ -12,6 +12,10 @@ const portableKeys = new Set(('claude_last_run hs_synced_at last_playlist last_p
 const fileName = 'music.db';
 const privateFile = 'spotify.local.json';
 const migrated = '.lyra-migrated';
+function stagingParent(dir) {
+  const checkout = path.resolve(dir, '../..');
+  return path.basename(checkout) === 'data-project-atlas' ? path.dirname(checkout) : path.dirname(dir);
+}
 function schema(file) {
   const db = openDb(file);
   library(db);
@@ -60,7 +64,7 @@ export function restoreLyraCredentials(dir, privateBackupDir) {
   const { spotify_tokens } = readLogin(privateBackupDir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const target = path.join(dir, privateFile);
-  const temp = fs.mkdtempSync(path.join(path.dirname(dir), '.spotify-'));
+  const temp = fs.mkdtempSync(path.join(stagingParent(dir), '.spotify-'));
   try {
     const file = path.join(temp, privateFile);
     fs.writeFileSync(file, JSON.stringify({ spotify_tokens }), { mode: 0o600, flush: true });
@@ -175,12 +179,13 @@ export function migrateLyra(source, destination) {
     ? path.join(path.dirname(checkout), migrated) : path.join(destination, migrated);
   if (fs.existsSync(receipt) && fs.existsSync(path.join(destination,fileName))) return destination;
   const candidates = [...new Set([destination, ...[source].flat()].map(dir => path.resolve(dir)))];
+  const hasLive = candidates.some(dir => fs.existsSync(path.join(dir, fileName)));
   const login = {};
   let files = {}, selected;
   for (const dir of candidates) {
     checkDirectory(dir);
     const local = readLogin(dir);
-    const found = portable(readState(dir, local));
+    const found = hasLive && !fs.existsSync(path.join(dir, fileName)) ? {} : portable(readState(dir, local));
     for (const key of secretKeys) if (!Object.hasOwn(login,key) && local[key]) login[key] = local[key];
     if (!found[fileName]) continue;
     const concrete = path.join(dir, fs.existsSync(path.join(dir,fileName)) ? fileName : 'music.db.snapshot');
@@ -190,7 +195,7 @@ export function migrateLyra(source, destination) {
   }
   const parent = path.dirname(destination);
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const stage = fs.mkdtempSync(path.join(parent, '.lyra-'));
+  const stage = fs.mkdtempSync(path.join(stagingParent(destination), '.lyra-'));
   try {
     if (files[fileName]) restoreLyra(stage, files);
     if (Object.keys(login).length) fs.writeFileSync(path.join(stage, privateFile), JSON.stringify(login), { mode: 0o600, flush: true });
@@ -202,7 +207,7 @@ export function migrateLyra(source, destination) {
       for (const name of [privateFile, 'music.db']) {
         const from = path.join(stage, name);
         const to = path.join(destination, name);
-        if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+        if (fs.existsSync(from) && (name === privateFile || !fs.existsSync(to))) fs.renameSync(from, to);
       }
     }
     if (files[fileName]) {

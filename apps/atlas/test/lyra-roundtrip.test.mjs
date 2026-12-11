@@ -17,6 +17,7 @@ import { createDataHome } from '../datahome.mjs';
 test('two device-local Lyra databases move through a bare Git home and return without crossing logins', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-git-'));
   const nodes = {};
+  let afterCapture;
   t.after(async () => {
     await Promise.all(Object.values(nodes).map(node => node.runner.stopAll()));
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
@@ -61,7 +62,11 @@ test('two device-local Lyra databases move through a bare Git home and return wi
     const activating = new Set();
     const runner = createRunner({ repo: dir, names: [], logDir: dir, stateFile: path.join(dir, 'timers.json'),
       dataFor: () => runtime, launchAllowed: () => peer.mayRun() && (transfers.permitsRun('lyra') || activating.has('lyra')) });
-    const peer = createLyraIntegration({ file: path.join(dir, 'grant.json'), api: home.publication, runtime,
+    const api = { ...home.publication, async publish(input) {
+      if (afterCapture) await afterCapture();
+      return home.publication.publish(input);
+    } };
+    const peer = createLyraIntegration({ file: path.join(dir, 'grant.json'), api, runtime,
       atlasDir: dir, device, legacy, backup: legacy, initialOwner: 'a', service() {}, runtimeReady() {},
       canPublish: () => runner.transfer.inspect('lyra').running,
     });
@@ -82,6 +87,26 @@ test('two device-local Lyra databases move through a bare Git home and return wi
   await nodes.a.runner.add('lyra');
   for (let i = 0; i < 100 && !nodes.a.runner.transfer.inspect('lyra').supported; i++) await delay(50);
   const clone = path.join(root, 'a', 'data-project-atlas');
+  const rate = value => {
+    const db = new DatabaseSync(path.join(nodes.a.runtime,'music.db'));
+    try { db.prepare("INSERT OR REPLACE INTO tracks(id,artist_id,artist_name,title,outcome,added_at) VALUES(1,2,'artist','track',?,3)").run(value); }
+    finally { db.close(); }
+  };
+  rate('like');
+  afterCapture = () => rate('played');
+  await nodes.a.peer.tick();
+  afterCapture = null;
+  const clean = path.join(root,'clean');
+  git('clone','-b','main',repo,clean);
+  const publishedRating = () => {
+    const db = new DatabaseSync(path.join(clean,'apps','lyra','music.db'),{readOnly:true});
+    try { return db.prepare('SELECT outcome FROM tracks WHERE id=1').get().outcome; }
+    finally { db.close(); }
+  };
+  assert.equal(publishedRating(),'like');
+  await nodes.a.peer.tick();
+  git('-C',clean,'pull','--ff-only');
+  assert.equal(publishedRating(),'played');
   const edited = new DatabaseSync(path.join(nodes.a.runtime, 'music.db'));
   edited.prepare('INSERT INTO known VALUES (?)').run('offline'); edited.close();
   git('-C', clone, 'remote', 'set-url', 'origin', path.join(root, 'disconnected.git'));

@@ -111,7 +111,16 @@ function capChip(cap, required) {
 const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui-off', '': '' };
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
+let lyraPreparationError = '';
 function handoverCard(app) {
+  const peerButtons = live.handovers?.lyra && app.path?.split('/')[1] === 'lyra'
+    ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Prepare ${esc(deviceName(id))}</button>`).join('')
+    : '';
+  const error = app.path?.split('/')[1] === 'lyra' && lyraPreparationError;
+  return handoverStatus(app) + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
+}
+
+function handoverStatus(app) {
   const name = app.path?.split('/')[1];
   const h = live.handovers;
   const lyra = name === 'lyra' && h?.lyra;
@@ -1012,8 +1021,13 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; load(true).catch(() => {}); });
     return;
   }
-  if (d.lyraPrepare !== undefined) return post('/api/handovers/prepare-local', { app: 'lyra' })
-    .then(() => load()).catch(error => toast(error.message, true));
+  if (d.lyraPrepare !== undefined || d.lyraPeer !== undefined) {
+    const remote = d.lyraPeer !== undefined;
+    lyraPreparationError = '';
+    return post('/api/handovers/' + (remote ? 'prepare-peer' : 'prepare-local'), remote ? { target: d.lyraPeer } : {})
+      .catch(error => { lyraPreparationError = (remote ? deviceName(d.lyraPeer) + ' · ' : '') + error.message; })
+      .then(() => load());
+  }
   if (d.lyraAcquire !== undefined || d.lyraPublish !== undefined)
     return post('/api/handovers/' + (d.lyraAcquire !== undefined ? 'acquire-lyra' : 'publish-lyra'), {})
       .then(() => load()).catch(error => toast(error.message, true));

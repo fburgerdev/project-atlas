@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { lyraPeer } from '../lyra-peer.mjs';
+import { reconcileLyraUnits } from '../director-readiness.mjs';
 import { createTransferCoordinator } from '../transfer-coordinator.mjs';
 
 test('equal Lyra peers checkpoint, recover a lost release and return with the old owner fenced', async t => {
@@ -71,4 +72,19 @@ test('equal Lyra peers checkpoint, recover a lost release and return with the ol
   boot('b'); online = false;
   assert.equal(nodes.b.peer.mayRun(), false);
   assert.equal(nodes.b.transfers.permitsRun('lyra'), false);
+});
+test('preparation retires enabled timers and a restart-looping legacy Lyra before staging', async () => {
+  const active = new Set(['app-music-ai-plays.timer','app-lyra.service']);
+  const retired = [];
+  const run = async (_, args) => {
+    if (args[1] !== 'show') {
+      assert.deepEqual(args.slice(1,3), ['disable','--now']);
+      retired.push(args[3]); active.delete(args[3]); return {ok:true};
+    }
+    return {ok:true,out:active.has(args[2]) ? 'LoadState=loaded\nUnitFileState=enabled\nActiveState=activating'
+      : 'LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive'};
+  };
+  await assert.rejects(reconcileLyraUnits(run,false), /app-music-ai-plays.timer/);
+  await reconcileLyraUnits(run,true);
+  assert.deepEqual(retired,['app-music-ai-plays.timer','app-lyra.service']);
 });
