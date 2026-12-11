@@ -119,10 +119,20 @@ export async function mountInspector(root) {
     const {svg} = await mermaid.render('relationship-map-' + (++sequence),lines.join('\n'));
     map.innerHTML = svg;
     directions.forEach((op,i) => {
-      const edge = map.querySelector('#edge' + i);
+      const edge = map.querySelector('path[data-id="edge' + i + '"]');
       if (edge) {
         edge.style.cursor = 'pointer';
-        edge.addEventListener('click',() => select(op.from === catalog.app ? op.to : op.from,op));
+        edge.setAttribute('tabindex','0');
+        edge.setAttribute('role','button');
+        edge.setAttribute('aria-label',names.get(op.from) + ' to ' + names.get(op.to));
+        const activate = () => select(op.from === catalog.app ? op.to : op.from,op);
+        edge.addEventListener('click',activate);
+        edge.addEventListener('keydown',event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activate();
+          }
+        });
       }
     });
     for (const n of catalog.nodes) {
