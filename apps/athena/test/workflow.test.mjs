@@ -1,167 +1,153 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import fs from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import os from 'node:os';
-import { execFileSync, spawn } from 'node:child_process';
-import { createServer } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
-import { openStore } from '../../hermes/lib/sync.mjs';
-import { addMessage, openChats } from '../../hermes/lib/chats.mjs';
-import { createServer as mnemoServer } from '../../mnemo/server.mjs';
-import { createEvidence } from '../lib/evidence.mjs';
+import { treeStore } from '../lib/tree.mjs';
+import { gtdOwner } from '../lib/gtd-owner.mjs';
 import { waitingServer } from '../lib/http.mjs';
-import { waitingService } from '../lib/waiting.mjs';
+import { echoClient } from '../lib/echo-client.mjs';
 
-const line = '| [[Robin]] | Signed plan | Friday |';
-const canonical = ['# Waiting on a person', '## Office', line, '# Waiting on a trigger', '## Office', line, ''].join('\n');
-const original = 'I have a copy. ' + ' '.repeat(140) + 'The signature is on a separate sheet.';
-const base = server => 'http://127.0.0.1:' + server.address().port;
+test('resume a pinned diff after restart and assess only authored Hestia turns',async t => {
+  const dir = mkdtempSync(path.join(tmpdir(),'athena-pages-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const trees = treeStore(dir);
+  let head = 'start', fail = true;
+  const assessed = [];
+  const client = echoClient({atlas:'atlas',get:async (_,route) => {
+    if (route === '/api/echo/revision') return {revision:head};
+    const url = new URL(route,'http://atlas');
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    assert.equal(from,'start');
+    assert.equal(to,'target/a+1');
+    const turn = {id:'t/1',source:'hestia',threadId:'t',kind:'turn',author:'user',text:'Approved'};
+    if (!url.searchParams.has('cursor')) return {from,to,nextCursor:'page +2',changes:[
+      {op:'edit',record:{...turn,id:'assistant',author:'assistant'}},
+      {op:'add',record:{...turn,id:'system',author:'system'}},
+      {op:'delete',record:turn},{op:'edit',record:turn}]};
+    assert.equal(url.searchParams.get('cursor'),'page +2');
+    if (fail) throw Error('Connection interrupted');
+    return {from,to,changes:[{op:'add',record:{...turn,id:'t/2'}}]};
+  },model:async (_,data) => {
+    assessed.push(data.record.id);
+    return {outcome:'keep',reason:'No further action'};
+  }});
+  const options = {trees,...client,importGraph:async()=>({nodes:[]})};
+  const owner = gtdOwner(options);
+  await owner.ready();
+  head = 'target/a+1';
+  await assert.rejects(owner.round(),/interrupted/);
+  assert.deepEqual(assessed,['t/1']);
+  head = 'newer';
+  fail = false;
+  await gtdOwner(options).round();
+  assert.deepEqual(assessed,['t/1','t/2']);
+  assert.equal(trees.read('gtd').echo.cursor,'target/a+1');
+});
 
-async function listen(t, server) {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  return base(server);
-}
-
-test('published evidence, Mnemo roster context, clarification, and canonical Hestia write', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-waiting-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const hermesDir = path.join(dir, 'hermes');
-  const hestiaDir = path.join(dir, 'hestia');
-  fs.mkdirSync(hestiaDir);
-  const env = (key, value) => {
-    const old = process.env[key];
-    process.env[key] = value;
-    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+test('outgoing request and edited delivery consume different versions of the same stable identity',async t => {
+  const dir = mkdtempSync(path.join(tmpdir(),'athena-waits-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const trees = treeStore(dir);
+  let head = 'base', modelCalls = 0;
+  const changes = {
+    base:[{id:'m1',version:'1',text:'Please send the offer',role:'florian'}],
+    r1:[{id:'m2',version:'1',text:'I will send it',role:'contact'}],
+    r2:[{id:'m2',version:'2',text:'Here is the signed offer',role:'contact'}]
   };
-  env('APP_AI_DATA', hestiaDir);
-  env('ATLAS_CONNECTIONS_DIR', path.join(dir, 'connections'));
-  env('HERMES_OUTLOOK_CREDENTIAL_DIR', path.join(dir, 'outlook-credentials'));
-  env('HERMES_NO_SYNC', '1');
-  env('HERMES_DATA', hermesDir);
-  env('HERMES_KEY', 'disposable-key');
-  env('HOST', '127.0.0.1');
-  env('PORT', '0');
-  const brain = await import('../../hestia/server/brain.js');
-  const hestia = await import('../../hestia/server/athena.js');
-  const cards = await import('../../hestia/server/clarifications.js');
-  const store = await import('../../hestia/server/store.js');
-  const { fileOnce } = await import('../../hestia/server/waitingfor.js');
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
-  const remote = path.join(dir, 'vault.git');
-  const seed = path.join(dir, 'seed');
-  git(dir, 'init', '--bare', '-q', '-b', 'main', remote);
-  git(dir, 'init', '-q', '-b', 'main', seed);
-  fs.mkdirSync(path.join(seed, 'Core/People'), { recursive: true });
-  fs.writeFileSync(path.join(seed, 'Core/Waiting For.md'), canonical);
-  fs.writeFileSync(path.join(seed, 'Core/People/Roster.md'), 'Robin coordinates signatures.');
-  git(seed, 'add', '.');
-  git(seed, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Fixture');
-  git(seed, 'push', '-q', remote, 'main');
-  const brainDir = path.join(dir, 'brain');
-  brain.initBrain({ brainDir, brainRepo: remote, brainBranch: 'main', hiddenPaths: [], protectedPaths: [] });
-  assert.equal((await brain.ensureClone()).ready, true);
-  git(brainDir, 'config', 'user.name', 'Test');
-  git(brainDir, 'config', 'user.email', 'test@example.com');
+  const client = echoClient({atlas:'atlas',mnemo:'mnemo',get:async (peer,route) => {
+    assert.equal(peer,'atlas');
+    if (route === '/api/echo/revision') return {revision:head};
+    const url = new URL(route,'http://local');
+    assert.equal(url.pathname,'/api/echo/diff');
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    return {from,to,changes:changes[from].map(r=>({op:from === 'r2' ? 'edit' : 'add',record:{...r,kind:'message',source:'outlook'}}))};
+  },model:async (_,data) => {
+    modelCalls++;
+    const {record,nodes,prior} = data;
+    if (record.id === 'm1') return {outcome:'apply',reason:'Explicit sent request',commands:[
+      {op:'add',type:'waiting-for',title:'Robin — signed offer',person:'Robin',waitingOn:'Signed offer',chaseBy:'2026-12-21'}
+    ]};
+    if (record.version === 'r2') return {outcome:'keep',reason:'Promise of future delivery'};
+    assert.equal(prior[0].outcome,'keep');
+    return {outcome:'apply',reason:'Delivery confirmed',commands:[{op:'transition',id:nodes[0].id,state:'resolved'}]};
+  }});
+  const owner = gtdOwner({trees,...client,importGraph:async()=>({nodes:[]})});
+  await owner.ready();
+  head = 'r1';
+  await owner.round();
+  assert.equal(trees.read('gtd').nodes[0].details.chaseBy,'2026-12-21');
+  head = 'r2';
+  await owner.round();
+  assert.equal(trees.read('gtd').nodes[0].state,'waiting');
+  head = 'r3';
+  await owner.round();
+  assert.equal(trees.read('gtd').nodes[0].state,'resolved');
+  assert.equal(modelCalls,3);
+});
 
-  const mnemo = await listen(t, mnemoServer({ vaultDir: brainDir }));
-  env('MNEMO_URL', mnemo);
-  async function startHermes(version) {
-    const { server } = await import('../../hermes/server.mjs?fixture=' + version);
-    if (!server.address()) await once(server, 'listening');
-    t.after(() => new Promise(resolve => server.close(resolve)));
-    return base(server);
-  }
-  let hermes = await startHermes('baseline');
-  const json = async (url, headers) => {
-    const response = await fetch(url, { headers });
-    assert.equal(response.status, 200, url);
-    return response.json();
-  };
-  const prompts = [];
-  const evidence = createEvidence({ model: async (_, data) => {
-    prompts.push(data);
-    return [{ rowId: data.rows[0].id, outcome: 'clarify', reason: 'Separate signature', question: 'Does the separate signature suffice?' }];
-  } });
-  const service = waitingService({
-    dir: path.join(dir, 'athena'),
-    note: () => json(mnemo + '/api/note?path=Core/Waiting%20For.md'),
-    changes: since => json(hermes + '/api/mail/changes?since=' + since, { 'x-hermes-key': process.env.HERMES_KEY }),
-    answers: async () => ({ answers: cards.answers('athena') }),
-    ...evidence,
-  });
-  let athena = await listen(t, waitingServer(service));
-  const refresh = () => hestia.refresh({ athena: { url: athena } });
-  assert.deepEqual(await json(athena + '/api/health'), { ok: true, app: 'athena', workflow: 'waiting' });
-  await service.poll();
-  const data = openStore(hermesDir);
-  addMessage(data, openChats(hermesDir), { id: 'm1', chat: 'chat', from: 'Robin', date: Date.now() + 1, text: original });
-  hermes = await startHermes('published');
-  env('HERMES_URL', hermes);
-  assert.equal((await fetch(hermes + '/api/mail/changes?since=0')).status, 401);
-  await service.poll();
-  await service.poll();
-  await refresh();
-  await refresh();
-  assert.equal(prompts.length, 2);
-  assert.equal(prompts[0].messages[0].text, original);
-  assert.equal(prompts[0].messages[0].messageId, 'm1');
-  assert.ok(!prompts[0].summary.includes('signature'));
-  assert.ok(prompts[1].notes.some(note => note.path === 'Core/People/Roster.md' && note.text.includes('coordinates signatures')));
-  const [thread] = store.listThreads();
-  assert.equal(store.listThreads().length, 1);
-  assert.equal(thread.card.question, 'Does the separate signature suffice?');
-  const item = data.data.items['wa:m1'];
-  delete data.data.items['wa:m1'];
-  data.save();
-  hermes = await startHermes('withdrawn');
-  await service.poll();
-  await refresh();
-  assert.equal(store.listThreads().length, 0);
-  data.data.items[item.id] = item;
-  data.save();
-  hermes = await startHermes('reissued');
-  env('HERMES_URL', hermes);
-  await service.poll();
-  await refresh();
-  const [reissued] = store.listThreads();
-  assert.notEqual(reissued.card.id, thread.card.id);
-  cards.answer(reissued, { choice: 'fulfilled' });
-
-  // Restart from the saved cursor using Athena's production entry point.
-  // Its first round reads the saved Hestia answer without invoking a model.
-  const hestiaUrl = await listen(t, createServer((req, res) => {
-    if (req.url !== '/api/clarifications/answers?source=athena') return res.writeHead(404).end();
-    res.end(JSON.stringify({ answers: cards.answers('athena') }));
-  }));
-  const socket = createServer().listen(0, '127.0.0.1');
-  await once(socket, 'listening');
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  const child = spawn(process.execPath, ['server.mjs'], {
-    cwd: new URL('../', import.meta.url), windowsHide: true, stdio: 'ignore',
-    env: { ...process.env, ATHENA_CODEX_BIN: path.join(dir, 'no-model'), ATHENA_DATA: path.join(dir, 'athena'),
-      ATLAS_URL: 'off', HESTIA_URL: hestiaUrl, PORT: String(port) },
-  });
-  const exited = once(child, 'exit');
-  t.after(async () => { child.kill(); await exited; });
-  athena = 'http://127.0.0.1:' + port;
-  const until = Date.now() + 15000;
-  while (true) {
-    const response = await fetch(athena + '/api/waiting/work').catch(() => null);
-    if (response?.ok && (await response.json()).resolutions.length) break;
-    assert.ok(child.exitCode === null && Date.now() < until, 'Athena startup did not consume the answer');
-    await delay(50);
-  }
-  const work = await refresh();
-  const [resolution] = work.list();
-  assert.equal(resolution.line, line);
-  assert.deepEqual(await fileOnce({ ...work, source: 'Athena' }), { [resolution.id]: 'removed' });
-  assert.equal(git(remote, 'show', 'main:Core/Waiting For.md').replaceAll('\r\n', '\n'), canonical.replace(line + '\n', ''));
-  assert.deepEqual(await json(athena + '/api/waiting/work'), { requests: [], resolutions: [] });
-  const again = await refresh();
-  assert.deepEqual(await fileOnce({ ...again, source: 'Athena' }), {});
+test('import, publication wake, restart, clarification and a concurrent manual edit', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(),'athena-owner-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const trees = treeStore(dir);
+  trees.apply('gtd',{op:'add',revision:0,type:'project',title:'Existing'});
+  const wait = {id:'w',title:'Signed offer',type:'waiting-for',state:'waiting',parent:null};
+  const source = {source:'whatsapp',id:'c/m',version:'1',kind:'message',role:'contact',text:'Here is the offer.'};
+  const context = [];
+  let seeds = 0, calls = 0, fail = true;
+  const options = { trees, boundary:async () => 'base', importGraph:async () => { seeds++; return {nodes:[wait]}; },
+    changes:async cursor => cursor === 'base' ? {cursor:'r1',records:[
+      {...source,role:'assistant'},{...source,source:'projection'},source,
+      {...source,id:'m2',text:'Another incoming message.'}
+    ]} : {cursor,records:[]},
+    context:async (_,q) => {context.push(q);return [];},
+    assess:async data => {
+      calls++;
+      if (data.record.id === 'm2') {
+        if (fail) throw Error('offline model');
+        return {outcome:'keep',reason:'No new information'};
+      }
+      if (calls === 1) trees.apply('gtd',{revision:trees.read('gtd').revision,op:'rename',id:'w',title:'Signed offer with appendix'});
+      return {outcome:'clarify',question:'Has the appendix arrived?',reason:'Only the offer is mentioned'};
+    } };
+  let owner = gtdOwner(options);
+  await Promise.all([owner.ready(),owner.ready()]);
+  assert.equal(trees.read('gtd').nodes.length,2);
+  await assert.rejects(owner.round(),/offline model/);
+  assert.equal(trees.read('gtd').echo.cursor,'base');
+  const question = owner.work().requests[0];
+  assert.ok(question.id);
+  assert.equal(context.length,2);
+  owner = gtdOwner(options);
+  fail = false;
+  const replay = owner.round();
+  assert.equal(owner.round(),replay);
+  await replay;
+  assert.equal(seeds,1);
+  assert.equal(owner.work().requests[0].id,question.id);
+  assert.equal(Object.keys(trees.read('gtd').echo.evidence).length,2);
+  const answer = {source:'hestia',id:'reply',version:'1',kind:'clarification-answer',author:'user',text:'Yes',
+    clarificationSource:'athena',clarificationId:question.id};
+  owner = gtdOwner({...options, changes:async () => ({cursor:'r2',records:[{...answer,clarificationSource:'other'},answer]}),
+    assess:async ({request}) => {
+      assert.equal(request.id,question.id);
+      return {outcome:'apply',reason:'Confirmed arrival',commands:[{op:'transition',id:'w',state:'resolved'}]};
+    }});
+  const server = waitingServer(owner,trees);
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.drain());
+  const base = 'http://127.0.0.1:'+server.address().port;
+  const post = (route,data) => fetch(base+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+  assert.equal((await post('/api/echo/wake',{})).status,200);
+  const graph = await (await fetch(base+'/api/trees/gtd')).json();
+  assert.equal(graph.nodes.find(n=>n.id==='w').state,'resolved');
+  assert.equal(graph.echo,undefined);
+  assert.deepEqual(owner.work(),{requests:[],resolutions:[]});
+  const input = {threadId:'t',project:'Existing',text:'Call supplier'};
+  const {id} = await (await post('/api/next-actions/defer',input)).json();
+  assert.equal((await (await post('/api/next-actions/defer',input)).json()).id,id);
+  assert.deepEqual((await (await fetch(base+'/api/next-actions')).json()).actions.map(n=>n.id),[id]);
+  assert.equal((await post('/api/next-actions/wake',{threadId:'t2',id})).status,200);
+  assert.equal((await post('/api/next-actions/wake',{threadId:'t3',id})).status,409);
+  assert.deepEqual(owner.actions().actions,[]);
 });

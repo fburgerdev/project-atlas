@@ -57,7 +57,9 @@ test('projects the canonical hierarchy, preserves duplicates and does not infer 
   assert.equal(nodes.filter(n => n.title === 'First').length, 2);
   assert.equal(new Set(nodes.map(n => n.id)).size, nodes.length);
   notes.set('Core/Waiting For.md', notes.get('Core/Waiting For.md').replace('Tomorrow', 'Friday'));
-  assert.deepEqual((await readGtdGraph(url)).nodes, nodes);
+  const updated = (await readGtdGraph(url)).nodes;
+  assert.deepEqual(updated.map(n => n.id), nodes.map(n => n.id));
+  assert.equal(updated.find(n => n.type === 'waiting-for').details.fields['chase by'],'Friday');
 });
 
 test('rejects missing required notes and invalid dependencies', async t => {

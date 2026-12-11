@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fold, threadHeader } from './vault.mjs';
 import { inspect } from '../../atlas/guard.mjs';
 
@@ -141,6 +142,19 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (typeof content !== 'string' || !layers.has(rel.split('/')[0]) || !isMarkdown(rel)) throw Error('Expected published Markdown path and text');
     record(rel, { content });
   }
+  for (const raw of projection.records ?? []) {
+    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer'].includes(raw.kind) ||
+        !['user', 'assistant', 'system'].includes(raw.author) || typeof raw.text !== 'string' ||
+        typeof raw.id !== 'string' || !raw.id || typeof raw.threadId !== 'string' || !raw.threadId)
+      throw new Error('Invalid attributed Hestia record');
+    const row = { id: raw.id, source: raw.source, kind: raw.kind, author: raw.author, text: raw.text, threadId: raw.threadId };
+    for (const field of ['clarificationSource', 'clarificationId']) {
+      if (typeof raw[field] === 'string') row[field] = raw[field];
+    }
+    const content = JSON.stringify(row) + '\n';
+    if (Buffer.byteLength(content) > (2 << 20)) throw new Error('Hestia record exceeds Echo page limit');
+    record('Echo/records/' + createHash('sha256').update(row.id).digest('hex') + '.json', { content });
+  }
   const folders = renderNodes(projection.nodes ?? [], put, directory);
   function workPath(rel) {
     const match = /^((?:Archive\/)?Work\/[^/]+)(\/.*)?$/.exec(rel);
@@ -242,7 +256,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     return core.length === 1 ? core[0] : options.length === 1 ? options[0] : null;
   }
   for (const [rel, entry] of files) {
-    if (entry.content === undefined) continue;
+    if (entry.content === undefined || !isMarkdown(rel)) continue;
     function rewrite(line) {
       // Preserve external URLs, but keep local file references inside the image.
       const portable = line.replace(/(!?\[[^\]\n]*\])\((?:<([^>\n]+)>|([^\s()]+))\)/g, (original, label, wrapped, bare) => {

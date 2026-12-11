@@ -43,7 +43,7 @@ export function editTree(nodes, definition, command) {
   }
   function changeState(node, state, condition) {
     const spec = typeOf(node.type);
-    requireValue(spec.transitions[node.state].includes(state), 'Invalid state transition');
+    requireValue(spec.transitions[node.state]?.includes(state), 'Invalid state transition');
     if (spec.requiresCondition?.includes(state)) node.condition = label(condition, 'Reactivation condition');
     else delete node.condition;
     node.state = state;
@@ -87,6 +87,15 @@ export function workflowDirectory(dataHome, override) {
     try { copyFileSync(new URL(name, bundled), path.join(directory, name), constants.COPYFILE_EXCL); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
+  const file = path.join(directory,'gtd.json');
+  const active = JSON.parse(readFileSync(file,'utf8'));
+  const defaults = JSON.parse(readFileSync(new URL('gtd.json',bundled),'utf8'));
+  const missing = Object.keys(defaults.types).filter(type => !Object.hasOwn(active.types,type));
+  if (missing.length) {
+    for (const type of missing) active.types[type] = defaults.types[type];
+    writeFileSync(file+'.tmp',JSON.stringify(active,null,2)+'\n',{flush:true});
+    renameSync(file+'.tmp',file);
+  }
   return directory;
 }
 
@@ -95,7 +104,14 @@ export function treeStore(directory, definitions = bundled) {
     requireValue(/^[a-z0-9][a-z0-9-]*$/.test(workflow), 'Invalid workflow name');
     const filename = workflow + '.json';
     const source = definitions instanceof URL ? new URL(filename, definitions) : path.join(definitions, filename);
-    try { return JSON.parse(readFileSync(source, 'utf8')); }
+    try {
+      const definition = JSON.parse(readFileSync(source, 'utf8'));
+      if (workflow === 'gtd') {
+        const defaults = JSON.parse(readFileSync(new URL(filename, bundled), 'utf8'));
+        for (const [type, spec] of Object.entries(defaults.types)) definition.types[type] ??= spec;
+      }
+      return definition;
+    }
     catch (error) {
       if (error.code === 'ENOENT') throw new CommandError('Unknown workflow', 404);
       throw error;
@@ -112,22 +128,29 @@ export function treeStore(directory, definitions = bundled) {
     }
     return { definition, ...tree };
   }
+  function transaction(workflow, fn) {
+    const { definition, ...snapshot } = read(workflow);
+    const result = fn(snapshot, definition);
+    if (result === undefined) return;
+    snapshot.revision++;
+    const file = path.join(directory, workflow + '.json');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(file + '.tmp', JSON.stringify(snapshot), { mode: 0o600, flush: true });
+    renameSync(file + '.tmp', file);
+    return { ...result, revision: snapshot.revision };
+  }
   return {
+    transaction,
     workflows: () => readdirSync(definitions, { withFileTypes: true })
       .filter(f => f.isFile() && /^[a-z0-9][a-z0-9-]*\.json$/.test(f.name))
       .map(f => f.name.slice(0, -5)).sort(),
     read,
     readDefinition,
     apply(workflow, command) {
-      const { nodes, revision, definition } = read(workflow);
-      if (command?.revision !== revision) throw new CommandError('Read the latest revision before editing', 409);
-      const id = editTree(nodes, definition, command);
-      const file = path.join(directory, workflow + '.json');
-      mkdirSync(directory, { recursive: true });
-      // One synchronous read/modify/rename in the owning Athena process.
-      writeFileSync(file + '.tmp', JSON.stringify({ nodes, revision: revision + 1 }, null, 2));
-      renameSync(file + '.tmp', file);
-      return { id, revision: revision + 1 };
+      return transaction(workflow, ({ nodes, revision }, definition) => {
+        if (command?.revision !== revision) throw new CommandError('Read the latest revision before editing', 409);
+        return { id: editTree(nodes, definition, command) };
+      });
     },
   };
 }

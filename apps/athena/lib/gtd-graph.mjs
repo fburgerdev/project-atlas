@@ -52,7 +52,10 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
       .find(([level]) => level?.replace(/[,\s]/g, '').startsWith(altitude));
     if (!row?.[2]?.match(link)) throw new Error('Missing ' + altitude + ' ft horizon in Mnemo index');
     const id = 'horizon-' + altitude;
-    nodes.push({ id, parent, title: label(row[2]), type: id });
+    const ref = target(row[2]);
+    const linked = await get('note', { link: ref }, true);
+    nodes.push({ id, parent, title: label(row[2]), type: id,
+      details:{ row, ref, ...(linked && {path:linked.path,text:linked.text}) } });
     parent = id;
   }
   const byName = new Map();
@@ -66,7 +69,10 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
     return node;
   }
   const lookup = text => byName.get(folded(target(text)));
-  for (const row of areas) register(row, 'area', parent);
+  for (const row of areas) {
+    const node = register(row, 'area', parent);
+    node.details = {path:row.path,text:await note(row.path,true)};
+  }
   const projectNodes = projects.filter(row => row.path !== projectIndex).map(row => register(row, 'project', null));
   let area = null;
   for (const line of index.split(/\r?\n/)) {
@@ -85,27 +91,32 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
   for (let i = 0; i < projectNodes.length; i += 6) {
     await Promise.all(projectNodes.slice(i, i + 6).map(async project => {
       const detail = await note(project.id, true);
+      project.details = { path:project.id, text:detail };
       const status = detail.match(/^\s*(?:-\s*)?(?:\*\*)?Status:(?:\*\*)?\s*(active|paused|done|someday)\b/im);
       if (status) project.state = status[1].toLowerCase();
     }));
   }
 
   const occurrences = new Map();
+  let details;
   function item(type, owner, raw, state, identity = raw) {
     const title = label(raw);
     if (!title) return;
     const key = createHash('sha256').update(JSON.stringify([type, owner, identity])).digest('hex').slice(0, 24);
     const ordinal = (occurrences.get(key) || 0) + 1;
     occurrences.set(key, ordinal);
-    nodes.push({ id: type + '-' + key + '-' + ordinal, parent: owner, title, type, state });
+    nodes.push({ id: type + '-' + key + '-' + ordinal, parent: owner, title, type, state, details });
   }
   for (const [i, source] of lists.entries()) {
-    let owner = null, header = [];
+    let owner = null, header = [], section = '', group = '';
     for (const line of actions[i].split(/\r?\n/)) {
       if (/^#{1,2}\s/.test(line)) {
+        if (line.startsWith('# ')) group = line.slice(2);
+        section = line.startsWith('## ') ? line.slice(3) : '';
         owner = line.startsWith('## ') ? lookup(line.slice(3))?.id ?? null : null;
         header = [];
       }
+      details = { source, section, group, line };
       const bullet = line.match(/^[-*]\s+(?:\[([ xX])\]\s+)?(.+)$/);
       if (bullet && (source === 'Someday' || source === 'Next Actions')) {
         const someday = source === 'Someday';
@@ -116,6 +127,7 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
       const values = cells(line);
       if (!header.length) { header = values.map(folded); continue; }
       if (values.every(value => /^:?-+:?$/.test(value))) continue;
+      details.fields = Object.fromEntries(header.map((key,index) => [key, values[index]]));
       const field = (...names) => values[header.findIndex(h => names.includes(h))];
       if (source === 'Waiting For') {
         const who = field('person', 'item'), what = field('waiting on', 'trigger');

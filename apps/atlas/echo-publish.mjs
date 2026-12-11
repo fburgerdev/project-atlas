@@ -55,7 +55,8 @@ export async function publishEcho(render, { remote = destination, validate = pri
     const refs = await g('ls-remote', '--heads', 'origin', 'refs/heads/main');
     let parent;
     if (refs) {
-      await g('fetch', '--depth=1', '--no-tags', 'origin', 'refs/heads/main');
+      const shallow = await g('rev-parse', '--is-shallow-repository') === 'true';
+      await g('fetch', ...(shallow ? ['--unshallow'] : []), '--no-tags', 'origin', 'refs/heads/main');
       parent = await g('rev-parse', 'FETCH_HEAD');
     }
     await render(output);
@@ -76,14 +77,17 @@ export async function publishEcho(render, { remote = destination, validate = pri
   }
 }
 
+export async function echoRevision(cacheDir) {
+  try { return (await exec('git', ['--git-dir=' + cacheDir, 'rev-parse', '--verify', 'refs/echo/published'])).stdout.trim(); }
+  catch { throw Object.assign(new Error('Echo has no published snapshot yet'), { statusCode: 503 }); }
+}
+
 export async function publishedEcho(cacheDir, file) {
   const git = async (...args) => (await exec('git', ['--git-dir=' + cacheDir, ...args], {
     encoding: 'utf8', maxBuffer: 128 * 1024 * 1024,
   })).stdout;
   const missing = (message, statusCode) => Object.assign(new Error(message), { statusCode });
-  let sha;
-  try { sha = (await git('rev-parse', '--verify', 'refs/echo/published')).trim(); }
-  catch { throw missing('Echo has no published snapshot yet', 503); }
+  const sha = await echoRevision(cacheDir);
   const safe = name => /\.md$/i.test(name) && !/[\\:\x00-\x1f]/.test(name)
     && name.split('/').every(part => part && part !== '.' && part !== '..' && !/^\.git/i.test(part));
   if (file !== undefined && !safe(file)) throw missing('invalid Markdown path', 400);

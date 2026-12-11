@@ -67,6 +67,7 @@
     "next-action": {
       "parents": [
         null,
+        "area",
         "project"
       ],
       "initial": "active",
@@ -88,9 +89,20 @@
         "paused"
       ]
     },
+    "calendar": {
+      "parents": [null, "area", "project"],
+      "initial": "scheduled",
+      "transitions": {"scheduled":["done"],"action":["done"],"landscape":["done"],"done":[]}
+    },
+    "someday": {
+      "parents": [null, "area", "project"],
+      "initial": "someday",
+      "transitions": {"someday":["active","done"],"active":["done"],"done":[]}
+    },
     "waiting-for": {
       "parents": [
         null,
+        "area",
         "project"
       ],
       "initial": "waiting",
