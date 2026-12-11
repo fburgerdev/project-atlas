@@ -44,6 +44,17 @@ body { display: grid; grid-template-columns: 200px 1fr; }
 .rail-foot { margin-top: auto; padding: 0 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 
 /* View */
+.running-panel { background: var(--panel); border: var(--hairline); border-radius: var(--radius); padding: 16px; margin-bottom: 24px; }
+.running-panel header, .running-slide, .running-nav { display: flex; align-items: center; gap: 12px; }
+.running-panel header { justify-content: space-between; margin-bottom: 12px; }
+.running-panel h2 { margin: 0; }
+.running-nav[hidden] { display: none; }
+.running-panel { touch-action: pan-y pinch-zoom; }
+.running-slide { flex-wrap: wrap; }
+.running-slide img { width: 36px; height: 36px; }
+.running-slide a { margin-left: auto; }
+.running-slide small, .running-nav .position { color: var(--muted); }
+.running-preview iframe { display: block; margin-top: 16px; width: 100%; height: clamp(180px, 32vh, 360px); border: var(--hairline); box-sizing: border-box; }
 main { padding: 32px 40px; overflow: auto; }
 header.view { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 h1 { font: 500 28px/1.2 var(--serif); color: var(--heading); margin: 0; }
