@@ -118,6 +118,8 @@ rights. Worktrees, shared folders and the merge queue stay here in `server/repos
 - **Paired installations** require a live director and a current grant. Hestia checks the local Atlas configuration for director peers. Set `atlas.multiDevice: true` in Hestia's config or `ATLAS_MULTI_DEVICE=1` in its service environment when the two services have separate config locations. The local Atlas status endpoint `GET /api/director` identifies the device, owner, active state and epoch. Repository commands, file edits and publication recheck the grant. An inactive director, a changed epoch, an expired lease or a disconnect pauses execution. Queued requests retry while the thread waits.
 - Atlas's **Repos** view shows who holds which repo, shared or alone, since when, and who waits.
 
+Pairing must create the empty device-local marker `director-paired` beside Atlas's `config.json` before enabling the group. Hestia also creates it when it reads director peers or sees `paired: true` from `GET /api/director`. Its presence fences repository work across restarts even if Atlas is offline and the pairing config is missing. For separate service data paths, point Hestia's `atlas.atlasConfigFile` at the local Atlas configuration so both services use the same marker.
+
 ## Stacks: one thread leading several
 
 Florian's decisions, 29-11-2026. Threads side by side in one repo clashed at merge time

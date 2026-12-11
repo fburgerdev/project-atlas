@@ -25,6 +25,7 @@ let opts = { ...DEFAULTS };
 let enabled = false;
 let coordinated = false;
 let atlasConfigFile = '';
+let pairedMarker = '';
 let configSignature = '';
 let up = false;           // Atlas answered the last time it was asked
 let saidDown = false;     // the "Atlas did not answer" line is logged once per outage
@@ -48,6 +49,8 @@ export function start(cfg = {}, override = {}) {
   if ((!cfg.fake && !process.env.NODE_TEST_CONTEXT) || opts.atlasConfigFile) {
     const data = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'atlas');
     atlasConfigFile = opts.atlasConfigFile || path.join(data, 'config.json');
+    pairedMarker = path.join(path.dirname(atlasConfigFile), 'director-paired');
+    if (coordinated) rememberPairing();
     requiresAuthority();
   }
   if (coordinated) enabled = true;
@@ -70,20 +73,35 @@ export function stop() {
   enabled = false;
   coordinated = false;
   atlasConfigFile = '';
+  pairedMarker = '';
   configSignature = '';
   up = false;
 }
 
 // Only a standalone installation can fall back to its synchronous local lock.
 export const engaged = () => requiresAuthority() || (enabled && up);
+function rememberPairing() {
+  coordinated = true;
+  if (!pairedMarker) return;
+  try {
+    fs.mkdirSync(path.dirname(pairedMarker), { recursive: true });
+    fs.writeFileSync(pairedMarker, '', { flag: 'wx', mode: 0o600, flush: true });
+  } catch (err) {
+    if (err.code !== 'EEXIST') log(`atlas: cannot persist director pairing marker: ${err.code}`);
+  }
+}
 export function requiresAuthority() {
+  if (!coordinated && pairedMarker) {
+    try { fs.statSync(pairedMarker); coordinated = true; }
+    catch (err) { if (err.code !== 'ENOENT') coordinated = true; }
+  }
   if (!coordinated && atlasConfigFile) {
     try {
       const st = fs.statSync(atlasConfigFile);
       const signature = [st.ino, st.size, st.mtimeMs].join('/');
       if (configSignature !== signature) {
         const pairing = JSON.parse(fs.readFileSync(atlasConfigFile, 'utf8')).director;
-        if (pairing?.peers && Object.keys(pairing.peers).length) coordinated = true;
+        if (pairing?.peers && Object.keys(pairing.peers).length) rememberPairing();
         configSignature = signature;
       }
     } catch (err) { if (err.code !== 'ENOENT') coordinated = true; }
@@ -254,6 +272,12 @@ export async function withRepoLease(repo, holderId, kind, work) {
 export async function beat() {
   requiresAuthority();
   if (!enabled) return;
+  if (!coordinated && pairedMarker) {
+    const markerAtStart = pairedMarker;
+    const status = await call('GET', '/api/director');
+    if (pairedMarker !== markerAtStart) return;
+    if (status?.status === 200 && status.body?.paired === true) rememberPairing();
+  }
   if (!up) {
     const r = await call('GET', '/api/leases');
     if (!r) return;
