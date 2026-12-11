@@ -4,7 +4,7 @@ import path from 'node:path';
 // Keep the launch grant and unpublished checkpoint intent on this device.
 // The shared record is checked again for every publication and transfer.
 export function lyraPeer({ file, device, read, bootstrap, publish, retryPending, release, restore, prepare, credentials,
-  service, canPublish, runtimeReady, verify = async () => {}, repoReady = async () => {}, initialOwner }) {
+  service, canPublish, runtimeReady, verify = async () => {}, checkStandby, repoReady = async () => {}, initialOwner }) {
   let state = null;
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -60,7 +60,11 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
           if (record.transfer || device !== initialOwner) throw new Error('Restore the device handover journal to recover this Lyra owner');
           await verify(record);
         }
-        save({ prepared: true, owner: record.owner, epoch: record.epoch, revision: record.revision });
+        const preparedSnapshot = record.owner !== device
+          ? await checkStandby?.([state?.releasedSnapshot, state?.preparedSnapshot, record.snapshot])
+          : undefined;
+        save({ prepared: true, owner: record.owner, epoch: record.epoch, revision: record.revision,
+          preparedSnapshot });
       });
     },
     async tick() {
@@ -93,10 +97,15 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
       const record = await read();
       if (role === 'source') { owned(record); reconcile(record); }
       else if (!record || record.owner === device) throw new Error('Lyra target cannot verify its source owner');
+      else {
+        const preparedSnapshot = await checkStandby?.([state.releasedSnapshot, state.preparedSnapshot, record.snapshot]);
+        save({ preparedSnapshot });
+      }
       return { revision: record.revision };
     },
     async publishFinal(base, move) {
       return exclusive(async () => {
+        await service();
         let record = await read();
         // A release may have reached Git before the HTTP reply or local write.
         if (record?.transfer !== move.id || record.owner !== move.to) {
@@ -104,7 +113,7 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
           if (record.revision !== base) throw new Error('Lyra changed after peer preparation');
           record = await release(record, move);
         }
-        save({ owner: record.owner, epoch: record.epoch, revision: record.revision, pending: false, error: '' });
+        save({ owner: record.owner, epoch: record.epoch, revision: record.revision, releasedSnapshot: record.snapshot, pending: false, error: '' });
         return { revision: record.revision };
       });
     },
@@ -114,6 +123,7 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
         throw new Error('Lyra transfer does not match the shared release');
       await service();
       await credentials();
+      await checkStandby?.([state.releasedSnapshot, state.preparedSnapshot, record.snapshot]);
       await restore(record);
       await runtimeReady('source');
     },

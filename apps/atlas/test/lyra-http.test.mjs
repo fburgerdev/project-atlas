@@ -23,6 +23,7 @@ async function port() {
 test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
   const children = [];
+  const restart = {};
   t.after(async () => {
     await Promise.all(children.map(async child => {
       if (child.exitCode !== null || child.signalCode) return;
@@ -72,13 +73,17 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
       await fs.symlink(gitBin,path.join(bin,'git'));
       await fs.writeFile(path.join(bin,'systemctl'), '#!/bin/sh\ncase "$3" in atlas.service) echo UnitFileState=enabled; echo ActiveState=active; echo MainPID=$PPID; echo Restart=on-failure;; *) echo LoadState=not-found;; esac\n', {mode:0o755});
     }
-    const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],env:{
+    const options = {windowsHide:true,silent:true,execArgv:[],env:{
       SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
       ATLAS_DATA:dir, ATLAS_PORT:new URL(origins[id]).port, ATLAS_HANDOVER_FIXTURE:token,
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
-    }});
-    children.push(child); child.stdout.resume(); child.stderr.resume();
-    await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw Error('Fixture Atlas exited'); })]);
+    }};
+    restart[id] = async () => {
+      const child = fork(new URL('../server.mjs',import.meta.url),[],options);
+      children.push(child); child.stdout.resume(); child.stderr.resume();
+      await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw Error('Fixture Atlas exited'); })]);
+    };
+    await restart[id]();
   }
   async function post(id, operation, body) {
     const response = await fetch(origins[id]+'/api/handovers/'+operation,{method:'POST',
@@ -100,6 +105,13 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
   });
   assert.equal(acquired.phase,'away');
   assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
+  await assert.rejects(fetch(services.a+'/api/health'));
+  const exited = once(children[0], 'exit');
+  children[0].kill();
+  await exited;
+  await assert.rejects(post('b','move',{app:'lyra',target:'a'}), error => error.actual === 409);
+  assert.equal((await fetch(services.b+'/api/health')).status,200);
+  await restart.a();
   await assert.rejects(fetch(services.a+'/api/health'));
   await post('a','move',{app:'lyra',bringBack:acquired.id});
   assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
