@@ -4,7 +4,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-export const terminal = p => ['merged', 'superseded'].includes(p.status);
+export const terminal = p => ['merged', 'superseded', 'deleted'].includes(p.status);
+export const deletable = p => ['queued', 'preserved'].includes(p.status) && !p.builder && !p.dispatched &&
+  !p.legacy?.batch && !p.legacy?.commit && !p.legacy?.branch && !p.legacy?.builder &&
+  !p.branch && !p.candidate && !p.architectureReview && !p.evidence;
+
+export function deleteQueued(plan, plans) {
+  if (!deletable(plan)) throw Error('Only an unstarted plan can be deleted. Refresh the overview.');
+  record(plan, 'deleted', 'Deleted before dispatch');
+  for (const dependent of plans.filter(p => p.status === 'queued' && p.dependencies.includes(plan.id))) {
+    record(dependent, 'queued', 'Prerequisite decision needed', plan.title + ' was deleted. Review the prerequisite in Talos.');
+  }
+  return plan;
+}
+
+export function waiveDeleted(plan, plans, predecessor) {
+  if (plan.status !== 'queued' || !plan.dependencies.includes(predecessor) ||
+      !plans.some(p => p.id === predecessor && p.status === 'deleted')) throw Error('This deleted prerequisite is no longer awaiting a decision.');
+  plan.dependencies = plan.dependencies.filter(id => id !== predecessor);
+  plan.orderReason += ' Florian waived deleted predecessor ' + predecessor + '.';
+  record(plan, 'queued', 'Deleted prerequisite waived', predecessor);
+  return plan;
+}
 export const needsHuman = p => ['decision', 'stuck', 'reconcile', 'preserved'].includes(p.status);
 export function record(plan, status, step, detail = '') {
   plan.status = status;
@@ -36,6 +57,7 @@ export const missing = (p, plans) => p.dependencies.filter(id => !plans.some(d =
 
 export function approval(plans, draft, source, key) {
   const previous = plans.find(p => p.approval === key);
+  if (previous?.status === 'deleted') throw Error('This plan was deleted. Present a fresh proposal.');
   if (previous) return previous;
   const { repo, title, markdown, scopes, proposed, replaces } = draft;
   const old = replaces && plans.find(p => p.id === replaces);

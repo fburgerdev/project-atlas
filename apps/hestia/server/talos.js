@@ -1,12 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { log } from './config.js';
 import * as store from './store.js';
 import * as repos from './repos.js';
 import * as ship from './ship.js';
+import { mergePolicy, effectivePolicy } from './talos-policy.js';
 import { git } from './git.js';
 import { ledger, ownsBuilds, legacyBuilder } from './buildguard.js';
 import { importLegacy, inspectLegacy, witness } from './talos-migration.js';
 import { acceptReplacement, approval, missing, needsHuman, record, terminal } from '../../talos/plans.mjs';
+import { deletable, deleteQueued, waiveDeleted } from '../../talos/plans.mjs';
 
 function owner() {
   if (!ownsBuilds()) throw Error('Talos is waiting for the build owner. Check the laptop/Pi handover.');
@@ -37,33 +40,107 @@ export function propose(source, {repo, title, markdown, scopes = [], proposed = 
 
 export function approve(source) {
   owner();
+  source = store.getThread(source.id);
   const draft = source.talosDraft;
   if (!draft || source.lastUserAt <= draft.presentedAfter) throw Error('Present the Markdown and wait for Florian to approve it.');
   importLegacy();
   const p = ledger.change(plans => approval(plans, draft, source.id, draft.id));
+  return acknowledge(source, p);
+}
+
+function acknowledge(source, p) {
   const order = p.dependencies.length ? 'After ' + p.dependencies.join(', ') : 'Ready independently';
   note(source.id, 'approved-' + p.id, 'Talos · ' + p.title + '\n' + order + '. ' + p.orderReason, p.id);
-  store.updateThread(source.id, { repo: source.repo || p.repo, talosLatest: p.id,
-    talosWaiting: !(terminal(p) || needsHuman(p)) });
+  if (!source.repo) store.updateThread(source.id, { repo: p.repo });
+  reconcileSource(source.id);
   return p;
+}
+
+// Thread state continues to describe the Hestia turn. Only routing follows Talos.
+export function reconcileSource(sourceId, plans = ledger.read()) {
+  const thread = store.getThread(sourceId);
+  if (!thread) return;
+  const rows = plans.filter(p => p.source === sourceId && p.status !== 'deleted');
+  // Imported batch records remain available for recovery while new work proceeds.
+  const attention = rows.filter(p => ['decision', 'stuck'].includes(p.status) || p.step === 'Waiting for merge approval'
+    || (p.status === 'queued' && p.dependencies.some(id => plans.some(dep =>
+      dep.id === id && (dep.status === 'deleted' || dep.replacedBy)))));
+  const active = rows.filter(p => !terminal(p) && !needsHuman(p));
+  const target = attention.at(-1) || active.at(-1) || rows.at(-1);
+  const waiting = !!active.length && !attention.length;
+  const patch = { talosLatest: target?.id || null, talosWaiting: waiting, talosStep: waiting ? target.step : '' };
+  if (thread.talosLatest !== patch.talosLatest || !!thread.talosWaiting !== waiting || (thread.talosStep || '') !== patch.talosStep)
+    store.updateThread(sourceId, patch);
+}
+
+export function handoff(source, {repo, title, markdown, artifact, version, scopes, proposed = []}) {
+  owner();
+  if (source?.kind !== 'chat' || source.stackOf || source.stack || source.talosPlan || legacyBuilder(source))
+    throw Error('Hand off Markdown from an ordinary Hestia conversation.');
+  const full = repos.repoName(repo || source.repo)?.toLowerCase();
+  if (!full || !title?.trim() || !scopes?.length) throw Error('Give the target repository, title and affected paths.');
+  if ((markdown !== undefined) === (artifact !== undefined) || (version !== undefined && !artifact))
+    throw Error('Select exactly one Markdown artifact or pass the complete Markdown text.');
+  const request = store.readMessages(source.id).findLast(m => m.role === 'user' && !m.event && !m.auto);
+  if (!request) throw Error('Wait for an implementation request in this thread.');
+  const key = createHash('sha256').update(JSON.stringify([source.id, request.id, full, artifact ?? null, version ?? null, markdown ?? null])).digest('hex');
+  importLegacy();
+  let plan = ledger.read().find(p => p.handoffKeys?.includes(key));
+  if (!plan) {
+    let revision;
+    if (artifact !== undefined) {
+      if (!/\.(md|markdown)$/i.test(artifact)) throw Error('Select a Markdown artifact.');
+      const entry = store.listArtifacts(source.id).find(a => a.name === artifact);
+      revision = version ?? entry?.versions.at(-1)?.v;
+      const file = revision && store.artifactPath(source.id, artifact, revision);
+      if (!file) throw Error('This Markdown artifact revision is unavailable.');
+      markdown = fs.readFileSync(file, 'utf8');
+    }
+    if (!markdown?.trim()) throw Error('The selected Markdown is empty.');
+    plan = ledger.change(plans => {
+      const saved = source.talosDraft;
+      const draft = saved?.repo === full && saved.markdown === markdown ? saved : {repo: full, title, markdown, scopes, proposed};
+      const existing = plans.find(p => p.handoffKeys && !terminal(p) && p.status !== 'deleted' && p.source === source.id
+        && p.repo === full && p.markdown === markdown && p.artifact?.name === artifact && p.artifact?.version === revision
+        && p.scopes.length === scopes.length && scopes.every(scope => p.scopes.includes(scope))
+        && p.proposed.length === proposed.length && proposed.every(id => p.proposed.includes(id)));
+      const p = existing || approval(plans, draft, source.id, draft.id || key);
+      (p.handoffKeys ??= []).push(key);
+      if (artifact) p.artifact ??= { name: artifact, version: revision };
+      return p;
+    });
+  }
+  acknowledge(source, plan);
+  return { id: plan.id, link: '/talos/#' + plan.id, dependencies: plan.dependencies, orderReason: plan.orderReason };
+}
+
+function readyToMerge(plan, builder) {
+  return Boolean(plan.status === 'building' && builder?.talosPlan === plan.id &&
+    builder.talosHead && builder.repoBranch && builder.state !== 'working' &&
+    !builder.talosStop && !builder.remerge && !builder.interrupted && !builder.repoBreach && !builder.held);
 }
 
 export function inventory() {
   const plans = ledger.read();
+  const policy = mergePolicy();
   return plans.map(p => {
     const builder = store.getThread(p.builder);
+    const effective = effectivePolicy(p.repo, policy);
+    const canMerge = effective === 'manual' && readyToMerge(p, builder) && !ship.isShipping(builder.id);
     const worker = t => ({ id: t.id, title: t.title, branch: t.repoBranch || t.talosBranch, step: t.activity || t.taskState || t.state });
     const waiting = missing(p, plans);
     const replaced = waiting.filter(id => plans.find(d => d.id === id)?.replacedBy);
+    const deleted = waiting.filter(id => plans.find(d => d.id === id)?.status === 'deleted');
     let step = p.step, reason = '', next = 'Talos';
     if (p.status === 'queued' && waiting.length) {
       step = replaced.length ? 'Confirm replacement prerequisite' : 'Waiting for another plan';
       reason = waiting.map(id => plans.find(x => x.id === id)?.title || id).join(', ');
-      next = replaced.length ? 'Florian' : 'Predecessor builder';
+      next = replaced.length || deleted.length ? 'Florian' : 'Predecessor builder';
+      if (deleted.length) step = 'Review deleted prerequisite';
     } else if (p.status === 'building') {
       step = builder?.activity || builder?.held?.reason || p.step;
       next = builder?.merging ? 'Publisher' : 'Builder';
-      if (p.step === 'Waiting for merge approval') { next = 'Florian'; reason = 'Automatic merge is disabled'; }
+      if (canMerge) { step = 'Waiting for merge approval'; next = 'Florian'; reason = 'Manual merge policy'; }
       if (builder?.remerge) { step = 'Scheduled publication retry'; reason = new Date(builder.remerge.at).toISOString(); next = 'Publisher'; }
       if (builder?.held) reason = builder.held.reason || builder.activity;
       if (p.step === 'Waiting for CI' && builder?.merging) { step = p.step; next = 'GitHub Actions'; reason = 'Required checks for the combined commit'; }
@@ -71,9 +148,35 @@ export function inventory() {
 
     } else if (needsHuman(p)) { reason = p.step; next = 'Florian'; }
     else if (terminal(p)) next = 'Complete';
-    return { ...p, step, reason, next, waiting, replaced, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
+    return { ...p, step, reason, next, waiting, replaced, deleted, canDelete: deletable(p), effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
       workers: store.listThreads().filter(t => t.id === p.builder || (p.builder && t.stackOf === p.builder)).map(worker) };
   });
+}
+export function overview() {
+  const plans = inventory();
+  const drafts = store.listThreads().filter(t => t.talosDraft && !plans.some(p => p.approval === t.talosDraft.id)).map(t => ({
+    ...t.talosDraft, source: t.id, status: 'draft', step: 'Saved draft', next: 'Florian',
+    dependencies: t.talosDraft.proposed || [], waiting: [], replaced: [], deleted: [], workers: [], activity: [], canDelete: true,
+  }));
+  return [...drafts, ...plans];
+}
+
+function deleteUnbuilt(id) {
+  owner();
+  const plans = ledger.read();
+  const draft = store.listThreads().find(t => t.talosDraft?.id === id);
+  if (draft) {
+    if (plans.some(p => p.approval === id)) throw Error('This draft has been handed off. Refresh the overview.');
+    store.updateThread(draft.id, { talosDraft: null });
+    return { id, status: 'deleted' };
+  }
+  const p = mutate(id, deleteQueued);
+  if (store.getThread(p.source)?.talosDraft?.id === p.approval)
+    store.updateThread(p.source, { talosDraft: null });
+  const updated = ledger.read();
+  for (const sourceId of new Set([p.source, ...updated.filter(row => row.dependencies.includes(id)).map(row => row.source)]))
+    reconcileSource(sourceId, updated);
+  return p;
 }
 export function report(id, status, step, detail) {
   const b = store.getThread(id);
@@ -125,7 +228,20 @@ export async function finish(id, review) {
 }
 
 export function action(id, name, predecessor, answer) {
+  if (name === 'merge') {
+    owner();
+    const plan = ledger.read().find(p => p.id === id);
+    if (!plan) throw Error('Unknown plan ' + id);
+    if (plan.status === 'merged' || ship.isShipping(plan.builder)) return { accepted: true };
+    const builder = store.getThread(plan.builder);
+    if (plan.candidate && !builder?.repoBranch && plan.status === 'building') return { accepted: true };
+    if (!readyToMerge(plan, builder) || effectivePolicy(plan.repo) !== 'manual') throw Error('This plan is not waiting for manual publication.');
+    ship.mergeApprovedPlan(builder.id).catch(err => log('Talos manual merge ' + id + ': ' + err.message));
+    return { accepted: true };
+  }
+  if (name === 'delete') return deleteUnbuilt(id);
   const result = mutate(id, (p, plans) => {
+    if (name === 'waive') return waiveDeleted(p, plans, predecessor);
     if (name === 'confirm') return acceptReplacement(plans, p, predecessor);
     if (name === 'answer' && ['stuck','decision'].includes(p.status) && p.builder && store.getThread(p.builder)) {
       if (!answer?.trim()) throw Error('Enter the decision or the resolved obstacle.');
@@ -143,9 +259,9 @@ export function action(id, name, predecessor, answer) {
     }
     throw Error('Use a separately approved replacement or confirm its prerequisite.');
   });
-  if (['answer','resume','confirm'].includes(name) && result.source) {
+  if (['answer','resume','confirm','waive'].includes(name) && result.source) {
     deliverOutcomes(result);
-    store.updateThread(result.source, { talosLatest: id, talosWaiting: true });
+    reconcileSource(result.source);
   }
   return result;
 }
@@ -155,17 +271,19 @@ function deliverOutcomes(p) {
   if (!thread) return;
   for (let i = (p.notifiedThrough ?? -1) + 1; i < p.activity.length; i++) {
     const event = p.activity[i];
-    if (!['merged','decision','stuck','reconcile','superseded'].includes(event.status) && event.step !== 'Prerequisite decision needed') continue;
+    if (!['merged','decision','stuck','reconcile','superseded'].includes(event.status)
+      && !['Prerequisite decision needed', 'Waiting for merge approval'].includes(event.step)) continue;
     const key = 'talos-' + p.id + '-' + (i + 1);
     const evidence = p.activity.slice(0, i).filter(a => a.detail).slice(-3).map(a => a.step + ' · ' + a.detail);
     note(p.source, key, [p.title + ' · ' + event.step, event.detail, ...evidence].filter(Boolean).join('\n'), p.id);
     // Persist the inbox wakeup and its receipt together. A restart after the
     // message append or after the wakeup can finish the remaining operation.
     if ((thread.talosReceipts?.[p.id] ?? -1) < i) {
-      store.updateThread(thread.id, { talosLatest: p.id, talosWaiting: false,
+      store.updateThread(thread.id, {
         talosReceipts: { ...thread.talosReceipts, [p.id]: i },
         ...(thread.state === 'working' ? {} : { state: 'ready', queuedAt: Date.now(), deferred: false, archived: false }) });
     }
+    reconcileSource(thread.id);
     mutate(p.id, now => { now.notifiedThrough = i; return now; });
   }
 }
@@ -200,7 +318,7 @@ export function candidate(b, evidence) {
   });
 }
 
-async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
+async function advance(p, send, {isRunning = () => false}) {
   if (!ownsBuilds()) return;
   deliverOutcomes(p);
   if (p.status === 'reconcile' && !checkedLegacy.has(p.id)) {
@@ -218,13 +336,14 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
       deliverOutcomes(p);
     }
     if (unmet.length) return;
-    p = mutate(p.id, now => {
+    p = mutate(p.id, (now, latest) => {
+      if (now.status !== 'queued' || now.builder || missing(now, latest).length) return;
       now.builder = store.newId();
       record(now, 'building', 'Starting builder');
       return now;
     });
   }
-  if (p.status !== 'building') return;
+  if (p?.status !== 'building') return;
   let b = store.getThread(p.builder);
   if (!b) {
     if (p.dispatched) { mutate(p.id, now => { record(now, 'stuck', 'Builder thread missing', p.builder); return now; }); return; }
@@ -268,8 +387,8 @@ async function advance(p, send, {isRunning = () => false, autoMerge = true}) {
   }
   if (!ownsBuilds()) return;
   if (b.talosHead && b.repoBranch && !b.talosStop) {
-    if (autoMerge) ship.afterTurn(b.id).catch(() => {});
-    else if (p.step !== 'Waiting for merge approval') report(b.id, 'building', 'Waiting for merge approval', 'Florian can approve publication from the builder repo panel.');
+    if (effectivePolicy(p.repo) === 'auto') ship.afterTurn(b.id).catch(() => {});
+    else if (p.step !== 'Waiting for merge approval') report(b.id, 'building', 'Waiting for merge approval', 'Approve publication from the Talos overview.');
   } else if (!store.listThreads().some(t => t.stackOf === b.id && ['queued','running'].includes(t.taskState))) {
     const last = store.readMessages(b.id).filter(m => m.role === 'assistant').at(-1);
     const detail = b.talosStop || b.error || last?.parts?.filter(x => x.type === 'text').at(-1)?.text || 'No finished commit, scheduled retry, or active worker.';
@@ -282,7 +401,9 @@ const advancing = new Set();
 export async function pump(send, options = {}) {
   if (!ownsBuilds()) return;
   importLegacy();
-  await Promise.all(ledger.read().map(async plan => {
+  const plans = ledger.read();
+  for (const source of new Set(plans.map(p => p.source).filter(Boolean))) reconcileSource(source, plans);
+  await Promise.all(plans.map(async plan => {
     if (advancing.has(plan.id)) return;
     advancing.add(plan.id);
     try { await advance(plan, send, options); }

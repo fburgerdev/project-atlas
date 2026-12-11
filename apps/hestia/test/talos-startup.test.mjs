@@ -48,7 +48,8 @@ test('real startup fences held legacy retries on two restarts; HTTP build hands 
   for (let boot = 0; boot < 3; boot++) {
     await start();
     const plans = await inventory();
-    assert.deepEqual(plans.map(p => p.id).sort(), ['active','parked']);
+    assert.deepEqual(plans.filter(p => p.status !== 'draft').map(p => p.id).sort(), ['active','parked']);
+    assert.equal(plans.find(p => p.status === 'draft')?.id, source.talosDraft.id);
     assert.equal(plans.find(p => p.id === 'parked').status,'preserved');
     const original = JSON.parse(await fs.readFile(path.join(data,'threads',held.id,'thread.json')));
     assert.equal(original.held,null);

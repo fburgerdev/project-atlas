@@ -1233,7 +1233,7 @@ export async function publishChecked(dir, branch, { base, head, tip }, beforePus
 // moment; in a parallel repo it is done in a worktree of its own (mergeTree), and only an
 // exclusive holder stops it. `locked`: the caller holds the merge lock already.
 // `full`: a repo the thread left earlier (ship.js), instead of the one it is in now.
-export async function merge(threadId, { locked = false, full: which = '', checked = null } = {}) {
+export async function merge(threadId, { locked = false, full: which = '', checked = null, beforePush } = {}) {
   const thread = store.getThread(threadId);
   assertExecution(thread);
   if (planId(thread) && !checked) throw Error('Talos publication requires a tested candidate.');
@@ -1261,7 +1261,10 @@ export async function merge(threadId, { locked = false, full: which = '', checke
         if (head !== checked.head || base !== checked.base || store.getThread(threadId)?.state === 'working') {
           throw new Error('The branch changed during testing. The merge needs a fresh check.');
         }
-        await publishChecked(dir, branch, checked, () => assertExecution(store.getThread(threadId)));
+        await publishChecked(dir, branch, checked, () => {
+          assertExecution(store.getThread(threadId));
+          beforePush?.();
+        });
       } else {
         const at = parallel ? await mergeTree(full, base) : dir;
         if (!parallel) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);

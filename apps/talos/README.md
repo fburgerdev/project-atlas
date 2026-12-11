@@ -4,6 +4,12 @@ Plan a feature in a Hestia thread. Hestia presents a Markdown proposal with affe
 
 The Talos ledger lives in `talos/plans.json` in the Hestia data directory. Its single writer runs inside the Hestia executor. The ledger, conversations and worker metadata travel together through the existing data-repo handover. The standalone Talos service serves the UI and forwards plan requests to that executor. Atlas mirrors Hestia's data using the existing mirror configuration. Code checkouts, worktrees and local backups stay on their original device.
 
+## Handoff and dashboard controls
+
+In an ordinary Hestia chat you can also ask to implement a Markdown document from earlier in the discussion or select a specific Markdown artifact revision. The handoff returns its Talos link and effective order. Continue chatting in the same source conversation under Working.
+
+Expand a dashboard row for its dependencies, workers and activity. Delete is available until dispatch reserves a builder. A dependent waits for an explicit decision about its deleted prerequisite. In merge settings, choose the default Auto or Manual and set each repo to inherit or override it. Changes apply to pending work. For a manually held publication, use **Merge** on its row.
+
 ## First update with a stuck queue
 
 1. On the active Hestia host, inspect the update panel, actual processes and worktrees. Let real writes finish. A stale unheld `working` record can keep the old idle gate closed indefinitely.
