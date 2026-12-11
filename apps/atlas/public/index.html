@@ -35,6 +35,17 @@
 
   <main id="view"><p class="sub">Loading…</p></main>
 
+  <template id="running-template">
+    <section class="running-panel" aria-label="Running apps" hidden tabindex="0">
+      <header><h2>Running apps</h2><div class="running-nav">
+        <button type="button" aria-label="Previous running app">‹</button>
+        <span class="position"></span>
+        <button type="button" aria-label="Next running app">›</button>
+      </div></header>
+      <div class="running-slide" aria-live="polite"></div>
+      <div class="running-preview"></div>
+    </section>
+  </template>
   <dialog id="dlg">
     <form method="dialog">
       <h2 id="dlg-title"></h2>

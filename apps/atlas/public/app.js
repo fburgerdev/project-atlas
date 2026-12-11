@@ -3,7 +3,7 @@ import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installSta
 import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
 import { reposView, loadLeases } from './repos-view.js';
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
-import { launcherAction } from './model.js';
+import { launcherAction, runningSlide, runningStep } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -549,6 +549,57 @@ function currentView() {
   return views[name] ? name : 'apps';
 }
 
+const panel = $('#running-template').content.firstElementChild.cloneNode(true);
+const viewBody = document.createElement('div');
+$('#view').replaceChildren(panel, viewBody);
+let runningKey = null;
+function webUrl(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value, location.href);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+  } catch { return ''; }
+}
+function showRunning(visible, delta = 0) {
+  panel.hidden = !visible;
+  const rows = visible ? live.runningInstances || [] : [];
+  const { row, index, available, preview } = runningSlide(rows, runningKey, delta);
+  if (visible) runningKey = row?.key;
+  const buttons = panel.querySelectorAll('button');
+  buttons[0].disabled = index === 0;
+  buttons[1].disabled = index >= rows.length - 1;
+  $('.running-nav', panel).hidden = rows.length < 2;
+  $('.position', panel).textContent = (index + 1) + ' / ' + rows.length;
+  const open = available && webUrl(row?.openUrl);
+  const details = row ? `<img alt="" src="${esc(webUrl(row.icon) || 'app-icon.svg')}"><div><strong>${esc(row.name)}</strong> · ${esc(row.deviceName || row.device)}<br><small>${esc(row.native ? 'Native app · ' : '')}${esc(row.status)} · ${row.checkedAt ? 'Checked ' + esc(new Date(row.checkedAt).toLocaleString()) : 'No check recorded'}</small></div>${open ? `<a href="${esc(open)}" target="_blank" rel="noopener">Open app ↗</a>` : ''}` : 'No running apps reported.';
+  const slide = $('.running-slide', panel);
+  if (slide.dataset.markup !== details) { slide.innerHTML = details; slide.dataset.markup = details; }
+  const host = $('.running-preview', panel);
+  const src = webUrl(preview);
+  if (host.firstElementChild?.src !== src) {
+    host.replaceChildren();
+    if (src) {
+      const frame = document.createElement('iframe');
+      frame.title = row.name + ' preview on ' + (row.deviceName || row.device);
+      frame.src = src;
+      host.append(frame);
+    }
+  }
+}
+panel.querySelectorAll('button').forEach((button, i) => button.onclick = () => showRunning(true, i ? 1 : -1));
+panel.addEventListener('keydown', event => {
+  const step = runningStep(event.key);
+  if (step) { event.preventDefault(); showRunning(true, step); }
+});
+let touch;
+panel.addEventListener('touchstart', event => { touch = event.touches.length === 1 ? event.touches[0] : null; }, { passive: true });
+panel.addEventListener('touchend', event => {
+  if (!touch) return;
+  const end = event.changedTouches[0];
+  const step = runningStep('', end.clientX - touch.clientX, end.clientY - touch.clientY);
+  touch = null;
+  if (step) showRunning(true, step);
+});
 function render() {
   const route = gmailRoute(location.hash);
   if (!reg && !route) return;
@@ -558,7 +609,8 @@ function render() {
   const html = route ? gmail.view(route, reg, live) : views[view]();
   if (route && lastGmailHtml === html) return;
   lastGmailHtml = route ? html : '';
-  $('#view').innerHTML = html;
+  showRunning(view === 'apps' && !route);
+  viewBody.innerHTML = html;
   $('#view').scrollTop = scroll;
   document.querySelectorAll('.rail nav a').forEach((a) => {
     const active = a.dataset.view === (view === 'app' ? 'apps' : view);
@@ -1027,5 +1079,5 @@ sessionStorage.removeItem('gmail-signin-return');
 if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
   history.replaceState(null, '', signinReturn);
 if (gmailRoute(location.hash)) gmail.refresh();
-load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) $('#view').innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) viewBody.innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
 setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);

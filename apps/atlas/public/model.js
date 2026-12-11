@@ -78,6 +78,21 @@ export function validRegistry(r) {
 
 // Atlas itself: always first, highlighted, and never removed from the device it runs on.
 export const SELF_APP = 'atlas';
+
+export function runningSlide(rows, key, delta = 0) {
+  const current = Math.max(0, rows.findIndex(row => row.key === key));
+  const index = Math.max(0, Math.min(rows.length - 1, current + delta));
+  const row = rows[index];
+  if (!row) return { index, row: null, preview: '' };
+  const available = !['unreachable', 'unverified', 'offline', 'unknown', 'stopped'].includes(row.status);
+  return { index, row, available, preview: available && !row.native && row.appId !== SELF_APP ? row.previewUrl || '' : '' };
+}
+
+export function runningStep(key, dx = 0, dy = 0) {
+  if (key === 'ArrowRight') return 1;
+  if (key === 'ArrowLeft') return -1;
+  return Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) ? -Math.sign(dx) : 0;
+}
 export const isSelfApp = (app) => app?.id === SELF_APP;
 
 // Apps in the registry's own order, Atlas first, numbered from 1.
