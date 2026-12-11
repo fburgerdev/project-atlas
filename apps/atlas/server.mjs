@@ -10,6 +10,7 @@
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
+import { inactiveDirector, verifyDirectorService } from './director-readiness.mjs';
 import { createAppIntegration } from './app-integration.mjs';
 import { appOwnerLedger, initialAppOwners } from './app-ownership.mjs';
 import { createDirectorTransport } from './director-transport.mjs';
@@ -72,30 +73,49 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 // list) and ATLAS_BRAIN override it.
 const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; } })();
 const directorDevice = CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
-const directorPeers = CONFIG.director?.peers ?? [];
+const directorPeers = Array.isArray(CONFIG.director?.peers) ? CONFIG.director.peers : [];
 const pairedMarker = path.join(DATA,'director-paired');
-if (directorPeers.length) {
-  try { writeFileSync(pairedMarker, '', {flag:'wx', mode:0o600, flush:true}); }
-  catch (error) { if (error.code !== 'EEXIST') throw error; }
-  if (process.platform !== 'win32') {
-    const dir = openSync(DATA,'r');
-    try { fsyncSync(dir); } finally { closeSync(dir); }
-  }
-} else if (existsSync(pairedMarker)) throw new Error('Paired Atlas requires its director configuration');
+const previouslyPaired = existsSync(pairedMarker);
 const directorFile = path.join(DATA, 'director.json');
 process.env.ATLAS_DIRECTOR_FILE = directorFile;
-const director = createDirector({
-  file: directorFile, device: directorDevice, peers: directorPeers,
-  initialDirector: CONFIG.director ? CONFIG.director.initialDirector : directorDevice,
-  request: (...args) => directorTransport.request(...args),
-  contract: process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '',
-  ready: async () => { await directorReady(); await home.targetReady(); return true; },
-  checkpoint: async () => { await directorReady(); return home.directorCheckpoint(); },
-  apply: point => home.acceptCheckpoint(point),
-});
-const active = () => director.status().active;
-const scheduleShared = fn => active() && director.run(fn).catch(e => log('director:', e.message));
 const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
+function initializeDirector() {
+  const legacyPeers = Object.keys(CONFIG.handoverPeers || {}).length > 0;
+  const checkpointedOwners = existsSync(path.join(HOME_DIR,'apps','atlas','app-owners.json'));
+  const paired = previouslyPaired || directorPeers.length > 0 || legacyPeers || checkpointedOwners;
+  const inactive = reason => inactiveDirector(directorDevice,directorPeers,paired,reason);
+  if (!directorPeers.length && (paired || CONFIG.director))
+    return inactive('Explicit director pairing and an initial owner are required');
+  if ((previouslyPaired || (checkpointedOwners && (!directorPeers.length || CONFIG.director?.initialDirector === directorDevice))) && !existsSync(directorFile))
+    return inactive('Paired director journal is missing. Restore the device journal before assuming authority.');
+  const unavailable = 'A configured and ready data home is required';
+  if (!directorPeers.length && !home?.status.ready) return inactive(unavailable);
+  if (directorPeers.length) {
+    try { writeFileSync(pairedMarker, '', {flag:'wx', mode:0o600, flush:true}); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (process.platform !== 'win32') {
+      const dir = openSync(DATA,'r');
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    }
+  }
+  try {
+    const authority = createDirector({
+      bootstrapReady: Boolean(home?.status.ready),
+      file: directorFile, device: directorDevice, peers: directorPeers,
+      initialDirector: CONFIG.director ? CONFIG.director.initialDirector : directorDevice,
+      request: (...args) => directorTransport.request(...args), contract: HOME_REPO,
+      ready: async () => {
+        await directorReady();
+        await verifyDirectorService({root:ROOT,run,unit:CONFIG.director?.serviceUnit});
+        await home.targetReady();
+        return true;
+      },
+      checkpoint: async () => { await directorReady(); return home.directorCheckpoint(); },
+      apply: point => home.acceptCheckpoint(point),
+    });
+    return home?.status.ready ? authority : inactive(unavailable);
+  } catch (error) { return inactive(error.message); }
+}
 const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
@@ -114,9 +134,15 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
-if (home) await home.init({standby:!active()}).catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
+if (home) await home.init({standby:true}).catch(e => { home.status.error = e.message; });
+let director = initializeDirector();
+const active = () => director.status().active;
+const scheduleShared = fn => active() && director.run(fn).catch(e => log('director:', e.message));
+if (active()) {
+  try { await home.init(); }
+  catch (error) { director = inactiveDirector(directorDevice,directorPeers,director.status().paired,error.message); }
+}
 const homeReady = !!home?.status.ready;
-if (directorPeers.length && !homeReady) throw new Error('Paired Atlas requires its configured data home');
 const echoCache = path.join(DATA, 'echo-published.git');
 const echo = homeReady ? createEchoJob({
   publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache })),
@@ -131,7 +157,10 @@ const store = createStore({
 });
 
 const runner = PROJECT_REPO ? createRunner({
-  launchAllowed: async name => (transfers.permitsRun(name) || activating.has(name)) && (!appIntegration || await appIntegration.canLaunch(name)),
+  launchAllowed: async name => {
+    if (name === 'athena' && (CONFIG.director || previouslyPaired) && director.status().phase === 'inactive') return false;
+    return (transfers.permitsRun(name) || activating.has(name)) && (!appIntegration || await appIntegration.canLaunch(name));
+  },
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
   dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
@@ -158,7 +187,13 @@ async function currentDirector() {
   if (owners.length !== 1) throw new Error('Cannot verify current director');
   return owners[0];
 }
-const readRegistry = async () => reconcileCatalogue(active() ? await store.read() : await directorTransport.request(await currentDirector(),'registry',{}), shippedApps);
+async function readRegistry() {
+  if (director.status().phase === 'inactive') {
+    const local = await store.read().catch(() => JSON.parse(readFileSync(path.join(ROOT,'seed','registry.json'),'utf8')));
+    return reconcileCatalogue(local,shippedApps);
+  }
+  return reconcileCatalogue(active() ? await store.read() : await directorTransport.request(await currentDirector(),'registry',{}), shippedApps);
+}
 const writeRegistry = (reg, message) => director.run(() => store.write(reg, message));
 
 /* ---------- Installing over SSH ---------- */
@@ -343,7 +378,7 @@ async function handoverState() {
     const s = runner.transfer.inspect(name);
     return s.reason ? [[name, s.reason]] : [];
   }));
-  const owners = appIntegration ? await appIntegration.readOwners() : {};
+  const owners = appIntegration && director.status().phase !== 'inactive' ? await appIntegration.readOwners() : {};
   return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers, owners };
 }
 function localManifest(app) {
@@ -385,7 +420,8 @@ async function recordLocalInstalls() {
     changed = true;
   }
   if (changed) {
-    if (active()) await writeRegistry(reg, `atlas: apps run on ${here} recorded`);
+    if (!HOME_REPO && !DATA_REPO && !CONFIG.director && !previouslyPaired) await store.write(reg, 'atlas: local runner inventory');
+    else if (active()) await writeRegistry(reg, `atlas: apps run on ${here} recorded`);
     else {
       const installs = reg.apps.flatMap(a => (a.installs || []).filter(i => i.local && i.device === here)
         .map(i => ({id:a.id, port:i.port, desktop:i.desktop === true})));
@@ -1091,6 +1127,7 @@ async function control(req,res) {
       if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
       return send(res,200,state);
     }
+    if (director.status().phase === 'inactive' && (sharedPath(p) || p.startsWith('/api/director/'))) return send(res,409,{error:director.status().reason});
     if (p.startsWith('/api/director/')) {
       if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(res,405,{error:'JSON POST required'});
       const op = p.split('/').pop();

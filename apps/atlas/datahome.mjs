@@ -36,9 +36,9 @@ export const IGNORE = [
   '',
 ].join('\n');
 
-function git(cwd, args, { timeout = 120000, input } = {}) {
+function git(cwd, args, { timeout = 120000, input, env = process.env } = {}) {
   return new Promise((resolve) => {
-    const child = execFile('git', args, { cwd, timeout, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+    const child = execFile('git', args, { cwd, timeout, env, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
       resolve({ ok: !err, out: (stdout || '').trim(), err: (stderr || '').trim() || String(err?.message || '') }));
     if (input !== undefined) child.stdin.end(input);
   });
@@ -408,8 +408,11 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   async function targetReady() {
     const clean = await g(['status','--porcelain']);
     if (!clean.ok || clean.out) throw new Error('Target data home has local changes');
-    if (!(await g(['fetch','-q','origin','main'])).ok || !(await g(['merge-base','--is-ancestor','HEAD','FETCH_HEAD'])).ok)
+    const options = {env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'Never'}};
+    if (!(await g(['-c','credential.interactive=false','fetch','-q','origin','main'],options)).ok || !(await g(['merge-base','--is-ancestor','HEAD','FETCH_HEAD'])).ok)
       throw new Error('Target data home cannot fast-forward to shared main');
+    const writable = await g(['-c','credential.interactive=false','push','--dry-run','--no-verify','origin','FETCH_HEAD:refs/heads/main'],options);
+    if (!writable.ok) throw new Error('Target data home requires working repository write credentials');
   }
   function acceptCheckpoint(point) {
     return serial(async () => {

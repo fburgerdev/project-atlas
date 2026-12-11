@@ -10,7 +10,7 @@ function check(condition, message) {
 }
 
 // One coordinator per Atlas process. The journal belongs to this device and must live outside replicated data.
-export function createDirector({ file, device, initialDirector, peers = [], request, contract = '', ready = () => true, checkpoint = async () => null, apply = async () => {} }) {
+export function createDirector({ file, device, initialDirector, peers = [], request, bootstrapReady = true, contract = '', ready = () => true, checkpoint = async () => null, apply = async () => {} }) {
   const members = [device, ...peers].sort();
   peers = [...peers];
   check(members.every(id => typeof id === 'string' && deviceName.test(id))
@@ -35,19 +35,23 @@ export function createDirector({ file, device, initialDirector, peers = [], requ
   try { state = JSON.parse(readFileSync(file, 'utf8')); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    persist({ group, device, owner: initialDirector, epoch: 0, phase: 'stable', pending: null, receipt: null, received: {} });
+    persist({ group, device, owner: initialDirector, epoch: 0, phase: bootstrapReady ? 'stable' : 'uninitialized', pending: null, receipt: null, received: {} });
   }
   // An existing single-device installation may join an explicitly configured group once.
   if (peers.length && state.device === device && state.group === JSON.stringify([device,[device]])
     && state.owner === device && state.phase === 'stable' && state.epoch === 0 && state.pending === null)
-    persist({ ...state, group, owner: initialDirector });
+    persist({ ...state, group, owner: initialDirector, phase: bootstrapReady ? 'stable' : 'uninitialized' });
   check(state.group === group && state.device === device && members.includes(state.owner)
     && Number.isSafeInteger(state.epoch) && state.epoch >= 0
     && state.received && typeof state.received === 'object' && !Array.isArray(state.received)
     && Object.values(state.received).every(t => validTransfer(t) && t.to === device && t.epoch <= state.epoch)
     && (state.receipt === null || validTransfer(state.receipt)), 'Invalid director journal or pairing changed');
+  if (state.phase === 'uninitialized') {
+    check(state.owner === initialDirector && state.epoch === 0 && state.pending === null && state.receipt === null && !Object.keys(state.received).length, 'Invalid initial director state');
+    if (bootstrapReady) persist({...state,phase:'stable'});
+  }
   const p = state.pending;
-  check((state.phase === 'stable' && p === null)
+  check((['stable','uninitialized'].includes(state.phase) && p === null)
     || (validTransfer(p) && p.epoch > state.epoch && (state.phase === 'prepared'
       ? p.to === device && state.owner !== device
       : ['checking','draining','fenced'].includes(state.phase) && p.from === device && state.owner === device)),

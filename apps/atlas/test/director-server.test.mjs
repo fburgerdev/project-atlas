@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, fork, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { execFileSync, fork } from 'node:child_process';
+import { directorServiceFixture } from './fixtures/director-service.mjs';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -11,6 +11,12 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as hestiaLeases from '../../hestia/server/atlaslease.js';
 
+// The shipped catalogue contains live device URLs. Keep this dashboard fixture on loopback.
+async function isolatedRegistry() {
+  const {apps} = JSON.parse(await fs.readFile(new URL('../seed/registry.json',import.meta.url)));
+  return {apps:apps.map(app => ({...app,installs:[]})),connections:[],places:[]};
+}
+
 test('standby routes leases, blocks unsafe moves and can initiate and retry exact-checkpoint handover', {timeout:120000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'director-http-'));
   const remote = path.join(root,'origin.git');
@@ -19,7 +25,7 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   git('init','-b','main','seed');
   git('-C','seed','-c','user.name=Atlas','-c','user.email=a@example.test','commit','--allow-empty','-m','seed');
   git('-C','seed','push',remote,'HEAD:main');
-  const urls = {}, children = [], token = randomUUID();
+  const urls = {}, children = [], serviceFixtures = {}, token = randomUUID();
   t.after(async () => {
     await Promise.all(children.map(async child => { if (child.exitCode !== null || child.signalCode) return; const done = once(child,'exit'); child.kill(); await done; }));
     await fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});
@@ -37,11 +43,16 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root,id);
     await fs.mkdir(dir);
-    if (id === 'a') await fs.writeFile(path.join(dir,'registry.json'),JSON.stringify({apps:[{id:'sample',name:'Sample',path:'apps/sample',installs:[{device:'a',url:address,local:true}]}],connections:[],places:[]}));
+    serviceFixtures[id] = await directorServiceFixture(dir);
+    if (id === 'a') {
+      const reg = await isolatedRegistry();
+      reg.apps.push({id:'sample',name:'Sample',path:'apps/sample',installs:[{device:'a',url:address,local:true}]});
+      await fs.writeFile(path.join(dir,'registry.json'),JSON.stringify(reg));
+    }
     await fs.writeFile(path.join(dir,'config.json'),JSON.stringify({dataHome:remote,handoverDevice:id,
       director:{device:id,initialDirector:'a',peers:[peer]},handoverPeers:{[peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_TEST',services:{sample:address}}}}));
     const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],
-      env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:new URL(urls[id]).port,ATLAS_HANDOVER_TEST:token,ATLAS_PROJECT_REPO:'',ATLAS_RUN:'',ATLAS_LIB_UI_DIR:''}});
+      env:{...process.env,...serviceFixtures[id].env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:new URL(urls[id]).port,ATLAS_HANDOVER_TEST:token,ATLAS_PROJECT_REPO:'',ATLAS_RUN:'',ATLAS_LIB_UI_DIR:''}});
     children.push(child); child.stdout.resume(); child.stderr.resume();
     await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw new Error('Atlas startup failed'); })]);
   }
@@ -51,9 +62,19 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   assert.equal(dashboard.live?.handovers?.owners?.sample,'a',JSON.stringify(dashboard.error));
   assert.equal((await (await call('b','/api/discovery','GET')).json()).apps.sample,stable);
   assert.equal(await (await fetch(stable+'before')).text(),'device a /before');
+  await serviceFixtures.b.disable();
+  const noService = await call('a','/api/director/move','POST',{target:'b'});
+  assert.match((await noService.json()).error,/service|launcher/);
+  await serviceFixtures.b.enable();
+  const targetGit = path.join(root,'b','data-project-atlas');
+  git('-C',targetGit,'remote','set-url','--push','origin',path.join(root,'not-a-repository'));
+  const noWrite = await call('a','/api/director/retry','POST',{});
+  assert.match((await noWrite.json()).error,/write credentials/);
+  assert.equal((await (await call('a','/api/director','GET')).json()).active,true);
+  git('-C',targetGit,'remote','set-url','--push','origin',remote);
   const lease = await (await call('b','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'1'}})).json();
   assert.ok(lease.granted,JSON.stringify(lease));
-  const move = await call('b','/api/director/move','POST',{target:'b'});
+  const move = await call('b','/api/director/retry','POST',{});
   assert.match((await move.json()).error,/leases/);
   assert.equal((await call('b','/api/leases/'+lease.id,'DELETE')).status,200);
   const hestiaWork = path.join(root,'a','data-project-atlas','apps','hestia','worktrees','test','project','thread');
@@ -95,15 +116,57 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
   const unavailable = await call('a','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'2'}});
   assert.equal(unavailable.ok,false);
   assert.equal(JSON.parse(await fs.readFile(path.join(root,'a','leases.json'))).leases.length,0);
-  const dir = path.join(root,'b');
-  await fs.unlink(path.join(dir,'config.json'));
+  const sourceExit = once(children[0],'exit');
+  children[0].kill();
+  await sourceExit;
+  const dir = path.join(root,'a');
   await fs.unlink(path.join(dir,'director.json'));
-  const restarted = spawnSync(process.execPath,[fileURLToPath(new URL('../server.mjs',import.meta.url))], {
-    windowsHide:true, encoding:'utf8', timeout:10000,
-    env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:'0'},
-  });
-  assert.equal(restarted.status,1,restarted.stderr);
-  assert.match(restarted.stderr,/Paired Atlas requires its director configuration/);
+  const restarted = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],
+    env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:'0'}});
+  children.push(restarted); restarted.stdout.resume(); restarted.stderr.resume();
+  const [{listening}] = await once(restarted,'message');
+  const inactiveUrl = 'http://127.0.0.1:'+listening;
+  const disabled = await (await fetch(inactiveUrl+'/api/director')).json();
+  assert.equal(disabled.active,false);
+  assert.equal(disabled.paired,true);
+  assert.match(disabled.reason,/journal is missing/);
+  assert.equal((await fetch(inactiveUrl+'/api/state')).status,200);
   assert.equal(await fs.readFile(path.join(dir,'director-paired'),'utf8'),'');
   await assert.rejects(fs.stat(path.join(dir,'director.json')),{code:'ENOENT'});
+});
+
+test('fresh and ambiguously paired Hubs serve their dashboards without claiming a director', {timeout:60000}, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'director-inactive-'));
+  t.after(() => fs.rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+  for (const [name,config,paired,reason] of [
+    ['fresh',{},false,/data home/],
+    ['legacy',{handoverDevice:'a',handoverPeers:{b:{}}},true,/pairing/],
+    ['configured',{director:{device:'a',peers:['b'],initialDirector:'a'}},true,/data home/],
+    ['lost',{},true,/pairing/],
+  ]) {
+    const dir = path.join(root,name);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir,'registry.json'),JSON.stringify(await isolatedRegistry()));
+    if (name === 'lost') await fs.writeFile(path.join(dir,'director-paired'),'');
+    else await fs.writeFile(path.join(dir,'config.json'),JSON.stringify(config));
+    const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],
+      env:{...process.env,PATH:dir,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_DATA_HOME:'',ATLAS_LIB_UI_DIR:'',ATLAS_PORT:'0'}});
+    child.stdout.resume(); child.stderr.resume();
+    try {
+      const [{listening}] = await once(child,'message');
+      const url = 'http://127.0.0.1:'+listening;
+      const status = await (await fetch(url+'/api/director')).json();
+      assert.equal(status.active,false);
+      assert.equal(status.paired,paired);
+      assert.match(status.reason,reason);
+      assert.equal((await fetch(url+'/api/state')).status,200);
+      assert.equal((await fetch(url+'/api/leases')).status,409);
+      if (name === 'configured') {
+        assert.equal(await fs.readFile(path.join(dir,'director-paired'),'utf8'),'');
+        const journal = JSON.parse(await fs.readFile(path.join(dir,'director.json'),'utf8'));
+        assert.equal(journal.active,false);
+        assert.equal(journal.phase,'uninitialized');
+      }
+    } finally { const exit = once(child,'exit'); child.kill(); await exit; }
+  }
 });
