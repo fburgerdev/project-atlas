@@ -69,12 +69,14 @@ async function exercise() {
   };
   try {
     await wait(() => by('board').querySelector('[data-entry="meet"]'));
-    document.body.dataset.view = document.querySelector('[aria-pressed=true]').dataset.view;
+    document.body.dataset.view = document.querySelector('#frame-nav [aria-current=page]').hash.slice(1);
     check(document.documentElement.scrollWidth <= innerWidth, 'page overflows viewport');
     const phone = matchMedia('(max-width:700px)').matches;
-    check(document.querySelector('[aria-pressed=true]').dataset.view === (phone ? 'day' : 'week'), 'viewport default');
+    check(document.querySelector('#frame-nav [aria-current=page]').hash.slice(1) === (phone ? 'day' : 'week'), 'viewport default');
     for (const view of ['day','week',phone ? 'day' : 'week']) {
-      document.querySelector('button[data-view="'+view+'"]').click();
+      if (phone) by('frame-logo').click();
+      by(view + '-link').click();
+      await wait(() => by(view + '-link').getAttribute('aria-current') === 'page' && location.hash === '#' + view);
       check(by('board').querySelectorAll('.day-head').length === (view === 'day' ? 1 : 7), 'view switch');
     }
     check(!by('board').querySelector('[data-entry="chase-a"]'), 'follow-ups hidden initially');
@@ -106,16 +108,10 @@ async function exercise() {
     by('refresh').click();
     await wait(() => !by('refresh').disabled);
     check(by('notice').textContent.includes('refreshed'), 'successful refresh');
-    by('calendar-link').click();
+    location.hash = 'calendar';
     await wait(() => !by('calendar').hidden);
     check(by('board').textContent.includes('Updated meeting'), 'updated entries fetched');
-    by('agenda-link').click();
-    await wait(() => !by('agenda').hidden);
-    const agendaRow = by('agenda').querySelector('[data-entry="meet"]');
-    agendaRow.click();
-    check(by('details').open, 'agenda opens entry detail');
-    by('close').click();
-    check(document.activeElement === agendaRow && by('athena').value === 'a', 'agenda context restored');
+    check(by('athena').value === 'a', 'legacy calendar destination preserves filters');
     by('frame-settings').click();
     await wait(() => !by('connections').hidden);
     by('refresh').click();

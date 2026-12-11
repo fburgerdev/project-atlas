@@ -45,20 +45,8 @@ function calendar() {
   $('period').textContent = dayView ? fmt(first, { weekday: 'long' }) : 'Week of ' + fmt(first, { day: 'numeric', month: 'long' });
   $('range').textContent = dayView ? fmt(first, { day: 'numeric', month: 'long', year: 'numeric' }) :
     new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).formatRange(first, last);
-  document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === state.view));
   const entries = state.entries.filter(e => matches(e, trees, state.filters, state.chase));
   const groups = ds.map(d => dayEntries(entries, d));
-  const agenda = location.hash === '#agenda';
-  $('board').hidden = agenda;
-  $('agenda').hidden = !agenda;
-  $('calendar-link').textContent = dayView ? 'Day' : 'Week';
-  if (agenda) {
-    $('agenda').innerHTML = groups.map((group, i) => {
-      const rows = [...group.allDay, ...group.tasks, ...group.timed.slice().sort((a,b) => a.from - b.from).map(p => p.entry)];
-      return rows.length ? '<h2>' + fmt(ds[i], {weekday:'long', day:'numeric', month:'short'}) + '</h2>' +
-        rows.map(e => card(e, whenLabel(e))).join('') : '';
-    }).join('') || '<p>No dated entries in this period.</p>';
-  }
   const board = $('board');
   board.style.setProperty('--days', ds.length);
   const pieces = groups.flatMap(g => g.timed);
@@ -213,13 +201,14 @@ function route() {
   const settings = location.hash === '#connections';
   $('connections').hidden = !settings;
   $('calendar').hidden = settings;
-  const active = location.hash === '#agenda' ? 'agenda' : 'calendar';
-  for (const name of ['calendar','agenda']) {
-    if (!settings && active === name) $(name + '-link').setAttribute('aria-current','page');
+  const hash = location.hash.slice(1);
+  if (hash === 'day' || hash === 'week') state.view = hash;
+  for (const name of ['day','week']) {
+    if (!settings && state.view === name) $(name + '-link').setAttribute('aria-current','page');
     else $(name + '-link').removeAttribute('aria-current');
   }
   calendar();
-  document.title = 'Chronos · ' + (settings ? 'Connections' : $(active + '-link').textContent);
+  document.title = 'Chronos · ' + (settings ? 'Connections' : $(state.view + '-link').textContent);
 }
 for (const s of sources) $(s).onchange = () => { state.filters[s] = $(s).value; calendar(); };
 $('color').onchange = () => { state.color = $('color').value; calendar(); };
@@ -242,13 +231,14 @@ $('calendar').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.entry) { opener = button; return details(button.dataset.entry); }
-  if (button.dataset.view) state.view = button.dataset.view;
-  else if (button.id === 'today') state.anchor = new Date();
+  if (button.id === 'today') state.anchor = new Date();
   else if (['prev', 'next'].includes(button.id)) state.anchor = addDaysLocal(state.anchor, (button.id === 'next' ? 1 : -1) * (state.view === 'week' ? 7 : 1));
   else return;
   calendar();
 });
-mobile.addEventListener('change', () => { state.view = mobile.matches ? 'day' : 'week'; calendar(); });
+mobile.addEventListener('change', () => {
+  if (!['#day','#week'].includes(location.hash)) { state.view = mobile.matches ? 'day' : 'week'; route(); }
+});
 window.addEventListener('hashchange', route);
 route();
 controls();

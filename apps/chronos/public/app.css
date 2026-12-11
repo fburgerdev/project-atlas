@@ -12,7 +12,7 @@ a { color: var(--sea); text-underline-offset: .23em }
 .skip:focus { transform: none }
 header { background: var(--rail); border-bottom: var(--hairline) }
 .mast, main { max-width: 1540px; margin-inline: auto; padding-inline: clamp(14px, 3.5vw, 56px) }
-.mast, .brand, nav, .heading, .navigation, .controls, .seg, .dialog-head { display: flex; align-items: center }
+.mast, .brand, nav, .heading, .navigation, .controls, .dialog-head { display: flex; align-items: center }
 .mast { gap: clamp(18px, 4vw, 70px); min-height: 64px }
 .brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.035em }
 nav { align-self: stretch; gap: clamp(12px, 2.5vw, 40px) }
@@ -32,9 +32,6 @@ h1 { font-family: var(--serif); font-size: clamp(27px, 3.6vw, 48px); line-height
 .controls { gap: 12px 18px; flex-wrap: wrap; margin-block: 26px 16px }
 .controls label { display: inline-flex; gap: 7px; align-items: center; color: var(--moon); font-size: 13px }
 .controls select { padding: .4rem .55rem; min-height: 36px; max-width: min(230px, 46vw); color: var(--text) }
-.seg { padding: 3px; background: var(--sunken); border: var(--hairline); border-radius: var(--radius) }
-.seg button { border: 0; border-radius: 5px; background: transparent; color: var(--muted); min-height: 30px; font-size: 13px; font-weight: 600 }
-.seg button[aria-pressed=true] { background: var(--raised); color: var(--text) }
 .toggle { margin-inline-start: auto; cursor: pointer; min-height: 36px }
 .toggle input { accent-color: var(--amber); width: 16px; height: 16px }
 #board { --hour: 48px; --axis: 58px; border: var(--hairline); border-radius: var(--radius-panel); background: var(--sunken); overflow-x: auto }
@@ -77,8 +74,6 @@ h1 { font-family: var(--serif); font-size: clamp(27px, 3.6vw, 48px); line-height
 dialog { width: min(460px, calc(100vw - 28px)); max-height: 85dvh; padding: clamp(18px, 4vw, 28px); border: var(--hairline); border-radius: var(--radius-panel); background: var(--panel); color: var(--text); box-shadow: 0 20px 70px #0006; overflow-wrap: anywhere }
 dialog::backdrop { background: #10111abf }
 #close { white-space: nowrap }
-#agenda h2 { font-size: 16px; margin: 20px 0 6px }
-#agenda .entry { width: 100%; margin-bottom: 4px; padding: 9px 12px }
 #frame-nav { gap: 4px }
 dialog h2 { margin: 12px 0 20px; font: 500 30px/1.18 var(--serif) }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; border-top: var(--hairline); padding-top: 16px; margin: 0 }
@@ -103,6 +98,6 @@ dd { margin: 0; white-space: pre-wrap; min-width: 0 }
   .toggle { margin-inline-start: 0 }
 }
 @media (forced-colors: active) {
-  nav a[aria-current], .seg button[aria-pressed=true] { text-decoration: underline }
+  nav a[aria-current] { text-decoration: underline }
   .entry { border: 1px solid ButtonText }
 }

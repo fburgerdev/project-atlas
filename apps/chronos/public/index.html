@@ -11,21 +11,19 @@
   <button id="frame-logo" aria-controls="frame-nav"><img src="/icon.svg" width="32" height="32" alt="">Chronos</button>
   <button id="frame-refresh">Refresh</button><button id="frame-settings">Settings</button>
 </header>
-<nav id="frame-nav" aria-label="Chronos"><a href="#calendar" id="calendar-link">Calendar</a><a href="#agenda" id="agenda-link">Agenda</a></nav>
+<nav id="frame-nav" aria-label="Chronos"><a href="#day" id="day-link">Day</a><a href="#week" id="week-link">Week</a></nav>
 <main id="main" class="frame-workspace" tabindex="-1">
 <p id="notice" role="status"></p>
 <section id="calendar" aria-labelledby="range">
   <div class="heading"><div><p id="period" class="eyebrow"></p><h1 id="range" aria-live="polite"></h1></div>
     <div class="navigation"><button id="prev" aria-label="Previous period">‹</button><button id="today">Today</button><button id="next" aria-label="Next period">›</button></div></div>
   <div class="controls">
-    <div class="seg" role="group" aria-label="Calendar view"><button data-view="week">Week</button><button data-view="day">Day</button></div>
     <label id="athena-field" hidden>Athena <select id="athena"></select></label>
     <label id="agora-field" hidden>Agora <select id="agora"></select></label>
     <label id="color-field" hidden>Colour by <select id="color"></select></label>
     <label class="toggle"><input id="chase" type="checkbox"> Follow-ups</label>
   </div>
   <div id="board"></div>
-  <div id="agenda" hidden></div>
   <section id="loose" hidden aria-labelledby="loose-title"><h2 id="loose-title">Without an exact date</h2><div id="loose-list"></div></section>
 </section>
 <section id="connections" hidden aria-labelledby="connections-title">
