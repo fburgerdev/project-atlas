@@ -7,7 +7,7 @@ export function initialAppOwners(registry, records, assigned = {}) {
   const owners = Object.create(null);
   for (const app of registry.apps) {
     const name = /^apps\/([a-z0-9-]+)$/.exec(app.path)?.[1] || app.id;
-    if (name === 'atlas') continue;
+    if (name === 'atlas' || name === 'lyra') continue;
     const transfer = records[name];
     if (transfer) {
       if (!['here', 'away'].includes(transfer.phase))

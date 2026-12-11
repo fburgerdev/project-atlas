@@ -36,6 +36,11 @@ export const serviceName = (repo, dir = '') => (dir ? `app-${dir.split('/').pop(
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
+const lyraServiceGuard = name => name === 'app-lyra' || name === 'app-music-ai'
+  ? `atlas_data="\${ATLAS_DATA:-$HOME/.local/share/atlas}"
+if [ -e "$atlas_data/peer-paired" ] || [ -e "$atlas_data/director-paired" ]; then fail "Manage Lyra through the local Atlas peer"; fi`
+  : '';
+
 export function unitFile({ name, manifest, port, about = '', workdir = name }) {
   const env = { PORT: port, HOST: '127.0.0.1', ...Object.fromEntries(Object.entries(manifest.env || {}).map(([k, v]) => [k, String(v).replaceAll('{port}', port)])) };
   return [
@@ -78,6 +83,7 @@ dir="$HOME/"${q(clone)}
 app="$HOME/"${q(workdir)}
 unit="$HOME/.config/systemd/user/$name.service"
 port=${port}
+${lyraServiceGuard(name)}
 
 if [ -f "$unit" ] && ! grep -qF ${q(MARK)} "$unit"; then fail "$name already runs on this device outside Atlas; Atlas leaves it alone"; fi
 if [ ! -f "$unit" ] && ss -ltnH "sport = :$port" | grep -q .; then fail "port $port is already in use on this device"; fi
@@ -137,6 +143,7 @@ fail() { echo "ATLAS:FAIL $*"; exit 1; }
 name=${q(name)}
 unit="$HOME/.config/systemd/user/$name.service"
 port=${Number(port) || 0}
+${lyraServiceGuard(name)}
 if [ -f "$unit" ] && ! grep -qF ${q(MARK)} "$unit"; then fail "$name was not installed by Atlas; Atlas leaves it alone"; fi
 if [ -f "$unit" ]; then
   say "stopping $name.service"

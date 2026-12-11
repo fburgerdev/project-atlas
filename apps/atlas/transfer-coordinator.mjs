@@ -28,8 +28,8 @@ export function transferAdapters({ runner, data, activating, preflight, installe
       await drain(app);
     },
     stop: drain,
-    publish: async (app, expected) => (await data.publish(app, expected)).revision,
-    apply: (app, id, revision) => data.receive(app, revision),
+    publish: async (app, expected, record) => (await data.publish(app, expected, record)).revision,
+    apply: (app, id, revision, record) => data.receive(app, revision, record),
     async verifyActive(app) {
       const state = runner.transfer.inspect(app);
       requireState(state.supported && state.running && !state.fenced && await runner.health(app), 'Target app is not ready');
@@ -40,7 +40,7 @@ export function transferAdapters({ runner, data, activating, preflight, installe
       try { await runner.transfer.activate(app); }
       finally { activating.delete(app); }
       requireState(await runner.health(app), 'Target app health check failed');
-      await installed();
+      await installed(app);
     },
   };
 }
@@ -109,7 +109,7 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
           step('stopping', { base });
         }
         if (r.phase === 'stopping') { await stop(app, r.id); step('publishing'); }
-        if (r.phase === 'publishing') { const revision = await publish(app, r.base); step('sending', { revision }); }
+        if (r.phase === 'publishing') { const revision = await publish(app, r.base, r); step('sending', { revision }); }
         if (r.phase === 'sending') {
           const ack = await request(target, 'activate', r);
           requireState(ack?.id === r.id && ack.revision === r.revision && ack.active === true, 'Target has not confirmed activation');
@@ -154,14 +154,15 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
         await reserve(app);
         return prepared;
       }
-      requireState(op === 'activate' && r?.id === id && r.from === from && r.to === to && /^[a-f0-9]{40,64}$/.test(revision)
+      const validRevision = app === 'lyra' ? Number.isSafeInteger(revision) && revision > 0 : /^[a-f0-9]{40,64}$/.test(revision);
+      requireState(op === 'activate' && r?.id === id && r.from === from && r.to === to && validRevision
         && (!r.revision || r.revision === revision), 'No matching prepared transfer');
       try {
         await verifyOwner(r);
         if (r.phase === 'prepared') r = save({ ...r, phase: 'applying', revision });
-        if (r.phase === 'applying') { await apply(app, id, revision); r = save({ ...r, phase: 'starting' }); }
+        if (r.phase === 'applying') { await apply(app, id, revision, r); r = save({ ...r, phase: 'starting' }); }
         requireState(r.phase === 'starting', 'Unexpected activation phase');
-        await start(app, id);
+        await start(app, id, r);
         // The source is durably fenced. Commit the healthy target at the
         // director before acknowledging. Replaying this ID must be idempotent.
         await publishOwner(r);

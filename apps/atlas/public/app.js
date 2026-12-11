@@ -114,8 +114,13 @@ const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', 
 function handoverCard(app) {
   const name = app.path?.split('/')[1];
   const h = live.handovers;
+  const lyra = name === 'lyra' && h?.lyra;
+  if (lyra && !lyra.prepared) return `<div class="row foot" role="status">${esc(lyra.error || '')}
+    <button data-lyra-prepare>Prepare this device</button></div>`;
   const r = h?.records[name];
   const button = (label, retry = '') => `<button data-transfer-app="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
+  if (lyra?.prepared && !r && lyra.url && lyra.owner !== h.device)
+    return '<div class="row foot"><button data-lyra-acquire>Bring here</button></div>';
   if (r && r.phase !== 'here') {
     const labels = { checking: 'Checking devices', stopping: 'Stopping', publishing: 'Uploading', sending: 'Contacting destination', prepared: 'Waiting for data', applying: 'Downloading', starting: 'Starting', here: 'Healthy' };
     const phase = r.remotePhase || r.phase;
@@ -126,9 +131,13 @@ function handoverCard(app) {
         ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">${r.phase === 'away' ? 'Bring here' : 'Retry return'}</button>`
         : r.from === h.device ? button('Retry', r.id) : ''}</div>`;
   }
-  if (h?.blockers?.[name]) return `<div class="row foot">${esc(h.blockers[name])}</div>`;
+  if (h?.blockers?.[name] || lyra?.error)
+    return `<div class="row foot" role="status">${esc(h.blockers[name] || lyra.error)}
+      ${lyra?.pending ? '<button data-lyra-publish>Retry publication</button>' : ''}</div>`;
   if (!h?.eligible.includes(name) || !h.peers.length) return '<div class="row foot">App handover unavailable</div>';
-  return `<div class="row foot">${button('Hand over')}</div>`;
+  const published = lyra?.publication?.publishedRevision ?? lyra?.revision;
+  return `<div class="row foot">${button('Hand over')}${lyra && published ? ' · Published revision ' + esc(published) : ''}
+    ${lyra?.pending ? ' · Publication pending' : ''}</div>`;
 }
 
 function handover(name, retry, bringBack) {
@@ -153,6 +162,11 @@ function handover(name, retry, bringBack) {
 }
 
 function installRow(app, i, label, extra = '') {
+  if (app.path === 'apps/lyra' && live.handovers?.lyra) {
+    const lyra = live.handovers.lyra;
+    return `<div class="row"><span>${esc(label)}</span>${lyra.owner === i.device && lyra.url
+      ? `<a href="${esc(lyra.url)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`;
+  }
   const st = installState(app, i, reg, checks(), live.probes);
   // A desktop app with new code: rebuilt by Atlas (at once, or once it is closed).
   const d = i.desktop && live.desktop?.[String(app.path || '').split('/')[1]];
@@ -170,6 +184,7 @@ function installRow(app, i, label, extra = '') {
 
 function directorPanel() {
   const state = live.director;
+  if (live.handovers?.lyra?.equalPeers && !state?.owner) return '';
   if (!state?.owner) return `<p role="status">Managing Director unavailable. ${esc(state?.reason || '')}</p>`;
   const destinations = [state.device, ...(state.peers || [])].filter(id => id !== state.owner);
   const controls = state.pending
@@ -236,7 +251,7 @@ const views = {
         }).join('')}
         ${unmet.length ? `<div class="card-about danger-text">Missing connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
         <div class="row foot">
-          <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
+          ${app.path === 'apps/lyra' && live.handovers?.lyra ? '' : `<button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>`}
           ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
           ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
         </div>
@@ -997,6 +1012,11 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; load(true).catch(() => {}); });
     return;
   }
+  if (d.lyraPrepare !== undefined) return post('/api/handovers/prepare-local', { app: 'lyra' })
+    .then(() => load()).catch(error => toast(error.message, true));
+  if (d.lyraAcquire !== undefined || d.lyraPublish !== undefined)
+    return post('/api/handovers/' + (d.lyraAcquire !== undefined ? 'acquire-lyra' : 'publish-lyra'), {})
+      .then(() => load()).catch(error => toast(error.message, true));
   if (d.transferApp) return handover(d.transferApp, d.retry);
   if (d.returnApp) return handover(d.returnApp, null, d.transfer);
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }

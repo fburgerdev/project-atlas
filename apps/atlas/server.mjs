@@ -10,15 +10,16 @@
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
-import { inactiveDirector, verifyDirectorService } from './director-readiness.mjs';
+import { inactiveDirector, verifyDirectorService, verifyLyraService } from './director-readiness.mjs';
 import { createAppIntegration } from './app-integration.mjs';
+import { appRouting } from './app-routing.mjs';
 import { appOwnerLedger, initialAppOwners } from './app-ownership.mjs';
 import { createDirectorTransport } from './director-transport.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, openSync, fsyncSync, closeSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { collectInstances, inspectService, serviceUrl } from './running.mjs';
 import { createStore } from './datarepo.mjs';
@@ -37,6 +38,8 @@ import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
 import { createTransferCoordinator, transferAdapters } from './transfer-coordinator.mjs';
 import { createTransferData } from './transfer-data.mjs';
+import { createLyraIntegration } from './lyra-integration.mjs';
+import { verifyLyraWriteAccess } from './lyra-shared.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
 import { assertPortFree } from './transfer-lifecycle.mjs';
 import { privateRequest } from './client/private-request.mjs';
@@ -119,6 +122,11 @@ function initializeDirector() {
 const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
+const lyraFile = path.join(DATA, 'lyra-peer.json');
+const lyraManaged = Boolean(CONFIG.lyraPeer || directorPeers.length || previouslyPaired ||
+  Object.keys(CONFIG.handoverPeers || {}).length || existsSync(lyraFile) || existsSync(path.join(DATA, 'peer-paired')));
+if (CONFIG.lyraPeer) writeFileSync(path.join(DATA, 'peer-paired'), '', { mode: 0o600, flush: true });
+const lyraRuntime = path.join(HOME_DIR, 'apps', 'lyra');
 const BRAIN_AT = resolveBrain({
   env: process.env.ATLAS_BRAIN, config: CONFIG.brain, homeDir: HOME_REPO ? HOME_DIR : '',
   fallback: path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'app-ai', 'brain'),
@@ -133,7 +141,9 @@ const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== u
   ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
 const sqlite = await import('node:sqlite').catch(() => null);
-const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
+const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, device: directorDevice,
+  managedLyra: lyraManaged, stateFile: path.join(DATA, 'datahome.json'),
+  log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init({standby:true}).catch(e => { home.status.error = e.message; });
 let director = initializeDirector();
 const active = () => director.status().active;
@@ -158,11 +168,19 @@ const store = createStore({
 
 const runner = PROJECT_REPO ? createRunner({
   launchAllowed: async name => {
+    if (name === 'lyra' && lyraManaged) {
+      if (!lyra?.mayRun() || !(transfers.permitsRun(name) || activating.has(name))) return false;
+      await verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit });
+      await verifyLyraRuntime('source');
+      return true;
+    }
+    if (home && !homeReady) return false;
     if (name === 'athena' && (CONFIG.director || previouslyPaired) && director.status().phase === 'inactive') return false;
     return (transfers.permitsRun(name) || activating.has(name)) && (!appIntegration || await appIntegration.canLaunch(name));
   },
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
-  dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
+  dataFor: (name) => name === 'lyra' && lyraManaged ? lyraRuntime : (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
+  runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {},
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
   onSelfChanged: () => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE); },
 }) : null;
@@ -303,16 +321,65 @@ const transferData = createTransferData({
   dataFor: name => homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name),
   withExclusive: home?.withExclusive,
 });
+const lyra = lyraManaged && CONFIG.lyraPeer && runner ? createLyraIntegration({
+  file: lyraFile, device: directorDevice, initialOwner: CONFIG.lyraPeer.initialOwner,
+  api: home?.publication, runtime: lyraRuntime, atlasDir: DATA, backup: CONFIG.lyraPeer.credentialsDir,
+  recipe: () => import(pathToFileURL(path.join(PROJECT_REPO, 'apps/lyra/server/handover.js')).href),
+  repoReady: () => verifyLyraWriteAccess(HOME_DIR),
+  legacy: CONFIG.lyraPeer.legacy || [path.join(DATA, 'paired-apps', 'lyra'), path.join(DATA, 'apps', 'lyra'),
+    path.join(os.homedir(), '.local', 'share', 'app-music-ai')],
+  service: () => verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit }),
+  runtimeReady: async role => {
+    await runner.transfer.prepare('lyra');
+    if (role) await verifyLyraRuntime(role);
+  },
+  canPublish: () => transfers.permitsRun('lyra') && runner.transfer.inspect('lyra').running,
+}) : null;
+async function verifyLyraRuntime(role) {
+  const { lyraReadiness } = await import(pathToFileURL(path.join(PROJECT_REPO, 'apps/lyra/server/readiness.js')).href);
+  await lyraReadiness(lyraRuntime, { role });
+}
+const lyraRoutes = appRouting({
+  resolve: async name => {
+    if (name !== 'lyra') return null;
+    const state = await lyraRouteState();
+    return state.url && { owner: state.owner, local: state.owner === directorDevice, address: state.url };
+  },
+  port: () => server.address().port,
+});
+const dataAdapters = {
+  preflight: (app, options) => app === 'lyra' ? requireLyra().preflight(options.role) : transferData.preflight(app, options),
+  publish: (app, base, record) => app === 'lyra' ? requireLyra().publishFinal(base, record) : transferData.publish(app, base),
+  receive: (app, revision, record) => app === 'lyra' ? requireLyra().receive(revision, record) : transferData.receive(app, revision),
+};
+function requireLyra() {
+  if (!lyra) throw new Error('Configure the Lyra peer and its initial owner on this device');
+  if (!(CONFIG.director?.device || CONFIG.handoverDevice) || !peerIds().length)
+    throw new Error('Lyra requires a stable device ID and an authenticated handover peer');
+  return lyra;
+}
+const adapters = transferAdapters({ runner, data: dataAdapters, activating, preflight: checkTransfer,
+  async installed(app) { saveRunList(); if (app !== 'lyra') await recordLocalInstalls(); } });
 const transfers = createTransferCoordinator({
   file: path.join(DATA, 'handovers.json'), device: localDevice, peers: peerIds, request: requestTransfer,
-  ...(appIntegration && appIntegration.ownership),
-  ...transferAdapters({ runner, data: transferData, activating, preflight: checkTransfer, async installed() {
-    saveRunList();
-    await recordLocalInstalls();
-  } }),
+  ...adapters,
+  verifyOwner: record => record.app !== 'lyra' && appIntegration?.ownership.verifyOwner(record),
+  publishOwner: record => record.app !== 'lyra' && appIntegration?.ownership.publishOwner(record),
+  async start(app, id, record) {
+    if (app === 'lyra') await requireLyra().activate(record);
+    await adapters.start(app);
+  },
 });
 
 async function checkTransfer(name, role) {
+  if (name === 'lyra') {
+    requireLyra();
+    if (!runnerReady || !HOME_REPO || MIRRORS.lyra) throw new Error('Lyra requires a ready peer with a private runtime');
+    const hash = createHash('sha256').update(JSON.stringify([name, HOME_REPO, CONFIG.lyraPeer.initialOwner]));
+    for (const file of ['handover.js', 'launch.js', 'lifecycle.js', 'readiness.js', 'db.js', 'hoerspiele.js', 'library.js', 'queue.js', 'index.js'])
+      hash.update(await fs.readFile(path.join(PROJECT_REPO, 'apps', name, 'server', file)));
+    return hash.digest('hex');
+  }
   if (!runnerReady || (home && !homeReady)) throw new Error('Atlas runner and configured data home must be ready');
   const app = (await readRegistry()).apps.find(entry => folderOf(entry) === name);
   if (!app || name === 'atlas' || MIRRORS[name] || !localManifest(app)?.local?.start)
@@ -326,7 +393,7 @@ async function requestTransfer(id, op, record) {
   if (!peerIds().includes(id)) throw new Error('Unconfigured device');
   const peer = configuredPeers[id];
   if (op === 'prepare') {
-    const registry = await readRegistry();
+    const registry = record.app === 'lyra' ? { apps: shippedApps } : await readRegistry();
     const here = await localDevice();
     const announced = localDirectory(registry, here, PORT, { [record.app]: { phase:'away', to:id } }, peerServices);
     if (!announced[record.app]) throw new Error('Missing discovery URL for ' + record.app + ' on ' + id);
@@ -339,7 +406,7 @@ async function requestTransfer(id, op, record) {
   }
   if (!httpPeers().includes(id)) return sshTransfer(sshPeers.get(id), await localDevice(), op, record);
   const result = await fetch(new URL('/api/handovers/peer/' + op, peer.url), {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'instances' ? 10000 : op === 'status' ? 3500 : 180000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'instances' ? 10000 : ['status','lyra-health'].includes(op) ? 3500 : 180000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peerToken(peer), 'X-Atlas-Device': await localDevice() },
     body: JSON.stringify(record),
   });
@@ -378,8 +445,29 @@ async function handoverState() {
     const s = runner.transfer.inspect(name);
     return s.reason ? [[name, s.reason]] : [];
   }));
-  const owners = appIntegration && director.status().phase !== 'inactive' ? await appIntegration.readOwners() : {};
-  return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers, owners };
+  const owners = appIntegration && director.status().phase !== 'inactive' ? await appIntegration.readOwners().catch(() => ({})) : {};
+  const lyraState = lyraManaged ? await lyraRouteState() : null;
+  if (lyraState) owners.lyra = lyraState.owner;
+  return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers, owners, lyra: lyraState };
+}
+
+async function localLyraHealth() {
+  const inspect = runner?.transfer.inspect('lyra');
+  if (!lyra?.mayRun() || !transfers.permitsRun('lyra') || !inspect?.supported || !inspect.running || inspect.fenced)
+    return { healthy: false };
+  await lyra.verifyLogin();
+  return { healthy: await runner.health('lyra') };
+}
+async function lyraRouteState() {
+  const state = { ...(lyra?.status() || { prepared: false }), publication: home?.status.publication,
+    equalPeers: Boolean(CONFIG.lyraPeer && !CONFIG.director) };
+  try {
+    const owner = await requireLyra().owner();
+    const local = owner === directorDevice;
+    const healthy = owner && (local ? await localLyraHealth() : await requestTransfer(owner, 'lyra-health', {})).healthy;
+    const url = healthy && (local ? 'http://127.0.0.1:' + runner.list().find(row => row.name === 'lyra').port + '/' : serviceUrl(peerServices[owner]?.lyra));
+    return { ...state, owner, url: url || null };
+  } catch (error) { return { ...state, url: null, error: state.error || error.message }; }
 }
 function localManifest(app) {
   const folder = folderOf(app);
@@ -496,6 +584,8 @@ async function installPlan(appId, deviceId) {
   const reg = await readRegistry();
   const app = reg.apps.find((a) => a.id === appId);
   if (!app) return { error: 'no such app' };
+  if (lyraManaged && folderOf(app) === 'lyra')
+    return { app, reg, installable: false, reason: 'Prepare Lyra in the destination Atlas and use handover' };
   if (deviceId && deviceId === await selfDevice()) {
     const out = { app, reg, kind: 'local', installable: false, reason: '', target: 'this machine' };
     const m = localManifest(app);
@@ -997,6 +1087,7 @@ async function dataRoute(p, url, req, res) {
     if (p === '/api/data/restore' && req.method === 'POST') {
       if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
       const { app, commit } = await body();
+      if (app === 'lyra' && lyraManaged) return send(res,409,{ error: 'Use the exact Lyra handover revision to restore' });
       return await transfers.localWrite(app, async () => {
         const ours = runner?.has(app);
         if (ours) await runner.stop(app);
@@ -1191,8 +1282,17 @@ async function handle(req, res) {
     if (!gmailAccess) return send(res, 503, { error: 'Local Gmail access unavailable' });
     return gmailAccessRoute(gmailAccess, req, res, p, server.address().port, readBody, send);
   }
+  if (lyraManaged && p.startsWith('/api/apps/lyra/')) return lyraRoutes.handle(req,res);
   if (appIntegration && p.startsWith('/api/apps/')) return appIntegration.routes.handle(req,res);
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
+    if (lyraManaged) return discoveryRoute(req, res, p, async () => {
+      const apps = p === '/api/discovery/lyra' ? {} : appIntegration
+        ? (await appIntegration.routes.directory().catch(() => ({ apps: {} }))).apps
+        : localDirectory(await readRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
+      delete apps.lyra;
+      if ((await lyraRouteState()).url) apps.lyra = 'http://127.0.0.1:' + server.address().port + '/api/apps/lyra/';
+      return { apps, cached: false };
+    });
     if (appIntegration) return discoveryRoute(req,res,p,appIntegration.routes.directory);
     return discoveryRoute(req, res, p, async () => ({
       apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
@@ -1204,7 +1304,7 @@ async function handle(req, res) {
     if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
       return send(res, 405, { error: 'JSON POST required' });
     try {
-      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances|lyra-health|request-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -1215,9 +1315,14 @@ async function handle(req, res) {
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'lyra-health') return send(res, 200, await localLyraHealth());
+        if (peerRoute[1] === 'request-lyra') {
+          if (!requireLyra().mayRun()) throw new Error('Lyra is owned by another peer');
+          return send(res, 200, await transfers.move('lyra', id));
+        }
         if (peerRoute[1] === 'instances') return send(res, 200, await localInstances());
         if (peerRoute[1] === 'idle') {
-          if (message.app !== 'athena' || !runnerReady) throw new Error('Cannot verify third device');
+          if (!['athena', 'lyra'].includes(message.app) || !runnerReady) throw new Error('Cannot verify third device');
           const state = runner.transfer.inspect(message.app);
           const record = transfers.records()[message.app];
           if (state.supported && !state.running) {
@@ -1238,9 +1343,28 @@ async function handle(req, res) {
         }
         return send(res, 200, await transfers.receive(id, peerRoute[1], message));
       }
-      if (p !== '/api/handovers/move') return send(res, 404, { error: 'Unknown handover request' });
       if (!privateRequest(req) || req.headers.origin !== 'http://' + req.headers.host)
         return send(res, 403, { error: 'Local Atlas UI required' });
+      if (p === '/api/handovers/acquire-lyra') {
+        await requireLyra().preflight('target');
+        return send(res, 200, await requestTransfer(await lyra.owner(), 'request-lyra', {}));
+      }
+      if (p === '/api/handovers/publish-lyra') {
+        await transfers.localWrite('lyra', () => requireLyra().tick());
+        return send(res, 200, lyra.status());
+      }
+      if (p === '/api/handovers/prepare-local') {
+        return await transfers.localWrite('lyra', async () => {
+          await requireLyra().prepare();
+          if (lyra.mayRun() && !runner.transfer.inspect('lyra').running) {
+            await runner.add('lyra');
+            await runner.transfer.verifyStarted('lyra');
+            saveRunList();
+          }
+          return send(res, 200, lyra.status());
+        });
+      }
+      if (p !== '/api/handovers/move') return send(res, 404, { error: 'Unknown handover request' });
       const { app, target, retry, bringBack } = JSON.parse(await readBody(req));
       if (bringBack) {
         const record = transfers.records()[app];
@@ -1277,8 +1401,25 @@ async function handle(req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
-    const [registry, live, runningInstances] = await Promise.all([readRegistry(), liveState(force), dashboardInstances(force)]);
+    const [registry, live, runningInstances] = await Promise.all([
+      readRegistry().catch(error => {
+        if (!lyra) throw error;
+        return { apps: shippedApps.filter(app => folderOf(app) === 'lyra'), connections: [], places: [] };
+      }),
+      liveState(force).catch(error => {
+        if (!lyra) throw error;
+        return { devices: [], repos: [], probes: {}, checks: {}, selfDevice: directorDevice, at: new Date().toISOString() };
+      }),
+      dashboardInstances(force).catch(error => { if (!lyra) throw error; return []; }),
+    ]);
     const handovers = await handoverState();
+    if (handovers.lyra) {
+      const ids = registry.apps.filter(app => folderOf(app) === 'lyra').map(app => app.id);
+      for (const row of runningInstances.filter(row => ids.includes(row.appId))) {
+        row.openUrl = row.device === handovers.lyra.owner ? handovers.lyra.url : null;
+        row.previewUrl = null;
+      }
+    }
     const rows = privateRequest(req) ? runningInstances : runningInstances.map(row => ({
       ...row, openUrl: serviceUrl(row.openUrl, true), previewUrl: serviceUrl(row.previewUrl, true),
     }));
@@ -1382,7 +1523,7 @@ async function handle(req, res) {
     const reg = await readRegistry();
     const app = reg.apps.find((a) => a.id === body.app);
     const inst = app?.installs?.find((i) => i.device === body.device);
-    if (app && transfers.records()[folderOf(app)])
+    if (app && (transfers.records()[folderOf(app)] || (lyraManaged && folderOf(app) === 'lyra')))
       return send(res, 409, { error: 'Use handover to change the active device' });
     if (!inst) return send(res, 404, { error: 'not installed there' });
     if (app.id === 'atlas' && body.device === (await tailscale()).devices.find((d) => d.self)?.id)
@@ -1478,8 +1619,8 @@ async function startRunner() {
     setInterval(() => scheduleShared(() => home.tick()), 15 * 60_000).unref();
   }
   if (!runner) return;
-  if (home && !homeReady) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
-  await runner.init();
+  if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
+  await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
   const here = await localDevice();
   for (const record of Object.values(transfers.records())) {
@@ -1488,7 +1629,23 @@ async function startRunner() {
     }
   }
   await recordLocalInstalls().catch(e => log('installs:',e.message));
-  setInterval(() => scheduleShared(() => runner.runTimers()), 60_000).unref();
+  setInterval(() => {
+    scheduleShared(() => runner.runTimers(name => name !== 'lyra' || !lyraManaged));
+    if (lyra?.mayRun() && transfers.permitsRun('lyra'))
+      runner.runTimers(name => name === 'lyra').catch(error => log('Lyra timer:', error.message));
+  }, 60_000).unref();
+  if (lyra) {
+    let last = Date.now();
+    const publish = () => {
+      if (!lyra.mayRun() || !transfers.permitsRun('lyra')) return;
+      last = Date.now();
+      transfers.localWrite('lyra', () => lyra.tick()).catch(error => log('Lyra checkpoint:', error.message));
+    };
+    if (lyra.status().pending) publish();
+    setInterval(() => {
+      if (lyra.status().pending || Date.now() - last >= 15 * 60_000) publish();
+    }, 60_000).unref();
+  }
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
   const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
     .then(() => updateDesktopApps()).catch((e) => log('desktop:', e.message));

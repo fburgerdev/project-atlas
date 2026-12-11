@@ -16,7 +16,7 @@ function headers(source) {
 
 // resolve() supplies the director's recorded device on every request. Device
 // service URLs come from this Atlas's configuration, never the incoming URL.
-export function appRouting({ registry, device, owners, peerServices, port }) {
+export function appRouting({ registry, device, owners, peerServices, port, resolve }) {
   async function inventory() {
     const [reg, here, ownership] = await Promise.all([registry(), device(), owners()]);
     const entries = new Map();
@@ -61,7 +61,7 @@ export function appRouting({ registry, device, owners, peerServices, port }) {
       return fail(403, 'Use the local Atlas app route');
     if (['CONNECT', 'TRACE'].includes(req.method) || req.headers.upgrade) return fail(405, 'Unsupported app request');
     let entry;
-    try { entry = (await inventory()).get(match[1]); }
+    try { entry = resolve ? await resolve(match[1]) : (await inventory()).get(match[1]); }
     catch { return fail(503, 'Cannot verify app ownership. Reconnect the Managing Director.'); }
     if (!entry) return fail(404, 'No registered owner for this app');
     const offline = () => fail(503, 'Check the registered service and connection to ' + entry.owner + '.');

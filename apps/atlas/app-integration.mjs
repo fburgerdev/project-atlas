@@ -14,9 +14,11 @@ export function createAppIntegration({ director, request, ledger, device, regist
     return director.run(() => {
       if (op === 'app-owners') {
         const { owners, revision } = ledger.snapshot();
-        return { owners, revision };
+        const { lyra, ...directorOwners } = owners;
+        return { owners: directorOwners, revision };
       }
       if (op === 'app-install') {
+        if (body.app === 'lyra') throw new Error('Prepare Lyra through its peer handover');
         if (from !== body.device) throw new Error('Owner installation must originate on its runner');
         return { revision: ledger.install(body.app, body.device) };
       }
