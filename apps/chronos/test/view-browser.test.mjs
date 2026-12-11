@@ -109,7 +109,14 @@ async function exercise() {
     by('calendar-link').click();
     await wait(() => !by('calendar').hidden);
     check(by('board').textContent.includes('Updated meeting'), 'updated entries fetched');
-    by('connections-link').click();
+    by('agenda-link').click();
+    await wait(() => !by('agenda').hidden);
+    const agendaRow = by('agenda').querySelector('[data-entry="meet"]');
+    agendaRow.click();
+    check(by('details').open, 'agenda opens entry detail');
+    by('close').click();
+    check(document.activeElement === agendaRow && by('athena').value === 'a', 'agenda context restored');
+    by('frame-settings').click();
     await wait(() => !by('connections').hidden);
     by('refresh').click();
     await wait(() => !by('refresh').disabled);

@@ -48,6 +48,17 @@ function calendar() {
   document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === state.view));
   const entries = state.entries.filter(e => matches(e, trees, state.filters, state.chase));
   const groups = ds.map(d => dayEntries(entries, d));
+  const agenda = location.hash === '#agenda';
+  $('board').hidden = agenda;
+  $('agenda').hidden = !agenda;
+  $('calendar-link').textContent = dayView ? 'Day' : 'Week';
+  if (agenda) {
+    $('agenda').innerHTML = groups.map((group, i) => {
+      const rows = [...group.allDay, ...group.tasks, ...group.timed.slice().sort((a,b) => a.from - b.from).map(p => p.entry)];
+      return rows.length ? '<h2>' + fmt(ds[i], {weekday:'long', day:'numeric', month:'short'}) + '</h2>' +
+        rows.map(e => card(e, whenLabel(e))).join('') : '';
+    }).join('') || '<p>No dated entries in this period.</p>';
+  }
   const board = $('board');
   board.style.setProperty('--days', ds.length);
   const pieces = groups.flatMap(g => g.timed);
@@ -199,13 +210,16 @@ async function load(refresh) {
 
 function route() {
   if ($('details').open) $('details').close();
-  const active = location.hash === '#connections' ? 'connections' : 'calendar';
-  for (const name of ['calendar', 'connections']) {
-    $(name).hidden = active !== name;
-    if (active === name) $(name + '-link').setAttribute('aria-current', 'page');
+  const settings = location.hash === '#connections';
+  $('connections').hidden = !settings;
+  $('calendar').hidden = settings;
+  const active = location.hash === '#agenda' ? 'agenda' : 'calendar';
+  for (const name of ['calendar','agenda']) {
+    if (!settings && active === name) $(name + '-link').setAttribute('aria-current','page');
     else $(name + '-link').removeAttribute('aria-current');
   }
-  document.title = 'Chronos · ' + $(active + '-link').textContent;
+  calendar();
+  document.title = 'Chronos · ' + (settings ? 'Connections' : $(active + '-link').textContent);
 }
 for (const s of sources) $(s).onchange = () => { state.filters[s] = $(s).value; calendar(); };
 $('color').onchange = () => { state.color = $('color').value; calendar(); };
@@ -216,7 +230,7 @@ let opener;
 let detailScroll = 0;
 function closeDetails() {
   $('details').close();
-  const replacement = Array.from($('calendar').querySelectorAll('[data-entry]')).find(el => el.dataset.entry === $('details').dataset.entry);
+  const replacement = Array.from($('calendar').querySelectorAll('[data-entry]')).find(el => !el.closest('[hidden]') && el.dataset.entry === $('details').dataset.entry);
   (opener?.isConnected ? opener : replacement || $('today')).focus({preventScroll: true});
   window.scrollTo(0, detailScroll);
 }

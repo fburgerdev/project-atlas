@@ -76,7 +76,10 @@ h1 { font-family: var(--serif); font-size: clamp(27px, 3.6vw, 48px); line-height
 .sync-summary { padding-top: 12px; border-top: var(--hairline) }
 dialog { width: min(460px, calc(100vw - 28px)); max-height: 85dvh; padding: clamp(18px, 4vw, 28px); border: var(--hairline); border-radius: var(--radius-panel); background: var(--panel); color: var(--text); box-shadow: 0 20px 70px #0006; overflow-wrap: anywhere }
 dialog::backdrop { background: #10111abf }
-#close { border-radius: 50%; width: 40px; font-size: 20px }
+#close { white-space: nowrap }
+#agenda h2 { font-size: 16px; margin: 20px 0 6px }
+#agenda .entry { width: 100%; margin-bottom: 4px; padding: 9px 12px }
+#frame-nav { gap: 4px }
 dialog h2 { margin: 12px 0 20px; font: 500 30px/1.18 var(--serif) }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; border-top: var(--hairline); padding-top: 16px; margin: 0 }
 dt { color: var(--muted) }
