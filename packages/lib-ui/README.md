@@ -61,6 +61,18 @@ Every app's icon is a star pattern, so all icons read as one family.
 
 ## How an app gets lib-ui
 
+### Admin frame
+
+Talos and Chronos serve [frame.css](frame.css) and [frame.js](frame.js) locally. Load the frame stylesheet after application CSS. Put a `header.frame-header`, `nav#frame-nav` and `main.frame-workspace` inside `body.admin-frame`. The header contains `button#frame-logo` with the app icon and name, `button#frame-refresh` and `button#frame-settings`. Give icon-only buttons accessible names.
+
+Import `mountFrame` from the locally served module and call it once after the markup exists with `{ app, refresh, settings }`. Use the stable app name (`Talos` or `Chronos`). The app supplies the navigation entries, workspace, settings handler and asynchronous refresh handler. Refresh must throw on failure. The frame announces the outcome and ignores a second refresh while the first is running.
+
+Above 700 px, the logo toggles pinning. The frame stores that preference under `<app>:navigation-pinned` in local storage and defaults to pinned. The leftmost eight pixels below the header reveal auto-hidden navigation. At 700 px and below, the logo toggles a drawer. Selecting an entry, pressing Escape or tapping outside closes it. Crossing the breakpoint clears a temporary reveal and preserves the desktop pin preference. Hidden navigation is inert, and reduced motion disables frame transitions.
+
+Run the [headless interaction tests](test/test_frame.py) from the repository root with `python -m unittest discover -s packages/lib-ui/test`. Install Python Playwright and its Chromium browser, or set `CHROME_BIN` to an installed Chromium executable.
+
+### Local assets
+
 Each app keeps a copy in its repo, in `lib-ui/`: `tokens.css`, `components.css`, `tokens.json` and `sync.mjs`. It serves the files from there, so it starts fast and offline.
 
 Once the app has started, `sync.mjs` asks GitHub once whether lib-ui changed; if it did, the new files go into a cache in the app's data folder and are used from the next load (Florian, 06-12-2026: only at start, and only after the app has booted, so loading is never slower). The check is one request when nothing changed; a file that looks wrong is not taken. Usage is at the top of `sync.mjs`. A new `sync.mjs` itself reaches an app only when its copy is updated in its repo.

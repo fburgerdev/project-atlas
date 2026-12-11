@@ -20,4 +20,4 @@ For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos 
 
 Atlas documents how it [migrates the catalogue, reports running instances and supports web installation](../../apps/atlas/docs/contracts.md#catalogue-installation-and-running-apps).
 
-[lib-ui](../../packages/lib-ui/README.md) owns shared design tokens, components and icon conventions. The [development launcher](../../scripts/dev.mjs) selects apps and supplies isolated development settings.
+[lib-ui](../../packages/lib-ui/README.md) owns shared design tokens, components and icon conventions. Talos and Chronos use its [admin frame](../../packages/lib-ui/README.md#admin-frame) for responsive navigation and header controls. Each app owns its workspace, settings and refresh operation. The [development launcher](../../scripts/dev.mjs) selects apps and supplies isolated development settings.
