@@ -73,7 +73,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     if(req.url==='/') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
-      res.end(html.replace('</body>', '<script>addEventListener("load",'+exercise.toString()+')</script></body>'));
+      res.end(html.replace('</body>', '<script>addEventListener("DOMContentLoaded",'+exercise.toString()+')</script></body>'));
     } else if(req.url==='/result' && req.method==='POST') {
       let result='';
       for await(const part of req) result+=part;
@@ -95,13 +95,14 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(server[Symbol.asyncDispose].bind(server));
-  const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
-  t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {
+    const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
+    t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
     posts=0;
     const result=new Promise(resolve=>{report=resolve;});
     const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
-      '--disable-background-networking','--no-first-run','--disable-component-update','--user-data-dir='+profile,
+      '--disable-background-networking','--disable-background-timer-throttling','--disable-dev-shm-usage',
+      '--no-first-run','--disable-component-update','--user-data-dir='+profile,
       '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result);
     assert.equal(outcome,'passed');
     assert.equal(posts,2);
