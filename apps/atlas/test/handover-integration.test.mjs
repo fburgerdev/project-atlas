@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRunner } from '../runner.mjs';
+import { appOwnerLedger, appOwnership } from '../app-ownership.mjs';
 import { createTransferData } from '../transfer-data.mjs';
 import { createTransferCoordinator, transferAdapters } from '../transfer-coordinator.mjs';
 
@@ -28,6 +29,8 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   const remote = path.join(root, 'remote.git');
   execFileSync('git', ['init', '-q', '--bare', remote], { windowsHide: true });
   const nodes = {}, runners = {}, folders = {};
+  const ledger = appOwnerLedger(path.join(root, 'ownership.json'));
+  ledger.initialize({ athena: 'a' });
   t.after(async () => {
     await Promise.all(Object.values(runners).map(runner => runner.stopAll()));
     await fs.rm(root, { force: true, recursive: true });
@@ -57,12 +60,14 @@ test('two isolated runners transfer real Athena and Git data, retry target start
     const dataFor = app => path.join(dir, 'data', app);
     folders[id] = dataFor('athena');
     const activating = new Set();
+    const ownership = appOwnership({ device: () => id, readOwners: () => ledger.snapshot().owners, compareAndMove: ledger.move });
     const runner = runners[id] = createRunner({ repo: dir, names: id === 'a' ? ['athena', 'dio'] : ['dio'],
       dataFor, logDir: dir, stateFile: path.join(dir, 'timers.json'),
-      launchAllowed: app => nodes[id].permitsRun(app) || activating.has(app) });
+      launchAllowed: app => (nodes[id].permitsRun(app) || activating.has(app)) &&
+        ownership.canLaunch(app, nodes[id].records()[app], activating.has(app)) });
     const data = createTransferData({ repo: remote, stateDir: path.join(dir, 'revisions'), dataFor, secrets });
     const adapters = transferAdapters({ runner, data, activating, preflight: async () => {}, installed: async () => {} });
-    nodes[id] = createTransferCoordinator({ ...adapters, file: path.join(dir, 'journal.json'), device: () => id,
+    nodes[id] = createTransferCoordinator({ ...adapters, ...ownership, file: path.join(dir, 'journal.json'), device: () => id,
       peers: () => [id === 'a' ? 'b' : 'a'],
       request: (target, op, record) => nodes[target].receive(id, op, record),
     });
@@ -93,6 +98,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   await pendingWrite('a', 0, () => assert.rejects(nodes.a.move('athena', 'b'), /startup was not verified/));
   const outgoing = nodes.a.records().athena;
   assert.equal(outgoing.phase, 'sending');
+  assert.equal(ledger.snapshot().owners.athena, 'a');
   for (const runner of Object.values(runners)) {
     await runner.restart('athena');
     assert.equal(runner.transfer.inspect('athena').running, false);
@@ -103,6 +109,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   await nodes.a.move('athena', 'b', outgoing.id);
   assert.equal(await fs.readFile(fixture('b'), 'utf8'), '{"version":1}');
   assert.equal(await runners.b.health('athena'), true);
+  assert.equal(ledger.snapshot().owners.athena, 'b');
   assert.equal((await (await fetch(treeUrl('b'))).json()).nodes[0].title, 'Written on a');
   await fs.unlink(fixture('b'));
   await pendingWrite('b', 1, () => nodes.b.move('athena', 'a', null, outgoing.id));
@@ -110,6 +117,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   const result = await (await fetch(treeUrl('a'))).json();
   assert.deepEqual(result.nodes.map(n => n.title).sort(), ['Written on a', 'Written on b']);
   assert.equal(await runners.a.health('athena'), true);
+  assert.equal(ledger.snapshot().owners.athena, 'a');
   assert.equal(runners.b.transfer.inspect('athena').running, false);
   assert.deepEqual(pids(), unrelated);
 });

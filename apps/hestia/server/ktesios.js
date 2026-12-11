@@ -8,12 +8,12 @@ class SaveError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-function origin(value) {
+function origin(value, service = false) {
   let url;
   try { url = new URL(value); } catch { /* missing configuration */ }
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-    url.search || url.hash || url.pathname !== '/') throw new SaveError(503, 'Set a valid Ktesios or Atlas service origin in Hestia.');
-  return url.origin;
+    url.search || url.hash || (url.pathname !== '/' && !(service && url.pathname === '/api/apps/ktesios/'))) throw new SaveError(503, 'Set a valid Ktesios or Atlas service origin in Hestia.');
+  return url.href.replace(/\/$/, '');
 }
 
 function relativePath(value) {
@@ -33,7 +33,7 @@ async function serviceOrigin(config) {
   if (!res?.ok) throw new SaveError(503, 'Start Atlas or set ktesios.url in Hestia’s config.json.');
   const app = await res.json().catch(() => null);
   if (app?.name !== 'ktesios') throw new SaveError(503, 'Check the Ktesios installation in Atlas.');
-  return origin(app.url);
+  return origin(app.url, true);
 }
 
 export async function saveToKtesios(config, threadId, { name, v, path: destination }) {
@@ -51,7 +51,7 @@ export async function saveToKtesios(config, threadId, { name, v, path: destinati
   if (createHash('sha1').update(data).digest('hex') !== version.hash) throw new SaveError(409, 'The saved artifact version has changed. Reopen the file.');
   if (data.subarray(0, 3).toString() === '---' && parseMail(data.toString())) throw new SaveError(400, 'Use the mail card for this draft.');
   const base = await serviceOrigin(config);
-  const endpoint = new URL('/api/files', base);
+  const endpoint = new URL(base + '/api/files');
   endpoint.searchParams.set('path', destination);
   const headers = { 'Content-Type': 'application/octet-stream' };
   let res;

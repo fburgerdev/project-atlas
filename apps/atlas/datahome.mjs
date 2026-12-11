@@ -36,9 +36,9 @@ export const IGNORE = [
   '',
 ].join('\n');
 
-function git(cwd, args, { timeout = 120000, input } = {}) {
+function git(cwd, args, { timeout = 120000, input, env = process.env } = {}) {
   return new Promise((resolve) => {
-    const child = execFile('git', args, { cwd, timeout, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+    const child = execFile('git', args, { cwd, timeout, env, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
       resolve({ ok: !err, out: (stdout || '').trim(), err: (stderr || '').trim() || String(err?.message || '') }));
     if (input !== undefined) child.stdin.end(input);
   });
@@ -92,13 +92,14 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   async function rev(ref) { const r = await g(['rev-parse', '-q', '--verify', ref + '^{commit}']); return r.ok ? r.out : null; }
   async function treeOf(ref) { const r = await g(['rev-parse', '-q', '--verify', ref + '^{tree}']); return r.ok ? r.out : null; }
 
-  async function init() {
+  async function init({ standby = false } = {}) {
     if (!existsSync(path.join(dir, '.git'))) {
       await fs.mkdir(path.dirname(dir), { recursive: true });
       const r = isGhName(repo) ? await cmd('gh', ['repo', 'clone', repo, dir, '--', '-c', 'core.longpaths=true']) : await cmd('git', ['-c', 'core.longpaths=true', 'clone', '-q', repo, dir]);
       if (!r.ok) { status.error = `could not clone ${repo}: ${r.err.split('\n')[0]}`; log('data:', status.error); return false; }
       log('data: cloned', repo, 'into', dir);
     }
+    if (standby) { status.ready = true; return true; }
     await g(['config', 'core.longpaths', 'true']);
     // Only this machine writes, so GitHub can only be ahead if someone pushed by hand: take that
     // only when nothing here is waiting, never merge.
@@ -171,8 +172,8 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
   }
 
   // Consistent copies of SQLite files, made only when the file changed since its last copy.
-  async function snapshotDbs() {
-    if (!sqlite) return;
+  async function snapshotDbs(strict = false) {
+    if (!sqlite && !strict) return;
     const found = [];
     const walk = async (d) => {
       let entries = [];
@@ -186,6 +187,7 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     };
     await walk(path.join(dir, 'apps'));
     await walk(path.join(dir, 'devices'));
+    if (found.length && !sqlite) throw new Error('SQLite snapshot support required for handover');
     for (const db of found) {
       const snap = db + '.snapshot';
       const mtime = async (f) => { try { return (await fs.stat(f)).mtimeMs; } catch { return 0; } };
@@ -197,15 +199,15 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
         const conn = new sqlite.DatabaseSync(db);
         try { conn.exec('PRAGMA busy_timeout = 5000'); conn.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); } finally { conn.close(); }
         await fs.rename(tmp, snap);
-      } catch (e) { log('data: snapshot of', path.relative(dir, db), 'failed:', e.message); await fs.rm(tmp, { force: true }).catch(() => {}); }
+      } catch (e) { log('data: snapshot of', path.relative(dir, db), 'failed:', e.message); await fs.rm(tmp, { force: true }).catch(() => {}); if (strict) throw e; }
     }
   }
 
   // Stages everything and returns the tree it makes. Mirrored folders are copied in first; one that
   // fails keeps its last copy (the error shows in status.mirrors) and the rest goes on.
-  async function stage() {
-    for (const m of mirrorList) await m.pass().catch(() => {});
-    await snapshotDbs();
+  async function stage(strict = false) {
+    for (const m of mirrorList) await m.pass().catch(e => { if (strict) throw e; });
+    await snapshotDbs(strict);
     const a = await g([...ident, 'add', '-A']);
     if (!a.ok) throw new Error('git add: ' + a.err.split('\n')[0]);
     await guardIndex();
@@ -394,7 +396,35 @@ export function createDataHome({ dir, repo, stateFile, log = () => {}, now = () 
     return rows.filter((r) => !seen.has(r.sha) && seen.add(r.sha)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit + 200);
   }
 
-  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom, withExclusive: serial };
+  function directorCheckpoint() {
+    return serial(async () => {
+      if (!status.ready) throw new Error('Data home unavailable');
+      await commitMain(await stage(true), 'Atlas director handover');
+      const sha = await rev('HEAD');
+      if (!sha || !(await push(['HEAD:refs/heads/main']))) throw new Error('Director checkpoint was not published');
+      return {repo, sha};
+    });
+  }
+  async function targetReady() {
+    const clean = await g(['status','--porcelain']);
+    if (!clean.ok || clean.out) throw new Error('Target data home has local changes');
+    const options = {env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'Never'}};
+    if (!(await g(['-c','credential.interactive=false','fetch','-q','origin','main'],options)).ok || !(await g(['merge-base','--is-ancestor','HEAD','FETCH_HEAD'])).ok)
+      throw new Error('Target data home cannot fast-forward to shared main');
+    const writable = await g(['-c','credential.interactive=false','push','--dry-run','--no-verify','origin','FETCH_HEAD:refs/heads/main'],options);
+    if (!writable.ok) throw new Error('Target data home requires working repository write credentials');
+  }
+  function acceptCheckpoint(point) {
+    return serial(async () => {
+      if (!status.ready || point?.repo !== repo || !/^[a-f0-9]{40}$/.test(point.sha)) throw new Error('Incompatible director checkpoint');
+      const dirty = await g(['status','--porcelain']);
+      if (!dirty.ok || dirty.out) throw new Error('Target data home has local changes');
+      if (!(await g(['fetch','-q','origin','main'])).ok || await rev('FETCH_HEAD') !== point.sha)
+        throw new Error('Director checkpoint does not match remote main');
+      if (!(await g(['merge','--ff-only',point.sha])).ok || await rev('HEAD') !== point.sha) throw new Error('Cannot apply exact director checkpoint');
+    });
+  }
+  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom, directorCheckpoint, targetReady, acceptCheckpoint, withExclusive: serial };
 }
 
 export function mirrorRestoreRefusal(app, from) {

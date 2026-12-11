@@ -82,7 +82,7 @@ export async function addTask(leadId, { title, goal, files = [], done = '', repo
   if (isPart(lead)) throw new Error('A subthread cannot start tasks of its own; tell the lead in your report.');
   const full = repos.repoName(repo || lead.stack?.repo || lead.repo || '');
   if (!full) throw new Error('Name the repo (or open it with open_repo first): a stack works in one repo.');
-  const { base } = await repos.ensure(full);
+  const { base } = await repos.ensure(full, leadId);
   if (!repos.isParallel(full)) throw new Error(`${full} takes one thread at a time, so it cannot have a stack.`);
   let stack = lead.stack;
   const fresh = !stack || stack.state === 'merged';
@@ -91,7 +91,7 @@ export async function addTask(leadId, { title, goal, files = [], done = '', repo
   if (fresh) {
     const round = (stack?.round || 0) + 1;
     const branch = `stack/${repos.slug(lead.title)}-${leadId.slice(-4)}${round > 1 ? `-${round}` : ''}`;
-    await repos.startStackBranch(full, branch);
+    await repos.startStackBranch(full, branch, leadId);
     stack = { repo: full, branch, main: base, round, state: 'building', at: Date.now() };
     store.updateThread(leadId, { stack });
     store.appendMessage(leadId, { role: 'user', event: true, auto: true, text: `[The app started a stack in ${full} on ${dateTimeDMY(Date.now())}: its subthreads merge into the branch ${branch}, which goes into ${base} once all of them are in.]` });
