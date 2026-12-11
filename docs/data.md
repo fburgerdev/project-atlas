@@ -1,5 +1,7 @@
 # Data: one repo, written only by Atlas
 
+On paired devices the Managing Director owns shared writes. Each device keeps its own `director.json` transfer journal and `director-paired` marker beside Atlas's `config.json`. The app ownership ledger travels with the data-home checkpoint at `apps/atlas/app-owners.json`. A director move verifies the exact Git revision on the receiver. App handovers use their own lifecycle. See the [director architecture](architecture/director.md).
+
 **Abstract.** Every app's data lives in one repo, `fburgerdev/data-project-atlas`, one folder per app (`apps/<app>/`). One machine is the server (the laptop until the mini PC arrives). On it, Atlas holds the only clone and is the only thing that runs git on it. Apps write plain files into their folder. The repo gets about one commit a day instead of one every two minutes. In between, a single checkpoint commit on the branch `checkpoint` is replaced every 15 minutes, so GitHub is at most 15 minutes behind while the history doesn't grow. One app's folder can be restored on its own. Odysseus, the one app that runs on several devices, syncs with Atlas over HTTP instead. Built: the data home and the runner, for Atlas, Chronos, Hermes and Lyra (07-12-2026), the mirror that copies Hestia's data folder in (step 3, 07-12-2026), and Odysseus's sync through Atlas (step 5, 07-12-2026).
 
 Florian's decisions:

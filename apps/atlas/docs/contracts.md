@@ -1,5 +1,11 @@
 # Atlas Contracts: structure
 
+## Paired Atlas services
+
+Local clients resolve registered services through discovery. On paired devices, addresses use the local Atlas prefix `/api/apps/<app>/`. Preserve the path prefix when appending an endpoint. The router resolves the recorded owner on each request and streams the response. A service or director outage can return 503. Retrying a write after losing a response requires the application's own idempotency contract.
+
+The dashboard reads `GET /api/director` and submits a destination device to `POST /api/director/move`. Use `POST /api/director/retry` to resume a pending move. Athena publishes its new owner after the receiving instance passes its health check. See the [director architecture](../../../docs/architecture/director.md).
+
 **Abstract.** Atlas holds the contracts: the ground truth that every app, device and connection has to match. Atlas checks them and never bends them. When an app breaks a contract, Atlas brings the app back into line. It doesn't write the code itself: it raises the break in one repair thread for all apps, which Hestia shows, or Atlas's own backup chat if Hestia is down. Florian repairs Atlas by hand. The whole thing is a graph, and Atlas shows it as one. The first thing to build is the app manifest, the checker and the graph view.
 
 ## Catalogue, installation and running apps
