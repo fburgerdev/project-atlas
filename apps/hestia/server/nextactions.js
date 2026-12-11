@@ -114,12 +114,39 @@ export async function defer(threadId, note = '') {
   return store.updateThread(threadId, { state: 'done', doneAt: Date.now(), deferred: true, athenaFiled: !gtd.legacyFixture(), deferredAt: Date.now(), archived: false, error: '', activity: '' });
 }
 
+// A pre-cutover wake or defer could be waiting for its last brain update when
+// the owner imported the vault. Replay those clicks with stable identities.
+let migrating;
+export function reconcileEarlierClicks() {
+  if (gtd.legacyFixture()) return;
+  if (!migrating) migrating = (async () => {
+    for (const t of store.listThreads()) {
+      if (t.nextAction && !t.nextAction.removed) {
+        const { actions } = await gtd.nextActions();
+        const original = new Set(gtd.snapshot().nodes.filter(n => n.type === 'next-action' &&
+          n.details?.line?.replace(/^[-*]\s+\[ \]\s+/, '').trim() === t.nextAction.text).map(n => n.id));
+        const matches = actions.filter(a => (original.has(a.id) || a.text === t.nextAction.text) && a.project === t.nextAction.project);
+        if (matches.length > 1) continue;
+        if (matches.length) await gtd.act('wake', { id: matches[0].id, threadId: t.id });
+        store.updateThread(t.id, { nextAction: { ...t.nextAction, id: matches[0]?.id, removed: true } });
+      }
+      if (t.deferred && !t.archived && !t.athenaFiled) {
+        const last = store.readMessages(t.id).at(-1);
+        const text = last?.role === 'user' && last.unanswered ? last.text : t.title;
+        await gtd.act('defer', { threadId:t.id, operationId:'legacy-' + t.deferredAt, project:t.project || '', text });
+        store.updateThread(t.id, { athenaFiled:true });
+      }
+    }
+  })().finally(() => { migrating = null; });
+  return migrating;
+}
+
 // Keep filed conversations available to Echo after removing them from the inbox.
 export function afterUpdate(changed) {
   for (const c of changed) {
     const t = store.getThread(c.thread.id);
     if (!t) continue;
-    if (t.nextAction && !t.nextAction.removed) store.updateThread(t.id, { nextAction: { ...t.nextAction, removed: true } });
+    if (gtd.legacyFixture() && t.nextAction && !t.nextAction.removed) store.updateThread(t.id, { nextAction: { ...t.nextAction, removed: true } });
     if (c.thread.deferred && t.deferred && t.state === 'done' && (t.messageCount || 0) <= c.count) {
       if (gtd.legacyFixture()) store.deleteThread(t.id);
       else if (t.athenaFiled) store.updateThread(t.id, { archived: true });

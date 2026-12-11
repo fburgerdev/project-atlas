@@ -88,3 +88,22 @@ test('defer retries through Athena with the same operation identity after a lost
   assert.equal(calls[0].threadId,t1.id);
   assert.equal((await list()).actions[0].id,'owner-id');
 });
+
+test('unfiled clicks from before the cutover are replayed once', async t => {
+  const { reconcileEarlierClicks } = await import('../server/nextactions.js');
+  const calls = [];
+  const server = http.createServer(async (req,res) => {
+    if (req.method === 'GET') return res.end(JSON.stringify({actions:[{ id:'old',text:'Call',project:'Office' }]}));
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push([req.url,JSON.parse(body).threadId]);
+    res.end('{}');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => server.close());
+  gtd.init({athena:{url:'http://127.0.0.1:' + server.address().port}});
+  const t1 = store.createThread({title:'Call',project:'Office',fields:{deferred:true,deferredAt:5,nextAction:{text:'Call',project:'Office',removed:false}}});
+  await reconcileEarlierClicks();
+  await reconcileEarlierClicks();
+  assert.deepEqual(calls,[['/api/next-actions/wake',t1.id],['/api/next-actions/defer',t1.id]]);
+});

@@ -1406,7 +1406,7 @@ events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => conf
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
 // Refresh the Athena projection and reconcile its open questions on the active host.
 if (!gtd.legacyFixture()) {
-  const refreshTree = () => gtd.refresh().catch(e => log('Athena GTD: ' + e.message));
+  const refreshTree = () => gtd.refresh().then(() => link.mayRunBackground() && nextActions.reconcileEarlierClicks()).catch(e => log('Athena GTD: ' + e.message));
   refreshTree();
   setInterval(refreshTree, 60_000).unref();
 }
