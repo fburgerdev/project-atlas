@@ -4,11 +4,15 @@
 <meta name="theme-color" content="#1b1d2a"><title>Chronos · Calendar</title>
 <link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/app.css">
-</head><body>
+<link rel="stylesheet" href="/frame.css">
+</head><body class="admin-frame">
 <a class="skip" href="#main">Skip to content</a>
-<header><div class="mast"><div class="brand"><img src="/icon.svg" width="32" height="32" alt="">Chronos</div>
-<nav aria-label="Chronos"><a href="#calendar" id="calendar-link">Calendar</a><a href="#connections" id="connections-link">Connections</a></nav></div></header>
-<main id="main" tabindex="-1">
+<header class="frame-header">
+  <button id="frame-logo" aria-controls="frame-nav"><img src="/icon.svg" width="32" height="32" alt="">Chronos</button>
+  <button id="frame-refresh">Refresh</button><button id="frame-settings">Settings</button>
+</header>
+<nav id="frame-nav" aria-label="Chronos"><a href="#calendar" id="calendar-link">Calendar</a><a href="#agenda" id="agenda-link">Agenda</a></nav>
+<main id="main" class="frame-workspace" tabindex="-1">
 <p id="notice" role="status"></p>
 <section id="calendar" aria-labelledby="range">
   <div class="heading"><div><p id="period" class="eyebrow"></p><h1 id="range" aria-live="polite"></h1></div>
@@ -21,14 +25,15 @@
     <label class="toggle"><input id="chase" type="checkbox"> Follow-ups</label>
   </div>
   <div id="board"></div>
+  <div id="agenda" hidden></div>
   <section id="loose" hidden aria-labelledby="loose-title"><h2 id="loose-title">Without an exact date</h2><div id="loose-list"></div></section>
 </section>
 <section id="connections" hidden aria-labelledby="connections-title">
   <div class="heading"><div><p class="eyebrow">Chronos</p><h1 id="connections-title">Connections</h1></div><button id="refresh">Refresh view</button></div>
   <div id="sources"></div>
-</section></main>
+</section>
 <dialog id="details" aria-labelledby="detail-title">
-  <div class="dialog-head"><p class="eyebrow" id="detail-kind"></p><button id="close" aria-label="Close entry details">×</button></div>
+  <div class="dialog-head"><p class="eyebrow" id="detail-kind"></p><button id="close" aria-label="Back to calendar">← Back</button></div>
   <h2 id="detail-title"></h2><dl id="detail-data"></dl>
-</dialog><script type="module" src="/app.js"></script>
+</dialog></main><script type="module" src="/app.js"></script>
 </body></html>
