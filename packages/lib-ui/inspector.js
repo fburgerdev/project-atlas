@@ -40,14 +40,19 @@ export async function mountInspector(root) {
   peers.setAttribute('aria-label','Map locations');
   panel.setAttribute('aria-live','polite');
   root.replaceChildren(map,peers,panel);
-  let current;
-  async function select(id, direction) {
+  let current, activePeer, failuresOnly = false, directionFilter = 'both';
+  async function select(id, direction, exact) {
+    activePeer = id;
     current?.abort();
     current = new AbortController();
     const signal = current.signal;
     peers.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.id === id)));
     const home = id === catalog.app;
     panel.replaceChildren(el('h2', home ? names.get(id) + ' data' : names.get(id)));
+    if (direction) {
+      panel.firstChild.tabIndex = -1;
+      panel.firstChild.focus();
+    }
     if (home) {
       async function branch(container,parent) {
         container.textContent = 'Loading…';
@@ -71,18 +76,56 @@ export async function mountInspector(root) {
       return;
     }
     const ops = catalog.operations.filter(o => (o.from === id || o.to === id) &&
-      (!direction || (o.from === direction.from && o.to === direction.to)));
+      (!direction || (o.from === direction.from && o.to === direction.to)) &&
+      (!exact || o.id === exact) &&
+      (directionFilter === 'both' || (o.to === catalog.app ? 'incoming' : 'outgoing') === directionFilter));
+    const filter = el('select');
+    filter.setAttribute('aria-label','Operation direction');
+    for (const [value,title] of [['both','Both directions'],['incoming','Incoming'],['outgoing','Outgoing']]) {
+      const option = el('option',title);
+      option.value = value;
+      filter.append(option);
+    }
+    filter.value = directionFilter;
+    filter.onchange = () => { directionFilter = filter.value; select(activePeer); };
+    const toggle = el('input'), label = el('label',' Failures only');
+    toggle.type = 'checkbox';
+    toggle.checked = failuresOnly;
+    toggle.onchange = () => { failuresOnly = toggle.checked; select(id,direction,exact); };
+    label.prepend(toggle);
+    panel.append(filter,label);
+    if (!ops.length) panel.append(el('p','No operations in this direction.'));
+    if (ops.length > 1) {
+      const menu = el('nav');
+      menu.setAttribute('aria-label','Individual operations');
+      for (const op of ops) menu.append(button(op.method + ' ' + op.route + ' → ' + op.title,() => select(id,op,op.id)));
+      panel.append(menu);
+      if (direction) return;
+    }
     for (const op of ops) {
       const section = el('article');
       section.append(el('h3',op.title),el('p',names.get(op.from) + ' → ' + names.get(op.to)),
         el('code',op.method + ' ' + op.route),el('p',op.description));
       const log = el('div');
+      section.append(el('p','Access · ' + op.access),el('p','Inputs · ' + op.inputs));
+      if (op.sequence && ops.length === 1) {
+        const flow = el('div');
+        section.append(flow);
+        const lines = ['sequenceDiagram'];
+        for (const participant of new Set(op.sequence.flatMap(([a,b]) => [a,b])))
+          lines.push('participant ' + participant + ' as ' + (names.get(participant) || participant));
+        for (const [a,b,action] of op.sequence) lines.push(a + '->>' + b + ': ' + action);
+        loadMermaid().then(m => m.render('operation-flow-' + (++sequence),lines.join('\n')))
+          .then(({svg}) => { flow.innerHTML = svg; }).catch(() => { flow.textContent = op.sequence.map(s => s[2]).join(' → '); });
+      }
+      section.append(el('h4','Recorded examples'));
       async function refresh() {
         log.textContent = 'Loading…';
         try {
-          const {rows} = await get('exchanges?operation=' + encodeURIComponent(op.id),signal);
+          const response = await get('exchanges?operation=' + encodeURIComponent(op.id),signal);
+          const rows = response.rows.filter(row => !failuresOnly || row.status >= 400);
           log.replaceChildren();
-          if (!rows.length) log.textContent = 'No recorded exchanges.';
+          if (!rows.length) log.textContent = failuresOnly ? 'No recorded failures.' : 'No recorded exchanges.';
           for (const row of rows) {
             const detail = el('details');
             detail.append(el('summary', new Date(row.at).toLocaleString() + ' · ' + row.status + ' · ' + row.durationMs + ' ms'));
@@ -119,7 +162,12 @@ export async function mountInspector(root) {
     catalog.nodes.forEach(n => lines.push(ids.get(n.id) + '["' + labels(n.title) + '"]'));
     const edges = new Map(catalog.operations.map(o => [o.from + ':' + o.to,o]));
     const directions = [...edges.values()];
-    directions.forEach((op,i) => lines.push(ids.get(op.from) + ' edge' + i + '@--> ' + ids.get(op.to)));
+    directions.forEach((op,i) => {
+      const group = catalog.operations.filter(o => o.from === op.from && o.to === op.to);
+      const label = [...new Set(group.map(o => o.title.split(' ')[0]))].slice(0,2).join(' / ') +
+        (group.length > 1 ? ' (' + group.length + ')' : '');
+      lines.push(ids.get(op.from) + ' edge' + i + '@-->|"' + labels(label) + '"| ' + ids.get(op.to));
+    });
     const {svg} = await mermaid.render('relationship-map-' + (++sequence),lines.join('\n'));
     map.innerHTML = svg;
     directions.forEach((op,i) => {
@@ -129,7 +177,7 @@ export async function mountInspector(root) {
         edge.setAttribute('tabindex','0');
         edge.setAttribute('role','button');
         edge.setAttribute('aria-label',names.get(op.from) + ' to ' + names.get(op.to));
-        const activate = () => select(op.from === catalog.app ? op.to : op.from,op);
+        const activate = () => { directionFilter = 'both'; select(op.from === catalog.app ? op.to : op.from,op); };
         edge.addEventListener('click',activate);
         edge.addEventListener('keydown',event => {
           if (event.key === 'Enter' || event.key === ' ') {

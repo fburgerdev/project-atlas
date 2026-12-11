@@ -31,6 +31,16 @@ const operations = (rows,inbound) => rows.map(([id,peer,method,route,title,descr
 }));
 export const catalog = {app:'chronos',nodes:Object.entries({chronos:'Chronos',atlas:'Atlas',calendar:'Calendar readers',google:'Google',hestia:'Hestia',athena:'Athena',agora:'Agora'}).map(([id,title])=>({id,title})),
   operations:[...operations(incoming,true),...operations(outgoing,false)]};
+for (const op of catalog.operations) {
+  op.inputs = {events:'from and to timestamps, optional query and max',entries:'Optional from, to, chase, athena and agora filters',entry:'Chronos entry ID',feed:'Optional chase flag',mutate:'JSON calendar mutation',tree:'Workflow name',write:'Calendar write JSON',renew:'OAuth client and refresh grant',list:'Calendar list query and page cursor',read:'Google event ID',create:'Google event JSON',update:'Google event ID and JSON changes',delete:'Google event ID'}[op.id] || 'No parameters.';
+  op.access = ['refresh','mutate','conflicts','write'].includes(op.id) ? 'Trusted service bearer credential.' :
+    op.id === 'view-refresh' ? 'Trusted Chronos UI origin.' :
+    op.to === 'google' ? (op.id === 'renew' ? 'Configured Google OAuth credentials.' : 'Authorized Google Calendar account.') :
+    op.to === 'agora' || op.to === 'athena' ? 'Local service request.' : 'Read access to the service.';
+  if (op.id === 'discover') op.sequence = [['chronos','atlas','Discover enabled sources'],['atlas','chronos','Return service locations'],['chronos','athena','Read available workflows when enabled'],['chronos','agora','Read people when enabled']];
+  if (op.id === 'write') op.inputs = 'JSON beforeHash and replacement calendar text.';
+  if (op.id === 'refresh' || op.id === 'view-refresh') op.sequence = [[op.from,'chronos','Request refresh'],['chronos','atlas','Refresh available hierarchy sources'],['chronos','chronos','Reconcile and persist the source snapshot'],['chronos',op.from,'Return refresh outcome']];
+}
 export function incomingOperation(method, pathname) {
   const route = /^\/api\/entries\/[^/]+$/.test(pathname)?'/api/entries/:id':pathname;
   return catalog.operations.find(op=>op.to==='chronos' && op.method===method && op.route===route)?.id;

@@ -31,6 +31,11 @@ for (const [name,method,title,fields] of [
 }
 export const catalog = {app:'mnemo',nodes:['mnemo','atlas','athena','hestia','viewer'].map(id=>({id,title:id==='viewer'?'Echo viewer':id[0].toUpperCase()+id.slice(1)})),operations};
 
+for (const op of operations) {
+  op.inputs = op.method === 'GET' && op.route.endsWith('/settings') ? 'No parameters.' : op.requestFields.join(', ') || 'No parameters.';
+  op.access = op.route.startsWith('/api/echo/') ? 'Echo access through Mnemo; supplied browser Origin must match Host.' : 'Read-only vault API on the Mnemo service.';
+  if (op.from === 'viewer') op.sequence = [['viewer','mnemo',op.title],['mnemo','atlas','Forward Echo request'],['atlas','mnemo','Return JSON'],['mnemo','viewer','Relay response']];
+}
 export async function children(vault,parent) {
   if (!vault) throw Error('Vault unavailable');
   const node = (id,title,hasChildren=false)=>({id,title,hasChildren});

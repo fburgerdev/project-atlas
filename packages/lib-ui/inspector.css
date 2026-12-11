@@ -9,3 +9,6 @@
 .relationship-inspector details > div { margin-left:1rem; border-left:1px solid var(--line); padding-left:.75rem }
 .relationship-inspector section { padding-bottom:1.5rem }
 .relationship-inspector section p { margin:.5em 0 }
+.relationship-inspector .edgeLabel { pointer-events:none; }
+.relationship-inspector label, .relationship-inspector select { margin: .5rem; }
+.relationship-inspector nav[aria-label="Individual operations"] button { text-align:left; min-height:44px; max-width:100%; overflow-wrap:anywhere; }

@@ -35,6 +35,36 @@ class InspectorTest(unittest.TestCase):
         cls.browser = driver.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
         cls.addClassCleanup(cls.browser.close)
 
+    def test_talos_group_selects_one_forwarded_operation(self):
+        app = Path(__file__).resolve().parents[3] / "apps" / "talos"
+        with tempfile.TemporaryDirectory() as directory:
+            script = """import {createServer} from './server.mjs';
+            const s=createServer({hestia:'http://127.0.0.1:1'}); s.listen(0,'127.0.0.1',()=>console.log(s.address().port));"""
+            proc = subprocess.Popen(["node","--input-type=module","-e",script], cwd=app,
+                                    stdout=subprocess.PIPE,text=True,env={**os.environ,"TALOS_DATA":directory})
+            try:
+                base = "http://127.0.0.1:" + proc.stdout.readline().strip()
+                for width in (960,375):
+                    page = self.browser.new_page(viewport={"width":width,"height":700},has_touch=True)
+                    try:
+                        page.goto(base)
+                        self.assertEqual(page.request.get(base+"/api/talos/plans").status,502)
+                        page.get_by_role("button",name="Talos to Hestia executor",exact=True).press("Enter")
+                        item = page.get_by_role("button",name="GET /api/talos/plans → Read the plan inventory",exact=True)
+                        with page.expect_request("**/api/inspector/exchanges?operation=forward-plans"):
+                            if width == 375:
+                                item.tap()
+                            else:
+                                item.press("Enter")
+                        expect(page.locator("article")).to_have_count(1)
+                        expect(page.locator("article summary").first).to_contain_text("503")
+                        expect(page.locator("article")).to_contain_text("Configured Hestia executor")
+                    finally:
+                        page.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+                proc.stdout.close()
     def test_map_tree_keyboard_and_phone(self):
         for width in (960, 375):
             with self.subTest(width=width):
@@ -60,6 +90,13 @@ class InspectorTest(unittest.TestCase):
                     page.mouse.click(point["x"], point["y"])
                 expect(page.get_by_text("Read people and groups")).to_be_visible()
                 expect(page.get_by_text("· 200 ·", exact=False).first).to_be_visible()
+                expect(page.locator("article svg")).to_be_visible()
+                page.get_by_label("Failures only").check()
+                expect(page.get_by_text("No recorded failures.")).to_be_visible()
+                page.get_by_label("Failures only").uncheck()
+                page.get_by_label("Operation direction").select_option("outgoing")
+                expect(page.get_by_text("No operations in this direction.")).to_be_visible()
+                page.get_by_label("Operation direction").select_option("both")
                 page.request.get(self.base + "/api/health")
                 page.get_by_role("button", name="Atlas", exact=True).press("Enter")
                 expect(page.get_by_text("Check availability")).to_be_visible()
