@@ -18,6 +18,8 @@ Florian's decisions:
 
 ## Layout
 
+Athena stores the personal GTD tree in `apps/athena/trees/gtd.json`. Its import boundary, consumed Echo revision, evidence receipts and open questions travel with the nodes. Mnemo keeps project context and stable note references. Chronos owns calendar rows. Hestia exports redacted conversation evidence independently of Update Brain. Atlas publishes changed snapshots and serves pinned revision diffs. See the [Athena contracts](../apps/athena/README.md), [Hestia integration](../apps/hestia/docs/athena-gtd.md) and [Hermes evidence contract](../apps/hermes/docs/inbox-feed.md).
+
 ```
 data-project-atlas/
   apps/
