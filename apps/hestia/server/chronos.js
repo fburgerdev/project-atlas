@@ -9,11 +9,12 @@ let origin = '';
 export const enabled = () => Boolean(origin);
 export const digest = value => createHash('sha256').update(value).digest('hex');
 const failure = (status, message) => Object.assign(new Error(message), { status });
-function local(url) {
+function local(url, service = false) {
   const u = new URL(url);
   if (!['http:', 'https:'].includes(u.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
-    || u.username || u.password || u.search || u.hash || u.pathname !== '/') throw Error('Chronos requires a local service URL');
-  return u.origin;
+    || u.username || u.password || u.search || u.hash ||
+    (u.pathname !== '/' && !(service && /^\/api\/apps\/chronos\/?$/.test(u.pathname)))) throw Error('Chronos requires a local service URL');
+  return u.href.replace(/\/$/, '');
 }
 
 export async function discover(cfg) {
@@ -34,12 +35,12 @@ export async function discover(cfg) {
       const app = (await data.json()).apps?.find(a => a.name === 'chronos');
       if (app) url = 'http://127.0.0.1:' + app.port;
     } else throw Error('Atlas discovery unavailable');
-    origin = url ? local(url) : '';
+    origin = url ? local(url, true) : '';
     if (origin) fs.writeFileSync(cache, origin);
     else fs.rmSync(cache, { force: true });
   } catch {
     // A coordinator outage must never switch a calendar back to direct Google writes.
-    if (!origin && fs.existsSync(cache)) origin = local(fs.readFileSync(cache, 'utf8'));
+    if (!origin && fs.existsSync(cache)) origin = local(fs.readFileSync(cache, 'utf8'), true);
     if (!origin && credential()) origin = 'http://127.0.0.1:4720';
   }
   return origin;
