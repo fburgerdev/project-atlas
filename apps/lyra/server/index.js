@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, getKv, setKv, logRun } from './db.js';
 import { deezer } from './deezer.js';
 import { addSeeds } from './picker.js';
-import { artistStats, pollPlays } from './learn.js';
+import { artistStats, catchUpPlays } from './learn.js';
 import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
 import { refillDeck, deck, swipe, undo } from './swipe.js';
 import * as hs from './hoerspiele.js';
@@ -18,6 +18,9 @@ import * as queue from './queue.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
 import * as pi from './pi.js';
+import { lifecycle } from './lifecycle.js';
+import { checkLaunch } from './launch.js';
+import { checkLyraCredentials } from './handover.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.PORT || 4800);
@@ -25,6 +28,8 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DATA = process.env.MUSIC_DATA || path.join(os.homedir(), '.local/share/app-music-ai');
 const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 
+if (checkLaunch(DATA)) checkLyraCredentials(DATA);
+const jobs = lifecycle();
 const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
 hs.migrate(db);
@@ -34,7 +39,7 @@ let queueLoop = null;
 const spApi = (method, p, body) => spotify.api(db, method, p, body);
 function syncHoerspiele() {
   if (!spotify.connected(db) || hs.isSyncing()) return;
-  hs.sync(db, spApi, log).catch(e => log(`hoerspiele sync: ${e.message}`));
+  jobs.run(() => hs.sync(db, spApi, log)).catch(e => log(`hoerspiele sync: ${e.message}`));
 }
 const log = msg => console.log(new Date().toISOString(), msg);
 
@@ -42,9 +47,9 @@ const log = msg => console.log(new Date().toISOString(), msg);
 let libTimer = null;
 function refreshLibrary(only = null, delay = 0) {
   if (!spotify.connected(db)) return;
-  clearTimeout(libTimer);
-  libTimer = setTimeout(() => {
-    lib.refresh(db, spApi, { log, only })
+  jobs.cancel(libTimer);
+  libTimer = jobs.later(() => {
+    return lib.refresh(db, spApi, { log, only })
       .then(() => (!only && hs.needsSync(db) && !hs.isSyncing() ? hs.sync(db, spApi, log) : null))
       .then(() => hs.prefetchTracks(db, spApi, log))
       .catch(e => log(`library: ${e.message}`));
@@ -65,28 +70,28 @@ async function pollPlayer() {
       }
     }
   } catch (e) { log(`player poll: ${e.message}`); }
-  setTimeout(pollPlayer, next);
+  jobs.later(pollPlayer, next);
 }
 function startDaily(force) {
-  return runDaily(db, { deezer, sp, log, force }).then(r => { refreshLibrary('playlists', 5e3); return r; }).catch(e => {
+  return jobs.run(() => runDaily(db, { deezer, sp, log, force }).then(r => { refreshLibrary('playlists', 5e3); return r; }).catch(e => {
     log(`daily: ${e.message}`);
     logRun(db, 'error', { today: localDate(), error: e.message });
     throw e;
-  });
+  }));
 }
 
 let claudeRunning = false;
 function maybeClaude() {
   if (claudeRunning || !claude.due(db) || !claude.apiKey()) return;
   claudeRunning = true;
-  claude.suggest(db, deezer, { log })
+  jobs.run(() => claude.suggest(db, deezer, { log }))
     .catch(e => { log(`claude: ${e.message}`); logRun(db, 'error', { today: localDate(), error: `Claude: ${e.message}` }); })
     .finally(() => { claudeRunning = false; });
 }
 
 let refilling = null;
 function topUpDeck() {
-  refilling ||= refillDeck(db, deezer, { log }).catch(e => log(`deck: ${e.message}`)).finally(() => { refilling = null; });
+  refilling ||= jobs.run(() => refillDeck(db, deezer, { log })).catch(e => log(`deck: ${e.message}`)).finally(() => { refilling = null; });
   return refilling;
 }
 
@@ -303,7 +308,7 @@ async function handle(req, res) {
 
   if (p === '/api/plays' && m === 'POST') {
     if (!spotify.connected(db)) return send(res, 200, { skipped: 'not connected' });
-    return send(res, 200, { newPlays: await pollPlays(db, sp) });
+    return send(res, 200, { newPlays: await catchUpPlays(db, sp) });
   }
 
   if (p === '/api/artists' && m === 'GET') {
@@ -326,7 +331,7 @@ async function handle(req, res) {
     await spotify.finishLogin(db, PUBLIC_URL, { code: url.searchParams.get('code'), state: url.searchParams.get('state') });
     syncHoerspiele();
     refreshLibrary(null, 2e3);
-    queueLoop ||= queue.loop(db, spApi, log);
+    queueLoop ||= queue.loop(db, spApi, log, jobs);
     // First connection: make the first playlist straight away.
     if (!getKv(db, 'last_playlist_on')) startDaily(false).catch(() => {});
     res.writeHead(302, { location: '/' });
@@ -342,15 +347,34 @@ async function handle(req, res) {
   send(res, 404, { error: 'not found' });
 }
 
-http.createServer((req, res) => {
-  handle(req, res).catch(e => {
-    log(`${req.method} ${req.url}: ${e.message}`);
+const server = http.createServer((req, res) => {
+  if (jobs.closed) return send(res, 503, { error: 'Lyra is draining' });
+  jobs.run(() => handle(req, res)).catch(e => {
+    log(`${req.method} ${req.url.split('?')[0]}: ${e.message}`);
     if (!res.headersSent) send(res, 500, { error: e.message });
   });
-}).listen(PORT, HOST, () => {
+});
+async function drain() {
+  if (jobs.closed) return;
+  const idle = jobs.drain();
+  await Promise.all([idle, new Promise(resolve => server.close(resolve))]);
+  db.close();
+  if (process.connected) process.send({ atlas: 'drained' }, () => process.disconnect?.());
+}
+if (process.send) {
+  process.on('message', msg => { if (msg?.atlas === 'drain') void drain(); });
+  process.once('disconnect', drain);
+}
+server.listen(PORT, HOST, () => {
+  if (jobs.closed) return;
+  if (process.connected) process.send({ atlas: 'ready', port: server.address().port });
   log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
-  pollPlayer();
-  if (spotify.connected(db)) queueLoop = queue.loop(db, spApi, log);
+  jobs.run(pollPlayer);
+  if (spotify.connected(db)) queueLoop = queue.loop(db, spApi, log, jobs);
   refreshLibrary(null, 15e3);
-  setInterval(() => refreshLibrary(), 30 * 60e3);
+  function periodicRefresh() {
+    refreshLibrary();
+    jobs.later(periodicRefresh, 30 * 60e3);
+  }
+  jobs.later(periodicRefresh, 30 * 60e3);
 });
