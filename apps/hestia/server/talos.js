@@ -63,7 +63,8 @@ export function reconcileSource(sourceId, plans = ledger.read()) {
   const rows = plans.filter(p => p.source === sourceId && p.status !== 'deleted');
   // Imported batch records remain available for recovery while new work proceeds.
   const attention = rows.filter(p => ['decision', 'stuck'].includes(p.status) || p.step === 'Waiting for merge approval'
-    || (p.status === 'queued' && p.review && p.dependencies.includes(p.review)));
+    || (p.status === 'queued' && p.dependencies.some(id => plans.some(dep =>
+      dep.id === id && (dep.status === 'deleted' || dep.replacedBy)))));
   const active = rows.filter(p => !terminal(p) && !needsHuman(p));
   const target = attention.at(-1) || active.at(-1) || rows.at(-1);
   const waiting = !!active.length && !attention.length;
@@ -170,13 +171,11 @@ function deleteUnbuilt(id) {
     return { id, status: 'deleted' };
   }
   const p = mutate(id, deleteQueued);
-  const source = store.getThread(p.source);
-  if (source) {
-    const others = plans.filter(other => other.source === p.source && other.id !== id && !terminal(other));
-    const waiting = others.length > 0 && others.every(other => !needsHuman(other) && !other.dependencies.includes(id));
-    store.updateThread(source.id, { talosLatest: others.at(-1)?.id || null, talosWaiting: waiting,
-      ...(source.talosDraft?.id === p.approval ? { talosDraft: null } : {}) });
-  }
+  if (store.getThread(p.source)?.talosDraft?.id === p.approval)
+    store.updateThread(p.source, { talosDraft: null });
+  const updated = ledger.read();
+  for (const sourceId of new Set([p.source, ...updated.filter(row => row.dependencies.includes(id)).map(row => row.source)]))
+    reconcileSource(sourceId, updated);
   return p;
 }
 export function report(id, status, step, detail) {
