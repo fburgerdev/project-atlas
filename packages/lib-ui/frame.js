@@ -14,7 +14,23 @@ export function mountFrame({app, refresh, settings}) {
   status.className = 'frame-status';
   status.setAttribute('role','status');
   reload.before(status);
+  const edge = document.createElement('button');
+  edge.className = 'frame-edge';
+  edge.setAttribute('aria-label', 'Open navigation');
+  edge.setAttribute('aria-controls', nav.id);
+  nav.before(edge);
+  function reveal() {
+    open = true;
+    draw();
+  }
+  edge.onpointerenter = reveal;
+  edge.onclick = () => {
+    reveal();
+    nav.querySelector('a[href],button')?.focus();
+  };
   function draw() {
+    edge.hidden = phone.matches || pinned;
+    edge.setAttribute('aria-expanded', String(open));
     const visible = open || (!phone.matches && pinned);
     document.body.classList.toggle('frame-expanded', visible);
     logo.setAttribute('aria-expanded', String(visible));
@@ -42,9 +58,12 @@ export function mountFrame({app, refresh, settings}) {
     const bounds = nav.getBoundingClientRect();
     // Keep the reveal open while the pointer crosses the panel's destination
     // and its animated leading edge is still catching up.
-    if (e.clientX <= (open ? bounds.width : 8) && e.clientY >= bounds.top) open = true;
+    if (open && e.clientX < bounds.width && e.clientY >= bounds.top) return;
     else if (!nav.contains(e.target) && !nav.contains(document.activeElement)) open = false;
     draw();
+  });
+  document.documentElement.addEventListener('pointerleave', () => {
+    if (!phone.matches && !pinned && !nav.contains(document.activeElement)) close(false);
   });
   nav.addEventListener('focusout', () => queueMicrotask(() => {
     if (!phone.matches && !nav.matches(':hover,:focus-within')) close(false);
@@ -65,8 +84,8 @@ export function mountFrame({app, refresh, settings}) {
   reload.onclick = async () => {
     if (reload.getAttribute('aria-busy') === 'true') return;
     reload.setAttribute('aria-busy','true');
-    status.textContent = 'Refreshing…';
-    try { await refresh(); status.textContent = 'Refreshed'; }
+    status.textContent = 'Updating info…';
+    try { await refresh(); status.textContent = 'Info updated'; }
     catch (error) { status.textContent = String(error.message || error); }
     finally { reload.removeAttribute('aria-busy'); }
   };

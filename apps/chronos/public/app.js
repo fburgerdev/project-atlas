@@ -157,7 +157,7 @@ async function load(refresh) {
   if (state.busy) throw new Error('Calendar refresh already in progress');
   state.busy = true;
   $('refresh').disabled = true;
-  $('notice').textContent = refresh ? 'Refreshing the view…' : 'Loading calendar…';
+  $('notice').textContent = refresh ? 'Updating calendar info…' : 'Loading calendar…';
   let error;
   if (refresh) {
     try {
@@ -165,7 +165,7 @@ async function load(refresh) {
       if (result.ok === false || result.error) throw new Error(result.error || 'View could not be rebuilt');
       state.viewRefreshedAt = new Date().toISOString();
     }
-    catch (e) { error = 'Refresh failed · ' + e.message; }
+    catch (e) { error = 'Calendar update failed · ' + e.message; }
   }
   const results = await Promise.allSettled([request('/api/entries?chase=1'), request('/api/status'), request('/api/lookups')]);
   const failures = [];
@@ -185,7 +185,7 @@ async function load(refresh) {
     const info = state.lookups[s];
     if (info?.enabled && info.error) messages.push(names[s] + ' · ' + info.error);
   }
-  $('notice').textContent = messages.length ? messages.join(' / ') : refresh ? 'View refreshed.' : '';
+  $('notice').textContent = messages.length ? messages.join(' / ') : refresh ? 'Calendar info updated.' : '';
   $('notice').classList.toggle('error', !!messages.length);
   $('refresh').disabled = false;
   state.busy = false;

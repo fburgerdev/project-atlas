@@ -121,8 +121,13 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
       assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"), true);
       const before = reads;
       await run("document.querySelector('#frame-refresh').click()");
-      await wait("document.querySelector('.frame-status').textContent === 'Refreshed'");
+      await wait("document.querySelector('.frame-status').textContent === 'Info updated'");
       assert.ok(reads > before);
+      await call('Network.enable');
+      await call('Network.setBlockedURLs', {urls:['*/api/talos/plans']});
+      assert.equal(await run("const update=document.querySelector('#frame-refresh'); update.click(); update.ariaBusy"), 'true');
+      await wait("!update.ariaBusy && document.querySelector('.frame-status').textContent.includes('fetch')");
+      await call('Network.setBlockedURLs', {urls:[]});
       assert.equal(await run("location.hash"), '#b');
       if (process.env.TALOS_CAPTURE_PILOT === '1') {
         const dir = new URL('../docs/pilot/', import.meta.url);
