@@ -11,7 +11,7 @@ import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
 import { createStore } from './datarepo.mjs';
@@ -27,6 +27,9 @@ import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScrip
 import os from 'node:os';
 import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
+import { createTransferCoordinator, transferAdapters } from './transfer-coordinator.mjs';
+import { createTransferData } from './transfer-data.mjs';
+import { privateRequest } from './client/private-request.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
 
@@ -94,6 +97,7 @@ const store = createStore({
 });
 
 const runner = PROJECT_REPO ? createRunner({
+  launchAllowed: name => transfers.permitsRun(name) || activating.has(name),
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
   dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
@@ -186,8 +190,91 @@ function startJob(title, target, script, onDone) {
 
 /* ---------- Installing on this machine (the laptop, Windows too): Atlas runs the app itself ---------- */
 
-const selfDevice = async () => (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
+const selfDevice = async () => CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
 const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app.path.split('/')[1] : null);
+
+// Trust is local operator configuration, never the editable registry or an address in a request.
+const configuredPeers = CONFIG.handoverPeers || {};
+const peerTokens = new Map(Object.values(configuredPeers)
+  .filter(peer => /^ATLAS_HANDOVER_[A-Z0-9_]+$/.test(peer?.tokenEnv))
+  .map(peer => [peer.tokenEnv, process.env[peer.tokenEnv]]));
+for (const variable of peerTokens.keys()) delete process.env[variable]; // Do not hand Atlas peer credentials to app processes.
+const peerToken = peer => peerTokens.get(peer?.tokenEnv);
+const peerIds = () => Object.keys(configuredPeers).filter(id => {
+  const peer = configuredPeers[id];
+  try {
+    const url = new URL(peer.url);
+    const privateTransport = url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1');
+    return /^[a-z0-9][a-z0-9-]*$/.test(id) && privateTransport && !url.username && !url.password
+      && peerToken(peer)?.length >= 32
+      && !Object.entries(configuredPeers).some(([other, value]) => other !== id && peerToken(value) === peerToken(peer));
+  } catch { return false; }
+});
+const peerServices = Object.fromEntries(peerIds().map(id => [id, configuredPeers[id].services || {}]));
+const localDevice = selfDevice;
+let runnerReady = false;
+const activating = new Set();
+const secrets = createSecrets();
+const transferData = createTransferData({
+  repo: CONFIG.handoverRepo || HOME_REPO, stateDir: path.join(DATA, 'transfer-data'), secrets,
+  dataFor: name => homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name),
+  withExclusive: home?.withExclusive,
+});
+const transfers = createTransferCoordinator({
+  file: path.join(DATA, 'handovers.json'), device: localDevice, peers: peerIds, request: requestTransfer,
+  ...transferAdapters({ runner, data: transferData, activating, preflight: checkTransfer, async installed() {
+    saveRunList();
+    await recordLocalInstalls();
+  } }),
+});
+
+async function checkTransfer(name, role) {
+  if (!runnerReady || (home && !homeReady)) throw new Error('Atlas runner and configured data home must be ready');
+  const app = (await readRegistry()).apps.find(entry => folderOf(entry) === name);
+  if (!app || name === 'atlas' || MIRRORS[name] || !localManifest(app)?.local?.start)
+    throw new Error('This app has no supported local lifecycle');
+  if (role === 'source' && !runner.has(name)) throw new Error('App is not managed here');
+  await checkConnections(app);
+  const remote = String(CONFIG.handoverRepo || HOME_REPO).replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '');
+  return createHash('sha256').update(JSON.stringify([name, remote, secrets.state.recipient])).digest('hex');
+}
+async function requestTransfer(id, op, record) {
+  if (!peerIds().includes(id)) throw new Error('Unconfigured device');
+  const peer = configuredPeers[id];
+  const result = await fetch(new URL('/api/handovers/peer/' + op, peer.url), {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180000),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peerToken(peer), 'X-Atlas-Device': await localDevice() },
+    body: JSON.stringify(record),
+  });
+  const body = await result.json();
+  if (!result.ok) throw new Error(body.error || 'Peer rejected transfer');
+  return body;
+}
+
+async function checkConnections(app) {
+  for (const cap of app.requires || []) {
+    if (cap === 'git' && (await run('gh', ['auth', 'status'])).ok) continue;
+    if (cap === 'network' && (await tailscale(true)).running) continue;
+    const index = await fs.readFile(path.join(CONNECTIONS, 'index.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+    const ids = [cap, ...(Array.isArray(index[cap]) ? index[cap] : [])];
+    let found = false;
+    for (const id of ids.filter(v => /^[a-z0-9-]+$/.test(v))) {
+      try {
+        const c = JSON.parse(await fs.readFile(path.join(CONNECTIONS, id + '.json'), 'utf8'));
+        if (c.provides === cap && validSecret(c)) found = true;
+      } catch {}
+    }
+    if (!found) throw new Error('Missing local connection for ' + cap);
+  }
+}
+async function handoverState() {
+  const device = await localDevice();
+  const eligible = runnerReady ? runner.names().filter(name => {
+    const state = runner.transfer?.inspect(name);
+    return state?.supported && state.running && !state.fenced && transfers.permitsRun(name);
+  }) : [];
+  return { device, peers: peerIds().filter(id => id !== device), records: transfers.records(), services: peerServices, eligible };
+}
 function localManifest(app) {
   const folder = folderOf(app);
   if (!PROJECT_REPO || !folder) return null;
@@ -319,7 +406,6 @@ async function installPlan(appId, deviceId) {
 
 /* ---------- Connection broker: credentials encrypted in data-atlas, handed to devices ---------- */
 
-const secrets = createSecrets();
 
 async function readSecret(id) {
   const text = await store.readText(secretPath(id));
@@ -475,7 +561,7 @@ async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
     devices: ts.devices,
-    selfDevice: ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
+    selfDevice: CONFIG.handoverDevice || ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
     repos: gh.repos,
     checks: { tailscale: ts.running, github: gh.loggedIn },
     probes: pr,
@@ -770,13 +856,15 @@ async function dataRoute(p, url, req, res) {
     if (p === '/api/data/restore' && req.method === 'POST') {
       if (!homeReady) return send(res, 400, { error: 'no data home on this machine' });
       const { app, commit } = await body();
-      const ours = runner?.has(app);
-      if (ours) await runner.stop(app);
-      try {
-        const sha = await home.restore(String(app || ''), String(commit || ''));
-        if (app === 'atlas') setTimeout(() => shutdown(RESTART_CODE), 500);
-        return send(res, 200, { ok: true, sha, restarted: ours || app === 'atlas' });
-      } finally { if (ours) await runner.restart(app); }
+      return await transfers.localWrite(app, async () => {
+        const ours = runner?.has(app);
+        if (ours) await runner.stop(app);
+        try {
+          const sha = await home.restore(String(app || ''), String(commit || ''));
+          if (app === 'atlas') setTimeout(() => shutdown(RESTART_CODE), 500);
+          return send(res, 200, { ok: true, sha, restarted: ours || app === 'atlas' });
+        } finally { if (ours) await runner.restart(app); }
+      });
     }
     if (p === '/api/data/merge' && req.method === 'POST') {
       // Only a local repo on this machine (scripts/mnemo-sync.mjs hands over its rewritten copy of brain).
@@ -801,10 +889,11 @@ async function dataRoute(p, url, req, res) {
     }
     const rm = /^\/api\/run\/([a-z0-9-]+)\/(start|restart)$/.exec(p);
     if (rm && req.method === 'POST') {
+      if (!transfers.permitsRun(rm[1])) return send(res, 409, { error: 'Handover owns this app' });
       if (!runner?.has(rm[1])) return send(res, 404, { error: 'not run by Atlas here' });
       if (rm[2] === 'start' && !['stopped', 'crashed'].includes(runner.list().find(a => a.name === rm[1])?.state))
         return send(res, 409, { error: 'App state changed. Check its current status.' });
-      await runner.restart(rm[1]);
+      await transfers.localWrite(rm[1], () => runner.restart(rm[1]));
       return send(res, 200, { ok: true });
     }
     if (p === '/api/run/deploy' && req.method === 'POST') {
@@ -863,11 +952,54 @@ async function handle(req, res) {
   }
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
     return discoveryRoute(req, res, p, async () => ({
-      apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port), cached: false,
+      apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
     }));
   }
 
-  if (p.startsWith('/api/sync/')) return syncRoute(req, res, p);
+  if (p === '/api/handovers' && req.method === 'GET') return send(res, 200, await handoverState());
+  if (p.startsWith('/api/handovers/')) {
+    if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+      return send(res, 405, { error: 'JSON POST required' });
+    try {
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return)$/.exec(p);
+      if (peerRoute) {
+        const id = req.headers['x-atlas-device'];
+        if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
+        const actual = Buffer.from(req.headers.authorization || '');
+        const wanted = Buffer.from('Bearer ' + peerToken(configuredPeers[id]));
+        if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
+          return send(res, 403, { error: 'Trusted peer required' });
+        const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'return') {
+          if (!message.previous) return send(res, 400, { error: 'Prior handover required' });
+          return send(res, 200, await transfers.move(message.app, id, null, message.previous));
+        }
+        return send(res, 200, await transfers.receive(id, peerRoute[1], message));
+      }
+      if (p !== '/api/handovers/move') return send(res, 404, { error: 'Unknown handover request' });
+      if (!privateRequest(req) || req.headers.origin !== 'http://' + req.headers.host)
+        return send(res, 403, { error: 'Local Atlas UI required' });
+      const { app, target, retry, bringBack } = JSON.parse(await readBody(req));
+      if (bringBack) {
+        const record = transfers.records()[app];
+        if (!record || record.id !== bringBack) throw new Error('Handover has changed');
+        const here = await localDevice();
+        const outgoing = record.from === here && record.phase === 'away';
+        const returning = record.to === here && ['prepared', 'applying', 'starting'].includes(record.phase);
+        if (!outgoing && !returning) throw new Error('App cannot return in this state');
+        return send(res, 200, await requestTransfer(outgoing ? record.to : record.from, 'return',
+          { app, previous: outgoing ? record.id : record.previous }));
+      }
+      return send(res, 200, await transfers.move(app, target, retry));
+    } catch (error) { return send(res, 409, { error: error.message }); }
+  }
+
+  if (p.startsWith('/api/sync/')) {
+    if (req.method === 'GET') return syncRoute(req, res, p);
+    const app = decodeURIComponent(p.split('/')[3] || '');
+    try { return await transfers.localWrite(app, () => syncRoute(req, res, p)); }
+    catch (error) { return send(res, 409, { error: error.message }); }
+  }
   if (p === '/api/brain/areas' && req.method === 'GET') {
     if (!homeReady) return send(res, 503, { error: 'no data home on this machine' });
     const areas = await (await import('./brainareas.mjs')).readAreas(home.dir);
@@ -884,7 +1016,8 @@ async function handle(req, res) {
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
     const [registry, live] = await Promise.all([readRegistry(), liveState(force)]);
-    return send(res, 200, { registry, live });
+    const handovers = await handoverState();
+    return send(res, 200, { registry, live: { ...live, handovers } });
   }
   if (p === '/api/registry' && req.method === 'PUT') {
     let reg;
@@ -917,6 +1050,8 @@ async function handle(req, res) {
   if (p === '/api/install' && req.method === 'POST') {
     let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
     const plan = await installPlan(body.app, body.device);
+    if (plan.app && transfers.records()[folderOf(plan.app)])
+      return send(res, 409, { error: 'Use handover to change the active device' });
     if (plan.error && !plan.app) return send(res, 404, { error: plan.error });
     if (!plan.installable) return send(res, 400, { error: plan.reason });
     if (plan.kind === 'local' || plan.kind === 'desktop') {
@@ -981,6 +1116,8 @@ async function handle(req, res) {
     const reg = await readRegistry();
     const app = reg.apps.find((a) => a.id === body.app);
     const inst = app?.installs?.find((i) => i.device === body.device);
+    if (app && transfers.records()[folderOf(app)])
+      return send(res, 409, { error: 'Use handover to change the active device' });
     if (!inst) return send(res, 404, { error: 'not installed there' });
     if (app.id === 'atlas' && body.device === (await tailscale()).devices.find((d) => d.self)?.id)
       return send(res, 400, { error: 'Atlas can’t remove itself from the device it runs on' });
@@ -1069,6 +1206,13 @@ async function startRunner() {
   if (!runner) return;
   if (home && !homeReady) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init();
+  runnerReady = true;
+  const here = await localDevice();
+  for (const record of Object.values(transfers.records())) {
+    if (record.from === here && ['checking', 'stopping', 'publishing', 'sending'].includes(record.phase)) {
+      transfers.move(record.app, record.to, record.id).catch(error => log('handover:', record.app, error.message));
+    }
+  }
   await recordLocalInstalls().catch((e) => log('run: recording installs:', e.message));
   setInterval(() => runner.runTimers().catch((e) => log('timers:', e.message)), 60_000).unref();
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.

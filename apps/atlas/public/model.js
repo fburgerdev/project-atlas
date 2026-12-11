@@ -28,6 +28,11 @@ export function unmetRequired(app, registry, checks) {
 export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 
 export function launcherAction(app, live, runners = []) {
+  const transfer = live.handovers?.records?.[app.path?.split('/')[1]];
+  if (transfer && !['here', 'checking'].includes(transfer.phase)) {
+    const url = transfer.phase === 'away' && live.handovers.services?.[transfer.to]?.[transfer.app];
+    return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: transfer.to } : { label: 'Details' };
+  }
   const installs = app.installs || [];
   const here = live.selfDevice || live.devices.find(d => d.self)?.id;
   const local = installs.find(i => i.device === here);

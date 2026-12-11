@@ -11,12 +11,19 @@ function serviceUrl(value) {
 }
 
 // Publish only services installed on this coordinator in the single-device deployment.
-export function localDirectory(registry, device, atlasPort) {
+export function localDirectory(registry, device, atlasPort, transfers = {}, peerUrls = {}) {
   const apps = Object.create(null);
   for (const app of registry.apps) {
     const name = /^apps\/([a-z0-9-]+)$/.exec(app.path)?.[1] || app.id;
     const install = app.installs?.find(entry => entry.device === device && serviceUrl(entry.url));
-    if (install && appName.test(name)) apps[name] = serviceUrl(install.url);
+    if (!appName.test(name)) continue;
+    const record = transfers[name];
+    if (!record || ['checking', 'here'].includes(record.phase)) {
+      if (install) apps[name] = serviceUrl(install.url);
+    } else if (record.phase === 'away') {
+      const url = serviceUrl(peerUrls[record.to]?.[name]);
+      if (url) apps[name] = url;
+    }
   }
   apps.atlas = 'http://127.0.0.1:' + atlasPort + '/';
   return apps;
