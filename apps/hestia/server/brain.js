@@ -18,6 +18,8 @@ import { enabled as chronosEnabled } from './chronos.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from './git.js';
+import { assertLease, withRepoLease } from './atlaslease.js';
+import { vaultRepo } from './repos.js';
 import { log, vaultRulesFolder } from './config.js';
 import { containsSecret, redact, refreshSecrets, secretNames } from './secrets.js';
 
@@ -44,6 +46,12 @@ export const brainDir = () => config.brainDir;
 // every step below is then limited to that folder, never another app's, and nothing is pushed
 // from here: a commit goes to Atlas, the data repo's one writer, which merges and pushes it.
 const atlasMode = () => Boolean(config?.vaultAtlas);
+function withVaultAuthority(holderId, work) {
+  const full = vaultRepo(config.brainRepo);
+  if (!holderId) return withRepoLease(full, null, 'exclusive', work);
+  const check = () => assertLease(full, holderId);
+  return check().then(() => work(check));
+}
 export const vaultRoot = () => config.vaultRoot || config.brainDir;
 export const vaultPrefix = () => (config.vaultAtlas ? config.vaultPrefix : '');
 export const vaultOnAtlas = () => atlasMode();
@@ -172,7 +180,8 @@ export function refresh({ force = false } = {}) {
       } else if (ahead > 0) {
         // A brain update committed but could not push (offline, or Atlas was not there). Try again now.
         if (behind > 0) await rebaseOnto(dir, branch);
-        await publish((await git(dir, ['log', '-1', '--format=%s'])).trim());
+        const subject = (await git(dir, ['log', '-1', '--format=%s'])).trim();
+        await withVaultAuthority(null, () => publish(subject));
       }
       status.unpushed = 0;
       status.head = await head();
@@ -248,8 +257,8 @@ export async function takeWriter(name, { onWait } = {}) {
 }
 
 // Called by the brain update, inside withWriter: start from GitHub's current state.
-export function pullForWriting({ publishPending = false } = {}) {
-  return serial(async () => {
+export function pullForWriting({ publishPending = false, holderId } = {}) {
+  return serial(() => withVaultAuthority(holderId, async (check) => {
     const dir = vaultRoot();
     const branch = config.brainBranch;
     const dirty = await strayChanges();
@@ -263,17 +272,19 @@ export function pullForWriting({ publishPending = false } = {}) {
     if (behind > 0 && ahead === 0) await git(dir, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);
     else if (behind > 0) await rebaseOnto(dir, branch);
     if (ahead && publishPending) {
-      await publish((await git(dir, ['log', '-1', '--format=%s'])).trim());
+      const subject = (await git(dir, ['log', '-1', '--format=%s'])).trim();
+      await check();
+      await publish(subject);
       status.unpushed = 0;
     }
     status.head = await head();
-  });
+  }));
 }
 
 // Commits whatever the brain update changed and pushes it. Returns null when nothing
 // changed. Protected paths are put back first, whatever the run did to them.
-export function commitAndPush({ subject, body, verifyChanges }) {
-  return serial(async () => {
+export function commitAndPush({ subject, body, verifyChanges, holderId }) {
+  return serial(() => withVaultAuthority(holderId, async (check) => {
     const dir = config.brainDir;
     const branch = config.brainBranch;
     const restored = [];
@@ -309,6 +320,7 @@ export function commitAndPush({ subject, body, verifyChanges }) {
     for (let i = 0; i + 1 < files.length; i += 2) changes.push({ change: files[i], path: files[i + 1] });
     verifyChanges?.(changes, restored);
 
+    await check();
     await git(dir, ['commit', '--quiet', '-m', subject, '-m', body]);
     const commit = await head();
     status.head = commit;
@@ -317,6 +329,7 @@ export function commitAndPush({ subject, body, verifyChanges }) {
     let pushError = '';
     const root = vaultRoot();
     for (let attempt = 0; attempt < 2 && !pushed; attempt += 1) {
+      await check();
       try {
         await publish(subject);
         pushed = true;
@@ -335,7 +348,7 @@ export function commitAndPush({ subject, body, verifyChanges }) {
     status.unpushed = pushed ? 0 : 1;
     status.head = await head();
     return { commit: status.head, pushed, pushError, changes, restored, redacted };
-  });
+  }));
 }
 
 // The commit at HEAD into the vault's main on GitHub: pushed (the vault's own repo), or handed
@@ -388,8 +401,8 @@ async function handToAtlas(ref, message) {
 }
 
 // For repos.js: a vault thread's branch in this clone, merged through Atlas the same way.
-export function publishBranch(ref, message) {
-  return serial(() => handToAtlas(ref, message));
+export function publishBranch(ref, message, holderId) {
+  return serial(() => withVaultAuthority(holderId, () => handToAtlas(ref, message)));
 }
 
 // For repos.js: a git step on the vault's clone, in line with the ones here.
@@ -540,6 +553,6 @@ export function changedPaths() {
 }
 
 // Throws away whatever is uncommitted in the clone (a brain update that failed midway).
-export function discardChanges() {
-  return serial(() => discardTree(gitOk));
+export function discardChanges(holderId) {
+  return serial(() => withVaultAuthority(holderId, () => discardTree(gitOk)));
 }

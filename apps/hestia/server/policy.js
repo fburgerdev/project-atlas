@@ -109,7 +109,8 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
       if (mode === 'thread') {
         if (isInside(file, artifactsDir)) return allow(input);
         if (workDir && isInside(file, workDir)) return allow(input);
-        const repo = repoDir();
+        let repo;
+        try { repo = await repoDir(); } catch (err) { return deny(err.message); }
         if (repo && isInside(file, repo)) {
           if (isInside(file, path.join(repo, '.git'))) return deny('The .git folder is the app\'s to manage.');
           const refused = sharedRefusal(file, repoShared());
@@ -158,7 +159,8 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
       if (mode === 'thread') {
         const killing = killRefusal(input.command);
         if (killing && (toolName === 'Bash' || toolName === 'PowerShell')) return deny(killing);
-        const repo = repoDir();
+        let repo;
+        try { repo = await repoDir(); } catch (err) { return deny(err.message); }
         if (repo) {
           const command = String(input.command || '');
           for (const [pattern, why] of REPO_FORBIDDEN) if (pattern.test(command)) return deny(why);

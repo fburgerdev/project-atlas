@@ -525,10 +525,10 @@ async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, backgrou
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    await brain.pullForWriting();
+    await brain.pullForWriting({ holderId: repos.jobHolder('brain update') });
     return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background, batch);
   } catch (error) {
-    await brain.discardChanges();
+    await brain.discardChanges(repos.jobHolder('brain update'));
     throw error;
   } finally {
     giveBack();
@@ -713,6 +713,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
     const subject = report.subject || `thinking: the app, ${dateDMY()}`;
     let filed;
     const committed = await brain.commitAndPush({
+      holderId: repos.jobHolder('brain update'),
       verifyChanges: (changes, restored) => {
         if (restored.length) throw new Error(`The vault restored protected paths: ${restored.join(', ')}`);
         filed = filingOutcome(report, changes);
