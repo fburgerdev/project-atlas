@@ -6,7 +6,7 @@ async function get(base, route) {
   const url = new URL(base);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Invalid Atlas service URL');
-  const res = await fetch(new URL(route, url), { redirect: 'error', signal: AbortSignal.timeout(3500) });
+  const res = await fetch(new URL(route.slice(1), url), { redirect: 'error', signal: AbortSignal.timeout(3500) });
   if (!res.ok) throw new Error(route + ' returned HTTP ' + res.status);
   return res.json();
 }

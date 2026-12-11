@@ -47,7 +47,7 @@ export function transferAdapters({ runner, data, activating, preflight, installe
 
 // All decisions for an app are serialized. The journal lives outside the replicated data home.
 // A receiver keeps its completed receipts even after the app leaves on a later transfer.
-export function createTransferCoordinator({ file, device, peers, preflight, reserve = async () => {}, stop, publish, apply, start, verifyActive, request }) {
+export function createTransferCoordinator({ file, device, peers, preflight, reserve = async () => {}, stop, publish, apply, start, verifyActive, verifyOwner = async () => {}, publishOwner = async () => {}, request }) {
   let state = { apps: {}, receipts: {} };
   try { state = JSON.parse(readFileSync(file, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -100,6 +100,7 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       const step = (phase, fields = {}) => { r = save({ ...r, ...fields, phase, error: '' }); };
       try {
         if (r.phase === 'checking') {
+          await verifyOwner(r);
           checked ||= await preflight(app, 'source') || {};
           const base = checked.revision ?? null;
           const prepared = await request(target, 'prepare', { ...r, base, contract: checked.contract });
@@ -132,6 +133,7 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       let r = state.apps[app];
       if (op === 'prepare') {
         const check = async () => {
+          await verifyOwner(message);
           const checked = await preflight(app, 'target') || {};
           const base = checked.revision ?? null;
           requireState(base === (message.base ?? null) && checked.contract === message.contract,
@@ -155,10 +157,14 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       requireState(op === 'activate' && r?.id === id && r.from === from && r.to === to && /^[a-f0-9]{40,64}$/.test(revision)
         && (!r.revision || r.revision === revision), 'No matching prepared transfer');
       try {
+        await verifyOwner(r);
         if (r.phase === 'prepared') r = save({ ...r, phase: 'applying', revision });
         if (r.phase === 'applying') { await apply(app, id, revision); r = save({ ...r, phase: 'starting' }); }
         requireState(r.phase === 'starting', 'Unexpected activation phase');
         await start(app, id);
+        // The source is durably fenced. Commit the healthy target at the
+        // director before acknowledging. Replaying this ID must be idempotent.
+        await publishOwner(r);
         save({ ...r, phase: 'here', error: '' }, true);
         return { id, revision, active: true };
       } catch (error) { save({ ...r, error: error.message }); throw error; }

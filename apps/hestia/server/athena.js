@@ -10,19 +10,20 @@ export const active = () => fs.existsSync(activation);
 async function baseUrl(config) {
   if (config.athena?.url || process.env.ATHENA_URL) return config.athena?.url || process.env.ATHENA_URL;
   const atlas = process.env.ATLAS_URL || config.atlas?.url || config.vault?.atlasUrl || 'http://127.0.0.1:4700';
-  try {
-    const lookup = await fetch(new URL('/api/discovery/athena', atlas), { signal: AbortSignal.timeout(3000) });
-    if (lookup.ok) {
-      const { url } = await lookup.json();
-      if (url) return url;
-    }
-  } catch { /* older standalone installations use the local port */ }
-  return 'http://127.0.0.1:4760';
+  if (atlas === 'off') return 'http://127.0.0.1:4760';
+  let lookup;
+  try { lookup = await fetch(new URL('/api/discovery/athena', atlas), { redirect: 'error', signal: AbortSignal.timeout(3000) }); }
+  catch (error) {
+    if (process.env.ATLAS_URL || config.atlas?.url || config.vault?.atlasUrl) throw error;
+    return 'http://127.0.0.1:4760';
+  }
+  if (!lookup.ok) throw new Error('Atlas cannot resolve the Athena owner (' + lookup.status + ')');
+  return (await lookup.json()).url;
 }
 
 export async function refresh(config) {
   const url = await baseUrl(config);
-  const response = await fetch(new URL('/api/waiting/work', url), { signal: AbortSignal.timeout(10000) });
+  const response = await fetch(new URL('api/waiting/work', url), { redirect: 'error', signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error('Athena waiting work returned ' + response.status);
   const { requests, resolutions } = await response.json();
   if (!Array.isArray(requests) || !Array.isArray(resolutions)) throw new Error('Invalid Athena waiting work');
@@ -45,7 +46,7 @@ export async function refresh(config) {
   fs.mkdirSync(receipts, { recursive: true });
   const receipt = id => path.join(receipts, createHash('sha256').update(id).digest('hex'));
   const acknowledge = async (id, result) => {
-    const ack = await fetch(new URL('/api/waiting/applied', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const ack = await fetch(new URL('api/waiting/applied', url), { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, result }), signal: AbortSignal.timeout(10000) });
     if (!ack.ok) throw new Error('Athena acknowledgement returned ' + ack.status);
   };

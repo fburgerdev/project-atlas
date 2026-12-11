@@ -53,19 +53,23 @@ async function service(name, port, fetcher) {
   if (override) return override;
   const atlas = process.env.ATLAS_URL || 'http://127.0.0.1:4700';
   if (atlas !== 'off') {
+    let response;
     try {
-      const response = await fetcher(new URL('/api/discovery/' + name, atlas), { signal: AbortSignal.timeout(3000) });
-      if (response.ok) {
-        const { url } = await response.json();
-        if (url && /^https?:$/.test(new URL(url).protocol)) return url;
-      }
-    } catch { /* Atlas can be offline during standalone operation. */ }
+      response = await fetcher(new URL('/api/discovery/' + name, atlas), { redirect: 'error', signal: AbortSignal.timeout(3000) });
+    } catch (error) {
+      if (process.env.ATLAS_URL) throw error;
+    }
+    if (response?.ok) {
+      const { url } = await response.json();
+      if (url && /^https?:$/.test(new URL(url).protocol)) return url;
+    }
+    if (response && (response.status !== 404 || process.env.ATLAS_URL)) throw new Error('Atlas cannot resolve the ' + name + ' owner');
   }
   return 'http://127.0.0.1:' + port;
 }
 
 async function read(fetcher, base, route, headers, optional = false) {
-  const response = await fetcher(new URL(route, base), { headers, redirect: 'error', signal: AbortSignal.timeout(20000) });
+  const response = await fetcher(new URL(route.slice(1), base), { headers, redirect: 'error', signal: AbortSignal.timeout(20000) });
   if (optional && response.status === 404) return null;
   if (!response.ok) throw new Error('Evidence service returned HTTP ' + response.status);
   return response.json();

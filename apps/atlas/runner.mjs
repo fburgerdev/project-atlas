@@ -165,10 +165,20 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     return npm(cwd, fs.existsSync(path.join(cwd, 'package-lock.json')) ? ['ci', '--omit=dev', '--no-audit', '--no-fund'] : ['install', '--omit=dev', '--no-audit', '--no-fund']);
   }
 
-  function start(name) {
+  async function start(name) {
     const a = apps.get(name);
     if (!a || a.child || stopping) return;
-    if (fences.held(name) || !launchAllowed(name)) { a.state = 'fenced'; return; }
+    if (fences.held(name)) { a.state = 'fenced'; return; }
+    // The owner check can contact the director. A concurrent stop, removal or
+    // transfer fence must still win when its reply arrives.
+    const attempt = a.launch = Symbol();
+    try {
+      if (!await launchAllowed(name)) throw new Error('App launch denied by ownership');
+    } catch (error) {
+      if (a.launch === attempt) { a.state = 'fenced'; a.error = error.message; }
+      return;
+    }
+    if (apps.get(name) !== a || a.launch !== attempt || a.child || a.stopped || stopping || fences.held(name)) return;
     let manifest;
     try { manifest = a.manifest = manifestOf(name); } catch (e) { a.state = 'broken'; a.error = 'atlas.json: ' + e.message; return; }
     const local = manifest.local || {};
@@ -212,6 +222,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   function stop(name) {
     const a = apps.get(name);
     if (!a) return Promise.resolve();
+    a.launch = null;
     clearTimeout(a.retry);
     a.stopped = true;
     if (a.drain) return a.drain;
@@ -235,7 +246,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const a = apps.get(name);
     a.stopped = false; a.restarts = 0;
     if (reinstall) await install(name, true);
-    start(name);
+    await start(name);
   }
 
   async function health(name) {
@@ -324,7 +335,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       if (fences.held(name)) { apps.get(name).state = 'fenced'; continue; }
       if (!fs.existsSync(path.join(repo, 'apps', name, 'atlas.json'))) { apps.get(name).state = 'broken'; apps.get(name).error = 'no such app in the repo'; continue; }
       if (!(await install(name))) { apps.get(name).state = 'broken'; apps.get(name).error = 'npm ci failed'; continue; }
-      start(name);
+      await start(name);
     }
     initialized = true;
   }
@@ -335,12 +346,14 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   async function add(name) {
     if (!/^[a-z0-9-]+$/.test(name)) throw new Error('bad app name');
     if (fences.held(name)) throw new Error('App launch fenced by transfer');
+    if (!await launchAllowed(name)) throw new Error('App installation denied by ownership');
     if (!fs.existsSync(path.join(repo, 'apps', name, 'atlas.json'))) throw new Error('no such app in the repo');
     if (apps.has(name) && apps.get(name).child) return;
     apps.set(name, emptyApp(name));
     if (!names.includes(name)) names.push(name);
     if (!(await install(name))) { apps.get(name).state = 'broken'; apps.get(name).error = 'npm ci failed'; throw new Error('npm ci failed'); }
-    start(name);
+    await start(name);
+    if (apps.get(name).state === 'fenced') throw new Error(apps.get(name).error || 'App launch denied by ownership');
   }
 
   // Taking it off this machine: it stops and is no longer run here; its data stays.
@@ -415,7 +428,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       }
       fences.release(name);
       try {
-        start(name);
+        await start(name);
         const child = a.child;
         const deadline = Date.now() + 15000;
         while (child && child === a.child && !a.ipcReady && Date.now() < deadline)
