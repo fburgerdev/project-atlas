@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
+import { collectInstances, inspectService, serviceUrl } from './running.mjs';
 import { createStore } from './datarepo.mjs';
 import { reconcileCatalogue } from './catalogue.mjs';
 import { createDataHome } from './datahome.mjs';
@@ -255,7 +256,7 @@ async function requestTransfer(id, op, record) {
   }
   if (!httpPeers().includes(id)) return sshTransfer(sshPeers.get(id), await localDevice(), op, record);
   const result = await fetch(new URL('/api/handovers/peer/' + op, peer.url), {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'status' ? 3500 : 180000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'instances' ? 10000 : op === 'status' ? 3500 : 180000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peerToken(peer), 'X-Atlas-Device': await localDevice() },
     body: JSON.stringify(record),
   });
@@ -566,16 +567,41 @@ async function probe(url) {
 
 const probes = cached(20_000, async () => {
   const reg = await readRegistry();
-  const jobs = reg.apps.flatMap((a) => (a.installs || []).filter((i) => i.url).map(async (i) => [installKey(a.id, i.device), await probe(i.url)]));
+  const here = await selfDevice();
+  const jobs = reg.apps.flatMap((a) => (a.installs || []).filter((i) => serviceUrl(i.url, i.device !== here)).map(async (i) => [installKey(a.id, i.device), await probe(i.url)]));
   const out = Object.fromEntries(await Promise.all(jobs));
   // A desktop app on this machine (Odysseus) has no page to ask: it is up while its installed program is there.
-  const here = await selfDevice();
   for (const a of reg.apps) {
     const i = (a.installs || []).find((x) => x.desktop && !x.url && x.device === here);
     const where = i && localManifest(a)?.local?.installed;
     if (where) out[installKey(a.id, here)] = existsSync(expandEnv(where)) ? 'up' : 'down';
   }
   return out;
+});
+
+async function inspectLocal(app, install) {
+  const service = await inspectService(serviceUrl(install.url, false));
+  const process = runner?.list().find(row => row.name === folderOf(app));
+  const exe = install.desktop && localManifest(app)?.local?.installed;
+  const active = service.up || process?.pid || (exe && await isRunning(expandEnv(exe)));
+  const status = active ? 'running' : exe || process || install.url ? 'stopped' : 'unverified';
+  return { ...service, status };
+}
+
+const localInstances = cached(5000, async () => {
+  const [reg, here] = await Promise.all([readRegistry(), selfDevice()]);
+  const entries = reg.apps.flatMap(app => (app.installs || []).filter(i => i.device === here)
+    .map(async i => [installKey(app.id, here), { ...await inspectLocal(app, i), appId: app.id,
+      name: app.name, native: !!i.desktop }]));
+  return Object.fromEntries(await Promise.all(entries));
+});
+
+const rememberedInstalls = new Map();
+const dashboardInstances = cached(20000, async () => {
+  const [registry, here, local] = await Promise.all([readRegistry(), selfDevice(), localInstances(true)]);
+  return collectInstances({ registry, here, peers: peerIds(), services: peerServices, remembered: rememberedInstalls,
+    request: id => requestTransfer(id, 'instances', {}),
+    inspectLocal: (app, i) => local[installKey(app.id, i.device)] });
 });
 
 async function liveState(force = false) {
@@ -688,7 +714,8 @@ async function appIcon(appId) {
   const reg = await readRegistry();
   const app = reg.apps.find((a) => a.id === appId);
   let found = null;
-  for (const inst of (app?.installs || []).filter((i) => i.url)) {
+  const here = await selfDevice();
+  for (const inst of (app?.installs || []).filter((i) => serviceUrl(i.url, i.device !== here))) {
     try {
       const page = await fetch(inst.url, { signal: AbortSignal.timeout(5000) });
       const html = await page.text();
@@ -982,7 +1009,7 @@ async function handle(req, res) {
     if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
       return send(res, 405, { error: 'JSON POST required' });
     try {
-      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -993,6 +1020,7 @@ async function handle(req, res) {
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'instances') return send(res, 200, await localInstances());
         if (peerRoute[1] === 'idle') {
           if (message.app !== 'athena' || !runnerReady) throw new Error('Cannot verify third device');
           const state = runner.transfer.inspect(message.app);
@@ -1054,9 +1082,12 @@ async function handle(req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
-    const [registry, live] = await Promise.all([readRegistry(), liveState(force)]);
+    const [registry, live, runningInstances] = await Promise.all([readRegistry(), liveState(force), dashboardInstances(force)]);
     const handovers = await handoverState();
-    return send(res, 200, { registry, live: { ...live, handovers } });
+    const rows = privateRequest(req) ? runningInstances : runningInstances.map(row => ({
+      ...row, openUrl: serviceUrl(row.openUrl, true), previewUrl: serviceUrl(row.previewUrl, true),
+    }));
+    return send(res, 200, { registry, live: { ...live, handovers, runningInstances: rows } });
   }
   if (p === '/api/registry' && req.method === 'PUT') {
     let reg;
