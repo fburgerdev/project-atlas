@@ -20,10 +20,15 @@ function vaultWithGit() {
 }
 
 async function withServer(dir, fn) {
-  const srv = createServer({ vaultDir: dir });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mnemo-journal-'));
+  const srv = createServer({vaultDir:dir,directory,atlasUrl:'http://127.0.0.1:1'});
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${srv.address().port}`;
-  try { await fn((p, init) => fetch(base + p, init)); } finally { srv.close(); }
+  try { await fn((p, init) => fetch(base + p, init)); } finally {
+    await fetch(base+'/api/inspector/exchanges');
+    srv.close();
+    fs.rmSync(directory,{recursive:true,force:true});
+  }
 }
 
 test('reads, searches and shows history over HTTP, and refuses writes', async () => {
@@ -48,7 +53,53 @@ test('reads, searches and shows history over HTTP, and refuses writes', async ()
 
     assert.equal((await get('/api/note', { method: 'POST' })).status, 405);
     assert.equal((await get('/')).status, 200);
+    assert.equal((await get('/api/inspector/catalog',{headers:{origin:'https://example.org'}})).status,403);
+    assert.equal((await get('/api/echo/update',{method:'POST'})).status,503);
+    for (const id of ['echo-update-post','forward-echo-update-post']) {
+      const {rows} = await (await get('/api/inspector/exchanges?operation='+id)).json();
+      assert.deepEqual(rows.map(row=>[row.operation,row.status]),[[id,503]]);
+    }
+    const {rows} = await (await get('/api/inspector/exchanges?operation=note')).json();
+    assert.equal(rows[0].status,404);
+    assert.equal(JSON.stringify(rows).includes('Next Actions'),false);
+    const revision = await (await get('/api/inspector/data?'+new URLSearchParams({parent:'history:Core/Next Actions.md'}))).json();
+    assert.match(revision.nodes[0].title,/thinking: two/);
   });
+});
+
+test('Echo forwarding preserves settings and redacts both sides across restarts', async t => {
+  const {createServer: httpServer} = await import('node:http');
+  const upstream = httpServer(async (req,res) => {
+    assert.equal(req.method,'PUT');
+    assert.equal(req.url,'/api/echo/settings');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    res.end(Buffer.concat(chunks));
+  });
+  await new Promise(resolve => upstream.listen(0,'127.0.0.1',resolve));
+  t.after(() => upstream.close());
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'mnemo-restart-'));
+  t.after(() => fs.rmSync(directory,{recursive:true,force:true}));
+  async function instance() {
+    const server = createServer({directory,atlasUrl:'http://127.0.0.1:'+upstream.address().port});
+    await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+    return {server,base:'http://127.0.0.1:'+server.address().port};
+  }
+  const first = await instance();
+  try {
+    const response = await fetch(first.base+'/api/echo/settings',{method:'PUT',body:JSON.stringify({intervalMinutes:42,extra:'private'})});
+    assert.deepEqual(await response.json(),{intervalMinutes:42,extra:'private'});
+    await fetch(first.base+'/api/inspector/exchanges');
+  } finally { await new Promise(resolve=>first.server.close(resolve)); }
+  const second = await instance();
+  try {
+    const {rows} = await (await fetch(second.base+'/api/inspector/exchanges')).json();
+    assert.deepEqual(rows.map(row=>row.operation),['echo-settings-put','forward-echo-settings-put']);
+    for (const row of rows) {
+      assert.deepEqual(row.request,{intervalMinutes:'number'});
+      assert.deepEqual(row.response,{intervalMinutes:'number'});
+    }
+  } finally { await new Promise(resolve=>second.server.close(resolve)); }
 });
 
 test('a missing vault answers health, and 503 elsewhere', async () => {
