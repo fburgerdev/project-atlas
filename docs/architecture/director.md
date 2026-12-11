@@ -5,3 +5,7 @@ The [director coordinator](../../apps/atlas/director.mjs) records the current ow
 The [peer transport](../../apps/atlas/director-transport.mjs) authenticates director control requests. Each device keeps its own journal outside the replicated data home so restoring application data cannot roll back its fence.
 
 [Hestia's lease client](../../apps/hestia/server/atlaslease.js) remembers pairing in a device-local `director-paired` file next to Atlas's configuration. A paired Hestia checks live director authority and lease ownership for repository work, including after a disconnected restart.
+
+The [owner ledger](../../apps/atlas/app-ownership.mjs) records the app's device and its last accepted transfer. The [local router](../../apps/atlas/app-routing.mjs) resolves each request through that ledger. Director handover carries the ledger in the verified data-home checkpoint. Athena handover updates its entry after receiver health is confirmed.
+
+On paired devices the [Athena runtime folder](../../apps/atlas/app-runtime.mjs) is `paired-apps/athena` under Atlas's device-local data directory. Both the runner and encrypted transfer adapter use it. On first access Atlas stages the existing Athena data in a temporary directory, then renames it into place. A subsequent director handover can checkpoint the data home while Athena keeps writing on its owner.
