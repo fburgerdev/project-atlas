@@ -408,6 +408,8 @@ body.is-dragging .group-drop { display: block; }
   text-align: left;
   cursor: pointer;
 }
+.talos-working-row { display: flex; align-items: center; gap: .5rem; }
+.talos-working-row .item { flex: 1; min-width: 0; }
 .item:hover { background: var(--panel); }
 .item.is-current { background: var(--raised); }
 .item-mark { width: 3px; border-radius: 2px; flex: none; background: var(--line); }

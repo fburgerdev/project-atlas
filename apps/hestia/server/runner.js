@@ -174,11 +174,12 @@ export function sendMessage(threadId, text, { eventId, auto = false, files = [],
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   assertExecution(thread);
-  if (!auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft) {
-    const message = store.appendMessage(threadId, { role: 'user', text });
+  if (!auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft && !thread.talosDraft.discussed) {
+    const message = store.appendMessage(threadId, { role: 'user', text, talosApproval: true });
     return { ...message, planId: talos.approve(thread).id };
   }
-  if (!auto && (thread.talosDraft || thread.talosWaiting)) store.updateThread(threadId, { talosDraft: null, talosWaiting: false });
+  if (!auto && thread.talosDraft && !thread.talosDraft.discussed)
+    store.updateThread(threadId, { talosDraft: { ...thread.talosDraft, discussed: true } });
   if (doneAfter && !auto) {
     const blocked = store.stackClosureError(thread);
     if (blocked) throw new Error(blocked);
@@ -609,7 +610,7 @@ export function retryMerges({ mayRun = () => true, now = Date.now() } = {}) {
 export function retryInterrupted({ mayRun = () => true, now = Date.now() } = {}) {
   let started = 0;
   for (const t of store.listThreads()) {
-    if (fenced(t) || t.talosWaiting || !t.interrupted || t.state !== 'ready' || isRunning(t.id)) continue;
+    if (fenced(t) || !t.interrupted || t.state !== 'ready' || isRunning(t.id)) continue;
     if (!mayRun()) return started;
     store.updateThread(t.id, { interrupted: 0 }, { quiet: true });
     if (!t.turnPrompt) continue; // from before the app kept the prompt
@@ -682,7 +683,7 @@ export function leftOver(messages, { stoppedAt = 0, slackMs = 5000, turnStartedA
   // turn started.
   let lastStart = turnStartedAt;
   for (const m of messages) if (m.role === 'assistant') lastStart = Math.max(lastStart, (m.ts || 0) - (m.durationMs || 0));
-  return messages.filter((m) => m.role === 'user' && !m.auto && !m.event && !m.unanswered && !m.steered && !m.queuedAt && (m.ts || 0) > stoppedAt && (m.ts || 0) - slackMs > lastStart);
+  return messages.filter((m) => m.role === 'user' && !m.auto && !m.event && !m.talosApproval && !m.unanswered && !m.steered && !m.queuedAt && (m.ts || 0) > stoppedAt && (m.ts || 0) - slackMs > lastStart);
 }
 
 // Starts a turn for every waiting thread that holds such messages. Only on the computer
@@ -692,7 +693,7 @@ export function answerLeftOver({ mayRun = () => true, now = Date.now() } = {}) {
   const { minAgeMs = 60_000, maxAgeMs = 6 * 3600_000, slackMs = 5000 } = config.leftOver || {};
   let started = 0;
   for (const t of store.listThreads()) {
-    if (fenced(t) || t.talosWaiting || t.state !== 'ready' || t.held || t.night?.length || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
+    if (fenced(t) || t.state !== 'ready' || t.held || t.night?.length || t.deferred || t.archived || t.error || t.kind === 'card' || isRunning(t.id)) continue;
     // Cheap first: nothing of his since the thread was last looked at.
     if (!t.lastUserTs || now - t.lastUserTs > maxAgeMs || t.leftOverAt === t.lastUserTs) continue;
     if (!mayRun()) return started;
@@ -1037,10 +1038,20 @@ async function runTurn(threadId, prompt) {
     },
     plans: () => talos.inventory().map(({id, title, repo, scopes, dependencies, step, next, status}) => ({id, title, repo, scopes, dependencies, step, next, status})),
     propose: draft => talos.propose(store.getThread(threadId), draft),
+    ...(thread.kind === 'chat' && !thread.stack && !thread.stackOf && !thread.talosPlan ? {
+      handoff: args => {
+        if (args.artifact) recordArtifacts();
+        const receipt = talos.handoff(store.getThread(threadId), args);
+        run.handedOff = true;
+        return receipt;
+      },
+    } : {}),
     queueBuild: () => {
       const latest = store.readMessages(threadId).filter(m => m.role === 'user' && !m.event && !m.auto).at(-1);
       if (!/^build[.!]?$/i.test(latest?.text?.trim() || '')) throw Error('Wait for Florian to say build.');
-      return talos.approve(store.getThread(threadId));
+      const approved = talos.approve(store.getThread(threadId));
+      run.handedOff = true;
+      return approved;
     },
     finish: review => talos.finish(threadId, review),
     progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
@@ -1142,7 +1153,7 @@ async function runTurn(threadId, prompt) {
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : threadInstructions(store.getThread(threadId)) + (thread.talosPlan
             ? '\nYou are the accountable Talos builder. Integrate workers, test, then review the combined change against the architecture guide as described above. Call finish_plan with the architecture review. Use build_progress for steps, decisions and obstacles.'
-            : '\nFor new features use propose_plan before approval. An ordinary build hands the saved Markdown to Talos. End the planning turn.'),
+            : '\nFor new features follow the Markdown handoff and proposal instructions above.'),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],
@@ -1315,7 +1326,7 @@ async function runTurn(threadId, prompt) {
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
     let verdict = null;
-    if (clean && !latest.talosWaiting && (queued.length || (didWork && !latest.doneAfter && latest.kind !== 'card'))) {
+    if (clean && !run.handedOff && (queued.length || (didWork && !latest.doneAfter && latest.kind !== 'card'))) {
       activity('The supervisor looks at the reply');
       verdict = await supervise({ reply: run.text, queued: queued.map((q) => q.text || '(only files)'), model: config.queue?.pickModel || 'haiku', fake: config.fake });
     }
@@ -1324,7 +1335,7 @@ async function runTurn(threadId, prompt) {
     // (that goes first) or a safety handle is reached.
     // A lead waiting for its stack is woken by its subthreads, not by the supervisor.
     const goahead = verdict?.verdict === 'goahead' && !queued.length && !run.stackWait ? (verdict.why || 'it only asked for a go-ahead') : '';
-    const plan = !limited && !result.aborted && latest && !latest.talosWaiting && !fenced(latest) && !(latest.pending || []).length && !(clean && queued.length)
+    const plan = !limited && !result.aborted && latest && !run.handedOff && !fenced(latest) && !(latest.pending || []).length && !(clean && queued.length)
       ? retry.turnPlan({ auto: latest.auto, error: result.error, carryOn: run.carryOn, goahead, didWork, opts: config.autoRetry })
       : null;
     if (plan?.kind) {

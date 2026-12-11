@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { log } from './config.js';
 import * as store from './store.js';
 import * as repos from './repos.js';
@@ -41,11 +42,72 @@ export function approve(source) {
   if (!draft || source.lastUserAt <= draft.presentedAfter) throw Error('Present the Markdown and wait for Florian to approve it.');
   importLegacy();
   const p = ledger.change(plans => approval(plans, draft, source.id, draft.id));
+  return acknowledge(source, p);
+}
+
+function acknowledge(source, p) {
   const order = p.dependencies.length ? 'After ' + p.dependencies.join(', ') : 'Ready independently';
   note(source.id, 'approved-' + p.id, 'Talos · ' + p.title + '\n' + order + '. ' + p.orderReason, p.id);
-  store.updateThread(source.id, { repo: source.repo || p.repo, talosLatest: p.id,
-    talosWaiting: !(terminal(p) || needsHuman(p)) });
+  if (!source.repo) store.updateThread(source.id, { repo: p.repo });
+  reconcileSource(source.id);
   return p;
+}
+
+// Thread state continues to describe the Hestia turn. Only routing follows Talos.
+export function reconcileSource(sourceId, plans = ledger.read()) {
+  const thread = store.getThread(sourceId);
+  if (!thread) return;
+  const rows = plans.filter(p => p.source === sourceId && p.status !== 'deleted');
+  // Imported batch records remain available for recovery while new work proceeds.
+  const attention = rows.filter(p => ['decision', 'stuck'].includes(p.status) || p.step === 'Waiting for merge approval'
+    || (p.status === 'queued' && p.review && p.dependencies.includes(p.review)));
+  const active = rows.filter(p => !terminal(p) && !needsHuman(p));
+  const target = attention.at(-1) || active.at(-1) || rows.at(-1);
+  const waiting = !!active.length && !attention.length;
+  const patch = { talosLatest: target?.id || null, talosWaiting: waiting, talosStep: waiting ? target.step : '' };
+  if (thread.talosLatest !== patch.talosLatest || !!thread.talosWaiting !== waiting || (thread.talosStep || '') !== patch.talosStep)
+    store.updateThread(sourceId, patch);
+}
+
+export function handoff(source, {repo, title, markdown, artifact, version, scopes, proposed = []}) {
+  owner();
+  if (source?.kind !== 'chat' || source.stackOf || source.stack || source.talosPlan || legacyBuilder(source))
+    throw Error('Hand off Markdown from an ordinary Hestia conversation.');
+  const full = repos.repoName(repo || source.repo)?.toLowerCase();
+  if (!full || !title?.trim() || !scopes?.length) throw Error('Give the target repository, title and affected paths.');
+  if ((markdown !== undefined) === (artifact !== undefined) || (version !== undefined && !artifact))
+    throw Error('Select exactly one Markdown artifact or pass the complete Markdown text.');
+  const request = store.readMessages(source.id).findLast(m => m.role === 'user' && !m.event && !m.auto);
+  if (!request) throw Error('Wait for an implementation request in this thread.');
+  const key = createHash('sha256').update(JSON.stringify([source.id, request.id, full, artifact ?? null, version ?? null, markdown ?? null])).digest('hex');
+  importLegacy();
+  let plan = ledger.read().find(p => p.handoffKeys?.includes(key));
+  if (!plan) {
+    let revision;
+    if (artifact !== undefined) {
+      if (!/\.(md|markdown)$/i.test(artifact)) throw Error('Select a Markdown artifact.');
+      const entry = store.listArtifacts(source.id).find(a => a.name === artifact);
+      revision = version ?? entry?.versions.at(-1)?.v;
+      const file = revision && store.artifactPath(source.id, artifact, revision);
+      if (!file) throw Error('This Markdown artifact revision is unavailable.');
+      markdown = fs.readFileSync(file, 'utf8');
+    }
+    if (!markdown?.trim()) throw Error('The selected Markdown is empty.');
+    plan = ledger.change(plans => {
+      const saved = source.talosDraft;
+      const draft = saved?.repo === full && saved.markdown === markdown ? saved : {repo: full, title, markdown, scopes, proposed};
+      const existing = plans.find(p => p.handoffKeys && !terminal(p) && p.status !== 'deleted' && p.source === source.id
+        && p.repo === full && p.markdown === markdown && p.artifact?.name === artifact && p.artifact?.version === revision
+        && p.scopes.length === scopes.length && scopes.every(scope => p.scopes.includes(scope))
+        && p.proposed.length === proposed.length && proposed.every(id => p.proposed.includes(id)));
+      const p = existing || approval(plans, draft, source.id, draft.id || key);
+      (p.handoffKeys ??= []).push(key);
+      if (artifact) p.artifact ??= { name: artifact, version: revision };
+      return p;
+    });
+  }
+  acknowledge(source, plan);
+  return { id: plan.id, link: '/talos/#' + plan.id, dependencies: plan.dependencies, orderReason: plan.orderReason };
 }
 
 export function inventory() {
@@ -145,7 +207,7 @@ export function action(id, name, predecessor, answer) {
   });
   if (['answer','resume','confirm'].includes(name) && result.source) {
     deliverOutcomes(result);
-    store.updateThread(result.source, { talosLatest: id, talosWaiting: true });
+    reconcileSource(result.source);
   }
   return result;
 }
@@ -155,17 +217,19 @@ function deliverOutcomes(p) {
   if (!thread) return;
   for (let i = (p.notifiedThrough ?? -1) + 1; i < p.activity.length; i++) {
     const event = p.activity[i];
-    if (!['merged','decision','stuck','reconcile','superseded'].includes(event.status) && event.step !== 'Prerequisite decision needed') continue;
+    if (!['merged','decision','stuck','reconcile','superseded'].includes(event.status)
+      && !['Prerequisite decision needed', 'Waiting for merge approval'].includes(event.step)) continue;
     const key = 'talos-' + p.id + '-' + (i + 1);
     const evidence = p.activity.slice(0, i).filter(a => a.detail).slice(-3).map(a => a.step + ' · ' + a.detail);
     note(p.source, key, [p.title + ' · ' + event.step, event.detail, ...evidence].filter(Boolean).join('\n'), p.id);
     // Persist the inbox wakeup and its receipt together. A restart after the
     // message append or after the wakeup can finish the remaining operation.
     if ((thread.talosReceipts?.[p.id] ?? -1) < i) {
-      store.updateThread(thread.id, { talosLatest: p.id, talosWaiting: false,
+      store.updateThread(thread.id, {
         talosReceipts: { ...thread.talosReceipts, [p.id]: i },
         ...(thread.state === 'working' ? {} : { state: 'ready', queuedAt: Date.now(), deferred: false, archived: false }) });
     }
+    reconcileSource(thread.id);
     mutate(p.id, now => { now.notifiedThrough = i; return now; });
   }
 }
@@ -282,7 +346,9 @@ const advancing = new Set();
 export async function pump(send, options = {}) {
   if (!ownsBuilds()) return;
   importLegacy();
-  await Promise.all(ledger.read().map(async plan => {
+  const plans = ledger.read();
+  for (const source of new Set(plans.map(p => p.source).filter(Boolean))) reconcileSource(source, plans);
+  await Promise.all(plans.map(async plan => {
     if (advancing.has(plan.id)) return;
     advancing.add(plan.id);
     try { await advance(plan, send, options); }
