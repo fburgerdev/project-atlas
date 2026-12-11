@@ -1,5 +1,7 @@
 # Talos
 
+The standalone opening page maps Atlas health probes, client requests and Talos calls to the Hestia executor. Select Talos to browse repositories, plans and forwarded requests. Expanding a repository reads the executor inventory. Selecting a peer or arrow shows matching operations and recent outcomes. The loopback-only inspector stores up to 100 redacted exchanges in `TALOS_DATA`, falling back to `ATLAS_APP_DATA` and then `~/.local/share/talos`. Hestia serves the existing controls and deep links at `/talos/`. The standalone dashboard remains available at `/dashboard`.
+
 Plan a feature in a Hestia thread. Hestia presents a Markdown proposal with affected paths and named predecessors. **build** approves that version. Open **Open in Talos** in the thread header to see its effective order and builder. In Atlas, open **Apps → Talos** for the cross-repo inventory. History contains verified merges and superseded plans.
 
 The Talos ledger lives in `talos/plans.json` in the Hestia data directory. Its single writer runs inside the Hestia executor. The ledger, conversations and worker metadata travel together through the existing data-repo handover. The standalone Talos service serves the UI and forwards plan requests to that executor. Atlas mirrors Hestia's data using the existing mirror configuration. Code checkouts, worktrees and local backups stay on their original device.

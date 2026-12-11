@@ -34,8 +34,10 @@ test('Atlas discovers Talos and launches the packaged app with its actual local 
   await new Promise(resolve => probe.close(resolve));
   const [bin,...args] = manifest.local.start;
   assert.equal(bin, 'node');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(),'talos-launch-'));
+  t.after(() => fs.rm(directory,{recursive:true,force:true,maxRetries:5}));
   const child = spawn(process.execPath, args, { cwd: app, env: { ...process.env,
-    ...envFor(manifest, { port }), TALOS_HESTIA_URL: hestia }, stdio: 'ignore' });
+    ...envFor(manifest, { port }), TALOS_DATA:directory,TALOS_HESTIA_URL: hestia }, stdio: 'ignore' });
   t.after(() => child.kill());
   const url = 'http://127.0.0.1:' + port;
   let up;
@@ -44,7 +46,7 @@ test('Atlas discovers Talos and launches the packaged app with its actual local 
     if (!up) await new Promise(r => setTimeout(r, 50));
   }
   assert.ok(up);
-  assert.match(await (await fetch(url)).text(), /Active plans/);
+  assert.match(await (await fetch(url)).text(), /Talos relationships/);
   for (const asset of ['/app.js','/lib-ui/tokens.css','/style.css','/icon.svg'])
     assert.equal((await fetch(url + asset)).status, 200);
   assert.deepEqual((await (await fetch(url + '/api/talos/plans')).json()).plans, []);
