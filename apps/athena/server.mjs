@@ -3,6 +3,7 @@ import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
 import { gtdOwner } from './lib/gtd-owner.mjs';
 import { echoClient } from './lib/echo-client.mjs';
+import { hermesWaiting } from './lib/hermes-waiting.mjs';
 import { treeStore, workflowDirectory } from './lib/tree.mjs';
 import { dashboardService } from './lib/dashboard.mjs';
 import { codex } from './lib/evidence.mjs';
@@ -24,7 +25,9 @@ const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'htt
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
-const service = gtdOwner({ trees, ...echo, importGraph:() => readGtdGraph(mnemo,fetchPeer) });
+const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
+  fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
+const service = gtdOwner({ trees, ...echo, pollHermes, importGraph:() => readGtdGraph(mnemo,fetchPeer) });
 const dashboard = dashboardService({ dir, trees, service, settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer(service, trees, dashboard, inspector);
 let draining = false, timer, activeRound;

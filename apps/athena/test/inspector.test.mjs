@@ -27,17 +27,18 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
     ['hestia','POST','/api/next-actions/defer'],['atlas','POST','/api/echo/wake'],
   ];
   const outgoing=[
+    ['hermes','/api/mail/changes'],['hermes','/api/mail/evidence'],['hermes','/api/mail/waiting'],['hermes','/api/mail/waiting/:id/done','POST'],
     ['mnemo','/api/note'],['mnemo','/api/list'],['mnemo','/api/search'],['atlas','/api/echo/revision'],['atlas','/api/echo/diff'],
   ];
   assertOperationCoverage(catalog,[...incoming.map(([from,method,route])=>({from,to:'athena',method,route})),
-    ...outgoing.map(([to,route])=>({from:'athena',to,method:'GET',route})),
+    ...outgoing.map(([to,route,method='GET'])=>({from:'athena',to,method,route})),
     {from:'athena',to:'codex',method:'CALL',route:'codex exec'}]);
   for(const [,method,route] of incoming) {
     const body=method==='POST'?JSON.stringify({revision:0,op:'add',type:'project',title:'Private project'}):undefined;
     const r=await fetch(base+route.replace(':workflow','gtd'),{method,body,headers:{'content-type':'application/json'}});
     assert.equal(r.status,200,route);
   }
-  for(const [,route] of outgoing) await observedFetch(inspector,async()=>new Response(null,{status:502}))(base+route.replace(':name','mnemo')+'?q=private');
+  for(const [,route,method='GET'] of outgoing) await observedFetch(inspector,async()=>new Response(null,{status:502}))(base+route.replace(':id','event')+'?q=private',{method});
   await inspector.outgoing('assess',async()=>({outcome:'keep'}));
   const get=async route=>(await fetch(base+'/api/inspector/'+route)).json();
   assert.match((await get('data?parent=workflow/gtd')).nodes[0].title,/Private project/);

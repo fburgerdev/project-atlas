@@ -54,13 +54,12 @@ export function dashboardService({ dir, service, trees, settingsUrl,
   let roundErrors = [];
   const round = shared(async () => {
     try {
-      await service.round();
-      checks = [{name:'Echo',status:'Last check succeeded'}];
+      checks = await service.round() || [{name:'Echo',status:'Last check succeeded'}];
       roundErrors = [];
     } catch (error) {
-      console.error('Athena Echo:', error.message);
-      checks = [{name:'Echo',status:'Check failed'}];
-      roundErrors = ['Echo check failed'];
+      console.error('Athena reconciliation:', error.message);
+      checks = error.checks || [{name:'Echo',status:'Check failed'}];
+      roundErrors = checks.filter(check=>check.status==='Check failed').map(check=>check.name+' check failed');
     }
   });
   async function snapshot(refresh = false) {
