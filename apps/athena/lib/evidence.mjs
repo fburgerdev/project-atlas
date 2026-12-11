@@ -75,10 +75,10 @@ async function read(fetcher, base, route, headers, optional = false) {
   return response.json();
 }
 
-async function originals(item, fetcher) {
+async function originals(item, fetcher, endpoint) {
   const { messageIds: ids, conversationId: chat } = item;
   if (!chat || !Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) throw new Error('Missing message identity');
-  const base = await service('hermes', 4950, fetcher);
+  const base = endpoint || await service('hermes', 4950, fetcher);
   const headers = hermesHeaders(base);
   const messages = [];
   const provider = item.provider || (item.source === 'mail' ? 'gmail' : item.source);
@@ -133,13 +133,13 @@ function checked(result, rows) {
   });
 }
 
-function containsCode(value) {
+export function containsCode(value) {
   if (typeof value === 'string') return /(?:one[- ]time|login|sign[- ]in|verification|security|authentication|anmelde|bestätigung)[ -]?(?:code|password|pin)/i.test(value)
     || value.split(/\r?\n/).some((line, i, lines) => extractCode('', [lines[i-1], line, lines[i+1]].filter(Boolean).join('\n')));
   return value && typeof value === 'object' && Object.values(value).some(containsCode);
 }
 
-export function createEvidence({ fetcher = fetch, model = codex, source = item => originals(item, fetcher),
+export function createEvidence({ fetcher = fetch, model = codex, endpoint, source = item => originals(item, fetcher, endpoint),
   context = (row, item) => notes(row, item, fetcher) } = {}) {
   async function ask(instructions, data) {
     if (containsCode(data)) throw new Error('Evidence contains authentication material');
@@ -150,6 +150,7 @@ export function createEvidence({ fetcher = fetch, model = codex, source = item =
       if (!rows.length || item.category === 'code') return [];
       const messages = await source(item);
       if (!messages?.length) throw new Error('Missing message evidence');
+      if (messages.some(m => m.sent || m.fromMe || m.direction === 'outgoing' || m.labels?.includes('SENT'))) return [];
       if (containsCode(messages) || containsCode(item) || messages.some(m =>
         extractCode(m.subject, m.text) || /^\s*\d{3}[- ]?\d{3}\s*$/.test(m.text))) return [];
       const evidence = { summary: item.summary, channel: item.source, messages };

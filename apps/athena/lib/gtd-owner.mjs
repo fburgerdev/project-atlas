@@ -7,7 +7,7 @@ const requireInput = (ok, message) => { if (!ok) throw new CommandError(message)
 
 // Boundaries, evidence, questions and commands share the tree's atomic replacement.
 // The revision is checked again after every asynchronous model call.
-export function gtdOwner({ trees, boundary, importGraph, changes, assess, context }) {
+export function gtdOwner({ trees, boundary, importGraph, changes, assess, context, pollHermes }) {
   const read = () => trees.read('gtd');
   let initializing, running;
   async function initialize() {
@@ -43,6 +43,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       const answerId = record.kind === 'clarification-answer' ? record.clarificationId : undefined;
       const request = answerId && snapshot.echo.requests[answerId];
       if (answerId && !request) return;
+      if (request?.rowId && !snapshot.nodes.some(n => n.id === request.rowId && n.state === 'waiting')) return;
       const data = { record, nodes: snapshot.nodes.map(({details,...node}) =>
         ({...node, ...(details && {details:details.text !== undefined ? {path:details.path} : details})})), instructions: snapshot.definition.instructions,
         types: snapshot.definition.types, request, prior: Object.values(snapshot.echo.evidence).filter(e =>
@@ -57,6 +58,9 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       const commands = decision.commands || [];
       if (!Array.isArray(commands) || (decision.outcome === 'apply' && !commands.length))
         throw Error('Invalid GTD commands');
+      if (request?.rowId && decision.outcome === 'apply' && (commands.length !== 1 ||
+          commands[0].op !== 'transition' || commands[0].id !== request.rowId || commands[0].state !== 'resolved'))
+        throw Error('Waiting answer must address its own row');
       if (decision.outcome === 'clarify' && !decision.question?.trim()) throw Error('Missing GTD question');
       if (trees.transaction('gtd', (tree, definition) => {
         if (tree.revision !== snapshot.revision) return;
@@ -77,7 +81,8 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
           }
         }
         if (decision.outcome === 'clarify') tree.echo.requests[key] = { id:key, question:decision.question,
-          reason:decision.reason, source:record.source, sourceId:record.id, commands, record };
+          reason:decision.reason, source:record.source, sourceId:record.id, commands, record,
+          ...(request?.rowId && {rowId:request.rowId}) };
         tree.echo.evidence[key] = { source:record.source, id:record.id, version:record.version, cursor,
           outcome:decision.outcome, reason:decision.reason, affected, record };
         return {};
@@ -115,7 +120,16 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       if (page.nextCursor == null) return;
     }
   }
-  const round = () => running ??= reconcile().finally(() => { running = undefined; });
+  async function checkSources() {
+    await ready();
+    const results = await Promise.allSettled([reconcile(), pollHermes?.()]);
+    const checks = results.map((result,index)=>({name:index===0?'Echo':'Hermes',
+      status:result.status==='fulfilled'?'Last check succeeded':'Check failed'}));
+    const failure = results.find(result=>result.status==='rejected');
+    if (failure) throw Object.assign(new Error(failure.reason.message,{cause:failure.reason}),{checks});
+    return checks;
+  }
+  const round = () => running ??= checkSources().finally(() => { running = undefined; });
   function actions() {
     const { nodes } = read();
     return { actions:nodes.filter(n => n.type === 'next-action' && n.state === 'active').map(n => ({
@@ -146,8 +160,11 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       return { id };
     });
   }
-  const work = () => ({ requests:Object.values(read().echo.requests).map(({id,question,reason}) =>
-    ({id,question,reason})), resolutions:[] });
+  function work() {
+    const tree = read();
+    return {requests:Object.values(tree.echo.requests).filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
+      .map(({id,question,reason})=>({id,question,reason})),resolutions:[]};
+  }
   function evidenceChildren(parent) {
     const evidence = read().echo?.evidence || {};
     if (parent === 'evidence') return Object.entries(evidence).map(([id,e]) =>

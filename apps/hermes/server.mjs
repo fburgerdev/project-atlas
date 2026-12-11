@@ -214,8 +214,9 @@ export const server = http.createServer(async (req, res) => {
       let scope = readScope(req.headers);
       if (athenaKey !== undefined) {
         if (req.headers.authorization !== undefined || req.headers['x-atlas-account'] !== undefined ||
-            !['/api/mail/changes', '/api/mail/evidence'].includes(p)) throw denied();
-        scope = { ...syncScope(p.endsWith('/evidence') ? q.get('account') : await currentAccount().catch(() => null)), athena: athenaKey };
+            !(req.method === 'GET' && ['/api/mail/changes', '/api/mail/evidence', '/api/mail/waiting'].includes(p)) &&
+            !(req.method === 'POST' && /^\/api\/mail\/waiting\/[\w-]+\/done$/.test(p))) throw denied();
+        scope = { ...syncScope(p.endsWith('/changes') ? await currentAccount().catch(() => null) : q.get('account')), athena: athenaKey };
       }
       const managed = work => withGmail(scope, work);
       const readableAccount = async () => {
@@ -286,7 +287,8 @@ export const server = http.createServer(async (req, res) => {
         const account = await readableAccount();
         report(account);
         const visible = item => visibleTo(item, account);
-        return send(res, 200, p.endsWith('/waiting') ? waitingOpen(store).filter(visible) : handoffList(store, chats, visible));
+        return send(res, 200, p.endsWith('/waiting') ? waitingOpen(store).filter(item =>
+          visible(item) && (athenaKey === undefined || item.kind === 'asked')) : handoffList(store, chats, visible));
       }
       // WhatsApp since a moment, for the brain update (chats.mjs: one-to-one in full, groups where it mattered).
       if (p === '/api/mail/whatsapp/since') {
@@ -299,9 +301,10 @@ export const server = http.createServer(async (req, res) => {
       if (mw && req.method === 'POST') {
         let body; try { body = await readJson(req,'{}'); } catch { return send(res, 400, { error: 'not JSON' }); }
         const event = store.data.waiting.find(e => e.id === mw[1]);
+        if (athenaKey !== undefined && event?.kind !== 'asked') throw denied();
         if (event && !otherProvider(event) && !visibleTo(event, await readableAccount())) throw denied();
         if (!waitingDone(store, mw[1], body.result)) return send(res, 404, { error: 'no such event' });
-        log(`waiting for: ${mw[1]} filed by Hestia (${body.result || 'done'})`);
+        log(`waiting for: ${mw[1]} filed by ${athenaKey !== undefined ? 'Athena' : 'Hestia'} (${body.result || 'done'})`);
         return send(res, 200, { ok: true });
       }
       // A WhatsApp item's id is "wa:<id>", sent encoded.

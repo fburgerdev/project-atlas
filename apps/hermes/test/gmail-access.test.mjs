@@ -11,6 +11,9 @@ import { openStore } from '../lib/sync.mjs';
 import { waitingService } from '../../athena/lib/waiting.mjs';
 import { createEvidence } from '../../athena/lib/evidence.mjs';
 import { hermesHeaders } from '../../athena/lib/hermes-headers.mjs';
+import { hermesWaiting } from '../../athena/lib/hermes-waiting.mjs';
+import { gtdOwner } from '../../athena/lib/gtd-owner.mjs';
+import { treeStore } from '../../athena/lib/tree.mjs';
 
 test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under grant changes', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-hermes-auth-'));
@@ -64,6 +67,8 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     'outlook-m-o': { ...common, id: 'outlook-m-o', provider: 'outlook', source: 'outlook', account: 'work' },
   };
   store.data.waiting = Object.values(store.data.items).map(i => ({ ...i, state: 'open' }));
+  Object.assign(store.data.waiting.find(e=>e.id==='scoped'), {kind:'asked',ref:'sent-request',date:1,
+    person:'Alex',waitingOn:'Final design',chaseBy:'15-03-2027',section:'Design'});
   store.save();
   const { server } = await import('../server.mjs');
   if (!server.listening) await once(server, 'listening');
@@ -138,8 +143,45 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
       } }),
     });
     await service.poll();
+    const trees = treeStore(path.join(dir,'trees'));
+    const models = [];
+    let failReceipt = true, matches = 0;
+    const pollHermes = hermesWaiting({trees,endpoint:hermes,now:()=>1,fetcher:(url,opts)=>{
+      if (failReceipt && url.pathname.endsWith('/done')) {
+        failReceipt = false;
+        throw Error('Receipt interrupted');
+      }
+      return fetch(url,opts);
+    },model:async (_,data)=>{
+      if (data.candidates) {
+        matches++;
+        assert.deepEqual(data.candidates,[{id:'ask',title:'Ask Alex for final design'}]);
+        return {id:'ask'};
+      }
+      models.push(data);
+      assert.deepEqual(data.rows.map(row=>row.waitingOn),['Final design']);
+      assert.deepEqual(data.messages.map(m=>[m.account,m.messageId,m.text]),[[account,'delivery','The final design is attached.']]);
+      return [{rowId:data.rows[0].id,outcome:'fulfilled',reason:'Design delivered'}];
+    }});
+    const owner = gtdOwner({trees,pollHermes,boundary:async()=>'rev',changes:async cursor=>({cursor,records:[]}),
+      importGraph:async()=>({nodes:[{id:'p',title:'Design',type:'project',parent:null},
+        {id:'ask',type:'next-action',title:'Ask Alex for final design',parent:'p'},
+        {id:'trigger',type:'waiting-for',title:'Design signoff',parent:'p',details:{trigger:'Final design'}}]})});
+    await assert.rejects(owner.round(),/Receipt interrupted/);
+    await owner.round();
+    assert.equal(matches,1);
+    assert.equal(trees.read('gtd').nodes.find(n=>n.id==='ask').state,'done');
+    const wait = trees.read('gtd').nodes.find(n=>n.details?.person==='Alex');
+    assert.equal(wait.parent,'p');
+    assert.equal(wait.details.chaseBy,'15-03-2027');
+    assert.ok(!(await json('/api/mail/waiting?account='+account,athena)).some(e=>e.id==='scoped'));
     await json('/api/sync', ui, {});
     await service.poll();
+    await owner.round();
+    await owner.round();
+    assert.equal(models.length,1);
+    assert.equal(trees.read('gtd').nodes.find(n=>n.id===wait.id).state,'resolved');
+    assert.equal(trees.read('gtd').nodes.find(n=>n.id==='trigger').state,'waiting');
     assert.deepEqual((await service.work()).resolutions.map(r => r.waitingOn), ['Final design']);
     const exact = '/api/mail/evidence?' + new URLSearchParams({ provider: 'gmail', account, messageId: 'delivery', conversationId: 'delivery-thread' });
     const calls = google.length;
