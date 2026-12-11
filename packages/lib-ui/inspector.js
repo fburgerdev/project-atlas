@@ -119,7 +119,7 @@ export async function mountInspector(root) {
     const {svg} = await mermaid.render('relationship-map-' + (++sequence),lines.join('\n'));
     map.innerHTML = svg;
     directions.forEach((op,i) => {
-      const edge = map.querySelector('#edge' + i);
+      const edge = map.querySelector('[data-edge="true"][data-id="edge' + i + '"]');
       if (edge) {
         edge.style.cursor = 'pointer';
         edge.addEventListener('click',() => select(op.from === catalog.app ? op.to : op.from,op));
