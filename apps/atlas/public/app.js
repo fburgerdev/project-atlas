@@ -38,6 +38,10 @@ async function load(refresh = false) {
   const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   if (!res.ok) throw new Error('state ' + res.status);
   ({ registry: reg, live } = await res.json());
+  try {
+    const response = await fetch('/api/director');
+    live.director = response.ok ? await response.json() : null;
+  } catch { live.director = null; }
   const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const s = live.sync || {};
   const h = live.home;
@@ -115,7 +119,7 @@ function handoverCard(app) {
         : r.from === h.device ? button('Retry', r.id) : ''}</div>`;
   }
   if (h?.blockers?.[name]) return `<div class="row foot">${esc(h.blockers[name])}</div>`;
-  if (!h?.eligible.includes(name) || !h.peers.length) return '';
+  if (!h?.eligible.includes(name) || !h.peers.length) return '<div class="row foot">App handover unavailable</div>';
   return `<div class="row foot">${button('Hand over')}</div>`;
 }
 
@@ -156,6 +160,18 @@ function installRow(app, i, label, extra = '') {
 
 /* ---------- Views ---------- */
 
+function directorPanel() {
+  const state = live.director;
+  if (!state?.owner) return '<p role="status">Managing Director status unavailable</p>';
+  const destinations = [state.device, ...(state.peers || [])].filter(id => id !== state.owner);
+  const controls = state.pending
+    ? `<span>${esc(state.phase)} · ${esc(deviceName(state.pending.from))} → ${esc(deviceName(state.pending.to))}</span>
+       <button data-director-retry>Retry handover</button>`
+    : destinations.map(id => `<button data-director-target="${esc(id)}">Move to ${esc(deviceName(id))}</button>`).join('');
+  return `<section class="ui-card card"><h2>Managing Director</h2><div class="row" role="status">
+    ${esc(deviceName(state.owner))} ${controls}</div></section>`;
+}
+
 const views = {
   apps() {
     const tiles = sortedApps(reg.apps).map(app => {
@@ -174,7 +190,7 @@ const views = {
         ${action.label !== 'Details' ? `<a class="repo" href="${esc(details)}">Details</a>` : ''}</div>${handoverCard(app)}</article>`;
     }).join('');
     return `<header class="view"><h1>Apps</h1><button class="ui-quiet" data-add-app>Add app</button></header>
-      <div class="grid">${tiles || '<p>No apps yet.</p>'}</div>`;
+      ${directorPanel()}<div class="grid">${tiles || '<p>No apps yet.</p>'}</div>`;
   },
 
   app() {
@@ -964,6 +980,14 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
+  if (d.directorTarget || d.directorRetry !== undefined) {
+    b.disabled = true;
+    const target = d.directorTarget;
+    post('/api/director/' + (target ? 'move' : 'retry'), target ? { target } : {})
+      .catch(error => toast(error.message, true))
+      .finally(() => { b.disabled = false; load(true).catch(() => {}); });
+    return;
+  }
   if (d.transferApp) return handover(d.transferApp, d.retry);
   if (d.returnApp) return handover(d.returnApp, null, d.transfer);
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }
