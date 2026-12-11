@@ -86,16 +86,16 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
   });
   executor.listen(0,'127.0.0.1'); await once(executor,'listening');
   t.after(() => executor.close());
-  const ui = createServer({ hestia: 'http://127.0.0.1:' + executor.address().port });
+  const profile = await mkdtemp(path.join(tmpdir(),'talos-ui-'));
+  const ui = createServer({ directory:profile,hestia: 'http://127.0.0.1:' + executor.address().port });
   // Hestia mounts the same static UI and library below /talos/.
   const embedded = width === 390;
   if (embedded) ui.prependListener('request', req => {
-    if (req.url.startsWith('/talos/')) req.url = req.url.slice('/talos'.length);
+    if (req.url.startsWith('/talos/')) req.url = req.url === '/talos/' ? '/dashboard' : req.url.slice('/talos'.length);
   });
   ui.listen(0,'127.0.0.1'); await once(ui,'listening');
   t.after(() => ui.close());
-  const url = 'http://127.0.0.1:' + ui.address().port + (embedded ? '/talos/' : '/');
-  const profile = await mkdtemp(path.join(tmpdir(),'talos-ui-'));
+  const url = 'http://127.0.0.1:' + ui.address().port;
   t.after(() => rm(profile,{recursive:true,force:true,maxRetries:5}));
   await withDashboard(profile, url, async call => {
       await call('Emulation.setDeviceMetricsOverride', { width, height:800, mobile:width < 400, deviceScaleFactor:1 });
@@ -109,6 +109,18 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
         for (let i=0; i<100; i++) { if (await run(expression)) return; await delay(30); }
         assert.fail(expression);
       };
+      await wait("!!document.querySelector('#inspector svg .node')");
+      await run("[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories').click()");
+      await wait("[...document.querySelectorAll('summary')].some(e=>e.textContent==='owner/repo')");
+      await run("[...document.querySelectorAll('#inspector svg g.node')].find(e=>e.textContent==='Hestia executor').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+      await wait("document.querySelectorAll('article').length===9 && document.querySelector('article details')");
+      assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);
+      await call('Network.enable');
+      await call('Network.setBlockedURLs',{urls:['*/api/inspector/exchanges*']});
+      await run("document.querySelector('article button').click()");
+      await wait("document.querySelector('article').textContent.toLowerCase().includes('fetch')");
+      await call('Network.setBlockedURLs',{urls:[]});
+      await call('Page.navigate',{url:url+(embedded?'/talos/':'/dashboard')});
       await wait("!!document.querySelector('article a')");
       assert.deepEqual(await run("[...document.querySelectorAll('article .symbol')].map(e=>e.ariaLabel)"), ['working','waiting','waiting','idle']);
       assert.equal(await run("getComputedStyle(document.querySelector('.working')).animationName"), 'none');
