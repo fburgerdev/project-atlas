@@ -4,9 +4,11 @@ import { execFileSync, fork } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
 import net from 'node:net';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import * as hestiaLeases from '../../hestia/server/atlaslease.js';
 
 test('standby routes leases, blocks unsafe moves and can initiate and retry exact-checkpoint handover', {timeout:120000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'director-http-'));
@@ -27,17 +29,25 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
     urls[id] = 'http://127.0.0.1:' + listener.address().port;
     await new Promise(resolve => listener.close(resolve));
   }
+  const service = http.createServer((req,res) => res.end('device a ' + req.url)).listen(0,'127.0.0.1');
+  await once(service,'listening');
+  t.after(() => service.close());
+  const address = 'http://127.0.0.1:' + service.address().port;
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root,id);
     await fs.mkdir(dir);
+    if (id === 'a') await fs.writeFile(path.join(dir,'registry.json'),JSON.stringify({apps:[{id:'sample',name:'Sample',path:'apps/sample',installs:[{device:'a',url:address,local:true}]}],connections:[],places:[]}));
     await fs.writeFile(path.join(dir,'config.json'),JSON.stringify({dataHome:remote,handoverDevice:id,
-      director:{device:id,initialDirector:'a',peers:[peer]},handoverPeers:{[peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_TEST'}}}));
+      director:{device:id,initialDirector:'a',peers:[peer]},handoverPeers:{[peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_TEST',services:{sample:address}}}}));
     const child = fork(new URL('../server.mjs',import.meta.url),[],{windowsHide:true,silent:true,execArgv:[],
       env:{...process.env,HOME:dir,LOCALAPPDATA:dir,APP_AI_DATA:path.join(dir,'hestia'),ATLAS_DATA:dir,ATLAS_PORT:new URL(urls[id]).port,ATLAS_HANDOVER_TEST:token,ATLAS_PROJECT_REPO:'',ATLAS_RUN:'',ATLAS_LIB_UI_DIR:''}});
     children.push(child); child.stdout.resume(); child.stderr.resume();
     await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw new Error('Atlas startup failed'); })]);
   }
   const call = (id,url,method,body) => fetch(urls[id]+url,{method,headers:{'Content-Type':'application/json',Origin:urls[id]},body:body && JSON.stringify(body)});
+  const stable = urls.b + '/api/apps/sample/';
+  assert.equal((await (await call('b','/api/discovery','GET')).json()).apps.sample,stable);
+  assert.equal(await (await fetch(stable+'before')).text(),'device a /before');
   const lease = await (await call('b','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'1'}})).json();
   assert.ok(lease.granted,JSON.stringify(lease));
   const move = await call('b','/api/director/move','POST',{target:'b'});
@@ -58,12 +68,26 @@ test('standby routes leases, blocks unsafe moves and can initiate and retry exac
     assert.equal(journal.active,id === 'b');
     assert.equal(journal.owner,'b');
     assert.equal(journal.epoch,1);
+    assert.equal(await fs.readFile(path.join(root,id,'director-paired'),'utf8'),'');
   }
+  assert.equal(await (await fetch(stable+'after')).text(),'device a /after');
+  const hestiaAsk = async id => {
+    hestiaLeases.start({}, {enabled:true, url:urls[id], atlasConfigFile:path.join(root,id,'config.json')});
+    try {
+      assert.equal(hestiaLeases.requiresAuthority(),true);
+      return await hestiaLeases.ask({repo:'test/hestia',holder:{id:'thread'}});
+    } finally { hestiaLeases.stop(); }
+  };
+  assert.deepEqual(await hestiaAsk('a'),{down:true});
+  const newGrant = await hestiaAsk('b');
+  assert.equal(newGrant.granted,true);
+  await call('b','/api/leases/'+newGrant.id,'DELETE');
   const rejected = await call('b','/api/director/peer/activate','POST',{});
   assert.equal(rejected.status,403);
   const exited = once(children[1],'exit');
   children[1].kill();
   await exited;
+  assert.deepEqual(await hestiaAsk('b'),{down:true});
   const unavailable = await call('a','/api/leases','POST',{repo:'test/repo',holder:{app:'test',id:'2'}});
   assert.equal(unavailable.ok,false);
   assert.equal(JSON.parse(await fs.readFile(path.join(root,'a','leases.json'))).leases.length,0);

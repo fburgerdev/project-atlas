@@ -10,6 +10,8 @@
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
+import { createAppIntegration } from './app-integration.mjs';
+import { appOwnerLedger, initialAppOwners } from './app-ownership.mjs';
 import { createDirectorTransport } from './director-transport.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { promises as fs, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
@@ -71,6 +73,11 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; } })();
 const directorDevice = CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
 const directorPeers = CONFIG.director?.peers ?? [];
+const pairedMarker = path.join(DATA,'director-paired');
+if (directorPeers.length) {
+  try { writeFileSync(pairedMarker, '', {flag:'wx', mode:0o600, flush:true}); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+} else if (existsSync(pairedMarker)) throw new Error('Paired Atlas requires its director configuration');
 const directorFile = path.join(DATA, 'director.json');
 process.env.ATLAS_DIRECTOR_FILE = directorFile;
 const director = createDirector({
@@ -105,6 +112,7 @@ const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, stateFile: path.join(DATA, 'datahome.json'), log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init({standby:!active()}).catch((e) => { home.status.error = String(e.message || e); log('data:', home.status.error); });
 const homeReady = !!home?.status.ready;
+if (directorPeers.length && !homeReady) throw new Error('Paired Atlas requires its configured data home');
 const echoCache = path.join(DATA, 'echo-published.git');
 const echo = homeReady ? createEchoJob({
   publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output), { cacheDir: echoCache })),
@@ -119,7 +127,7 @@ const store = createStore({
 });
 
 const runner = PROJECT_REPO ? createRunner({
-  launchAllowed: name => transfers.permitsRun(name) || activating.has(name),
+  launchAllowed: async name => (transfers.permitsRun(name) || activating.has(name)) && (!appIntegration || await appIntegration.canLaunch(name)),
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
   dataFor: (name) => (homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name)),
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
@@ -214,7 +222,7 @@ function startJob(title, target, script, onDone) {
 
 /* ---------- Installing on this machine (the laptop, Windows too): Atlas runs the app itself ---------- */
 
-const selfDevice = async () => CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
+const selfDevice = async () => CONFIG.director?.device || CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
 const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app.path.split('/')[1] : null);
 
 // HTTP peers are paired in local configuration. SSH peers use Atlas's device
@@ -245,6 +253,11 @@ const peerServices = Object.fromEntries(Object.entries(configuredPeers).map(([id
 const localDevice = selfDevice;
 let runnerReady = false;
 const activating = new Set();
+const ownerLedger = directorPeers.length && homeReady ? appOwnerLedger(path.join(home.folderFor('atlas'),'app-owners.json')) : null;
+const appIntegration = directorPeers.length ? createAppIntegration({
+  director, request:(...args) => directorTransport.request(...args), ledger:ownerLedger, device:localDevice,
+  registry:readRegistry, peerServices, port:() => server.address().port, records:() => transfers.records(), activating,
+}) : null;
 const secrets = createSecrets();
 const transferData = createTransferData({
   repo: CONFIG.handoverRepo || HOME_REPO, stateDir: path.join(DATA, 'transfer-data'), secrets,
@@ -253,6 +266,7 @@ const transferData = createTransferData({
 });
 const transfers = createTransferCoordinator({
   file: path.join(DATA, 'handovers.json'), device: localDevice, peers: peerIds, request: requestTransfer,
+  ...(appIntegration && appIntegration.ownership),
   ...transferAdapters({ runner, data: transferData, activating, preflight: checkTransfer, async installed() {
     saveRunList();
     await recordLocalInstalls();
@@ -365,7 +379,15 @@ async function recordLocalInstalls() {
     (app.installs ||= []).push({ device: here, url: '', managed: true, local: true, desktop: true });
     changed = true;
   }
-  if (changed) { await writeRegistry(reg, `atlas: apps run on ${here} recorded`); probes.clear(); }
+  if (changed) {
+    if (active()) await writeRegistry(reg, `atlas: apps run on ${here} recorded`);
+    else {
+      const installs = reg.apps.flatMap(a => (a.installs || []).filter(i => i.local && i.device === here)
+        .map(i => ({id:a.id, port:i.port, desktop:i.desktop === true})));
+      await directorTransport.request(await currentDirector(),'record-installs',{installs});
+    }
+    probes.clear();
+  }
 }
 
 /* ---------- Desktop apps (Odysseus): rebuilt here when their folder in the repo changed ---------- */
@@ -1071,6 +1093,20 @@ async function control(req,res) {
         const id = directorTransport.authenticate(req);
         if (!id) return send(res,403,{error:'Paired device required'});
         const msg = JSON.parse(await readBody(req, op === 'shared' ? 23 << 20 : 2 << 20));
+        if (appIntegration?.operations.includes(op)) return send(res,200,await appIntegration.receive(id,op,msg));
+        if (op === 'record-installs') {
+          await director.run(async () => {
+            const reg = await readRegistry();
+            for (const {id:appId,port,desktop} of msg.installs) {
+              const app = reg.apps.find(a => a.id === appId);
+              if (!app || (!desktop && !(Number.isInteger(port) && port > 0 && port <= 65535))) throw new Error('Invalid peer install');
+              const entry = {device:id, managed:true, local:true, ...(desktop ? {desktop:true,url:''} : {port,url:'http://127.0.0.1:'+port+'/'})};
+              app.installs = [...(app.installs || []).filter(i => i.device !== id),entry];
+            }
+            await writeRegistry(reg,'atlas: installs on ' + id);
+          });
+          return send(res,200,{ok:true});
+        }
         if (op === 'shared') return send(res,200,await forwardShared(msg));
         if (op === 'registry') return send(res,200,await director.run(() => store.read()));
         if (op === 'move' || op === 'retry') return send(res,200,await (op === 'move' ? director.move(msg.target) : director.retry()));
@@ -1113,7 +1149,9 @@ async function handle(req, res) {
     if (!gmailAccess) return send(res, 503, { error: 'Local Gmail access unavailable' });
     return gmailAccessRoute(gmailAccess, req, res, p, server.address().port, readBody, send);
   }
+  if (appIntegration && p.startsWith('/api/apps/')) return appIntegration.routes.handle(req,res);
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
+    if (appIntegration) return discoveryRoute(req,res,p,appIntegration.routes.directory);
     return discoveryRoute(req, res, p, async () => ({
       apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
     }));
@@ -1244,6 +1282,7 @@ async function handle(req, res) {
       const job = taskJob(`Install ${plan.app.name} on ${body.device}`, async (line) => {
         if (plan.kind === 'local') {
           line(`starting ${name} from ${PROJECT_REPO}`);
+          if (appIntegration) await appIntegration.install(name);
           await runner.add(name);
           saveRunList();
         } else {
@@ -1370,6 +1409,11 @@ server.on('error', (e) => {
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
 if (active()) await store.init().catch((e) => log('data-atlas:', e.message));
+if (ownerLedger && active()) {
+  if (director.status().epoch === 0 && !existsSync(path.join(home.folderFor('atlas'),'app-owners.json')))
+    ownerLedger.initialize(initialAppOwners(await readRegistry(),transfers.records(),CONFIG.director?.appOwners));
+  else ownerLedger.snapshot();
+}
 for (const [id, target] of Object.entries((await store.read().catch(() => ({}))).deviceSsh || {})) {
   if (/^[a-z0-9][a-z0-9-]*$/.test(id) && typeof target === 'string' && /^[a-z0-9][a-z0-9.@_-]*$/i.test(target)) sshPeers.set(id, target);
 }
@@ -1401,7 +1445,7 @@ async function startRunner() {
       transfers.move(record.app, record.to, record.id).catch(error => log('handover:', record.app, error.message));
     }
   }
-  await scheduleShared(recordLocalInstalls);
+  await recordLocalInstalls().catch(e => log('installs:',e.message));
   setInterval(() => scheduleShared(() => runner.runTimers()), 60_000).unref();
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
   const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
