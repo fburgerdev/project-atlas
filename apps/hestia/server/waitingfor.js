@@ -94,7 +94,7 @@ export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDon
   try {
     results = await brain.withWriter(writer, async () => {
       try {
-        await brain.pullForWriting();
+        await brain.pullForWriting({ holderId: vault && job });
         const file = path.join(brain.brainDir(), ...brain.corePath('Waiting For.md').split('/'));
         const before = fs.readFileSync(file, 'utf8');
         const out = applyEvents(before, events);
@@ -104,6 +104,7 @@ export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDon
           const added = events.filter((e) => out.results[e.id] === 'added').map(short);
           const what = [removed.length && `answered: ${removed.join(', ')}`, added.length && `waiting on: ${added.join(', ')}`].filter(Boolean).join('; ');
           const commit = await brain.commitAndPush({
+            holderId: vault && job,
             subject: `thinking: Waiting For kept by ${source} (${what}), ${dateDMY()}`.slice(0, 200),
             body: '',
           });
@@ -111,7 +112,7 @@ export async function fileOnce({ list = hermes.waiting, done = hermes.waitingDon
         }
         return out.results;
       } catch (err) {
-        await brain.discardChanges().catch(() => {});
+        await brain.discardChanges(vault && job).catch(() => {});
         throw err;
       }
     });

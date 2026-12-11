@@ -11,7 +11,7 @@ const execute = promisify(execFile);
 export function workbenchTool({ workDir, repoDir, signal }) {
   const shape = { script: z.string(), secrets: z.array(z.string().regex(SECRET_NAME)).min(1) };
   return defineTool('run_workbench_script', 'Run a Python or Node script saved directly on this thread’s workbench with the named saved secrets as APP_SECRET_<NAME>. Pass only names. Keep values out of files and output.', shape, async (args) => {
-    if (!z.object(shape).safeParse(args).success || repoDir?.()) return fail('Requires a workbench script outside a repo session.');
+    if (!z.object(shape).safeParse(args).success || await repoDir?.()) return fail('Requires a workbench script outside a repo session.');
     const { script, secrets } = args;
     if (!/^[\w -]+\.(?:py|mjs|cjs)$/.test(script)) return fail('Use a .py, .mjs or .cjs filename on the workbench.');
     const file = path.join(workDir, script);

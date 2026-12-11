@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { DATA_DIR, log } from './config.js';
 import { git } from './git.js';
 import * as repos from './repos.js';
+import { withRepoLease } from './atlaslease.js';
 import { isAway } from './repair.js';
 
 const KIT = 'app-ytvideo-kit';
@@ -42,7 +43,7 @@ export const videoKitUrl = () => `http://localhost:${kitPort()}`;
 
 export function initVideoKit(cfg) {
   config = cfg;
-  repos.onBeforeOpen((full, title) => handover(full, title));
+  repos.onBeforeOpen(handover);
   if (config.fake || config.videoKit?.enabled === false) return;
   // A little after the start, so cloning does not slow the app's own start down.
   setTimeout(() => { start().catch((err) => log(`video kit: could not start: ${err.message}`)); }, 3000).unref?.();
@@ -155,13 +156,13 @@ export async function refresh(full) {
   if (!isVideoRepo(full)) throw new Error(`${full} is not a video repo`);
   if (repos.holder(full)) return { held: repos.holderTitle(full) };
   const { dir, base } = await repos.ensure(full);
-  return repos.serialFor(full, async () => {
+  return repos.serialFor(full, () => withRepoLease(full, null, 'exclusive', async () => {
     if (repos.holder(full)) return { held: repos.holderTitle(full) };
     if ((await git(dir, ['status', '--porcelain'])).trim()) return { held: null, dirty: true };
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`]).then(() => true, () => false);
     if (has) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);
     return { held: null };
-  });
+  }));
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -173,7 +174,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // before it gets its branch, the app asks Video Kit for it (POST /api/handover): Video Kit saves
 // all of it as one commit (a save with handover: true, let through although the thread holds the
 // repo already) and locks the writing; it asks GET /api/videokit/held until the thread is done.
-const handingOver = new Set();
+const handingOver = new Map();
 const lower = (full) => String(full || '').toLowerCase();
 export const handingOverTo = (full) => handingOver.has(lower(full));
 
@@ -184,10 +185,10 @@ export function held(full) {
 }
 
 // Before a thread starts in a video repo. Never throws: without Video Kit, nothing is kept there.
-export async function handover(full, by) {
+export async function handover(full, by, holderId) {
   if (!isVideoRepo(full) || !config || config.videoKit?.enabled === false) return null;
   if (config.fake && !config.videoKit?.port) return null;   // the tests' app: no Video Kit of this computer's
-  handingOver.add(lower(full));
+  handingOver.set(lower(full), holderId);
   try {
     const r = await fetch(`http://127.0.0.1:${kitPort()}/api/handover`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo: full, by }),
@@ -261,8 +262,9 @@ export async function save(full, files, message, { waitMs = 30 * 60_000, from = 
     if (Date.now() > until) throw new Error(`"${repos.holderTitle(full)}" is working in ${full}; saving waits until it is done`);
     await sleep(2000);
   }
-  const { dir, base } = await repos.ensure(full);
-  return repos.serialFor(full, async () => {
+  const holderId = handing && handingOver.get(lower(full));
+  const { dir, base } = await repos.ensure(full, holderId);
+  return repos.serialFor(full, () => withRepoLease(full, holderId, holderId ? 'shared' : 'exclusive', async (check) => {
     await git(dir, ['fetch', '--quiet', 'origin']).catch(() => {});
     const remote = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`]).then(() => `origin/${base}`, () => 'HEAD');
     if ((await git(dir, ['status', '--porcelain'])).trim()) {
@@ -282,6 +284,7 @@ export async function save(full, files, message, { waitMs = 30 * 60_000, from = 
         log(`video kit: not saving into ${full}, changed on main meanwhile: ${stale.join(', ')}`);
         throw new StaleError(stale);
       }
+      await check();
       for (const f of list) {
         const p = path.join(dir, ...f.path.split('/'));
         if (f.content === null) fs.rmSync(p, { force: true });
@@ -292,6 +295,7 @@ export async function save(full, files, message, { waitMs = 30 * 60_000, from = 
       if (staged) await git(dir, [...(await repos.identityFor(dir)), 'commit', '--quiet', '--no-verify', '-m', message || 'Video Kit: saved']);
       const ahead = remote === 'HEAD' ? 1 : Number((await git(dir, ['rev-list', '--count', `${remote}..HEAD`]).catch(() => '0')).trim());
       if (!ahead) return { commit: null };
+      await check();
       try {
         await git(dir, ['push', '--quiet', 'origin', `HEAD:refs/heads/${base}`], { timeout: 180_000 });
         await git(dir, ['fetch', '--quiet', 'origin']).catch(() => {});
@@ -305,9 +309,10 @@ export async function save(full, files, message, { waitMs = 30 * 60_000, from = 
           return { commit: (await git(dir, ['rev-parse', '--short', 'HEAD'])).trim(), pushed: false };
         }
         // GitHub moved on meanwhile: start again from there with the same files.
+        await check();
         await git(dir, ['fetch', '--quiet', 'origin']);
         await git(dir, ['reset', '--quiet', '--hard', remote]);
       }
     }
-  });
+  }));
 }

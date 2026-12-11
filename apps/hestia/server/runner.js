@@ -103,7 +103,7 @@ async function beginFiling(threadId, thread, activity) {
   const giveBack = await brain.takeWriter(`the thread "${thread.title}"`, { onWait: (who) => activity(`Waiting for ${who}`) });
   try {
     activity('Getting the vault up to date');
-    await brain.pullForWriting();
+    await brain.pullForWriting({ holderId: threadId });
   } catch (err) {
     giveBack();
     if (vault) repos.release(vault, threadId);
@@ -120,17 +120,18 @@ async function beginFiling(threadId, thread, activity) {
         if (ok) {
           activity('Filing into the brain');
           out = await brain.commitAndPush({
+            holderId: threadId,
             subject: `thinking: answers in the brain update, ${dateDMY()}`,
             body: store.getThread(threadId)?.sessionProvider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai thread ${threadId}`,
           }) || { nothing: true };
           const t = store.getThread(threadId);
           if (t) store.updateThread(threadId, { extractedCount: Math.max(t.extractedCount || 0, upTo), extractedAt: Date.now() });
         } else {
-          await brain.discardChanges();
+          await brain.discardChanges(threadId);
         }
       } catch (err) {
         log(`thread "${thread.title}": what it filed could not be committed: ${err.stack || err.message}`);
-        await brain.discardChanges().catch(() => {});
+        await brain.discardChanges(threadId).catch(() => {});
         out = { error: err.message };
       } finally {
         giveBack();
@@ -927,7 +928,7 @@ async function runTurn(threadId, prompt) {
     const from = path.resolve(workDir, String(given || ''));
     const inside = (root) => { if (!root) return false; const rel = path.relative(root, from); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
     // A deliverable built in the repo this turn opened can be shown too: it is only copied.
-    const repo = repoDir();
+    const repo = await repoDir();
     if (!inside(workDir) && !inside(artifactsDir) && !inside(repo)) throw new Error(`Only files on the workbench (${workDir}), in the artifacts folder${repo ? ` or in the repo this turn opened (${repo})` : ''} can be shown. Pass such a file to show_file; copying it into the artifacts folder with a command does not show it.`);
     if (inside(repo) && path.relative(repo, from).split(path.sep)[0] === '.git') throw new Error('Files inside .git cannot be shown.');
     if (!fs.existsSync(from) || !fs.statSync(from).isFile()) throw new Error(`There is no file at ${from}.`);
@@ -1009,9 +1010,12 @@ async function runTurn(threadId, prompt) {
   // opens it (or any other repo of Florian's) when the work needs the code. Opening it
   // takes it for this turn: alone, or, in a repo that lets threads work side by side,
   // shared with the others unless Claude asks for it alone (repos.js).
-  const repoDir = () => {
+  const repoDir = async () => {
+    if (filing) await repos.assertLease(repos.vaultRepo(config.brainRepo), threadId);
     const t = store.getThread(threadId);
-    return t?.repo && repos.holds(t.repo, threadId) ? repos.dirFor(threadId, t.repo) : null;
+    if (!t?.repo || !repos.holds(t.repo, threadId)) return null;
+    await repos.assertLease(t.repo, threadId);
+    return repos.dirFor(threadId, t.repo);
   };
   // What the file tools may do in the shared folders of the repo this turn holds (agent.js).
   const repoShared = () => {
@@ -1076,8 +1080,13 @@ async function runTurn(threadId, prompt) {
         while (ship.isShipping(threadId) && !abort.signal.aborted) await new Promise((r) => setTimeout(r, 500));
       }
       // Cloned or fetched first, so the lock knows whether the repo lets threads work side by side.
-      await repos.ensure(full);
-      const mode = exclusive ? 'exclusive' : 'shared';
+      let mode = exclusive ? 'exclusive' : 'shared';
+      try { await repos.ensure(full, threadId); } catch (err) {
+        // The metadata fetch also needs a lease on paired devices. Queue normally
+        // if it cannot run, taking the exclusive form until settings are known.
+        if (err.code !== 'ATLAS_REPO_BUSY') throw err;
+        mode = 'exclusive';
+      }
       const got = await repos.acquire(full, threadId, { mode, wait: false });
       if (!got) {
         const who = repos.holderName(full, threadId) || 'a thread that asked before';

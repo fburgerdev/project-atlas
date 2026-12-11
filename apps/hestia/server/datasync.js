@@ -22,6 +22,8 @@ import path from 'node:path';
 import { CONFIG_FILE, DATA_DIR, THREADS_DIR, log } from './config.js';
 import { redact, refreshSecrets, secretNames, secretsVersion } from './secrets.js';
 import { git, gitOk } from './git.js';
+import { withRepoLease } from './atlaslease.js';
+import { vaultRepo } from './repos.js';
 import { adoptRewritten, forgetOld, moveBranch, rewriteWithout, wasRewritten } from './purge.js';
 import { events, redactThreadsInMemory } from './store.js';
 
@@ -377,7 +379,8 @@ export function saveNow(reason = 'state') {
           : 1;
         if (ahead > 0) {
           await pushTakingIn(
-            () => git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`]),
+            () => withRepoLease(vaultRepo(config.dataRepo), null, 'exclusive',
+              () => git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`])),
             async () => {
               if (!(await fetchOrigin())) return false;
               if (await mergeRemote()) reload();
@@ -421,13 +424,16 @@ export function saveNow(reason = 'state') {
 // Returns { done, changed, reason }.
 export function purgeHistory(paths) {
   if (!status.enabled) return Promise.resolve({ done: false, reason: 'The app data is not saved to GitHub here.' });
-  return serial(async () => {
+  return serial(() => withRepoLease(vaultRepo(config.dataRepo), null, 'exclusive', async check => {
     const branch = config.dataBranch;
     await commitLocal('state');
     if (!(await fetchOrigin())) return { done: false, reason: 'GitHub is not reachable.' };
     if (await mergeRemote()) reload();
     const ahead = Number((await git(DATA_DIR, ['rev-list', '--count', `origin/${branch}..HEAD`])).trim());
-    if (ahead) await git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`], { timeout: 600_000 });
+    if (ahead) {
+      await check();
+      await git(DATA_DIR, ['push', '--quiet', 'origin', `HEAD:${branch}`], { timeout: 600_000 });
+    }
     await fetchOrigin();
     const old = (await git(DATA_DIR, ['rev-parse', 'HEAD'])).trim();
     if (old !== (await git(DATA_DIR, ['rev-parse', `origin/${branch}`])).trim()) return { done: false, reason: 'GitHub and this computer do not agree yet.' };
@@ -435,6 +441,7 @@ export function purgeHistory(paths) {
     const { tip, changed } = await rewriteWithout(DATA_DIR, branch, paths);
     if (!changed) return { done: true, changed: 0 };
     // Only over the version just checked: if the other computer saved in between, nothing happens.
+    await check();
     await git(DATA_DIR, ['push', '--quiet', `--force-with-lease=refs/heads/${branch}:${old}`, 'origin', `${tip}:refs/heads/${branch}`], { timeout: 600_000 });
     await moveBranch(DATA_DIR, branch, tip, old);
     await fetchOrigin();
@@ -443,7 +450,7 @@ export function purgeHistory(paths) {
     log(`app data: the saved history was rewritten without them (${changed} commit(s) changed)`);
     for (const fn of pushed) { try { fn(); } catch { /* never in the way */ } }
     return { done: true, changed };
-  }).then((r) => { if (r.changed) serial(() => forgetOld(DATA_DIR)).catch(() => {}); return r; });
+  })).then((r) => { if (r.changed) serial(() => forgetOld(DATA_DIR)).catch(() => {}); return r; });
 }
 
 // What is here but not on GitHub yet: changed files, and commits not pushed.

@@ -35,6 +35,7 @@ import { DATA_DIR, log } from './config.js';
 import { git } from './git.js';
 import * as store from './store.js';
 import * as atlas from './atlaslease.js';
+export { assertLease } from './atlaslease.js';
 import * as brain from './brain.js';
 
 let config;
@@ -106,9 +107,9 @@ async function ensureVault() {
 }
 
 // Clones the repo if it is not here yet, otherwise fetches. Returns its folder and main branch.
-export function ensure(full) {
+export function ensure(full, holderId) {
   if (isDataRepo(full)) return Promise.reject(new Error(`${full} is written only by Atlas. To change the vault, open it as \`brain\`.`));
-  return serial(full, async () => {
+  return serial(full, () => atlas.withRepoLease(full, holderId, 'shared', async (check) => {
     if (vaultAtlas(full)) return ensureVault();
     const dir = dirOf(full);
     if (!fs.existsSync(path.join(dir, '.git'))) {
@@ -125,11 +126,11 @@ export function ensure(full) {
     } else {
       await git(dir, ['fetch', '--quiet', '--prune', 'origin']).catch((err) => log(`repos: fetch ${full} failed: ${err.message}`));
     }
-    await startEmpty(dir, full);
+    await startEmpty(dir, full, check);
     const base = await defaultBranch(dir);
     await loadSettings(dir, full, base);
     return { dir, base };
-  });
+  }));
 }
 
 // ---------- the repo's own settings: .app/repo.json on its main branch ----------
@@ -206,7 +207,7 @@ async function loadSettings(dir, full, base) {
 // be branched off it, pushed to it or merged into it. The app gives it one, an empty
 // commit on main, and pushes it, so the repo works like any other from then on. Only when
 // GitHub really has no branch at all; a repo with history is never touched.
-async function startEmpty(dir, full) {
+async function startEmpty(dir, full, check) {
   const remoteBranches = (await git(dir, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes/origin/']).catch(() => '')).trim();
   if (remoteBranches) return;
   const onGithub = (await git(dir, ['ls-remote', '--heads', 'origin'], { timeout: 60_000 }).catch(() => null));
@@ -217,6 +218,7 @@ async function startEmpty(dir, full) {
     await git(dir, [...(await identity(dir)), 'commit', '--quiet', '--allow-empty', '--no-verify', '-m', 'Start']);
   }
   const branch = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+  await check();
   await git(dir, ['push', '--quiet', '-u', 'origin', `${branch}:refs/heads/${branch}`], { timeout: 180_000 });
   await git(dir, ['remote', 'set-head', 'origin', branch]).catch(() => {});
   log(`repos: ${full} was empty; gave it a first commit on ${branch}`);
@@ -307,6 +309,7 @@ const leasePath = (full, id) => { try { return isJob(id) ? dirOf(full) : dirFor(
 // An entry leaves the queue without being given the repo: its Atlas lease (asked, waiting or
 // granted) is given back.
 function leave(L, entry) {
+  clearTimeout(entry.lease?.retry);
   L.queue = L.queue.filter((q) => q !== entry);
   if (entry.lease?.id) atlas.withdraw(entry.lease.id);
   entry.lease = null;
@@ -325,9 +328,24 @@ function atlasReady(L, head) {
   if (a) return false; // asked, or waiting at Atlas: its answer pumps again
   const lease = { state: 'asking', id: null };
   head.lease = lease;
+  const unavailable = () => {
+    if (head.lease !== lease) return;
+    if (lease.id) { atlas.withdraw(lease.id); lease.id = null; }
+    if (!atlas.requiresAuthority()) { lease.state = 'local'; pump(L); return; }
+    if (head.noWait) {
+      leave(L, head);
+      head.resolve?.(false);
+      pump(L);
+      return;
+    }
+    lease.retry = setTimeout(() => {
+      if (head.lease === lease) { head.lease = null; pump(L); }
+    }, 2000);
+    lease.retry.unref?.();
+  };
   atlas.ask({ repo: L.full, holder: leaseHolder(head.id), kind: head.mode, path: leasePath(L.full, head.id) }).then((r) => {
     if (head.lease !== lease) { if (r.id) atlas.withdraw(r.id); return; } // the entry is gone, or went on without Atlas
-    if (r.down) lease.state = 'local';
+    if (r.down) return unavailable();
     else if (r.granted) { lease.state = 'granted'; lease.id = r.id; }
     else {
       lease.state = 'queued';
@@ -342,14 +360,14 @@ function atlasReady(L, head) {
       }
       atlas.watch(r.id, {
         onGranted: () => { if (head.lease === lease) { lease.state = 'granted'; pump(L); } },
-        onDown: () => { if (head.lease === lease) { atlas.withdraw(lease.id); lease.state = 'local'; lease.id = null; pump(L); } },
+        onDown: unavailable,
         onGone: () => { if (head.lease === lease) { head.lease = null; pump(L); } }, // expired at Atlas: asked again
       });
     }
     pump(L);
   }, (err) => {
     log(`repos: asking Atlas for ${L.full} failed: ${err.message}`);
-    if (head.lease === lease) { lease.state = 'local'; pump(L); }
+    unavailable();
   });
   return false;
 }
@@ -398,7 +416,7 @@ export function acquire(full, id, { wait = true, timeoutMs = 0, mode = 'exclusiv
   const want = formFor(full, mode);
   prune(L);
   if (L.holders.has(id)) {
-    if (want === 'shared' || L.mode === 'exclusive') return Promise.resolve(true);
+    if (want === 'shared' || L.mode === 'exclusive') return atlas.assertLease(full, id).then(() => true);
     // Holds it shared and wants it alone: back into the queue like anyone else.
     release(full, id);
   }
@@ -846,11 +864,12 @@ const mainUser = new Map(); // repo key -> the thread that works in the main cop
 // `current: false`: the app's own use of a repo the thread is not in now (ship.js merging the
 // work of a repo it left in the same turn): the thread stays in the repo it is in.
 export async function openFor(threadId, full, { exclusive = false, check = true, current = true } = {}) {
+  await atlas.assertLease(full, threadId);
   const thread = store.getThread(threadId);
   assertExecution(thread);
-  let { dir, base } = await ensure(full);
-  if (beforeOpen && (await beforeOpen(full, thread?.title || '').catch(() => null))?.saved?.length) {
-    ({ dir, base } = await ensure(full));   // main moved on with that commit: the thread starts from it
+  let { dir, base } = await ensure(full, threadId);
+  if (beforeOpen && (await beforeOpen(full, thread?.title || '', threadId).catch(() => null))?.saved?.length) {
+    ({ dir, base } = await ensure(full, threadId));   // main moved on with that commit: the thread starts from it
   }
   // A stack's subthread starts from the stack's branch and goes back into it (server/stack.js).
   if (thread?.stackBase) base = thread.stackBase;
@@ -896,6 +915,7 @@ const openedPatch = (threadId, full, branch, base, current) => (current
 function openMain(threadId, full, dir, base, { share, current = true }) {
   const thread = store.getThread(threadId);
   return serial(full, async () => {
+    await atlas.assertLease(full, threadId);
     const on = await currentBranch(dir);
     const { branch, from } = await pickBranch(dir, thread, threadId, full, base);
     // What is left uncommitted goes onto the branch that is checked out: this thread's own
@@ -913,6 +933,7 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
   const thread = store.getThread(threadId);
   const wt = worktreeOf(full, threadId);
   return serial(full, async () => {
+    await atlas.assertLease(full, threadId);
     const { branch, from } = await pickBranch(mainDir, thread, threadId, full, base);
     const known = (await worktreeList(mainDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
@@ -942,6 +963,7 @@ function openVaultWorktree(threadId, full, rootDir, base, { current = true } = {
   const wt = worktreeOf(full, threadId);
   const prefix = config.vaultPrefix;
   return serial(full, () => brain.vaultGit(async () => {
+    await atlas.assertLease(full, threadId);
     const { branch, from } = await pickBranch(rootDir, thread, threadId, full, base);
     const known = (await worktreeList(rootDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
@@ -976,7 +998,8 @@ async function mergeVault(threadId, thread, full, base, current) {
     const ahead = (await git(root, ['rev-list', '--count', `origin/${base}..${branch}`])).trim();
     if (ahead === '0') throw new Error('There is nothing on this branch that main does not have.');
     try {
-      await brain.publishBranch(branch, `Merge "${thread.title}" (${branch})`);
+      await atlas.assertLease(full, threadId);
+      await brain.publishBranch(branch, `Merge "${thread.title}" (${branch})`, threadId);
     } catch (err) {
       if (/did not go cleanly/i.test(err.message)) throw new Error(CLASH(base));
       throw err;
@@ -997,7 +1020,7 @@ async function mergeVault(threadId, thread, full, base, current) {
 // the shared stores are taken out first, by the app, so nothing deletes through them.
 export async function dropWorktree(full, threadId) {
   if (!fs.existsSync(worktreeOf(full, threadId))) return;
-  await serial(full, () => removeWorktree(full, threadId));
+  await serial(full, () => atlas.withRepoLease(full, threadId, 'shared', () => removeWorktree(full, threadId)));
 }
 
 // The same, for code already inside the repo's queue.
@@ -1041,6 +1064,7 @@ export async function saveWork(threadId) {
   const dir = dirFor(threadId, full);
   await serial(full, async () => {
     if (await currentBranch(dir) !== branch) return;
+    await atlas.assertLease(full, threadId);
     if (await commitLeftovers(dir, `Work in progress: ${title}`)) log(`repos: committed leftovers of "${title}" in ${full}`);
   }).catch((err) => log(`repos: could not save work in ${full}: ${err.message}`));
   const found = await breaches(threadId).catch((err) => { log(`repos: could not check the shared folders of ${full}: ${err.message}`); return []; });
@@ -1071,6 +1095,7 @@ export async function autoPush(threadId) {
     if (remote === has) return false;
     const ahead = Number((await git(dir, ['rev-list', '--count', `origin/${repoMain || 'main'}..${branch}`]).catch(() => '0')).trim());
     if (!ahead && !remote) return false; // a fresh branch with nothing on it yet
+    await atlas.assertLease(full, threadId);
     await git(dir, ['push', '--quiet', '-u', 'origin', branch], { timeout: 180_000 });
     log(`repos: pushed ${branch} to ${full} by itself`);
     return true;
@@ -1151,13 +1176,14 @@ export async function push(threadId) {
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Push when it is done.');
   if (vaultAtlas(thread.repo)) throw new Error('The vault\'s branches are not pushed: the app hands this one to Atlas when it merges it.');
   const dir = dirFor(threadId, thread.repo);
-  return serial(thread.repo, async () => {
+  return serial(thread.repo, () => atlas.withRepoLease(thread.repo, threadId, 'shared', async (check) => {
     if ((await currentBranch(dir)) === thread.repoBranch) await commitLeftovers(dir, `Work in progress: ${thread.title}`);
+    await check();
     assertExecution(thread);
     await git(dir, ['push', '--quiet', '-u', 'origin', thread.repoBranch], { timeout: 180_000 });
     log(`repos: pushed ${thread.repoBranch} to ${thread.repo}`);
     return compareUrl(thread.repo, thread.repoMain || 'main', thread.repoBranch);
-  });
+  }));
 }
 
 // Each target advances in order. Separate stack branches can wait on CI concurrently.
@@ -1185,6 +1211,7 @@ export async function catchUp(threadId, { full: which = '', base: main = '' } = 
   const base = main || (isCurrent(thread, full) && thread.repoMain) || 'main';
   return serial(full, async () => {
     if (!(await hasRef(dir, `refs/remotes/origin/${base}`))) return false;
+    await atlas.assertLease(full, threadId);
     if (await git(dir, ['merge-base', '--is-ancestor', `origin/${base}`, 'HEAD']).then(() => true, () => false)) return false;
     try {
       await git(dir, [...(await identity(dir)), 'merge', '--quiet', '--no-edit', '-m', `Bring ${base} into "${thread.title}" before merging`, `origin/${base}`]);
@@ -1221,7 +1248,7 @@ export async function publishChecked(dir, branch, { base, head, tip }, beforePus
   // Both refs change together. A push from a second Hestia instance during CI
   // invalidates the candidate, even if it moved only the source branch.
   await git(dir, ['merge-base', '--is-ancestor', tip, head]);
-  beforePush();
+  await beforePush();
   await git(dir, ['push', '--quiet', '--atomic',
     `--force-with-lease=refs/heads/${base}:${tip}`,
     `--force-with-lease=refs/heads/${branch}:${head}`,
@@ -1243,12 +1270,13 @@ export async function merge(threadId, { locked = false, full: which = '', checke
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Merge when it is done.');
   if (!(await acquire(full, threadId, { wait: false, mode: 'shared' }))) throw new Error(`${(holderName(full, threadId) || 'A thread waiting to work in it alone').replace(/^the /, 'The ')} ${holders(full).length ? 'is working' : 'goes first'} in ${full} right now. Merge when it is done.`);
   try {
-    const { dir, base: main } = await ensure(full);
+    const { dir, base: main } = await ensure(full, threadId);
     if (vaultAtlas(full)) return await mergeVault(threadId, thread, full, main, current);
     // A stack's subthread merges into the stack's branch, not into main (server/stack.js).
     const base = thread.stackBase || main;
     const parallel = isParallel(full);
     const run = () => serial(full, async () => {
+      await atlas.assertLease(full, threadId);
       const branch = branchIn(thread, full);
       const own = dirFor(threadId, full);
       const apart = own !== dir; // the thread has a worktree of its own
@@ -1261,11 +1289,13 @@ export async function merge(threadId, { locked = false, full: which = '', checke
         if (head !== checked.head || base !== checked.base || store.getThread(threadId)?.state === 'working') {
           throw new Error('The branch changed during testing. The merge needs a fresh check.');
         }
-        await publishChecked(dir, branch, checked, () => {
+        await publishChecked(dir, branch, checked, async () => {
+          await atlas.assertLease(full, threadId);
           assertExecution(store.getThread(threadId));
-          beforePush?.();
+          await beforePush?.();
         });
       } else {
+        await atlas.assertLease(full, threadId);
         const at = parallel ? await mergeTree(full, base) : dir;
         if (!parallel) await git(dir, ['checkout', '--quiet', '-B', base, `origin/${base}`]);
         try {
@@ -1275,11 +1305,15 @@ export async function merge(threadId, { locked = false, full: which = '', checke
           if (!parallel) await git(dir, ['checkout', '--quiet', branch]).catch(() => {});
           throw new Error(CLASH(base));
         }
+        await atlas.assertLease(full, threadId);
         await git(at, ['push', '--quiet', 'origin', parallel ? `HEAD:refs/heads/${base}` : base], { timeout: 180_000 });
       }
       if (parallel) await git(dir, ['fetch', '--quiet', 'origin']).catch(() => {});
       const pushed = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then(() => true, () => false);
-      if (!checked && pushed) await git(dir, ['push', '--quiet', 'origin', '--delete', branch]).catch(() => {});
+      if (!checked && pushed) {
+        await atlas.assertLease(full, threadId);
+        await git(dir, ['push', '--quiet', 'origin', '--delete', branch]).catch(() => {});
+      }
       // The branch goes once nothing has it checked out: its worktree goes, or the main copy
       // goes back to main (only this thread works there while its branch is checked out).
       if (apart) await removeWorktree(full, threadId);
@@ -1303,14 +1337,15 @@ export async function merge(threadId, { locked = false, full: which = '', checke
 // ---------- stacks: a branch the subthreads of one lead thread merge into ----------
 
 // The stack's branch, made on GitHub from main as it is now, unless it is there already.
-export async function startStackBranch(full, branch) {
+export async function startStackBranch(full, branch, holderId) {
   if (vaultAtlas(full)) throw new Error('The vault takes no stack: its branches go into main through Atlas.');
-  const { dir, base } = await ensure(full);
-  await serial(full, async () => {
+  const { dir, base } = await ensure(full, holderId);
+  await serial(full, () => atlas.withRepoLease(full, holderId, 'shared', async (check) => {
     if (await hasRef(dir, `refs/remotes/origin/${branch}`)) return;
+    await check();
     await git(dir, ['push', '--quiet', 'origin', `refs/remotes/origin/${base}:refs/heads/${branch}`], { timeout: 180_000 });
     await git(dir, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
-  });
+  }));
   log(`repos: started the stack branch ${branch} in ${full} from ${base}`);
   return { base };
 }
@@ -1319,7 +1354,7 @@ export async function startStackBranch(full, branch) {
 export async function syncBranch(full, branch) {
   await ensure(full);
   const dir = dirOf(full);
-  return serial(full, async () => {
+  return serial(full, () => atlas.withRepoLease(full, null, 'shared', async (check) => {
     if (!(await hasRef(dir, `refs/remotes/origin/${branch}`))) return false;
     const out = await git(dir, ['worktree', 'list', '--porcelain']).catch(() => '');
     let at = null;
@@ -1328,10 +1363,11 @@ export async function syncBranch(full, branch) {
       if (l.startsWith('worktree ')) cur = l.slice(9).trim();
       if (l.trim() === `branch refs/heads/${branch}`) at = cur;
     }
+    await check();
     if (at) await git(at, ['merge', '--ff-only', '--quiet', `origin/${branch}`]).catch(() => {});
     else await git(dir, ['branch', '-f', branch, `origin/${branch}`]);
     return true;
-  });
+  }));
 }
 
 // How many commits `branch` has that `base` on GitHub does not; -1 when either is missing.
@@ -1370,10 +1406,11 @@ function token() {
   });
 }
 
-async function github(method, url, body) {
+async function github(method, url, body, check = () => {}) {
   if (config.fake && process.env.APP_AI_FAKE_GITHUB === '1') return fakeGithub(method, url, body);
   const t = await token();
   if (!t) throw new Error('No GitHub token on this machine. Add "github": { "token": "…" } to config.json (docs/repos.md).');
+  await check();
   const res = await fetch(`https://api.github.com${url}`, {
     method,
     headers: { Authorization: `Bearer ${t}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -1385,7 +1422,12 @@ async function github(method, url, body) {
 }
 
 // For ship.js: GitHub's answer as JSON, or as text (a job's log).
-export const githubApi = (method, url, body) => github(method, url, body);
+export function githubApi(method, url, body, holderId) {
+  if (method === 'GET') return github(method, url, body);
+  const full = /^\/repos\/([\w.-]+\/[\w.-]+)\//.exec(url)?.[1];
+  if (!full) throw Error('A repository is required for a GitHub mutation.');
+  return atlas.withRepoLease(full, holderId, 'shared', check => github(method, url, body, check));
+}
 export async function githubText(url) {
   if (config.fake && process.env.APP_AI_FAKE_GITHUB === '1') return String(fakeGithub('GET', url) || '');
   const t = await token();
@@ -1419,7 +1461,16 @@ export async function rename(fromInput, toName) {
   const name = String(toName || '').trim();
   if (!/^[\w.-]+$/.test(name)) throw new Error(`"${toName}" is not a valid repo name: letters, digits, "-", "_" and "." only.`);
   const k = key(from);
-  const data = await github('PATCH', `/repos/${from}`, { name });
+  const target = `${from.split('/')[0]}/${name}`;
+  return atlas.withRepoLease(from, null, 'exclusive', checkSource => {
+    if (key(target) === k) return renameGranted(from, name, k, checkSource);
+    return atlas.withRepoLease(target, null, 'exclusive', checkTarget =>
+      renameGranted(from, name, k, async () => { await checkSource(); await checkTarget(); }));
+  });
+}
+
+async function renameGranted(from, name, k, check) {
+  const data = await github('PATCH', `/repos/${from}`, { name }, check);
   const to = data.full_name || `${from.split('/')[0]}/${name}`;
   await serial(from, async () => {
     const was = dirOf(from);
@@ -1475,7 +1526,8 @@ export async function rename(fromInput, toName) {
 
 export async function create(name, { isPrivate = true, description = '' } = {}) {
   if (!/^[\w.-]+$/.test(String(name || ''))) throw new Error(`"${name}" is not a valid repo name.`);
-  const data = await github('POST', '/user/repos', { name, private: isPrivate !== false, description: String(description || ''), auto_init: true });
+  const data = await atlas.withRepoLease(`${owner()}/${name}`, null, 'exclusive', check =>
+    github('POST', '/user/repos', { name, private: isPrivate !== false, description: String(description || ''), auto_init: true }, check));
   listCache.at = 0;
   log(`repos: created ${data.full_name}`);
   return data.full_name;
@@ -1484,7 +1536,7 @@ export async function create(name, { isPrivate = true, description = '' } = {}) 
 export async function describe(input, description) {
   const full = repoName(input);
   if (!full) throw new Error(`"${input}" is not a repo name.`);
-  await github('PATCH', `/repos/${full}`, { description: String(description || '') });
+  await atlas.withRepoLease(full, null, 'shared', check => github('PATCH', `/repos/${full}`, { description: String(description || '') }, check));
   return full;
 }
 
