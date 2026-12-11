@@ -30,6 +30,7 @@ import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
+import { lyraLoopback } from './lyra-loopback.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
@@ -186,11 +187,13 @@ const store = createStore({
 });
 
 const runner = PROJECT_REPO ? createRunner({
+  checkPort: checkWorkerPort,
   launchAllowed: async name => {
     if (name === 'lyra' && lyraManaged) {
       if (!lyra?.mayRun() || !(transfers.permitsRun(name) || activating.has(name))) return false;
       await verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit });
       await verifyLyraRuntime('source');
+      await lyraNavigation?.setEnabled(false);
       return true;
     }
     if (home && !homeReady) return false;
@@ -476,6 +479,22 @@ async function localLyraHealth() {
     return { healthy: false };
   await lyra.verifyLogin();
   return { healthy: await runner.health('lyra') };
+}
+const lyraNavigation = lyra && lyraLoopback({
+  port: localManifest({ path: 'apps/lyra' })?.port || 4800, log,
+  resolve: async () => {
+    const state = await lyraRouteState();
+    return state.owner !== directorDevice && state.url;
+  },
+});
+function refreshLyraNavigation() {
+  const state = lyra?.status();
+  return lyraNavigation?.setEnabled(Boolean(state?.prepared && state.owner !== directorDevice &&
+    !runner.transfer.inspect('lyra').running));
+}
+async function checkWorkerPort(name, port) {
+  if (name === 'lyra' && lyraNavigation?.ownsPort(port)) return;
+  await assertPortFree(port);
 }
 async function lyraRouteState() {
   const state = { ...(lyra?.status() || { prepared: false }), publication: home?.status.publication,
@@ -776,6 +795,7 @@ async function probe(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
+      if (res.headers.has('x-atlas-loopback')) return 'down';
       if (res.status < 500) return 'up';
     } catch {}
   }
@@ -1379,7 +1399,7 @@ async function handle(req, res) {
           if (state.supported && !state.running) {
             const app = (await readRegistry()).apps.find(entry => folderOf(entry) === message.app);
             if (!app || !localManifest(app)?.port) throw new Error('Cannot verify third device port');
-            await assertPortFree(localManifest(app).port);
+            await checkWorkerPort(message.app, localManifest(app).port);
           }
           return send(res, 200, {idle:state.supported && !state.running && (!record || record.phase === 'away')});
         }
@@ -1660,6 +1680,10 @@ async function startRunner() {
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
+  if (lyraNavigation) {
+    await refreshLyraNavigation();
+    setInterval(refreshLyraNavigation, 1000).unref();
+  }
   const here = await localDevice();
   for (const record of Object.values(transfers.records())) {
     if (record.from === here && ['checking', 'stopping', 'publishing', 'sending'].includes(record.phase)) {

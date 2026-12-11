@@ -93,6 +93,13 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
       headers:{'Content-Type':'application/json',Origin:origins[id]},body:JSON.stringify(body)});
     const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
   }
+  async function assertWorkerStopped(id) {
+    let response;
+    try { response = await fetch(services[id] + '/api/health'); }
+    catch (error) { assert.equal(error.cause?.code, 'ECONNREFUSED'); return; }
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get('x-atlas-loopback'), 'lyra');
+  }
   for (const id of (install ? ['a'] : ['a','b'])) {
     for (let i=0; i<100; i++) {
       try {
@@ -124,7 +131,7 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     for (let click = 0; click < 2; click++) {
       await installOn('echo','b');
       assert.equal((await fetch(services.a + '/api/health')).ok,true);
-      await assert.rejects(fetch(services.b + '/api/health'));
+      await assertWorkerStopped('b');
       const standby = JSON.parse(await fs.readFile(path.join(root,'b','lyra-peer.json')));
       assert.equal(standby.owner,'a');
       assert.equal(standby.prepared,true);
@@ -149,8 +156,8 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
   });
   assert.equal(acquired.phase,'away');
   assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.a+'/api/health'));
+  await assertWorkerStopped('a');
   await post('a','move',{app:'lyra',bringBack:acquired.id});
   assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.b+'/api/health'));
+  await assertWorkerStopped('b');
 });
