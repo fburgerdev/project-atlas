@@ -32,17 +32,25 @@ export function launcherAction(app, live, runners = []) {
     const lyra = live.handovers.lyra;
     return lyra.url ? { label: 'Open', url: lyra.url, device: lyra.owner } : { label: 'Details' };
   }
-  const transfer = live.handovers?.records?.[app.path?.split('/')[1]];
+  const name = app.path?.split('/')[1] || app.id;
+  const transfer = live.handovers?.records?.[name];
+  const here = live.selfDevice || live.devices.find(d => d.self)?.id;
+  const owner = live.handovers?.owners?.[name];
+  if (owner && owner !== here) {
+    const install = app.installs?.find(i => i.device === owner && !i.local && i.url && URL.canParse(i.url)
+      && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(i.url).hostname));
+    const url = live.handovers.services?.[owner]?.[name] || install?.url;
+    return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: owner } : { label: 'Details' };
+  }
   if (transfer && !['here', 'checking'].includes(transfer.phase)) {
-    const url = transfer.phase === 'away' && live.handovers.services?.[transfer.to]?.[transfer.app];
+    const url = !owner && transfer.phase === 'away' && live.handovers.services?.[transfer.to]?.[transfer.app];
     return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: transfer.to } : { label: 'Details' };
   }
   const installs = app.installs || [];
-  const here = live.selfDevice || live.devices.find(d => d.self)?.id;
   const local = installs.find(i => i.device === here);
   const runner = runners.find(r => app.path === 'apps/' + r.name);
   const probe = i => live.probes?.[installKey(app.id, i.device)];
-  const reachable = [local, ...installs].find(i => i && /^https?:\/\//i.test(i.url) && probe(i) === 'up');
+  const reachable = (owner ? [local] : [local, ...installs]).find(i => i && /^https?:\/\//i.test(i.url) && probe(i) === 'up');
   if (reachable) return { label: 'Open', url: reachable.url, device: reachable.device };
   if (local?.desktop && probe(local) === 'up') return { label: 'Open', desktop: true, device: here };
   if (runner?.state === 'up' && runner.port)
