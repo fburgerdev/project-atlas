@@ -114,10 +114,8 @@ rights. Worktrees, shared folders and the merge queue stay here in `server/repos
   same parking after `repoWaitMs`, the same start by itself once Atlas grants it. Hestia polls a
   waiting lease every 2 s and renews a held one every 30 s; Atlas drops a lease not renewed for
   2 minutes, so a crashed Hestia never blocks a repo for long.
-- **Atlas down changes nothing.** When Atlas does not answer within 2 s, Hestia logs it once and
-  goes on with its own lock alone, as before Atlas had leases; it looks again every 30 s, and
-  once Atlas answers, registers there what it holds. Off in tests and fake mode, and with
-  `ATLAS_URL=off` or `"atlas": false` in `config.json`.
+- **Standalone installations** continue under Hestia's local lock during an Atlas outage and register held repos when Atlas returns.
+- **Paired installations** require a live director and a current grant. Hestia checks the local Atlas configuration for director peers. Set `atlas.multiDevice: true` in Hestia's config or `ATLAS_MULTI_DEVICE=1` in its service environment when the two services have separate config locations. The local Atlas status endpoint `GET /api/director` identifies the device, owner, active state and epoch. Repository commands, file edits and publication recheck the grant. An inactive director, a changed epoch, an expired lease or a disconnect pauses execution. Queued requests retry while the thread waits.
 - Atlas's **Repos** view shows who holds which repo, shared or alone, since when, and who waits.
 
 ## Stacks: one thread leading several

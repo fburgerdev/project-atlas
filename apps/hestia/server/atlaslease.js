@@ -7,7 +7,7 @@
 // it every 2 s, and repos.js hands the repo on once Atlas grants it. Held leases are renewed
 // every 30 s (Atlas drops one after 2 minutes without).
 //
-// Atlas down never stops Hestia: an ask that gets no answer within 2 s marks Atlas down (logged
+// On a standalone installation, an ask that gets no answer within 2 s marks Atlas down (logged
 // once), and while it is down repos.js does exactly what it did before Atlas existed. Every 30 s
 // the client looks again; once Atlas answers, the repos held meanwhile are registered there
 // (a lease Atlas would queue is withdrawn: that work is already running).
@@ -15,15 +15,23 @@
 // Off in tests and fake mode, and with ATLAS_URL=off or `"atlas": false` in config.json.
 
 import { log } from './config.js';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const DEFAULTS = { url: 'http://127.0.0.1:4700', timeoutMs: 2000, renewMs: 30_000, pollMs: 2000 };
 let opts = { ...DEFAULTS };
 let enabled = false;
+let coordinated = false;
+let atlasConfigFile = '';
+let configSignature = '';
 let up = false;           // Atlas answered the last time it was asked
 let saidDown = false;     // the "Atlas did not answer" line is logged once per outage
 let timer = null;
 let fetchFn = (...a) => globalThis.fetch(...a);
 const held = new Map();   // `${repo}\n${holderId}` -> { repo, holder, kind, path, leaseId }
+const issued = new Map(); // lease id -> director identity and epoch at acquisition
 const watching = new Map(); // leaseId -> { onGranted, onDown, timer }
 
 const refused = new Set(); // repos whose refusal was logged
@@ -36,10 +44,17 @@ export function start(cfg = {}, override = {}) {
   enabled = override.enabled ?? !(cfg.fake || process.env.NODE_TEST_CONTEXT || cfg.atlas === false || env === 'off');
   opts = { ...DEFAULTS, ...(typeof cfg.atlas === 'object' ? cfg.atlas : {}), ...(env && env !== 'off' ? { url: env } : {}), ...override };
   opts.url = String(opts.url).replace(/\/+$/, '');
+  coordinated = opts.multiDevice === true || process.env.ATLAS_MULTI_DEVICE === '1' || Boolean(process.env.ATLAS_COORDINATOR);
+  if ((!cfg.fake && !process.env.NODE_TEST_CONTEXT) || opts.atlasConfigFile) {
+    const data = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'atlas');
+    atlasConfigFile = opts.atlasConfigFile || path.join(data, 'config.json');
+    requiresAuthority();
+  }
+  if (coordinated) enabled = true;
   fetchFn = override.fetch || ((...a) => globalThis.fetch(...a));
   up = false;
   saidDown = false;
-  if (!enabled) return;
+  if (!enabled && !atlasConfigFile) return;
   timer = setInterval(() => { beat().catch(() => {}); }, opts.renewMs);
   timer.unref?.();
   beat().catch(() => {});
@@ -51,20 +66,38 @@ export function stop() {
   for (const w of watching.values()) clearTimeout(w.timer);
   watching.clear();
   held.clear();
+  issued.clear();
   enabled = false;
+  coordinated = false;
+  atlasConfigFile = '';
+  configSignature = '';
   up = false;
 }
 
-// Whether repos.js asks Atlas before handing a repo on. False while Atlas is down: then the
-// lock works on its own, synchronously, as it always did.
-export const engaged = () => enabled && up;
+// Only a standalone installation can fall back to its synchronous local lock.
+export const engaged = () => requiresAuthority() || (enabled && up);
+export function requiresAuthority() {
+  if (!coordinated && atlasConfigFile) {
+    try {
+      const st = fs.statSync(atlasConfigFile);
+      const signature = [st.ino, st.size, st.mtimeMs].join('/');
+      if (configSignature !== signature) {
+        const pairing = JSON.parse(fs.readFileSync(atlasConfigFile, 'utf8')).director;
+        if (pairing?.peers && Object.keys(pairing.peers).length) coordinated = true;
+        configSignature = signature;
+      }
+    } catch (err) { if (err.code !== 'ENOENT') coordinated = true; }
+  }
+  if (coordinated) enabled = true;
+  return coordinated;
+}
 // Whether the client runs at all (off in tests and fake mode).
 export const active = () => enabled;
 export const isUp = () => up;
 export const heldLeases = () => [...held.values()].map((h) => ({ ...h }));
 
 function down(why) {
-  if (up || !saidDown) log(`atlas: no answer from Atlas at ${opts.url} (${why}); repos are locked by Hestia alone until it answers again`);
+  if (up || !saidDown) log(`atlas: no answer from Atlas at ${opts.url} (${why}); ${coordinated ? 'repository execution is paused' : 'using the local repository lock'}`);
   saidDown = true;
   up = false;
   for (const [id, w] of [...watching]) { clearTimeout(w.timer); watching.delete(id); try { w.onDown(); } catch (err) { log(`atlas: ${err.message}`); } }
@@ -83,7 +116,7 @@ async function call(method, p, body) {
   t.unref?.();
   try {
     const res = await fetchFn(opts.url + p, {
-      method, signal: ctl.signal,
+      method, signal: ctl.signal, redirect: 'error',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -99,7 +132,10 @@ async function call(method, p, body) {
 // Asks for a lease. { granted, id } | { queued, id, position } | { down: true }.
 // `holder`: { app: 'hestia', id, label }.
 export async function ask({ repo, holder, kind, path = '' }) {
+  requiresAuthority();
   if (!enabled) return { down: true };
+  const term = coordinated && await directorTerm();
+  if (coordinated && !term) return { down: true };
   const r = await call('POST', '/api/leases', { repo, holder: { app: 'hestia', ...holder }, kind, path });
   if (!r) return { down: true };
   cameUp();
@@ -109,7 +145,16 @@ export async function ask({ repo, holder, kind, path = '' }) {
     refused.add(repo);
     return { down: true };
   }
-  return r.body.granted ? { granted: true, id: r.body.id } : { queued: true, id: r.body.id, position: r.body.position || 0 };
+  if (coordinated) issued.set(r.body.id, term);
+  return r.body.granted === true ? { granted: true, id: r.body.id } : { queued: true, id: r.body.id, position: r.body.position || 0 };
+}
+
+async function directorTerm() {
+  if (!['127.0.0.1', '[::1]', 'localhost'].includes(new URL(opts.url).hostname)) return null;
+  const r = await call('GET', '/api/director');
+  const d = r?.body;
+  return r?.status === 200 && d.active === true && d.device && d.device === d.owner && Number.isSafeInteger(d.epoch)
+    ? JSON.stringify([d.device, d.epoch]) : null;
 }
 
 // Waits for a queued lease: polls (which also renews it) until Atlas grants it, then calls
@@ -121,6 +166,10 @@ export function watch(leaseId, { onGranted, onDown, onGone = onDown, onPosition 
   watching.set(leaseId, w);
   const tick = async () => {
     if (watching.get(leaseId) !== w) return;
+    if (coordinated && issued.get(leaseId) !== await directorTerm()) {
+      if (watching.get(leaseId) === w) { watching.delete(leaseId); withdraw(leaseId); onGone(); }
+      return;
+    }
     const r = await call('POST', `/api/leases/${leaseId}/renew`, {});
     if (watching.get(leaseId) !== w) return; // withdrawn meanwhile, or down() already told it
     if (!r) return;
@@ -142,6 +191,7 @@ export function unwatch(leaseId) {
 // Gives a lease back that is not (or no longer) wanted: a withdrawn wait. Fire and forget.
 export function withdraw(leaseId) {
   if (!leaseId) return;
+  issued.delete(leaseId);
   unwatch(leaseId);
   if (enabled && up) call('DELETE', `/api/leases/${leaseId}`).catch(() => {});
 }
@@ -162,8 +212,47 @@ export function drop(repo, holderId) {
   withdraw(h.leaseId);
 }
 
+// Renew this exact grant at the point of use. A heartbeat or a previous turn's grant
+// cannot authorize work after a transfer, revocation or disconnect.
+export async function assertLease(repo, holderId) {
+  if (!requiresAuthority()) return;
+  const k = hkey(repo, holderId);
+  const h = held.get(k);
+  const id = h?.leaseId;
+  const term = id && issued.get(id);
+  const r = term && term === await directorTerm() && await call('POST', `/api/leases/${id}/renew`, {});
+  const lease = r?.body?.lease;
+  if (r?.status !== 200 || r.body?.id !== id || r.body.granted !== true || held.get(k) !== h || h.leaseId !== id ||
+      lease?.repo?.toLowerCase() !== repo.toLowerCase() || lease.holder?.app !== 'hestia' || lease.holder?.id !== h.holder.id ||
+      (lease.kind !== 'exclusive' && lease.kind !== h.kind)) {
+    throw new Error(`Atlas cannot confirm the current lease for ${repo}. Repository work is paused.`);
+  }
+}
+
+// Short operations (panel push, stack setup, first fetch) can run outside a turn.
+// Borrow the caller's grant when it holds one, otherwise obtain a separate grant.
+export async function withRepoLease(repo, holderId, kind, work) {
+  if (!requiresAuthority()) return work(() => assertLease(repo, holderId));
+  const existing = held.get(hkey(repo, holderId));
+  if (existing && (kind === 'shared' || existing.kind === 'exclusive')) {
+    const check = () => assertLease(repo, holderId);
+    await check();
+    return work(check);
+  }
+  const holder = { id: randomUUID(), label: 'Hestia repository operation' };
+  const got = await ask({ repo, holder, kind });
+  if (!got.granted) {
+    withdraw(got.id);
+    throw Object.assign(new Error(`Atlas could not grant a ${kind} lease for ${repo}.`), { code: 'ATLAS_REPO_BUSY' });
+  }
+  hold({ repo, holder, kind, leaseId: got.id });
+  const check = () => assertLease(repo, holder.id);
+  try { await check(); return await work(check); } finally { drop(repo, holder.id); }
+}
+
 // The heartbeat: renews every held lease, and while Atlas was down, checks whether it is back.
 export async function beat() {
+  requiresAuthority();
   if (!enabled) return;
   if (!up) {
     const r = await call('GET', '/api/leases');
@@ -173,13 +262,15 @@ export async function beat() {
   for (const h of [...held.values()]) {
     if (!up) return;
     if (h.leaseId) {
+      if (coordinated && issued.get(h.leaseId) !== await directorTerm()) continue;
       const r = await call('POST', `/api/leases/${h.leaseId}/renew`, { path: h.path });
       if (!r) return;
-      if (r.status !== 404 && r.body?.granted) continue;
+      if (r.status === 200 && r.body?.granted === true) continue;
+      if (coordinated) continue; // Only a new acquisition may replace this grant.
       if (r.status !== 404) { withdraw(h.leaseId); h.leaseId = null; continue; } // queued behind someone: the work runs anyway
       h.leaseId = null; // expired at Atlas: register it again below
     }
-    if (held.get(hkey(h.repo, h.holder.id)) !== h) continue;
+    if (coordinated || held.get(hkey(h.repo, h.holder.id)) !== h) continue;
     const got = await ask(h);
     if (got.granted) {
       if (held.get(hkey(h.repo, h.holder.id)) === h) h.leaseId = got.id; else withdraw(got.id);

@@ -153,7 +153,7 @@ async function testOnGithub(threadId, full, dir, branch, required = false) {
         const testFailures = runs.filter(job => job.conclusion === 'failure' && job.steps?.some(
           step => step.conclusion === 'failure' && /^(Run npm test|Atlas package tests)$/i.test(step.name)));
         if (!testFailures.length) {
-          await repos.githubApi('POST', `/repos/${full}/actions/runs/${workflow.id}/rerun-failed-jobs`);
+          await repos.githubApi('POST', `/repos/${full}/actions/runs/${workflow.id}/rerun-failed-jobs`, undefined, threadId);
           throw new Error(`The Atlas workflow ended with ${workflow.conclusion}. GitHub is retrying its checks.`);
         }
         runs = testFailures;
@@ -179,7 +179,7 @@ async function testOnGithub(threadId, full, dir, branch, required = false) {
           const job = await repos.githubApi('GET', `/repos/${full}/actions/jobs/${r.id}`);
           if (job.run_id) runIds.add(job.run_id);
         }
-        for (const id of runIds) await repos.githubApi('POST', `/repos/${full}/actions/runs/${id}/rerun-failed-jobs`);
+        for (const id of runIds) await repos.githubApi('POST', `/repos/${full}/actions/runs/${id}/rerun-failed-jobs`, undefined, threadId);
         throw new Error('GitHub checks were interrupted. The merge will need another check.');
       }
       let out = '';
@@ -387,6 +387,7 @@ async function shipOne(threadId, full, { repair, note, approved }) {
           }
           if (caughtUp && now.talosPlan) store.updateThread(threadId, { talosHead: head });
           assertExecution(now);
+          await repos.assertLease(full, threadId);
           await git(here, ['push', '--quiet', 'origin', `${head}:refs/heads/${branch}`], { timeout: 180_000 });
           const workflows = await git(here, ['ls-tree', '-r', '--name-only', head, '--', '.github/workflows']);
           if (atlasCI || /\.ya?ml$/m.test(workflows)) {
@@ -404,7 +405,9 @@ async function shipOne(threadId, full, { repair, note, approved }) {
           if (head !== result.sha) { again.add(threadId); return; }
         } else {
           onGithub = false;
+          await repos.assertLease(full, threadId);
           result = await test(here);
+          await repos.assertLease(full, threadId);
           await tidy(here);
           if (result.timedOut) throw new Error('The local test run timed out.');
         }
