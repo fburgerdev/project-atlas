@@ -1,0 +1,71 @@
+import { createHash } from 'node:crypto';
+
+const peers = { hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',whatsapp:'WhatsApp',github:'GitHub' };
+const operations = [];
+const routes = [];
+const workflows = {
+  atlas:'Atlas probes the health endpoint before advertising Hermes as available.',
+  hestia:'Hestia requests mail or chat data. Hermes checks the applicable grant, reads the source and returns the result. Hestia marks accepted handoffs and filed waiting events through separate writes.',
+  athena:'Athena polls changes with a cursor, selects a published message and requests its exact evidence before updating a waiting row.',
+  operator:'The local inbox requests provider state or an action. Hermes checks the request, updates the source where needed and returns the result.'
+};
+function incoming(from, method, route, title) {
+  const id = from + '-' + route.replace(/^\//,'').replace(/[^a-z0-9]+/g,'-');
+  operations.push({ id, from, to:'hermes', method, route, title, description:workflows[from], requestFields:['kind','ids','result','thread','mailbox','since','t','q','max'], responseFields:['ok','error','changes','done','failed','files','categories','connected'] });
+  routes.push({ id, from, method, pattern:new RegExp('^' + route.replace(/:[a-z]+/g,'[^/]+') + '$') });
+}
+incoming('atlas','GET','/api/health','Check availability');
+incoming('operator','GET','/settings/gmail','Open Atlas Gmail settings');
+for (const [path,title] of Object.entries({state:'Read inbox state','outlook/status':'Read mailbox status','code/:id':'Read a login code','text/:id':'Read original text'})) incoming('operator','GET','/api/'+path,title);
+for (const [path,title] of Object.entries({'whatsapp/link':'Link WhatsApp',sync:'Synchronize sources',ack:'Acknowledge items','code/:id/copied':'Finish copied code','outlook/connect':'Start sign-in','outlook/finish':'Finish sign-in','outlook/add':'Add mailbox','outlook/remove':'Remove mailbox','outlook/disconnect':'Disconnect Outlook'})) incoming('operator','POST','/api/'+path,title);
+for (const [path,title] of Object.entries({changes:'Read feed changes',evidence:'Resolve message evidence',since:'Read mail since cursor',search:'Search Gmail',handoff:'Read handoff queue',waiting:'Read waiting events','whatsapp/message':'Read exact chat message','whatsapp/since':'Read chat activity','thread/:id':'Read mail thread','message/:id':'Read mail message','attachment/:id/:part':'Download attachment'})) incoming('hestia','GET','/api/mail/'+path,title);
+incoming('hestia','GET','/api/text/:id','Read conversation text');
+incoming('hestia','POST','/api/mail/waiting/:id/done','Mark waiting event filed');
+incoming('hestia','POST','/api/mail/handoff/:id/taken','Record accepted handoff');
+incoming('athena','GET','/api/mail/changes','Read feed changes');
+incoming('athena','GET','/api/mail/evidence','Resolve message evidence');
+for (const [id,to,method,route,title] of [
+  ['accounts','atlas','GET','/api/gmail-access','Discover Gmail account'],
+  ['grant','atlas','POST','/api/gmail-access/check','Verify Gmail permission'],
+  ['broker','atlas','POST','/api/gmail-access/request','Forward authorized Gmail operation'],
+  ['oauth-code','microsoft','POST','/:tenant/oauth2/v2.0/devicecode','Start device authorization'],
+  ['oauth-token','microsoft','POST','/:tenant/oauth2/v2.0/token','Exchange or refresh authorization'],
+  ['profile','microsoft','GET','/v1.0/me','Identify signed-in mailbox'],
+  ['folder','microsoft','GET','/v1.0/:mailbox/mailFolders/inbox','Resolve inbox folder'],
+  ['messages','microsoft','GET','/v1.0/:mailbox/mailFolders/inbox/messages','Verify inbox read permission'],
+  ['delta','microsoft','GET','/v1.0/:mailbox/mailFolders/:folder/messages/delta','Read incremental inbox changes'],
+  ['message','microsoft','GET','/v1.0/:mailbox/messages/:id','Read original mail'],
+  ['attachments','microsoft','GET','/v1.0/:mailbox/messages/:id/attachments','List attachment metadata'],
+  ['wa-version','whatsapp','CALL','fetchLatestBaileysVersion','Resolve supported client version'],
+  ['wa-group','whatsapp','CALL','groupMetadata','Resolve group name'],
+  ['classify','anthropic','POST','/v1/messages','Classify mail and chat activity'],
+  ['wa-connect','whatsapp','CALL','makeWASocket','Connect linked device'],
+  ['tokens','github','GET','/repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css','Refresh shared styles']
+]) operations.push({id,from:'hermes',to,method,route,title,description:title+' during provider setup, synchronization or a requested read.'});
+operations.push({id:'socket',from:'whatsapp',to:'hermes',method:'CALL',route:'messages.upsert',title:'Receive linked chat messages',description:'The linked device delivers messages. Hermes saves them by chat and classifies settled conversations on its timer.'});
+export const catalog = {app:'hermes', nodes:Object.entries(peers).map(([id,title])=>({id,title})), operations};
+export function match(method,path,headers) {
+  const matches = routes.filter(r=>r.method===method && r.pattern.test(path));
+  return (matches.find(r=>headers['x-atlas-athena']!==undefined && r.from==='athena' || headers.authorization && r.from==='hestia') || matches[0])?.id;
+}
+let observer;
+export function observe(inspector) { observer = inspector; }
+export function outgoing(id,work) { return observer ? observer.outgoing(id,work) : work(); }
+
+const key = value => createHash('sha256').update(value).digest('hex');
+export function childrenFor(items) {
+  return async parent => {
+    const sources = ['gmail','outlook','whatsapp'];
+    if (!parent) return sources.map(id=>({id,title:{gmail:'Gmail',outlook:'Outlook',whatsapp:'WhatsApp'}[id],hasChildren:true}));
+    const source = parent.split('-')[0];
+    if (!sources.includes(source)) return [];
+    const groups = new Map();
+    for (const item of await items(source)) {
+      const id = source+'-'+key(JSON.stringify([item.account,item.mailbox,item.chat || item.conversationId || item.threadId || item.id]));
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push(item);
+    }
+    if (source===parent) return [...groups].map(([id,rows])=>({id,title:rows[0].subject || rows[0].fromName || 'Conversation',hasChildren:true}));
+    return (groups.get(parent)||[]).map(item=>({id:'item-'+key(item.id),title:item.summary || item.subject || 'Message',hasChildren:false}));
+  };
+}
