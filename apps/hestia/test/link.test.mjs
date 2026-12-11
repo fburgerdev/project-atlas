@@ -132,7 +132,7 @@ test('the Pi goes off while it has everything: it stays handed over until he tak
   second = (await call(lap, 'POST', '/api/threads', { text: 'Started on the laptop alone' })).data.thread;
   await answered(lap, second.id, 1);
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
-  await sleep(1500);
+  await until(async () => (await call(lap, 'GET', '/api/link')).data.choice === 'local', 'offline handover declined');
   assert.equal((await call(lap, 'GET', '/api/link')).data.active, 'local', 'no handing over to a Pi that is off');
 });
 
@@ -141,14 +141,24 @@ test('the Pi comes back: the laptop stays, work on both sides merges, taking bac
   await up(pi);
   await until(async () => (await call(lap, 'GET', '/api/link')).data.online, 'laptop sees the Pi again');
   assert.equal((await call(lap, 'GET', '/api/link')).data.active, 'local');
+  // Confirming the laptop fetches the Pi's thread state. Let that initial
+  // sync finish before either device starts its independent continuation.
+  await until(async () => (await call(lap, 'GET', '/api/talos/plans')).data.owner === true, 'laptop confirmed after sync');
   // The same thread continued on both (the phone talks to the Pi), and a new one on each.
   await call(pi, 'POST', `/api/threads/${first.id}/messages`, { text: 'Said on the Pi (from the phone)' });
   await answered(pi, first.id, 4);
   const piOnly = (await call(pi, 'POST', '/api/threads', { text: 'From the phone' })).data.thread;
   await answered(pi, piOnly.id, 1);
   await call(pi, 'POST', '/api/sync/push', {});
-  await call(lap, 'POST', `/api/threads/${first.id}/messages`, { text: 'Said on the laptop' });
-  await answered(lap, first.id, 4);
+  const laptopText = 'Said on the laptop DECIDE-TEST';
+  await call(lap, 'POST', `/api/threads/${first.id}/messages`, { text: laptopText });
+  // The Pi's fourth assistant message may already have synced here. Wait
+  // for the stand-in's reply to this laptop turn before starting handover.
+  await until(async () => {
+    const t = await thread(lap, first.id);
+    return t.thread.state === 'ready' && t.messages.some(m => m.role === 'assistant' &&
+      m.parts?.some(part => part.type === 'text' && part.text.includes('DECIDE-TEST')));
+  }, 'reply to the laptop turn');
 
   await call(lap, 'POST', '/api/link', { choice: 'remote' });
   await linkIs('remote');
@@ -156,7 +166,7 @@ test('the Pi comes back: the laptop stays, work on both sides merges, taking bac
   assert.ok(all.some((t) => t.id === piOnly.id) && all.some((t) => t.id === second.id), 'threads of both sides are there');
   const merged = await thread(pi, first.id);
   const said = merged.messages.map((m) => m.text);
-  assert.ok(said.includes('Said on the Pi (from the phone)') && said.includes('Said on the laptop'), 'both sides of the conversation are kept');
+  assert.ok(said.includes('Said on the Pi (from the phone)') && said.includes(laptopText), 'both sides of the conversation are kept');
   assert.equal(merged.messages.length, 10);
   assert.equal(merged.thread.messageCount, 10);
 
