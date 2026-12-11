@@ -35,13 +35,13 @@ export function apiKey(name = 'llm') {
 
 const cache = new Map(); // id -> { token, expires }
 
-export async function accessToken(name) {
+export async function accessToken(name, fetchFn = fetch) {
   const c = connection(name);
   if (!c) throw new Error(`Atlas has handed over no connection for "${name}" to this device`);
   if (!c.refresh_token || !c.token_uri) throw new Error(`"${name}" is not a sign-in connection`);
   const hit = cache.get(c.id);
   if (hit && hit.refresh === c.refresh_token && hit.expires > Date.now() + 60_000) return hit.token;
-  const res = await fetch(c.token_uri, {
+  const res = await fetchFn(c.token_uri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: c.refresh_token, client_id: c.client_id, ...(c.client_secret ? { client_secret: c.client_secret } : {}) }),

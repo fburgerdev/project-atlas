@@ -80,6 +80,11 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     const res = await get(p, headers, body); assert.equal(res.status, 200, p); return res.json();
   };
   const grant = (app, allowed) => access.setGrant({ account, app, action: app === 'hermes' ? 'inbox-sync' : 'read', allowed });
+  assert.equal((await get('/api/inspector/catalog',{'x-forwarded-for':'192.0.2.1'})).status,403);
+  const tree = '/api/inspector/data?parent=';
+  const conversations = await json(tree+'gmail',{});
+  assert.ok(conversations.nodes.some(node=>node.title==='First mailbox'));
+  assert.ok(!JSON.stringify(conversations).includes('Unattributed'));
   assert.equal((await get('/settings/gmail')).headers.get('location'), env.ATLAS_URL + '/#connections/gmail?app=hermes');
   const feed = '/api/mail/changes?since=0';
   const routes = ['/api/mail/since?t=1', '/api/mail/message/m1', '/api/mail/thread/t1', '/api/mail/search?q=in:sent',
@@ -158,6 +163,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/modify')));
   assert.ok(google.some(([method, p]) => method === 'POST' && p.endsWith('/trash')));
   grant('hermes', false);
+  assert.equal((await get(tree + conversations.nodes[0].id,{})).status,503);
   assert.equal((await get(routes[1], delegated)).status, 403);
   assert.ok(!(await json('/api/state', ui)).open.some(i => i.provider === 'gmail'));
   connect('replacement');

@@ -6,6 +6,7 @@
 // but unlikely while it only listens.
 
 import path from 'node:path';
+import { outgoing } from '../inspector.mjs';
 import { existsSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 
 // The text of a message, or a tag for what has none. Never throws on an unknown shape.
@@ -88,9 +89,9 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
     mkdirSync(authDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     let version;
-    try { version = (await fetchLatestBaileysVersion()).version; } catch {}
+    try { version = (await outgoing('wa-version', () => fetchLatestBaileysVersion())).version; } catch {}
     st.status = 'connecting';
-    sock = makeWASocket({
+    sock = await outgoing('wa-connect', () => makeWASocket({
       auth: state,
       ...(version ? { version } : {}),
       browser: Browsers.macOS('Hermes'),
@@ -98,7 +99,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
       syncFullHistory: false,
       printQRInTerminal: false,
       logger: quiet,
-    });
+    }));
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async (u) => {
       if (u.qr) { st.status = 'qr'; st.qr = await QR.toDataURL(u.qr, { margin: 1, width: 260 }); }
@@ -131,7 +132,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
           let groupName = '';
           const jid = msg.key?.remoteJid || '';
           if (jid.endsWith('@g.us')) {
-            if (!groups.has(jid)) groups.set(jid, (await sock.groupMetadata(jid).catch(() => null))?.subject || '');
+            if (!groups.has(jid)) groups.set(jid, (await outgoing('wa-group', () => sock.groupMetadata(jid)).catch(() => null))?.subject || '');
             groupName = groups.get(jid);
           }
           const rec = toMessage(msg, { groupName, me: sock.user?.id || '' });

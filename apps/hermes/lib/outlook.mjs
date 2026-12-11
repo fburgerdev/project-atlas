@@ -1,4 +1,5 @@
 import { outlookCredentials } from './outlook-credentials.mjs';
+import { outgoing } from '../inspector.mjs';
 import { classifyMail } from './sync.mjs';
 
 const graph = 'https://graph.microsoft.com/v1.0';
@@ -54,8 +55,8 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     mailboxes: auth ? Object.entries(state().boxes).map(([name,b]) => ({ name, error: b.error || '' })) : [] });
   async function oauth(tenant, endpoint, params) {
     if (!['organizations', 'consumers'].includes(tenant)) throw error(400, 'Unknown Microsoft account type.');
-    const r = await request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST', redirect: 'error',
-      body: new URLSearchParams({ client_id: clientId, ...params }), signal: AbortSignal.timeout(30000) });
+    const r = await outgoing(endpoint === 'token' ? 'oauth-token' : 'oauth-code', () => request(login + '/' + tenant + '/oauth2/v2.0/' + endpoint, { method: 'POST', redirect: 'error',
+      body: new URLSearchParams({ client_id: clientId, ...params }), signal: AbortSignal.timeout(30000) }));
     const data = await r.json().catch(() => { throw error(502, 'Invalid Microsoft sign-in response.'); });
     if (!r.ok) {
       const code = ['authorization_pending','slow_down','expired_token','authorization_declined','invalid_grant','invalid_client','unauthorized_client'].includes(data.error) ? data.error : 'authorization_failed';
@@ -64,9 +65,12 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     return data;
   }
   async function get(url, token) {
-    graphPath(url);
-    const r = await request(url, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {
-      Authorization: 'Bearer ' + token, Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", odata.maxpagesize=50' } });
+    const parts = graphPath(url);
+    const resource = parts.slice(parts[0].toLowerCase() === 'users' ? 2 : 1).map(s => s.toLowerCase());
+    const operation = !resource.length ? 'profile' : resource[0] === 'messages' ?
+      (resource.length === 2 ? 'message' : 'attachments') : ({2:'folder',3:'messages',4:'delta'})[resource.length];
+    const r = await outgoing(operation, () => request(url, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {
+      Authorization: 'Bearer ' + token, Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", odata.maxpagesize=50' } }));
     if (r.status === 429 || r.status === 503) {
       const retry = Number(r.headers.get('Retry-After')) || 0;
       throw Object.assign(error(r.status, 'Microsoft Graph returned ' + r.status + '. Hermes will retry.'), { retry });

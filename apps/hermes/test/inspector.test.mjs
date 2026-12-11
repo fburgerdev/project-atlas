@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assertOperationCoverage } from '../../../packages/lib-ui/inspector-coverage.mjs';
+import { catalog, match } from '../inspector.mjs';
+
+test('all handler and client operations connect their map locations', () => {
+  const inventory = [];
+  function add(from,to,method,routes) {
+    for (const route of routes.split(' ')) inventory.push({from,to,method,route});
+  }
+  add('atlas','hermes','GET','/api/health');
+  add('operator','hermes','GET','/settings/gmail');
+  add('operator','hermes','GET','/api/state /api/code/:id /api/text/:id /api/outlook/status');
+  add('operator','hermes','POST','/api/ack /api/sync /api/whatsapp/link /api/outlook/connect /api/outlook/finish /api/outlook/add /api/outlook/remove /api/outlook/disconnect /api/code/:id/copied');
+  add('hestia','hermes','GET','/api/mail/changes /api/mail/evidence /api/mail/since /api/mail/search /api/mail/handoff /api/mail/waiting /api/mail/whatsapp/since /api/mail/whatsapp/message /api/mail/thread/:id /api/mail/message/:id /api/mail/attachment/:id/:part /api/text/:id');
+  add('hestia','hermes','POST','/api/mail/handoff/:id/taken /api/mail/waiting/:id/done');
+  add('athena','hermes','GET','/api/mail/changes /api/mail/evidence');
+  add('hermes','atlas','GET','/api/gmail-access');
+  add('hermes','atlas','POST','/api/gmail-access/check /api/gmail-access/request');
+  add('hermes','microsoft','POST','/:tenant/oauth2/v2.0/devicecode /:tenant/oauth2/v2.0/token');
+  add('hermes','microsoft','GET','/v1.0/me /v1.0/:mailbox/mailFolders/inbox /v1.0/:mailbox/mailFolders/inbox/messages /v1.0/:mailbox/mailFolders/:folder/messages/delta /v1.0/:mailbox/messages/:id /v1.0/:mailbox/messages/:id/attachments');
+  add('hermes','anthropic','POST','/v1/messages');
+  add('hermes','github','GET','/repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css');
+  add('hermes','whatsapp','CALL','makeWASocket fetchLatestBaileysVersion groupMetadata');
+  add('whatsapp','hermes','CALL','messages.upsert');
+  assertOperationCoverage(catalog,inventory);
+  for (const op of catalog.operations.filter(o=>o.to==='hermes' && o.method!=='CALL')) {
+    const headers = op.from==='athena' ? {'x-atlas-athena':'key'} : op.from==='hestia' ? {authorization:'test'} : {};
+    assert.equal(match(op.method,op.route.replace(/:[a-z]+/g,'sample'),headers),op.id);
+  }
+});

@@ -108,6 +108,11 @@ test('default server discovers real sources, assigns reads/mutations, filters me
   failGoogle = false;
   assert.equal((await refresh()).status, 200);
   assert.equal((await get('/api/lookups')).agora.nodes.length, 0);
+  const history = (await get('/api/inspector/exchanges')).rows;
+  for (const id of ['discover','trees','tree','people','entries','entry','mutate','view-refresh'])
+    assert.ok(history.some(row => row.operation === id && row.status === 200), id);
+  assert.ok(history.some(row => row.operation === 'people' && row.status >= 400));
+  assert.doesNotMatch(JSON.stringify(history), /Taylor|taylor@example|Pilot visit/);
   const restarted = await listen(t, createServer({ core, dataDir: brain, atlas, provider }));
   const afterRestart = await (await fetch(restarted + '/api/status')).json();
   assert.equal(afterRestart.sources.agora.refreshedAt, status.sources.agora.refreshedAt);
