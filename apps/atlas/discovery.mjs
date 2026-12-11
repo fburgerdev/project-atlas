@@ -21,7 +21,7 @@ export function localDirectory(registry, device, atlasPort, transfers = {}, peer
     if (!record || ['checking', 'here'].includes(record.phase)) {
       if (install) apps[name] = serviceUrl(install.url);
     } else if (record.phase === 'away') {
-      const url = serviceUrl(peerUrls[record.to]?.[name]);
+      const url = serviceUrl(peerUrls[record.to]?.[name] || app.installs?.find(i => i.device === record.to && !i.local)?.url);
       if (url) apps[name] = url;
     }
   }

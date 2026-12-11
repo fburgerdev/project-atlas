@@ -29,6 +29,8 @@ import { createGmailAccess, gmailAccessRoute } from './gmail-access.mjs';
 import { discoveryRoute, localDirectory } from './discovery.mjs';
 import { createTransferCoordinator, transferAdapters } from './transfer-coordinator.mjs';
 import { createTransferData } from './transfer-data.mjs';
+import { sshTransfer } from './transfer-ssh.mjs';
+import { assertPortFree } from './transfer-lifecycle.mjs';
 import { privateRequest } from './client/private-request.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
@@ -193,14 +195,17 @@ function startJob(title, target, script, onDone) {
 const selfDevice = async () => CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
 const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app.path.split('/')[1] : null);
 
-// Trust is local operator configuration, never the editable registry or an address in a request.
+// HTTP peers are paired in local configuration. SSH peers use Atlas's device
+// mapping and require a previously trusted SSH host key.
 const configuredPeers = CONFIG.handoverPeers || {};
 const peerTokens = new Map(Object.values(configuredPeers)
   .filter(peer => /^ATLAS_HANDOVER_[A-Z0-9_]+$/.test(peer?.tokenEnv))
   .map(peer => [peer.tokenEnv, process.env[peer.tokenEnv]]));
 for (const variable of peerTokens.keys()) delete process.env[variable]; // Do not hand Atlas peer credentials to app processes.
 const peerToken = peer => peerTokens.get(peer?.tokenEnv);
-const peerIds = () => Object.keys(configuredPeers).filter(id => {
+const sshPeers = new Map();
+const loopbackToken = randomUUID();
+const httpPeers = () => Object.keys(configuredPeers).filter(id => {
   const peer = configuredPeers[id];
   try {
     const url = new URL(peer.url);
@@ -210,7 +215,8 @@ const peerIds = () => Object.keys(configuredPeers).filter(id => {
       && !Object.entries(configuredPeers).some(([other, value]) => other !== id && peerToken(value) === peerToken(peer));
   } catch { return false; }
 });
-const peerServices = Object.fromEntries(peerIds().map(id => [id, configuredPeers[id].services || {}]));
+const peerIds = () => [...new Set([...httpPeers(), ...sshPeers.keys()])];
+const peerServices = Object.fromEntries(Object.entries(configuredPeers).map(([id, peer]) => [id, peer.services || {}]));
 const localDevice = selfDevice;
 let runnerReady = false;
 const activating = new Set();
@@ -241,8 +247,21 @@ async function checkTransfer(name, role) {
 async function requestTransfer(id, op, record) {
   if (!peerIds().includes(id)) throw new Error('Unconfigured device');
   const peer = configuredPeers[id];
+  if (op === 'prepare') {
+    const registry = await readRegistry();
+    const here = await localDevice();
+    const announced = localDirectory(registry, here, PORT, { [record.app]: { phase:'away', to:id } }, peerServices);
+    if (!announced[record.app]) throw new Error('Missing discovery URL for ' + record.app + ' on ' + id);
+    const installs = registry.apps.find(app => folderOf(app) === record.app)?.installs || [];
+    for (const other of new Set([...peerIds(), ...installs.map(i => i.device)])) {
+      if (other === here || other === id) continue;
+      const state = await requestTransfer(other, 'idle', {app:record.app});
+      if (state.idle !== true) throw new Error('Another copy or handover exists on ' + other);
+    }
+  }
+  if (!httpPeers().includes(id)) return sshTransfer(sshPeers.get(id), await localDevice(), op, record);
   const result = await fetch(new URL('/api/handovers/peer/' + op, peer.url), {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'status' ? 3500 : 180000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peerToken(peer), 'X-Atlas-Device': await localDevice() },
     body: JSON.stringify(record),
   });
@@ -273,7 +292,15 @@ async function handoverState() {
     const state = runner.transfer?.inspect(name);
     return state?.supported && state.running && !state.fenced && transfers.permitsRun(name);
   }) : [];
-  return { device, peers: peerIds().filter(id => id !== device), records: transfers.records(), services: peerServices, eligible };
+  const records = transfers.records();
+  await Promise.all(Object.values(records).filter(r => r.phase === 'sending' && !r.error).map(async r => {
+    try { r.remotePhase = (await requestTransfer(r.to, 'status', r)).phase; } catch {}
+  }));
+  const blockers = Object.fromEntries((runnerReady ? runner.names() : []).flatMap(name => {
+    const s = runner.transfer.inspect(name);
+    return s.reason ? [[name, s.reason]] : [];
+  }));
+  return { device, peers: peerIds().filter(id => id !== device), records, services: peerServices, eligible, blockers };
 }
 function localManifest(app) {
   const folder = folderOf(app);
@@ -961,15 +988,33 @@ async function handle(req, res) {
     if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
       return send(res, 405, { error: 'JSON POST required' });
     try {
-      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
         const actual = Buffer.from(req.headers.authorization || '');
-        const wanted = Buffer.from('Bearer ' + peerToken(configuredPeers[id]));
+        const sshLocal = sshPeers.has(id) && privateRequest(req) && actual.toString() === 'Bearer ' + loopbackToken;
+        if (!sshLocal && !httpPeers().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
+        const wanted = Buffer.from('Bearer ' + (sshLocal ? loopbackToken : peerToken(configuredPeers[id])));
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'idle') {
+          if (message.app !== 'athena' || !runnerReady) throw new Error('Cannot verify third device');
+          const state = runner.transfer.inspect(message.app);
+          const record = transfers.records()[message.app];
+          if (state.supported && !state.running) {
+            const app = (await readRegistry()).apps.find(entry => folderOf(entry) === message.app);
+            if (!app || !localManifest(app)?.port) throw new Error('Cannot verify third device port');
+            await assertPortFree(localManifest(app).port);
+          }
+          return send(res, 200, {idle:state.supported && !state.running && (!record || record.phase === 'away')});
+        }
+        if (peerRoute[1] === 'status') {
+          const r = transfers.records()[message.app];
+          if (!r || r.id !== message.id || r.from !== id) throw new Error('Unknown handover');
+          return send(res, 200, {phase:r.phase});
+        }
         if (peerRoute[1] === 'return') {
           if (!message.previous) return send(res, 400, { error: 'Prior handover required' });
           return send(res, 200, await transfers.move(message.app, id, null, message.previous));
@@ -1185,6 +1230,9 @@ server.on('error', (e) => {
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
 await store.init().catch((e) => log('data-atlas:', e.message));
+for (const [id, target] of Object.entries((await readRegistry()).deviceSsh || {})) {
+  if (/^[a-z0-9][a-z0-9-]*$/.test(id) && typeof target === 'string' && /^[a-z0-9][a-z0-9.@_-]*$/i.test(target)) sshPeers.set(id, target);
+}
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
 if (store.status.mode === 'git') setInterval(() => store.pull().then(() => probes.clear()).catch(() => {}), 5 * 60_000).unref();
 
@@ -1223,6 +1271,7 @@ async function startRunner() {
 }
 
 server.listen(PORT, '127.0.0.1', () => {
+  if (sshPeers.size) writeFileSync(path.join(DATA, 'handover-loopback.json'), JSON.stringify({port:server.address().port, token:loopbackToken}), { mode:0o600 });
   if (process.send) process.send({ listening: server.address().port });
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
   startRunner().catch((e) => log('run:', e.message));

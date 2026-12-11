@@ -242,7 +242,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const a = apps.get(name);
     if (!a?.child || !a.port) return false;
     const h = a.manifest?.health || '/';
-    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) }).then((r) => r.status < 500, () => false);
+    const ok = await fetch(`http://127.0.0.1:${a.port}${h}`, { signal: AbortSignal.timeout(4000) }).then((r) => name === 'athena' ? r.ok : r.status < 500, () => false);
     if (a.child) a.state = ok ? 'up' : (Date.now() - a.since < 60_000 ? 'starting' : 'not answering');
     return ok;
   }

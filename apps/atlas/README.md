@@ -149,3 +149,13 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state re
 - Apps are shown in the registry's order, **Atlas first** and outlined in amber; Atlas can't be removed from Atlas, nor from the device it runs on.
 - An app is **installed onto devices**. An app whose required capability has no working connection is shown as blocked.
 - Colours (meaning layer in `app.css`): amber for the one thing that matters most on a screen, sea for met and up, lilac for optional, soft red only for danger (blocked, down), moon for headings.
+
+## App handover
+
+Runner-managed Athena supports **Hand over** on its Atlas card. Both devices need the Athena code, the same Git data repository and access to the same age identity. An external workflow directory or an independent Athena systemd service blocks transfer. Atlas keeps the stopped source data for recovery.
+
+Use the existing reciprocal `deviceSsh` mappings, with each host key already trusted and Node on the remote SSH path. Each mapping uses the device ID reported by Atlas. Set `handoverDevice` in the local Atlas configuration if the host requires an explicit stable ID. A remote SSH session must resolve the same Atlas data directory as the running server. The helper uses that server's loopback port.
+
+Discovery needs the app's reachable URL on each destination. Atlas uses the registered remote install URL or the destination's `handoverPeers.<device>.services.athena` setting in local Atlas configuration. Restart Atlas after changing device configuration. As an alternative to SSH, peers can supply an HTTPS URL (or a loopback tunnel URL) and `tokenEnv` naming a pair-specific `ATLAS_HANDOVER_*` environment variable of at least 32 characters on both devices.
+
+An interrupted handover shows its last step and error on the card. Retry it there. The receiving Atlas verifies the encrypted revision and checks Athena's health before acknowledging ownership. Use **Hand over** on the receiving card or **Bring here** on the original device for the return trip.

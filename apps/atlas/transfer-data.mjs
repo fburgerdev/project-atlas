@@ -151,6 +151,11 @@ export function createTransferData({ repo, stateDir, dataFor, secrets, withExclu
         else if (role !== 'source') throw new Error('Unknown transfer role');
         else if (ctx.saved.pending || (ctx.revision !== ctx.saved.revision && (!ctx.revision || !same(ctx.local, ctx.incoming)))) throw new Error('Source app data conflicts with remote transfer');
         else if (ctx.revision !== ctx.saved.revision) await atomic(ctx.receipt, JSON.stringify({revision: ctx.revision, hashes: ctx.local}));
+        if (role === 'source') {
+          const tree = await ctx.git('write-tree');
+          const probe = await ctx.git('commit-tree', tree, ...(ctx.revision ? ['-p', ctx.revision] : []), '-m', 'Check transfer access');
+          await ctx.git('push', '--dry-run', remote, probe + ':' + ctx.ref);
+        }
         if (!ctx.revision) await secrets.decrypt(await secrets.encrypt({app, version: 1, files: {}}));
         return {revision: ctx.revision};
       });

@@ -103,15 +103,18 @@ function handoverCard(app) {
   const name = app.path?.split('/')[1];
   const h = live.handovers;
   const r = h?.records[name];
-  const button = (label, retry = '') => `<button data-handover="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
+  const button = (label, retry = '') => `<button data-transfer-app="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
   if (r && r.phase !== 'here') {
+    const labels = { checking: 'Checking devices', stopping: 'Stopping', publishing: 'Uploading', sending: 'Contacting destination', prepared: 'Waiting for data', applying: 'Downloading', starting: 'Starting', here: 'Healthy' };
+    const phase = r.remotePhase || r.phase;
     const text = r.phase === 'away' ? 'Active on ' + deviceName(r.to)
-      : deviceName(r.from) + ' → ' + deviceName(r.to) + ' · ' + r.phase;
+      : deviceName(r.from) + ' → ' + deviceName(r.to) + ' · ' + (labels[phase] || phase);
     return `<div class="row foot" role="status">${esc(text)} ${esc(r.error || '')}
       ${r.phase === 'away' || (r.to === h.device && r.previous)
         ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">${r.phase === 'away' ? 'Bring here' : 'Retry return'}</button>`
         : r.from === h.device ? button('Retry', r.id) : ''}</div>`;
   }
+  if (h?.blockers?.[name]) return `<div class="row foot">${esc(h.blockers[name])}</div>`;
   if (!h?.eligible.includes(name) || !h.peers.length) return '';
   return `<div class="row foot">${button('Hand over')}</div>`;
 }
@@ -905,7 +908,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
-  if (d.handover) return handover(d.handover, d.retry);
+  if (d.transferApp) return handover(d.transferApp, d.retry);
   if (d.returnApp) return handover(d.returnApp, null, d.transfer);
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }
   else if (d.gmailApp) gmail.toggle(d.account, d.gmailApp);

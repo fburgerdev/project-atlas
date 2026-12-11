@@ -125,8 +125,9 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       const receipt = state.receipts[id];
       if (receipt) {
         requireState(receipt.app === app && receipt.from === from && (op === 'prepare' || receipt.revision === revision), 'Receipt mismatch');
-        if (state.apps[app]?.id === id && state.apps[app].phase === 'here') await verifyActive?.(app);
-        return { id, revision: receipt.revision, active: true };
+        const active = state.apps[app]?.id === id && state.apps[app].phase === 'here';
+        if (active) await verifyActive?.(app);
+        return { id, revision: receipt.revision, active };
       }
       let r = state.apps[app];
       if (op === 'prepare') {

@@ -28,6 +28,7 @@ test('preflight, crash, lost acknowledgement, reverse transfer and delayed repla
       async apply() { if (trip === 'apply') throw new Error('fetch failed'); },
       async start() { assert.equal(writers.size, 0); writers.add(device); },
       async request(to, op, record) {
+        if (trip === 'offline') throw new Error('device unreachable');
         if (op === 'activate' && device === 'a') activation = { ...record };
         const ack = await nodes[to].receive(device, op, record);
         if (op === 'activate' && trip === 'ack') throw new Error('lost acknowledgement');
@@ -39,6 +40,10 @@ test('preflight, crash, lost acknowledgement, reverse transfer and delayed repla
   await assert.rejects(nodes.a.move('demo', 'b'), /connection/);
   const id = nodes.a.records().demo.id;
   assert.ok(writers.has('a'));
+  trip = 'offline';
+  await assert.rejects(nodes.a.move('demo', 'b', id), /unreachable/);
+  assert.deepEqual([...writers], ['a']);
+  await assert.rejects(nodes.a.move('demo', 'b'), /already has a handover/);
   trip = 'apply';
   await assert.rejects(nodes.a.move('demo', 'b', id), /fetch/);
   assert.equal(writers.size, 0);
@@ -53,7 +58,7 @@ test('preflight, crash, lost acknowledgement, reverse transfer and delayed repla
   assert.equal((await nodes.a.move('demo', 'b', id)).phase, 'away');
   await nodes.b.move('demo', 'a');
   assert.deepEqual([...writers], ['a']);
-  assert.equal((await nodes.b.receive('a', 'activate', activation)).active, true);
+  assert.equal((await nodes.b.receive('a', 'activate', activation)).active, false);
   assert.equal(nodes.b.permitsRun('demo'), false);
   await assert.rejects(nodes.b.receive('unknown', 'activate', activation));
   await nodes.a.move('demo', 'b');
