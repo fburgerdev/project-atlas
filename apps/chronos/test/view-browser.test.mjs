@@ -106,8 +106,9 @@ async function exercise() {
     check(google.querySelector('a').href === 'http://atlas.test:4700/#connections', 'configured Atlas destination');
     check(google.textContent.includes('2025'), 'per-source last success');
     by('refresh').click();
+    check(by('frame-refresh').getAttribute('aria-busy') === 'true', 'update busy');
     await wait(() => !by('refresh').disabled);
-    check(by('notice').textContent.includes('refreshed'), 'successful refresh');
+    check(by('notice').textContent.includes('updated'), 'successful refresh');
     location.hash = 'calendar';
     await wait(() => !by('calendar').hidden);
     check(by('board').textContent.includes('Updated meeting'), 'updated entries fetched');
@@ -117,6 +118,7 @@ async function exercise() {
     by('refresh').click();
     await wait(() => !by('refresh').disabled);
     check(by('notice').textContent.includes('Fixture unavailable'), 'refresh failure visible');
+    await wait(() => document.querySelector('.frame-status').textContent.includes('Fixture unavailable'));
     document.body.dataset.result = 'passed';
   } catch (e) { document.body.dataset.result = e.message; }
 }

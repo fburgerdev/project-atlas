@@ -9,7 +9,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="frame-header">
   <button id="frame-logo" aria-controls="frame-nav"><img src="/icon.svg" width="32" height="32" alt="">Chronos</button>
-  <button id="frame-refresh">Refresh</button><button id="frame-settings">Settings</button>
+  <button id="frame-refresh" title="Rebuild and reload the current calendar view from its available sources."><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5"/><path d="M20 12a8 8 0 1 0-2 5M20 12a8 8 0 0 0-2-5"/></svg>Update info</button><button id="frame-settings" aria-label="Settings" title="Settings">⚙</button>
 </header>
 <nav id="frame-nav" aria-label="Chronos"><a href="#day" id="day-link">Day</a><a href="#week" id="week-link">Week</a></nav>
 <main id="main" class="frame-workspace" tabindex="-1">
@@ -27,7 +27,7 @@
   <section id="loose" hidden aria-labelledby="loose-title"><h2 id="loose-title">Without an exact date</h2><div id="loose-list"></div></section>
 </section>
 <section id="connections" hidden aria-labelledby="connections-title">
-  <div class="heading"><div><p class="eyebrow">Chronos</p><h1 id="connections-title">Connections</h1></div><button id="refresh">Refresh view</button></div>
+  <div class="heading"><div><p class="eyebrow">Chronos</p><h1 id="connections-title">Connections</h1></div><button id="refresh" title="Rebuild and reload the current calendar view from its available sources.">Update info</button></div>
   <div id="sources"></div>
 </section>
 <dialog id="details" aria-labelledby="detail-title">

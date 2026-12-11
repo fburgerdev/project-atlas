@@ -69,7 +69,10 @@ class FrameTest(unittest.TestCase):
         self.expanded(True)
 
     def test_edge_travel_and_reduced_motion(self):
+        workspace = self.page.locator(".frame-workspace")
+        pinned = workspace.bounding_box()
         self.logo.click()
+        self.assertEqual(workspace.bounding_box(), pinned)
         self.page.wait_for_function("document.querySelector('nav').getBoundingClientRect().right <= 0")
         # Slow the transition so the pointer reliably overtakes it even on busy CI.
         self.nav.evaluate("n => n.style.transitionDuration = '5s'")
@@ -88,6 +91,12 @@ class FrameTest(unittest.TestCase):
         self.page.mouse.move(4, 110)
         self.expanded(True)
         self.assertEqual(self.nav.bounding_box()["x"], 0)
+        self.assertEqual(workspace.bounding_box(), pinned)
+        self.page.mouse.move(400, 110)
+        self.page.get_by_role("button", name="Open navigation").press("Enter")
+        expect(self.nav.get_by_role("button")).to_be_focused()
+        self.page.keyboard.press("Tab")
+        self.expanded(False)
 
 
 if __name__ == "__main__":
