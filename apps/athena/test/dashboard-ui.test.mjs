@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const browser = [process.env.ATHENA_TEST_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/chromium','/usr/bin/google-chrome',
+  '/usr/bin/google-chrome','/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
@@ -95,9 +95,9 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(server[Symbol.asyncDispose].bind(server));
-  const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
-  t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   for (const width of [1200,480]) {
+    const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
+    t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
     posts=0;
     const result=new Promise(resolve=>{report=resolve;});
     const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
