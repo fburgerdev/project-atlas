@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Atlas",
-  "about": "The workspace: devices, connections, apps and the contracts between them",
+  "about": "Workspace management",
   "port": 4710,
   "health": "/api/health",
   "serve": true,

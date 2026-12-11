@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Lyra",
-  "about": "Music: a Discovery playlist every morning, and swiping",
+  "about": "Music player",
   "port": 4800,
   "health": "/",
   "serve": true,

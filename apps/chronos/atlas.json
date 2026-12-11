@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Chronos",
-  "about": "The calendar, the single source of truth for his time",
+  "about": "Calendar and time",
   "port": 4720,
   "health": "/api/health",
   "serve": true,

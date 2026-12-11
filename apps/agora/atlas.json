@@ -1,7 +1,7 @@
 {
   "atlas": 1,
   "name": "Agora",
-  "about": "People and teams",
+  "about": "People, teams and permissions",
   "port": 4770,
   "health": "/api/health",
   "serve": true,
