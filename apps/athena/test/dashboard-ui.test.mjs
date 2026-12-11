@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const browser = [process.env.ATHENA_TEST_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/chromium','/usr/bin/google-chrome',
+  '/usr/bin/google-chrome','/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
@@ -103,6 +103,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
       '--disable-background-networking','--disable-background-timer-throttling','--disable-dev-shm-usage',
       '--no-first-run','--disable-component-update','--user-data-dir='+profile,
+      '--explicitly-allowed-ports='+server.address().port,
       '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result);
     assert.equal(outcome,'passed');
     assert.equal(posts,2);

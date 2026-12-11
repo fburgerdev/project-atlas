@@ -105,15 +105,30 @@ test('two Atlas HTTP peers prepare, acquire and return supervised Lyra without a
   });
   assert.equal(acquired.phase,'away');
   assert.equal((await fetch(origins.a+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.a+'/api/health'));
+  async function assertStandby(id) {
+    // The navigation listener takes the drained worker's port on its next tick.
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      try { response = await fetch(services[id]+'/api/health'); }
+      catch (error) {
+        if (error.cause?.code !== 'ECONNREFUSED' || attempt >= 100) throw error;
+        await delay(100);
+        continue;
+      }
+      assert.equal(response.status,403);
+      assert.equal(response.headers.get('x-atlas-loopback'),'lyra');
+      return;
+    }
+  }
+  await assertStandby('a');
   const exited = once(children[0], 'exit');
   children[0].kill();
   await exited;
   await assert.rejects(post('b','move',{app:'lyra',target:'a'}), error => error.actual === 409);
   assert.equal((await fetch(services.b+'/api/health')).status,200);
   await restart.a();
-  await assert.rejects(fetch(services.a+'/api/health'));
+  await assertStandby('a');
   await post('a','move',{app:'lyra',bringBack:acquired.id});
   assert.equal((await fetch(origins.b+'/api/apps/lyra/api/health')).status,200);
-  await assert.rejects(fetch(services.b+'/api/health'));
+  await assertStandby('b');
 });
