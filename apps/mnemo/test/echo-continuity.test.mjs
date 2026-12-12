@@ -21,7 +21,7 @@ test('a standalone Echo checkout connects current work to a lesson and its origi
     await fs.writeFile(file, typeof value === 'string' ? value : JSON.stringify(value));
   }
 
-  // Knowledge maintenance has already revised the note and extracted the lesson.
+  // Knowledge maintenance has already revised the note and recorded the approved lesson.
   // This checks what survives publication, independently of any model or running app.
   await put('mnemo/Core/Projects/Pilot.md',
     'Current decision: run a small pilot. See [[Capacity check]] and [[Work/Pilot/Invite reviewers]].');
@@ -47,7 +47,14 @@ test('a standalone Echo checkout connects current work to a lesson and its origi
     assert.ok(!file.startsWith('../') && !path.posix.isAbsolute(file));
     return file;
   }
-  const core = follow('README.md', await read('README.md'), 'Core');
+  const guide = await read('README.md');
+  assert.match(guide, /without Atlas/);
+  assert.match(guide, /sources may be older or incomplete/);
+  assert.doesNotMatch(guide, /\[Messages\]/);
+  for (const label of ['Core', 'Threads', 'Contacts', 'Work']) {
+    await fs.access(path.join(checkout, follow('README.md', guide, label)));
+  }
+  const core = follow('README.md', guide, 'Core');
   const project = path.posix.join(core, 'Projects/Pilot.md');
   const note = await read(project);
   assert.match(note, /Current decision: run a small pilot/);

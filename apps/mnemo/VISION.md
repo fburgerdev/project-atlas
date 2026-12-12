@@ -8,15 +8,17 @@ Mnemo should maintain this knowledge autonomously. It regularly reviews changes 
 
 ## Changing my mind
 
-When a decision changes, replace the old direction in the current note. Then extract what is worth carrying forward. I call this *metabolising* the experience. The reason I changed course may be more useful to a future project than the plan I abandoned.
+Exploring an alternative leaves the current decision intact. When I clearly decide to change course, even in ordinary conversation, replace the old direction in the current note. Then extract what is worth carrying forward. I call this *metabolising* the experience. The reason I changed course may be more useful to a future project than the plan I abandoned.
 
-For example, suppose I abandon a public launch because too few volunteers are available. The project note should now say we are running a small pilot. A learning note in active knowledge can explain why we changed course and what to check before committing to a date next time. A future project should benefit even if nobody opens the archive.
+For example, suppose I abandon a public launch because too few volunteers are available. The project note should now say we are running a small pilot. Mnemo can record the reason I gave. If it infers a general lesson, such as checking volunteer capacity before committing to any launch date, it must ask me through Hestia before adding that lesson to active knowledge. The decision can take effect while the proposed lesson awaits my answer. A future project should benefit even if nobody opens the archive.
 
 Mnemo keeps the record coherent. If two accounts disagree about what I decided, Mnemo can ask which one is current. If my recent choices appear to conflict with a principle I hold, Hestia decides whether to challenge me about that pattern.
 
 ## If Atlas stopped working tomorrow
 
 I want one understandable snapshot of the knowledge distributed across Atlas. I will rarely browse it myself. I should be able to give **Echo** to another AI, continue my work and eventually build a different system around it. The reader should be able to find my current direction, understand why it changed, trace the supporting evidence and work out what remains to be done without running Atlas.
+
+Open Echo with a folder map and short reading instructions. The AI can choose what matters for the question at hand.
 
 This is why ordinary Markdown, usable relative links and clear distinctions between current knowledge and source records matter. An AI reading an old conversation should be able to tell when a later decision supersedes it.
 
