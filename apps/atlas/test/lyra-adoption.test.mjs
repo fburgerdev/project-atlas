@@ -6,7 +6,7 @@ import { lyraPeer } from '../lyra-peer.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { openDb } from '../../lyra/server/db.js';
-import { inspectLyraLibrary, prepareLyraStandby, checkLyraCredentials } from '../../lyra/server/handover.js';
+import { adoptStandaloneLyra, inspectLyraLibrary, prepareLyraStandby, checkLyraCredentials } from '../../lyra/server/handover.js';
 
 test('only Lyra-specific evidence on a third device blocks the selected pair', () => {
   const devices = ['hub','laptop'];
@@ -40,6 +40,32 @@ test('conflict preview performs zero writes and accepted choice prepares before 
   assert.deepEqual(writes, []);
   await adoptLyraPair({...pair, choice:result.choices[1]});
   assert.deepEqual(writes, ['prepare pi','prepare laptop','route pi','route laptop']);
+});
+
+test('standalone adoption preserves a conflicting checkout and uses only the verified service login', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'lyra-active-'));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const active = path.join(root,'standalone');
+  const runtime = path.join(root,'data-project-atlas','apps','lyra');
+  for (const [dir,value] of [[active,'active'],[runtime,'previous']]) {
+    const db = openDb(path.join(dir,'music.db'));
+    db.prepare('INSERT INTO kv VALUES (?,?)').run('mood',JSON.stringify(value));
+    db.close();
+    fs.writeFileSync(path.join(dir,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:value}}),{mode:0o600});
+  }
+  const original = inspectLyraLibrary(active);
+  const previous = inspectLyraLibrary(runtime);
+  assert.throws(() => adoptStandaloneLyra(active,runtime,previous.snapshot), /changed/);
+  assert.deepEqual(inspectLyraLibrary(runtime),previous);
+  adoptStandaloneLyra(active,runtime,original.snapshot);
+  assert.deepEqual(inspectLyraLibrary(active),original);
+  assert.deepEqual(inspectLyraLibrary(runtime),original);
+  const login = dir => JSON.parse(fs.readFileSync(path.join(dir,'spotify.local.json'))).spotify_tokens.refresh;
+  assert.equal(login(runtime),'active');
+  const archive = fs.readdirSync(root).find(name => name.startsWith('.lyra-preserved-'));
+  const preserved = path.join(root,archive,'library');
+  assert.deepEqual(inspectLyraLibrary(preserved),previous);
+  assert.equal(login(preserved),'previous');
 });
 
 test('competing standby database and embedded login survive adoption', t => {
@@ -131,7 +157,7 @@ test('standalone evidence binds the running Node process to the approved program
     realpath:async file => file.endsWith('/exe') ? '/usr/bin/node' : cwd,
     readFile:async file => file.endsWith('cmdline') ? 'node\0server/index.js\0' : 'MUSIC_DATA='+dir+'\0',
     inspectLibrary:async () => ({login:true,snapshot:'verified'})};
-  assert.equal((await inspectStandaloneLyra(options)).snapshot, 'verified');
+  assert.equal((await inspectStandaloneLyra(options)).dir, dir);
   const withoutData = {...options, defaultData:dir, readFile:async file => file.endsWith('environ') ? 'PORT=4800\0' : options.readFile(file)};
   assert.equal((await inspectStandaloneLyra(withoutData)).snapshot, 'verified');
   await assert.rejects(inspectStandaloneLyra({...options,dataDirs:[]}), /Unverified/);

@@ -25,7 +25,7 @@ export async function inspectStandaloneLyra({ run, appDirs, dataDirs, defaultDat
       throw new Error('Unverified standalone Lyra process');
     const library = await inspectLibrary(dir);
     if (!library.snapshot || !library.login) throw new Error('Standalone Lyra requires a library and Spotify login');
-    found.push({ unit, pid:fields.MainPID, snapshot: library.snapshot });
+    found.push({ unit, pid:fields.MainPID, dir, snapshot: library.snapshot });
   }
   if (found.length > 1) throw new Error('Multiple standalone Lyra processes');
   return found[0] || null;

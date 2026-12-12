@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { lyraPeer } from './lyra-peer.mjs';
 import { lyraShared } from './lyra-shared.mjs';
 import { verifyAdoptionPair } from './lyra-adoption.mjs';
@@ -31,9 +32,14 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
       await runtimeReady();
       const storage = await recipe();
       if (adoption) {
-        await verifyLibraries(adoption);
+        const source = peer.adoptionSource();
+        await verifyLibraries(adoption, source);
         if (adoption.owner !== device) {
           storage.prepareLyraStandby([legacy].flat().filter(Boolean), runtime, adoption.snapshot, backup);
+          return;
+        }
+        if (source) {
+          storage.adoptStandaloneLyra(source, runtime, adoption.snapshot);
           return;
         }
       }
@@ -48,18 +54,39 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
     release: async (expected, move) => (await shared()).release(expected, move),
     restore: async expected => (await shared()).restore(expected),
   });
-  async function localEvidence(checkLogin) {
+  function processIdentity(process) {
+    if (!process) return null;
+    const source = createHash('sha256').update(process.dir).digest('hex');
+    return [process.unit, process.pid || null, source];
+  }
+  function verifiedSource(process) {
+    const saved = peer.adoptionSource();
+    if (saved && process && saved !== process.dir) throw new Error('Standalone Lyra data directory changed');
+    return process?.dir || saved;
+  }
+  async function localEvidence(checkLogin, source) {
     const storage = await recipe();
     const dirs = [...new Set([runtime, ...[legacy].flat()].filter(Boolean))];
+    // Only the locally verified service directory (or its durable journal)
+    // can disambiguate multiple local copies. Never accept a path over HTTP.
+    if (source) {
+      if (path.resolve(source) === path.resolve(runtime)) throw new Error('Standalone Lyra must have a separate data directory');
+      if (!dirs.includes(source)) throw new Error('Verified Lyra directory is no longer configured');
+      const active = storage.inspectLyraLibrary(source, {checkLogin});
+      if (!active.snapshot || (checkLogin && !active.login))
+        throw new Error('Restore the verified standalone Lyra library and Spotify login');
+      storage.inspectLyraLibrary(runtime, {checkLogin});
+      return active.snapshot;
+    }
     const libraries = dirs.map(dir => storage.inspectLyraLibrary(dir, {checkLogin}));
     const snapshots = [...new Set(libraries.map(row => row.snapshot).filter(Boolean))];
-    if (snapshots.length > 1) throw new Error('Competing local Lyra libraries require reconciliation');
+    if (snapshots.length > 1) throw new Error('Multiple local Lyra libraries and no verified running source. Restore the standalone service or reconcile the libraries');
     if (checkLogin && !libraries.some(row => row.login) && !(backup && storage.checkLyraCredentials(backup)))
       throw new Error('Restore the local Spotify login before adoption');
     return snapshots[0] || null;
   }
-  async function verifyLibraries(adoption) {
-    if ((await localEvidence(true)) !== adoption.localSnapshot ||
+  async function verifyLibraries(adoption, source) {
+    if ((await localEvidence(true, source)) !== adoption.localSnapshot ||
         (adoption.owner === device && adoption.snapshot !== adoption.localSnapshot))
       throw new Error('Lyra library changed since inspection');
   }
@@ -70,7 +97,7 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
       if (!standalone) throw new Error('Standalone process verifier required');
       const process = await standalone();
       const journal = peer.status();
-      const snapshot = journal.prepared ? (await recipe()).inspectLyraLibrary(runtime, {checkLogin}).snapshot : await localEvidence(checkLogin);
+      const snapshot = journal.prepared ? (await recipe()).inspectLyraLibrary(runtime, {checkLogin}).snapshot : await localEvidence(checkLogin, verifiedSource(process));
       if (process && process.snapshot !== snapshot) throw new Error('Running Lyra library changed');
       const record = await (await shared()).read();
       if (devices && record && !devices.includes(record.owner))
@@ -83,7 +110,7 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
         if (process) throw new Error('Standalone process is running beside a prepared Lyra peer');
       }
       return { device, verified:true, snapshot, standalone:Boolean(process), owner:record?.owner || null,
-        sourceProcess:process ? [process.unit, process.pid || null] : null,
+        sourceProcess:processIdentity(process),
         published:record && [record.owner,record.epoch,record.revision,record.snapshot],
         prepared:journal.prepared, intent:peer.adoptionIntent() };
     },
@@ -95,9 +122,11 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
       return peer.prepare({ owner, snapshot, localSnapshot, intent, verify: async () => {
         if (!standalone) throw new Error('Standalone process verifier required');
         const process = await standalone();
-        if (JSON.stringify(process ? [process.unit, process.pid || null] : null) !== JSON.stringify(sourceProcess))
+        if (JSON.stringify(processIdentity(process)) !== JSON.stringify(sourceProcess))
           throw new Error('Standalone Lyra process changed since inspection');
-        await verifyLibraries({owner, snapshot, localSnapshot});
+        const source = verifiedSource(process);
+        await verifyLibraries({owner, snapshot, localSnapshot}, source);
+        return source;
       } });
     },
     runtimeEnv: () => ({ ATLAS_DATA: atlasDir, MUSIC_DATA: path.resolve(runtime) }),

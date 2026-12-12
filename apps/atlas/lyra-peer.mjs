@@ -45,8 +45,9 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     mayRun: grant,
     adoptionIntent: () => state?.device === device ? structuredClone(state.adoptionIntent) : null,
     adoptionPartner: () => state?.adoptionPartner,
+    adoptionSource: () => state?.device === device && state.adoptionIntent ? state.adoptionSource : undefined,
     finishAdoption(partner) {
-      if (ready() && state.adoptionIntent) save({adoptionIntent:null, adoptionPartner:partner});
+      if (ready() && state.adoptionIntent) save({adoptionIntent:null, adoptionSource:null, adoptionPartner:partner});
     },
     async verifyStandby(record) {
       if (ready() && record?.owner !== device)
@@ -71,13 +72,13 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
           if (current && (current.owner !== adoption.owner || current.snapshot !== adoption.snapshot))
             throw new Error('Lyra publication changed before adoption');
           if (!current && device !== adoption.owner) throw new Error('Prepare the selected Lyra owner first');
-          await adoption.verify();
+          const adoptionSource = await adoption.verify();
           // This journal entry is durable before systemctl can retire the
           // source. It grants no launch rights until publication is verified.
           if (state?.adoptionIntent) {
             if (JSON.stringify(state.adoptionIntent) !== JSON.stringify(adoption.intent))
               throw new Error('Lyra adoption differs from its verified intent');
-          } else save({prepared:false, adoptionIntent:adoption.intent});
+          } else save({prepared:false, adoptionIntent:adoption.intent, adoptionSource});
         }
         await service({ prepare: true, adoption: Boolean(adoption) });
         await prepare(adoption);

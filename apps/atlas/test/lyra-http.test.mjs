@@ -97,9 +97,17 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       if (adopt) db.prepare('INSERT INTO kv VALUES (?,?)').run('mood',JSON.stringify(id));
       db.close();
     }
+    const stale = path.join(dir,'previous-library');
+    if (mode === 'recover' && id === 'a') {
+      await fs.mkdir(stale);
+      const db = openDb(path.join(stale,'music.db'));
+      db.prepare('INSERT INTO kv VALUES (?,?)').run('mood',JSON.stringify('stale'));
+      db.close();
+      await fs.writeFile(path.join(stale,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'old-login'}}),{mode:0o600});
+    }
     await fs.writeFile(path.join(dir,'config.json'), JSON.stringify({ repo, dataHome: remote, handoverDevice:id,
       ...(install && { director: {device:id, initialDirector:'a', peers:[other]} }),
-      lyraPeer:{...(!multi && {initialOwner:'a'}),legacy:old},
+      lyraPeer:{...(!multi && {initialOwner:'a'}),legacy:mode === 'recover' && id === 'a' ? [old,stale] : old},
       handoverPeers:multi ? (id === 'b' ? {pi:{url:'https://pi.test.ts.net/',tokenEnv:'ATLAS_HANDOVER_PI',
         services:{athena:'https://pi.test.ts.net/athena/'}}} : {}) : {[other]:{url:origins[other],
         tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:adopt ? {} : {lyra:services[other]}}} }));
@@ -152,6 +160,10 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       for (const id of ['a','b']) {
         const journal = JSON.parse(await fs.readFile(path.join(root,id,'lyra-peer.json')));
         assert.equal(journal.adoptionIntent.snapshot,original.snapshot);
+      assert.equal(journal.adoptionSource,legacy);
+      const stale = path.join(root,'a','previous-library');
+      const previous = inspectLyraLibrary(stale);
+      assert.notEqual(previous.snapshot,original.snapshot);
         assert.equal(journal.owner,'a');
       }
       assert.equal((await fetch(services.a+'/api/health')).status,200);
@@ -186,6 +198,7 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       assert.equal((await fetch(services.a + '/api/health')).status,200);
       assert.deepEqual(inspectLyraLibrary(legacy),original);
       assert.deepEqual(await fs.readFile(path.join(runtime,'spotify.local.json'),'utf8'),await fs.readFile(path.join(legacy,'spotify.local.json'),'utf8'));
+      assert.deepEqual(inspectLyraLibrary(stale),previous);
       const db = openDb(path.join(runtime,'music.db'));
       try { assert.equal(db.prepare("SELECT value FROM kv WHERE key='mood'").get().value,'"a"'); } finally { db.close(); }
     }

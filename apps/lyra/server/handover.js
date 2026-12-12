@@ -215,6 +215,38 @@ function replaceRows(file, state) {
   } finally { db.close(); }
 }
 
+// The service has stopped and its verified source is still intact. Stage its
+// portable rows and private login together before moving any previous runtime.
+export function adoptStandaloneLyra(source, destination, expected) {
+  if (path.resolve(source) === path.resolve(destination))
+    throw new Error('Standalone Lyra must have a separate data directory');
+  const current = inspectLyraLibrary(source);
+  if (!current.login || current.snapshot !== expected) throw new Error('Standalone Lyra changed before migration');
+  checkDirectory(destination);
+  const parent = stagingParent(destination);
+  fs.mkdirSync(path.dirname(destination), {recursive:true, mode:0o700});
+  const stage = fs.mkdtempSync(path.join(parent, '.lyra-adopt-'));
+  try {
+    const next = path.join(stage, 'runtime');
+    migrateLyra(source, next);
+    const staged = inspectLyraLibrary(next);
+    if (!staged.login || staged.snapshot !== expected) throw new Error('Staged standalone Lyra library or login changed');
+    fs.unlinkSync(path.join(next, migrated));
+    let preserved;
+    if (fs.existsSync(destination)) {
+      preserved = path.join(fs.mkdtempSync(path.join(parent, '.lyra-preserved-')), 'library');
+      fs.renameSync(destination, preserved);
+    }
+    try { fs.renameSync(next, destination); }
+    catch (error) {
+      if (preserved && !fs.existsSync(destination)) fs.renameSync(preserved, destination);
+      throw error;
+    }
+    if (path.basename(path.resolve(destination, '../..')) === 'data-project-atlas')
+      fs.writeFileSync(path.join(parent, migrated), '1', {mode:0o600, flush:true});
+  } finally { fs.rmSync(stage, {recursive:true, force:true}); }
+}
+
 // Only the initial migration copies credentials, locally, outside the transfer snapshot.
 // The final directory appears in a single rename. A retry leaves an installed runtime intact.
 export function migrateLyra(source, destination) {

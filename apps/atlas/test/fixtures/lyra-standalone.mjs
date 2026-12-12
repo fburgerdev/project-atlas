@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 async function inspectStandaloneLyra({dataDirs, inspectLibrary}) {
   if (!process.env.FIXTURE_STANDALONE || fsSync.existsSync(path.join(process.env.ATLAS_DATA,'fixture-standalone-stopped')))
     return null;
-  return {unit:'app-music-ai.service', snapshot:(await inspectLibrary(dataDirs[0])).snapshot};
+  return {unit:'app-music-ai.service', dir:dataDirs[0], snapshot:(await inspectLibrary(dataDirs[0])).snapshot};
 }
 
 async function verifyLyraService(options) {
