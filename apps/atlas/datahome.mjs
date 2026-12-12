@@ -75,8 +75,11 @@ export function appsIn(paths) {
 export function createDataHome({ dir, repo, stateFile, device, managedLyra = false, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [] }) {
   const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
     .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, log }));
+  let homeError = null, checkpointError = null;
   const status = {
-    on: true, repo, dir, ready: false, error: null,
+    on: true, repo, dir, ready: false,
+    get error() { return [homeError, checkpointError, ...Object.values(state.failedPushes || {}).map(f => f.error)].filter(Boolean).join('\n') || null; },
+    set error(value) { homeError = value; },
     lastCheckpoint: null, lastPush: null, lastDayCommit: null, pending: false, apps: [],
     mirrors: Object.fromEntries(mirrorList.map((m) => [m.app, m.status])),
     guard: { blocked: [], checkedAt: null },
@@ -85,6 +88,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   try { state = { ...state, ...JSON.parse(readFileSync(stateFile, 'utf8')) }; } catch {}
   const saveState = () => { try { writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch (e) { log('data: state', e.message); } };
   status.guard.blocked = state.blocked || [];
+  status.pending = Object.keys(state.failedPushes || {}).length > 0;
   Object.assign(status, { lastCheckpoint: state.lastCheckpoint || null, lastPush: state.lastPush || null, lastDayCommit: state.lastDayCommit || null });
 
   let queue = Promise.resolve();
@@ -273,11 +277,42 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     guarded ||= await isManaged('HEAD') || await isManaged('origin/main') || await isManaged('refs/atlas/publication-main');
     for (const m of mirrorList) if (!(guarded && m.app === 'lyra')) await m.pass().catch(e => { if (strict) throw e; });
     await snapshotDbs(strict);
-    const a = await g([...ident, 'add', '-A','--',...(guarded ? ordinary : ['.',':(exclude)' + ownershipPath])]);
-    if (!a.ok) throw new Error('git add: ' + a.err.split('\n')[0]);
+    const journal = ':(glob)**/inspector-exchanges.json';
+    const args = [...ident, 'add', '-A','--',...(guarded ? ordinary : ['.',':(exclude)' + ownershipPath]),
+      ':(glob,exclude)**/inspector-exchanges.json'];
+    for (let attempt = 1; ; attempt++) {
+      const a = await g(args);
+      if (a.ok) break;
+      const transient = /index\.lock.*File exists|No such file or directory|changed as we read it/i.test(a.err);
+      if (!transient || attempt === 3) {
+        checkpointError = 'git add: ' + a.err;
+        status.pending = true;
+        throw new Error(checkpointError);
+      }
+      await new Promise(resolve => setTimeout(resolve, attempt * 50));
+    }
+    // On Windows Git may size the old journal and then open its replacement,
+    // truncating the staged blob. Read from one open file before hashing.
+    const paths = await checked(['ls-files','--cached','--others','--exclude-standard','-z','--',journal,
+      ...(guarded ? ordinary.slice(1) : [])]);
+    for (const rel of new Set(paths.split('\0').filter(Boolean))) {
+      const file = path.join(dir,rel);
+      let bytes;
+      try {
+        if (!(await fs.lstat(file)).isFile()) throw Error('Expected regular inspector journal: ' + rel);
+        bytes = await fs.readFile(file);
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+        await checked(['update-index','--force-remove','--',rel]);
+        continue;
+      }
+      const blob = await checked(['hash-object','-w','--stdin'],{input:bytes});
+      await checked(['update-index','--add','--cacheinfo','100644',blob,rel]);
+    }
     await guardIndex();
     const t = await g(['write-tree']);
     if (!t.ok) throw new Error('git write-tree: ' + t.err.split('\n')[0]);
+    checkpointError = null;
     return t.out;
   }
 
@@ -325,9 +360,9 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   }
 
   async function push(args) {
+    const [source,target] = args.at(-1).split(':');
     let r;
     try {
-      const [source,target] = args.at(-1).split(':');
       const cpRef = 'refs/heads/checkpoint';
       for (let attempt=0; attempt<4; attempt++) {
         const heads = await checked(['ls-remote','--refs','origin',cpRef,'refs/heads/main']);
@@ -367,8 +402,16 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
         }
       }
     } catch (e) { r = {ok:false,err:e.message}; }
-    if (r.ok) { status.lastPush = state.lastPush = now().toISOString(); if (/push|GitHub/.test(status.error || '')) status.error = null; }
-    else { status.error = 'push refused: ' + r.err.split('\n').filter(Boolean).pop(); log('data:', status.error); }
+    state.failedPushes ||= {};
+    if (r.ok) {
+      status.lastPush = state.lastPush = now().toISOString();
+      delete state.failedPushes[target];
+    } else {
+      const error = 'push refused: ' + target + ': ' + r.err;
+      state.failedPushes[target] = {source,error};
+      log('data:', error);
+    }
+    saveState();
     return r.ok;
   }
 
@@ -407,6 +450,8 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
         const tree = await stage();
         const today = dayKey(now());
         let did = 'same';
+        const mainRetry = state.failedPushes?.['refs/heads/main'];
+        if (mainRetry) await push(['HEAD:refs/heads/main']);
         if (tree !== state.lastTree) {
           const parent = (await rev('refs/atlas/today')) || (await rev('HEAD'));
           const local = await commitTree(tree, parent, `checkpoint ${now().toISOString()}`);
@@ -417,17 +462,20 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
           status.lastCheckpoint = state.lastCheckpoint = now().toISOString();
           did = 'checkpoint';
           await push(['--force', `${cp}:refs/heads/checkpoint`]);
-        } else if (status.error?.startsWith('push refused')) {
-          await push(['--force', 'refs/atlas/today:refs/heads/checkpoint']).catch(() => {});
+        } else if (state.failedPushes?.['refs/heads/checkpoint'] || mainRetry && !state.failedPushes?.['refs/heads/main']) {
+          const source = state.failedPushes?.['refs/heads/checkpoint']?.source ||
+            (tree === await treeOf('HEAD') ? 'HEAD' : 'refs/atlas/today');
+          await push([source + ':refs/heads/checkpoint']);
         }
         if (state.day && state.day !== today) { if (await dayCommit(tree, reason)) did = 'day'; }
         state.day = today;
         saveState();
-        status.pending = (await treeOf('HEAD')) !== tree;
+        status.pending = (await treeOf('HEAD')) !== tree || Object.keys(state.failedPushes || {}).length > 0;
         status.apps = await listApps();
         return did;
       } catch (e) {
-        status.error = String(e.message || e);
+        checkpointError = String(e.message || e);
+        status.pending = true;
         log('data:', status.error);
         return 'error';
       }
@@ -441,7 +489,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
       const tree = await stage();
       const sha = message === 'shutdown' ? await dayCommit(tree, 'shutdown') : await commitMain(tree, clean(message) || `${dayName(now())}: saved by hand`);
       state.lastTree = tree; state.day = dayKey(now()); saveState();
-      status.pending = false;
+      status.pending = Object.keys(state.failedPushes || {}).length > 0;
       return sha;
     });
   }

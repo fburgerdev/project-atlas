@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDataHome, appsIn, dayName } from '../datahome.mjs';
 import { createStore } from '../datarepo.mjs';
+import { createInspector } from '../../../packages/lib-ui/inspector-server.mjs';
 
 const g = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const sqlite = await import('node:sqlite').catch(() => null);
@@ -23,6 +24,46 @@ function remote() {
   return { root, bare };
 }
 const count = (bare, ref = 'main') => Number(g(bare, 'rev-list', '--count', ref));
+
+test('checkpoint survives concurrent inspector writes, failed staging and remote recovery', async t => {
+  const {root,bare} = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,'clone');
+  const now = clock('2026-12-07T09:00:00');
+  const home = createDataHome({dir,repo:bare,stateFile:path.join(root,'state.json'),now});
+  await home.init();
+  const directory = home.folderFor('hermes');
+  const journal = createInspector({directory,catalog:{app:'hermes',nodes:[{id:'hermes'},{id:'peer'}],
+    operations:[{id:'sample',from:'hermes',to:'peer',method:'GET'}]}});
+  await journal.record('sample',200);
+  await Promise.all([home.tick(), ...Array.from({length:80}, () => journal.record('sample',200))]);
+  assert.equal(home.status.error,null);
+  const files = g(bare,'ls-tree','-r','--name-only','checkpoint','apps/hermes');
+  assert.equal(files,'apps/hermes/inspector-exchanges.json');
+  const saved = g(bare,'cat-file','blob','checkpoint:'+files);
+  assert.ok(saved.endsWith(']'), 'Incomplete journal (' + saved.length + ' bytes): ' + saved.slice(-60));
+  assert.ok(JSON.parse(saved).length);
+  const previous = home.status.lastPush;
+  writeFileSync(path.join(directory,'pending.json'),'[1]');
+  const lock = path.join(dir,'.git','index.lock');
+  writeFileSync(lock,'');
+  await assert.rejects(home.save('locked'),/index\.lock/);
+  assert.equal(home.status.pending,true);
+  assert.match(home.status.error,/index\.lock/);
+  rmSync(lock);
+  g(dir,'remote','set-url','origin',path.join(root,'offline'));
+  await home.tick();
+  assert.match(home.status.error,/push refused/);
+  assert.doesNotMatch(home.status.error,/index\.lock/);
+  assert.equal(home.status.lastPush,previous);
+  home.status.error = 'unrelated GitHub configuration issue';
+  g(dir,'remote','set-url','origin',bare);
+  now.add(15);
+  await home.tick();
+  assert.equal(home.status.error,'unrelated GitHub configuration issue');
+  assert.equal(home.status.lastPush,now().toISOString());
+  assert.equal(g(bare,'show','checkpoint:apps/hermes/pending.json'),'[1]');
+});
 
 function clock(start) {
   let t = new Date(start).getTime();
