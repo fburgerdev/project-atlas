@@ -15,20 +15,73 @@ function button(label, click) {
   return b;
 }
 let renderer;
-function loadMermaid() {
+let diagramNumber = 0;
+async function drawSequence(steps, names, fallback) {
+  // Free-form labels always have a literal DOM rendering. Only simple labels enter Mermaid's grammar.
+  const participants = [...new Set(steps.flatMap(([from,to]) => [from,to]))];
+  const labels = [...participants.map(id => names.get(id) || id), ...steps.map(step => step[2])];
+  if (!labels.every(label => /^[a-zA-Z0-9][a-zA-Z0-9 ,.'()-]*$/.test(label))) return;
   if (!renderer) renderer = new Promise((resolve,reject) => {
     const script = el('script');
     script.src = '/packages/lib-ui/vendor/mermaid.min.js';
     script.onload = () => {
-      window.mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'dark',flowchart:{htmlLabels:false}});
+      window.mermaid.initialize({startOnLoad:false, securityLevel:'strict', theme:'dark'});
       resolve(window.mermaid);
     };
-    script.onerror = () => reject(new Error('Map renderer unavailable.'));
+    script.onerror = reject;
     document.head.append(script);
   });
-  return renderer;
+  const ids = new Map(participants.map((id,i) => [id,'participant' + i]));
+  const lines = ['sequenceDiagram'];
+  for (const id of participants) lines.push('participant ' + ids.get(id) + ' as ' + (names.get(id) || id));
+  for (const [from,to,action] of steps) lines.push(ids.get(from) + '->>' + ids.get(to) + ': ' + action);
+  try {
+    const mermaid = await renderer;
+    const {svg} = await mermaid.render('operation-flow-' + (++diagramNumber),lines.join('\n'));
+    const visual = el('div');
+    visual.className = 'sequence-visual';
+    visual.setAttribute('aria-hidden','true');
+    visual.innerHTML = svg;
+    fallback.before(visual);
+    fallback.classList.add('sequence-transcript');
+  } catch {
+    // The ordered steps remain available when the optional renderer cannot draw the sequence.
+  }
 }
-let sequence = 0;
+
+function operationLink(op, traffic = false) {
+  const link = el('a', traffic ? 'Recorded traffic' : op.method + ' ' + op.route + ' → ' + op.title);
+  if (traffic) link.setAttribute('aria-label','Recorded traffic for ' + op.title);
+  link.href = '#' + new URLSearchParams({[traffic ? 'traffic' : 'operation']:op.id});
+  return link;
+}
+
+function renderMap(map, catalog, names, select, openEdge) {
+  map.className = 'relationship-map';
+  map.setAttribute('aria-label','Relationship map');
+  for (const peer of catalog.nodes.filter(n => n.id !== catalog.app)) {
+    const row = el('div'), lanes = el('div');
+    row.className = 'map-row';
+    lanes.className = 'map-lanes';
+    row.append(button(names.get(catalog.app),() => select(catalog.app)),lanes,button(peer.title,() => select(peer.id)));
+    for (const [from,to] of [[catalog.app,peer.id],[peer.id,catalog.app]]) {
+      const ops = catalog.operations.filter(op => op.from === from && op.to === to);
+      if (!ops.length) continue;
+      const incoming = to === catalog.app;
+      const edge = button('',() => openEdge(peer.id,ops[0]));
+      edge.className = incoming ? 'map-edge incoming' : 'map-edge outgoing';
+      edge.setAttribute('aria-label',names.get(from) + ' to ' + names.get(to) + ' · ' + ops[0].title);
+      const action = el('span',ops[0].title);
+      action.className = 'edge-action';
+      edge.append(action);
+      edge.title = ops[0].description;
+      edge.setAttribute('aria-description',ops.length + (ops.length === 1 ? ' operation. ' : ' operations. ') + ops[0].description);
+      if (ops.length > 1) edge.append(el('small','+' + (ops.length - 1)));
+      lanes.append(edge);
+    }
+    map.append(row);
+  }
+}
 export async function mountInspector(root) {
   root.classList.add('relationship-inspector');
   root.textContent = 'Loading relationships…';
@@ -36,19 +89,20 @@ export async function mountInspector(root) {
   try { catalog = await get('catalog'); }
   catch (error) { root.textContent = error.message; return; }
   const names = new Map(catalog.nodes.map(n => [n.id,n.title]));
-  const map = el('div'), peers = el('nav'), panel = el('section');
+  const map = el('section'), peers = el('nav'), panel = el('section');
   peers.setAttribute('aria-label','Map locations');
   panel.setAttribute('aria-live','polite');
   root.replaceChildren(map,peers,panel);
   let current, activePeer, failuresOnly = false, directionFilter = 'both';
-  async function select(id, direction, exact) {
+  async function select(id, direction, exact, traffic = false) {
+    if (!exact && /^#(?:operation|traffic)=/.test(location.hash)) window.history.replaceState(null,'',location.pathname + location.search);
     activePeer = id;
     current?.abort();
     current = new AbortController();
     const signal = current.signal;
     peers.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.id === id)));
     const home = id === catalog.app;
-    panel.replaceChildren(el('h2', home ? names.get(id) + ' data' : names.get(id)));
+    panel.replaceChildren(el('h2', direction ? names.get(direction.from) + ' → ' + names.get(direction.to) : home ? names.get(id) + ' data' : names.get(id)));
     if (direction) {
       panel.firstChild.tabIndex = -1;
       panel.firstChild.focus();
@@ -98,27 +152,37 @@ export async function mountInspector(root) {
     if (ops.length > 1) {
       const menu = el('nav');
       menu.setAttribute('aria-label','Individual operations');
-      for (const op of ops) menu.append(button(op.method + ' ' + op.route + ' → ' + op.title,() => select(id,op,op.id)));
+      for (const op of ops) {
+        const item = el('div');
+        item.append(operationLink(op),operationLink(op,true),el('p',op.description));
+        menu.append(item);
+      }
       panel.append(menu);
       if (direction) return;
     }
     for (const op of ops) {
       const section = el('article');
+      const route = operationLink(op);
+      route.replaceChildren(el('code',op.method + ' ' + op.route));
       section.append(el('h3',op.title),el('p',names.get(op.from) + ' → ' + names.get(op.to)),
-        el('code',op.method + ' ' + op.route),el('p',op.description));
+        route,el('p',op.description));
       const log = el('div');
       section.append(el('p','Access · ' + op.access),el('p','Inputs · ' + op.inputs));
       if (op.sequence && ops.length === 1) {
-        const flow = el('div');
+        const flow = el('ol');
+        flow.className = 'operation-sequence';
+        flow.setAttribute('aria-label','Operation sequence');
+        for (const [from,to,action] of op.sequence) {
+          const step = el('li');
+          step.append(el('strong',(names.get(from) || from) + ' → ' + (names.get(to) || to)),el('div',action));
+          flow.append(step);
+        }
         section.append(flow);
-        const lines = ['sequenceDiagram'];
-        for (const participant of new Set(op.sequence.flatMap(([a,b]) => [a,b])))
-          lines.push('participant ' + participant + ' as ' + (names.get(participant) || participant));
-        for (const [a,b,action] of op.sequence) lines.push(a + '->>' + b + ': ' + action);
-        loadMermaid().then(m => m.render('operation-flow-' + (++sequence),lines.join('\n')))
-          .then(({svg}) => { flow.innerHTML = svg; }).catch(() => { flow.textContent = op.sequence.map(s => s[2]).join(' → '); });
+        void drawSequence(op.sequence,names,flow);
       }
-      section.append(el('h4','Recorded examples'));
+      const history = el('h4','Recorded examples');
+      history.tabIndex = -1;
+      section.append(operationLink(op,true),history);
       async function refresh() {
         log.textContent = 'Loading…';
         try {
@@ -144,6 +208,7 @@ export async function mountInspector(root) {
       }
       section.append(button('Refresh exchanges',refresh),log);
       panel.append(section);
+      if (traffic) history.focus();
       void refresh();
     }
   }
@@ -152,47 +217,23 @@ export async function mountInspector(root) {
     b.dataset.id = node.id;
     peers.append(b);
   }
-  void select(catalog.app);
-  try {
-    const mermaid = await loadMermaid();
-    const lines = ['flowchart LR'];
-    // Labels are catalog text. IDs in Mermaid are generated locally.
-    const labels = t => Array.from(t,c => /[a-zA-Z0-9 -]/.test(c) ? c : '#' + c.codePointAt(0) + ';').join('');
-    const ids = new Map(catalog.nodes.map((n,i) => [n.id,'n' + i]));
-    catalog.nodes.forEach(n => lines.push(ids.get(n.id) + '["' + labels(n.title) + '"]'));
-    const edges = new Map(catalog.operations.map(o => [o.from + ':' + o.to,o]));
-    const directions = [...edges.values()];
-    directions.forEach((op,i) => {
-      const group = catalog.operations.filter(o => o.from === op.from && o.to === op.to);
-      const label = [...new Set(group.map(o => o.title.split(' ')[0]))].slice(0,2).join(' / ') +
-        (group.length > 1 ? ' (' + group.length + ')' : '');
-      lines.push(ids.get(op.from) + ' edge' + i + '@-->|"' + labels(label) + '"| ' + ids.get(op.to));
-    });
-    const {svg} = await mermaid.render('relationship-map-' + (++sequence),lines.join('\n'));
-    map.innerHTML = svg;
-    directions.forEach((op,i) => {
-      const edge = map.querySelector('path[data-id="edge' + i + '"]');
-      if (edge) {
-        edge.style.cursor = 'pointer';
-        edge.setAttribute('tabindex','0');
-        edge.setAttribute('role','button');
-        edge.setAttribute('aria-label',names.get(op.from) + ' to ' + names.get(op.to));
-        const activate = () => { directionFilter = 'both'; select(op.from === catalog.app ? op.to : op.from,op); };
-        edge.addEventListener('click',activate);
-        edge.addEventListener('keydown',event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            activate();
-          }
-        });
-      }
-    });
-    for (const n of catalog.nodes) {
-      const shape = [...map.querySelectorAll('g.node')].find(item => item.textContent.trim() === n.title);
-      if (shape) {
-        shape.style.cursor = 'pointer';
-        shape.addEventListener('click',() => select(n.id));
-      }
-    }
-  } catch { map.textContent = 'Use the locations below to explore this map.'; }
+  function openEdge(peer,op) {
+    directionFilter = 'both';
+    select(peer,op);
+  }
+  function followLink() {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const op = catalog.operations.find(o => o.id === (fragment.get('traffic') ?? fragment.get('operation')));
+    if (!op) return false;
+    directionFilter = 'both';
+    select(op.from === catalog.app ? op.to : op.from,op,op.id,fragment.has('traffic'));
+    return true;
+  }
+  panel.addEventListener('click',event => {
+    const link = event.target.closest('a');
+    if (link && link.hash === location.hash) followLink();
+  });
+  window.addEventListener('hashchange',() => { if (!followLink()) select(catalog.app); });
+  renderMap(map,catalog,names,select,openEdge);
+  if (!followLink()) void select(catalog.app);
 }

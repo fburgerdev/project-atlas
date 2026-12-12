@@ -1,6 +1,5 @@
 .relationship-inspector pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .relationship-inspector { width: min(100%, 60rem); margin-inline: auto; font: 1rem/1.5 var(--sans,system-ui); color: var(--text); overflow-wrap:anywhere; }
-.relationship-inspector svg { display:block; width:100%; max-height:40vh; margin:auto }
 .relationship-inspector nav { display:flex; flex-wrap:wrap; gap:.5rem; padding:1rem 0; border-bottom:1px solid var(--line) }
 .relationship-inspector button { color:inherit; background:var(--panel); border:1px solid var(--line); padding:.5rem .85rem; border-radius:8px; cursor:pointer }
 .relationship-inspector button[aria-pressed=true] { border-color:var(--amber); color:var(--amber) }
@@ -9,6 +8,60 @@
 .relationship-inspector details > div { margin-left:1rem; border-left:1px solid var(--line); padding-left:.75rem }
 .relationship-inspector section { padding-bottom:1.5rem }
 .relationship-inspector section p { margin:.5em 0 }
-.relationship-inspector .edgeLabel { pointer-events:none; }
 .relationship-inspector label, .relationship-inspector select { margin: .5rem; }
-.relationship-inspector nav[aria-label="Individual operations"] button { text-align:left; min-height:44px; max-width:100%; overflow-wrap:anywhere; }
+.relationship-inspector nav[aria-label="Individual operations"] { display:grid; }
+.relationship-inspector nav[aria-label="Individual operations"] > div { display:flex; flex-wrap:wrap; gap:.3rem 1rem; justify-content:space-between; }
+.relationship-inspector a { color:var(--sea); display:inline-block; padding:.45rem 0; overflow-wrap:anywhere; }
+.relationship-inspector :focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+
+.relationship-inspector .relationship-map {
+  margin-block:1rem;
+  padding:.25rem clamp(.35rem,2vw,1.25rem);
+  border:1px solid var(--line);
+  border-radius:var(--radius-panel);
+  background:var(--sunken);
+  color:var(--text);
+}
+.map-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) minmax(0,1fr);
+  align-items:center;
+  gap:clamp(.3rem,2vw,1.25rem);
+  padding-block:.7rem;
+}
+.map-row + .map-row { border-top:1px solid var(--line); }
+.map-row button { min-width:0; min-height:44px; padding:.4rem; font:inherit; line-height:1.25; overflow-wrap:anywhere; }
+.map-lanes { display:grid; gap:.4rem; }
+.relationship-inspector .map-edge {
+  position:relative;
+  border:0;
+  background:transparent;
+  padding:.2rem .25rem .7rem;
+  color:var(--text);
+  box-shadow:none;
+}
+.map-edge::before, .map-edge::after { content:''; position:absolute; bottom:.3rem; }
+.map-edge::before { left:0; right:0; border-top:2px solid var(--sea); }
+.map-edge::after {
+  right:0;
+  width:.5rem;
+  height:.5rem;
+  border-block-start:2px solid var(--sea);
+  border-inline-end:2px solid var(--sea);
+  transform:translateY(calc(50% - 1px)) rotate(45deg);
+}
+.incoming.map-edge::after { left:0; right:auto; transform:translateY(calc(50% - 1px)) rotate(-135deg); }
+.map-edge:hover { background:var(--panel); }
+.map-edge small { color:var(--moon); padding-left:.4em; white-space:nowrap; }
+.operation-sequence { padding-inline-start:1.75rem; }
+.operation-sequence li { padding:.35rem .65rem; border-inline-start:2px solid var(--sea); background:var(--panel); }
+.operation-sequence li + li { margin-top:.3rem; }
+.relationship-inspector nav[aria-label="Individual operations"] p { flex-basis:100%; margin:0 0 .65rem; }
+.sequence-visual { overflow-x:auto; }
+.sequence-visual svg { display:block; min-width:36rem; height:auto; margin:auto; }
+@media (min-width:42rem) {
+  .sequence-transcript { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+}
+@media (max-width:41.999rem) {
+  .sequence-visual { display:none; }
+}
