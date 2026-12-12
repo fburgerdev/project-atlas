@@ -224,14 +224,14 @@ These are intended operations. There are no corresponding team endpoints yet.
 
 | Interaction | What the caller needs | What stays with the caller |
 | --- | --- | --- |
-| Join the workspace | The sole administrator invites an employee, associates their GitHub account and assigns one or more roles through Hestia. Resolve the specific person and roles before changing access. | Hestia owns the conversation. A matching name in Hermes or a calendar entry cannot establish identity. |
+| Join the workspace | The sole administrator invites an employee, associates their GitHub account and assigns one or more roles through Hestia. Apply clear admin instructions immediately. Ask only when the person, account, role or intended action is unclear. | Hestia owns the conversation. A matching name in Hermes or a calendar entry cannot establish identity. |
 | Find my work | Given a workspace and employee, identify the records for which that person is responsible. Each task has exactly one owner even if the owner holds several roles. | Athena keeps the task, workflow position and progress. Hestia shows the responsible person their inbox. |
 | Read or act | Given the employee, requested action and resource, determine whether any role permits that action. Apply the result before giving content to a person or an agent. | Mnemo keeps notes, Ktesios keeps files, Hermes keeps correspondence, Chronos keeps appointments and Hestia keeps threads. Each app still applies its own rules, including send confirmation. |
 | Delegate or clarify | Identify the delegated task and its current owner, then move responsibility to the next individual. Replaying a request must preserve one assignment and one task. | Hestia presents the question and reply. Athena tracks the separate task. The original conversation remains with its author. |
 
 ### A document inside a restricted folder
 
-The administrator configures folder and document rules by role. For a given action, apply inherited rules and more specific exceptions **within each role**. Then allow the action if any of the person’s roles grants it. Someone may be told that restricted information exists. That alone gives no access to the contents.
+The administrator configures folder and document rules by role. For a given action, apply inherited rules and more specific exceptions **within each role**. Then allow the action if any of the person’s roles grants it. Someone may be told that restricted information exists. That alone gives no access to the contents. A colleague can separately choose to share context in a [specific handoff](#a-handoff-that-needs-clarification).
 
 | Resource | Sales role | Finance role | Person with both roles |
 | --- | --- | --- | --- |
@@ -244,11 +244,17 @@ The administrator configures folder and document rules by role. For a given acti
 
 ### A handoff that needs clarification
 
-1. Max keeps his original task and thread. He delegates a separate inspection to Anna. Hestia offers optional context. Anna gets the inspection in her inbox.
+1. Max keeps his original task and thread. He delegates a separate inspection to Anna. Max can add a summary or share the full thread. Hestia scans the proposed content for potentially confidential information before Anna receives it. If anything is flagged, ask Max whether to **Leave out** the flagged material or **Send anyway**. Anna receives the task with the context Max chose.
 2. Anna sends the inspection back with a question. Max owns it while he clarifies it. Anna’s question remains attached to that inspection.
 3. Max answers. The inspection returns to Anna with the answer. A second round follows the same path. A retry of an earlier request must neither duplicate the inspection nor reverse a later handoff.
 
-**Assignment preference.** Automatic selection with an optional decision by the role lead is the leading proposal. The default has not been settled.
+**Proposed scope of the sharing exception.** Treat Max’s decision as applying to the selected content and recipient in this handoff. Anna can read what Max knowingly shared, including flagged passages if he chose **Send anyway**. The handoff itself grants no standing role or direct access to a linked source document.
+
+**Future check.** Give Max access to the margin analysis and Anna only the Sales role. Include a margin figure in the thread. Test both choices. With **Leave out**, the figure must be absent from the shared context, including quoted replies and the model input for Anna. With **Send anyway**, Anna sees the shared figure. In both cases the original thread stays intact and Anna still cannot open the restricted analysis.
+
+**Assignment.** If the intended assignee is unclear, the role lead owns the work until it can be assigned. If no lead is known, the administrator owns it. Automatic selection with an optional decision by the role lead is the leading proposal. The default has not been settled.
+
+**Administration check.** A clear instruction from the administrator to assign Sales to one identified employee takes effect in Hestia without another confirmation. With two employees of the same name and no other identifying information, ask which one first and change neither. An ordinary employee giving the same command has no administrative authority.
 
 ### Workspace transitions
 

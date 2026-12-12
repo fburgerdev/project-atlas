@@ -8,13 +8,15 @@ Agora is optional. I want to keep my personal workspace simple and try the team 
 
 ## Who owns what
 
-A person can hold several roles. Each piece of work has one responsible individual. A role helps find that individual. I lean towards automatic assignment with an option for the role lead to decide. The default is still open.
+A person can hold several roles. Each piece of work has one responsible individual. A role helps find that individual. I lean towards automatic assignment with an option for the role lead to decide. The default is still open. If the right person is unclear, the role lead owns the task until someone decides. If no lead is known, the administrator owns it.
 
 Agora keeps the links between people and the work, conversations, calendar entries, files and knowledge in the other apps. Each app keeps its own records. For example, Athena knows a machine needs a repair and tracks its progress. Agora knows who is responsible. Hermes can know the supplier’s contact details without making the supplier a workspace member.
 
 ## Delegating through Hestia
 
-Max asks Anna to check a part of his project. She gets a separate task in her own inbox. Max keeps his original thread and can include context from it, such as a short summary. If Anna needs clarification, she sends the task back with a question. Max owns it until he clarifies it. Then the same task returns to Anna. They can repeat this exchange without losing earlier answers.
+Max asks Anna to check a part of his project. She gets a separate task in her own inbox. Max keeps his original thread. He can share a summary or the full thread with Anna. Hestia checks the proposed context for potentially confidential information and asks Max whether to leave it out or send it anyway. Max makes that decision for this handoff.
+
+If Anna needs clarification, she sends the task back with a question. Max owns it until he clarifies it. Then the same task returns to Anna. They can repeat this exchange without losing earlier answers.
 
 ## What someone can see
 
@@ -24,7 +26,7 @@ I can know restricted material exists. Hestia must respect the same limits when 
 
 ## Running the workspace
 
-There is one administrator. I want to manage Agora from Hestia, including inviting someone with their GitHub account and initial roles, or assigning a role to an existing employee. The person, account, roles and intended change must be clear.
+There is one administrator. I want to manage Agora from Hestia, including inviting someone with their GitHub account and initial roles, or assigning a role to an existing employee. Apply a clear instruction immediately. If the person, account, role or intended change is ambiguous, ask me to clarify before acting.
 
 When the administrator explicitly disables Agora, the inboxes come together and I can use Hestia without employee sign-in. Keep the records, assignments and rules unless explicitly purged. When Agora is enabled again, assign the existing combined inbox to the administrator. If the service is merely unreachable, pause operations that depend on it until it recovers.
 

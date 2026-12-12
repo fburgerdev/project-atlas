@@ -24,7 +24,7 @@ I can tell Hestia to create a project or move it to another area. [Athena](../at
 
 ## Working with colleagues
 
-With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a separate task, include relevant context and answer a colleague’s questions without giving them my whole thread. Hestia uses the permissions of the person it is helping. See [the delegation example](../../docs/architecture/interactions.md#working-together-through-agora).
+With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a separate task with an optional summary or the full thread. Hestia flags potentially confidential material before sharing and asks whether to omit it or send it anyway. I can answer clarification questions on the same task. Hestia uses the permissions of the person it is helping. See [the delegation example](../../docs/architecture/interactions.md#working-together-through-agora).
 
 ## When the calendar changes
 
