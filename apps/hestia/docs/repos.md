@@ -148,18 +148,13 @@ cuts the work into tasks, and each task is built by a subthread of its own.
   filed by the brain update, and not in the daily report; only the lead's conversation counts.
   Once the lead is closed and its stack is through, they are deleted with their worktrees.
 
+## Project Atlas plans
+
+For a new Atlas feature, ask for a Markdown plan and copy its latest revision into a Codex session. Follow the [development workflow](../../../docs/architecture/development.md). The old **Build** queue is retired. A copied plan does not submit a branch to Hestia or schedule a merge.
+
 ## Into main by itself
 
-For new Project Atlas features, discuss the work in its usual thread and say **Build**.
-The thread submits the agreed brief to the repo queue. One builder takes all waiting items
-when it starts, implements them in order on one branch, and commits each separately. Items
-arriving during a batch wait for the following one. The repo panel opens the builder and
-lets you move waiting items up. The builder pushes the finished batch together for CI.
-With automatic merges off, use **Merge into main** in the builder's repo panel. Hestia
-checks the combined result before publishing. The next batch starts after the merge, and
-each planning thread receives its item's commit. An interrupted or blocked batch stays
-with its builder; open that thread to resume. `batchRepos` in config.json selects the repos
-using this workflow and defaults to `["fburgerdev/project-atlas"]`.
+The following applies to direct repository work inside Hestia. A separate Codex session handles its own tests and publication.
 
 When a turn that changed a repo ends, the app, in the background:
 

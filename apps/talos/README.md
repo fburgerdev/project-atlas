@@ -1,6 +1,6 @@
 # Talos
 
-Talos is retired by default. Open the dashboard to inspect saved plans and history. For new work, copy a Markdown artifact from Hestia into Codex using the [development workflow](../../docs/architecture/development.md). The operator instructions below apply to an explicitly restored legacy installation.
+Talos execution is retired by default. See the [vision](VISION.md) for the distinction between today’s archive and a future coordinator. Open the dashboard to inspect saved plans and history. For new work, copy a Markdown artifact from Hestia into Codex using the [development workflow](../../docs/architecture/development.md). The operator instructions below apply to an explicitly restored legacy installation.
 
 The standalone opening page maps Atlas health probes, client requests and Talos calls to the Hestia executor. Select Talos to browse repositories, plans and forwarded requests. Expanding a repository reads the executor inventory. Selecting a peer or arrow shows matching operations and recent outcomes. The loopback-only inspector stores up to 100 redacted exchanges in `TALOS_DATA`, falling back to `ATLAS_APP_DATA` and then `~/.local/share/talos`. Hestia serves the existing controls and deep links at `/talos/`. The standalone dashboard remains available at `/dashboard`.
 

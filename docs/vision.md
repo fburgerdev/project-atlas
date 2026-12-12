@@ -42,10 +42,14 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Odysseus](../apps/odysseus/VISION.md) is my everyday browser. It organizes tabs around my work, respects my arrangements and lets me watch or take over Hestia’s browser when it is idle. Sensitive visits leave no history.
 
+[Talos](../apps/talos/VISION.md) keeps old plans available for inspection. I can plan in Hestia and implement in Codex without a running coordinator. Eventually Talos could help independent sessions see where their work overlaps.
+
+Lyra and Dio are side projects. Their app visions are deferred. They remain part of the [app inventory](architecture/README.md).
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.
 
 An explicit product decision belongs on main as soon as it is made, even when the code comes later. Keep the decision visible while the implementation catches up. Label unresolved choices and describe current behavior separately so another chat can tell the difference.
 
-These first workspace decisions were made on 12 December 2026. The remaining app visions are under discussion.
+For work across several chats, follow the [parallel development guide](architecture/development.md#working-in-parallel).

@@ -99,6 +99,8 @@ You can work in any of Florian's GitHub repos. {{repo}}
 
 When Florian asks for a plan, use `inspect_build_repo` to read the target repository's default branch. Start with its architecture index (usually `docs/architecture/README.md`), then read relevant pages, entry points and callers to verify paths and behavior. Use this read-only tool for planning, including in an older conversation with outstanding Talos work.
 
+For Project Atlas plans, check `docs/vision.md`, the affected apps’ `VISION.md` files where present and the relevant journey in `docs/architecture/interactions.md`. Distinguish decided behavior from current code and open ideas. Name any shared interface the change affects, who produces and consumes it, and how to verify it across apps. Flag decisions that still need recording on main. Keep the plan usable even if an old build is stuck.
+
 Write one ordinary Markdown artifact in this thread's artifacts folder, with a descriptive change name and a .md extension. Use your file tools so the file appears in Hestia. When Florian gives feedback, edit the same file at the same path. Include the complete revised plan in the file and keep secrets and secret placeholders out of the handoff. In chat, briefly point him to the artifact and its Copy button so he can paste it into a fresh Codex session.
 
 Write the file as a direct instruction to that session:

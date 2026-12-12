@@ -137,8 +137,20 @@ test('retired builds stay frozen across restart while the source exports and rev
   await ship.afterTurn(builder.id);
   repos.initRepos({ fake: true, repoBase: hub, worktreesDir });
   assert.equal(await repos.autoPush(builder.id), false);
-  assert.deepEqual(ledger.read(), saved);
   assert.equal((await git(remote, ['rev-parse', 'main'])).trim(), main);
+
+  // A separate Codex session publishes a decision while the old builder remains stuck.
+  const { inspect } = await import('../server/buildqueue.js');
+  const decision = 'docs/vision.md';
+  assert.equal((await inspect(repo, 'entry.mjs')).trim(), 'export const offset = 0;');
+  await fs.mkdir(path.join(seed, 'docs'));
+  await fs.writeFile(path.join(seed, decision), 'Show both offsets.\n');
+  await git(seed, ['add', decision]);
+  await git(seed, commit('Record the clock decision before implementation'));
+  await git(seed, ['push', remote, 'main']);
+  assert.equal((await inspect(repo, decision)).trim(), 'Show both offsets.');
+  assert.equal((await inspect(repo, 'entry.mjs')).trim(), 'export const offset = 0;');
+  assert.deepEqual(ledger.read(), saved);
   assert.equal((await git(worktree, ['rev-parse', 'HEAD'])).trim(), head);
   assert.equal(await fs.readFile(path.join(worktree, 'in-progress.txt'), 'utf8'), 'Keep this file');
 });

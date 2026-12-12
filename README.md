@@ -138,7 +138,7 @@ The look is dark only, with rounded corners and hairlines instead of fills. Colo
 
 ## The repo
 
-Start with the [architecture index](docs/architecture/README.md) or trace an [approved plan through dispatch and publication](docs/architecture/development.md).
+Start with the [workspace vision](docs/vision.md), trace a workflow through the [interaction map](docs/architecture/interactions.md) and find its code in the [architecture index](docs/architecture/README.md). See [planning in Hestia and implementing in Codex](docs/architecture/development.md) for parallel changes.
 
 | Folder | What it is |
 | --- | --- |

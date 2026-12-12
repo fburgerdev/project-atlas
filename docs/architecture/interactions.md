@@ -33,6 +33,21 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 **Impact and evidence.** A change to request identity, authorization or retry behavior affects both apps. A discovery change also touches Atlas. The [calendar integration tests](../../apps/hestia/test/chronos.test.mjs) exercise Hestia’s tools, filing and route recovery. This example establishes a working pattern. Other tools need their own checks.
 
+## Planning and implementing a change
+
+**Decision of 13 December 2026.** [Hestia](../../apps/hestia/VISION.md) helps me explore the design and prepare a versioned Markdown plan. I can hand the plan to a fresh Codex session or work directly in Codex. Explicit decisions go on main even when the code comes later. [Talos](../../apps/talos/VISION.md) stays available as an archive. An old plan cannot be a prerequisite for new work.
+
+| Boundary | Current behavior and evidence |
+| --- | --- |
+| GitHub → Hestia | The [planning tool](../../apps/hestia/server/apptools.js) calls the [inspector](../../apps/hestia/server/buildqueue.js). [Repository inspection](../../apps/hestia/server/repos.js) fetches the remote default branch into a separate cache for each Atlas read. Successive reads can see different commits. |
+| Hestia → Codex | The [planning instructions](../../apps/hestia/prompts/thread.md) ask for affected decisions, interfaces, callers and checks. The user copies the latest revision into Codex. The artifact stays in Hestia. Editing it does not update main or an already copied plan. |
+| Codex → main | The session compares the plan with current code, updates decisions and interactions, and follows the [parallel development guide](development.md#working-in-parallel). [GitHub checks](../../.github/workflows/tests.yml) test branches. A successful check alone does not publish a change. |
+| Hestia → Talos | Hestia owns the saved ledger. The [execution guard](../../apps/hestia/server/buildguard.js) prevents retired builders from running. The [standalone dashboard](../../apps/talos/server.mjs) can read the inventory and rejects legacy writes by default. |
+
+**Verification.** The [Hestia retirement test](../../apps/hestia/test/talos-retirement.test.mjs) revises a plan across restart and reads a new decision published to a test remote while preserving an older builder’s unfinished work. The [proxy test](../../apps/talos/test/retirement.test.mjs) checks that stale requests cannot restart work through an older peer.
+
+**Future direction.** A coordinator could point out overlapping changes and missing implementations while leaving execution to Codex. No automated cross-session dependency tracking exists today. Consider autonomous execution separately only after sustained reliable use. The [stale blocker](#i-ask-hestia-to-clear-a-stale-blocker) is a recovery example for that evaluation.
+
 ## I ask Hestia to clear a stale blocker
 
 **Intended experience.** An app believes work is still in progress. I can ask Hestia in an ordinary thread to check the evidence and override the workflow for that item. Once the mismatch is resolved, other work can proceed. The next item still follows the normal rules.

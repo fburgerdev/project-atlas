@@ -54,6 +54,10 @@ Periodically show me how many examples [Daedalus](../deadalus/VISION.md) has col
 
 Mnemo keeps my current decisions and the lessons behind them available. Hestia can use that history to notice when my actions seem inconsistent with my stated values and raise the question with me. A change in my behavior can be a reason to start a conversation. It does not by itself establish that I changed my values.
 
+## Planning a change to Atlas
+
+Help me work through the design, check the affected apps and turn our decisions into a self-contained Markdown plan I can give to Codex. Keep revisions together in the same thread. An unfinished [Talos](../talos/VISION.md) plan should never get in the way. See the [handoff](../../docs/architecture/interactions.md#planning-and-implementing-a-change).
+
 ## Combining work
 
 A spin-off lets me take a conversation in two directions. When two threads converge, I choose which one to continue and fold the other’s context into it. If my plan is in one thread and the feedback is in another, I can keep working in the plan thread and ask Hestia to revise it using the feedback.
