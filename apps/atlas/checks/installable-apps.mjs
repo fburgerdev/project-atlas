@@ -22,7 +22,7 @@ const descriptions = {
   "lyra": "Music player",
   "mnemo": "Knowledge management"
 };
-const entries = { hestia: 'server/index.js', lyra: 'server/index.js', deadalus: '../../scripts/serve-placeholder.mjs' };
+const entries = { hestia: 'server/index.js', lyra: 'server/index.js' };
 
 for (const [app, description] of Object.entries(descriptions)) {
   test(app + ' serves an installable manifest and icons', async (t) => {

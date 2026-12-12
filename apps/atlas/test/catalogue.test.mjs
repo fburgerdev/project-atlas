@@ -10,7 +10,7 @@ const seed = await json('apps/atlas/seed/registry.json');
 test('fresh registry covers every shipped manifest with its agreed description', async () => {
   const expected = {
     Agora: 'People, teams and permissions', Athena: 'Productivity management', Atlas: 'Workspace management',
-    Chronos: 'Calendar and time', Deadalus: 'Artifact improvement', Dio: 'Video player',
+    Chronos: 'Calendar and time', Daedalus: 'Artifact improvement', Dio: 'Video player',
     Hermes: 'Message centralization', Hestia: 'Everyday workflow', Ktesios: 'File server',
     Lyra: 'Music player', Mnemo: 'Knowledge management', Odysseus: 'Web browser', Talos: 'Coding management',
   };

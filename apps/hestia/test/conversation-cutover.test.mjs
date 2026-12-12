@@ -93,6 +93,7 @@ test('a saved conversation reaches the persistent Athena owner independently of 
   observeSaves({});
   await startup;
   await job.tick();
+  await owner.round();
   const saved = once(signals,'dirty');
   const thread = store.createThread({title:'Click only',project:'Office'});
   const assistant = (id,text) => store.appendMessage(id,{role:'assistant',parts:[{type:'text',text}]});
@@ -110,6 +111,8 @@ test('a saved conversation reaches the persistent Athena owner independently of 
   const changed = await job.tick();
   assert.equal(changed.same,false);
   assert.equal(wakes.length,2);
+  assert.deepEqual(assessed,[]);
+  await owner.round();
   assert.deepEqual(assessed.map(r=>r.text).sort(),['Clicked yes','Yes']);
   const click = assessed.find(r=>r.confirmation);
   assert.deepEqual(click.confirmation,{mid:ask.id,answer:'yes',line:'Call {{secret:sample}}',group:'Office {{secret:sample}}'});

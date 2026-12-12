@@ -4,7 +4,7 @@
 <link rel="manifest" href="manifest.webmanifest">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Deadalus</title>
+  <title>Daedalus</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../../../packages/lib-ui/tokens.css">
   <style>
@@ -12,12 +12,33 @@
     main { text-align: center; }
     img { display: block; margin: auto; }
     h1 { margin: 1rem 0 0; font: 500 2rem var(--serif); }
+    ul { list-style:none; padding:0; text-align:left; max-width:42rem; }
+    li { padding:1rem; border-bottom:1px solid currentColor; }
+    a { color:inherit; }
+    small { display:block; margin-top:.4rem; }
   </style>
 </head>
 <body>
   <main>
     <img src="icon.svg" alt="" width="96" height="96">
-    <h1>Deadalus</h1>
+    <h1>Daedalus</h1>
+    <ul id="artifacts"></ul>
   </main>
+  <script>
+    const list = document.querySelector('#artifacts');
+    fetch('api/artifacts').then(response => response.json()).then(artifacts => {
+      for (const artifact of artifacts) {
+        const row = document.createElement('li');
+        const link = document.createElement('a');
+        link.textContent = artifact.name;
+        link.href = artifact.working;
+        const detail = document.createElement('small');
+        detail.textContent = artifact.title + ' · v' + artifact.version;
+        row.append(link,detail);
+        list.append(row);
+      }
+      if (!artifacts.length) list.textContent = 'No Hestia artifacts yet.';
+    }).catch(() => { list.textContent = 'Could not load artifacts.'; });
+  </script>
 </body>
 </html>

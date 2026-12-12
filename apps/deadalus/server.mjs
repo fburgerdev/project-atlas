@@ -94,10 +94,22 @@ followEcho('deadalus',dir,async record => {
   await fs.rename(file+'.tmp',file);
 },{replay:true,finish});
 
-http.createServer(async (req,res) => {
+const assets = new Map();
+for (const [file,type] of Object.entries({
+  'index.html':'text/html; charset=utf-8','icon.svg':'image/svg+xml','manifest.webmanifest':'application/manifest+json',
+  'icon-192.png':'image/png','icon-512.png':'image/png'
+})) assets.set(file === 'index.html' ? '/' : '/' + file,[type,await fs.readFile(new URL('./public/' + file,import.meta.url))]);
+assets.set('/packages/lib-ui/tokens.css',['text/css',await fs.readFile(new URL('../../packages/lib-ui/tokens.css',import.meta.url))]);
+http.createServer((req,res) => {
   if (!privateRequest(req)) return res.writeHead(403).end();
   if (req.url === '/api/health') return res.end('{"ok":true}');
-  if (!['/','/api/artifacts'].includes(req.url)) return res.writeHead(404).end();
+  const asset = assets.get(req.url.split('?')[0]);
+  if (asset) return res.writeHead(200,{'Content-Type':asset[0]}).end(asset[1]);
+  if (req.url !== '/api/artifacts') return res.writeHead(404).end();
   res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
-  res.end(JSON.stringify(Object.values(threads).filter(t => Object.keys(t.artifacts).length)));
+  const origin = process.env.HESTIA_URL || 'http://127.0.0.1:4317';
+  const artifacts = Object.values(threads).flatMap(thread => Object.values(thread.artifacts)).map(a => ({
+    name:a.name, title:a.title, version:a.version, working:new URL(a.working,origin).href
+  }));
+  res.end(JSON.stringify(artifacts));
 }).listen(Number(process.env.PORT || 4750),'127.0.0.1');

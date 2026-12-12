@@ -30,7 +30,7 @@ test('saved turns, confirmations, edits and clarification answers retain authors
   answer(store.listThreads().find(t => t.card), {choice:'keep'});
   const records = committedRecords();
   assert.deepEqual(records.map(r => [r.kind,r.author]).sort(), [
-    ['turn','user'],['turn','assistant'],['turn','user'],['turn','user'],['clarification-answer','user']
+    ['turn','user'],['turn','assistant'],['turn','user'],['turn','user'],['clarification-answer','user'],['artifact','system']
   ].sort());
   assert.ok(records.every(r => r.source === 'hestia'));
   assert.equal(records.find(r => r.kind === 'clarification-answer').clarificationId, 'request');

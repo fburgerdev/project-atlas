@@ -204,30 +204,14 @@ test('a thread that opens the vault as brain works in a worktree of the clone an
   assert.ok(!fs.existsSync(brainRepo));
 });
 
-test('Chronos checks the pulled Mnemo calendar under the writer lock and publishes through Atlas', async () => {
+test('Hestia retires the vault calendar writer even for authenticated callers', async () => {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const submit = (body, key = chronosKey) => fetch(base + '/api/chronos/calendar-write', {
     method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const first = { beforeHash: hash(''), text: '# Calendar\n' };
-  assert.equal((await submit(first, 'incorrect')).status, 403);
-  const response = await submit(first);
-  assert.equal(response.status, 200, await response.text());
-  const file = 'main:apps/mnemo/Core/Calendar.md';
-  assert.equal(git(dataRepo, 'show', file), first.text);
-  // An independent Atlas publication is newer than Hestia's checkout.
-  fs.appendFileSync(path.join(atlasHome, 'apps/mnemo/Core/Calendar.md'), 'new row\n');
-  git(atlasHome, 'add', 'apps/mnemo/Core/Calendar.md');
-  git(atlasHome, 'commit', '-m', 'newer calendar');
-  execFileSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: atlasHome, env: { ...process.env, ATLAS_PUSH: '1' } });
-  const stale = await submit({ beforeHash: hash(first.text), text: '# Older calendar\n' });
-  assert.equal(stale.status, 409);
-  assert.equal(git(dataRepo, 'show', file), '# Calendar\nnew row\n');
-  const beforeHash = hash(fs.readFileSync(path.join(vault, 'Core', 'Calendar.md'), 'utf8'));
-  const races = await Promise.all(['one', 'two'].map(title => submit({ beforeHash, text: '# ' + title + '\n' })));
-  assert.equal(races.filter(r => r.ok).length, 1, 'only one concurrent replacement can commit');
-  assert.ok(races.some(r => r.status === 503 || r.status === 409));
-  assert.match(git(dataRepo, 'show', file), /^# (one|two)\n$/);
+  assert.equal((await submit(first, 'incorrect')).status, 404);
+  assert.equal((await submit(first)).status, 404);
   assert.deepEqual(pushesNotByAtlas(), []);
 });
 

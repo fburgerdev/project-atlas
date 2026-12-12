@@ -5,4 +5,3 @@
    - The third stage, turning a pool into rules, happens only when Florian asks for it by name. Never change a rules file in `Agent/` on the strength of one piece.
    - A spin-off thread says so at its start. What it copied from its original is in its "Earlier" part and is filed from the original, not from the spin-off.
 4. **Mails.** A mail file that was not sent goes into `Artifacts/Mails/` as a draft, in the shape `Agent/Writing Mails.md` defines. A line "[Florian sent the mail …]" means he sent that version from the app: file it into `Artifacts/Mails/sent/` with the last version Claude wrote as the draft and the version he sent as sent, record what the mail fixes (what he promised, asked or announced) in `Core/`.
-

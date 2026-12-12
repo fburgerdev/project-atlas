@@ -530,8 +530,13 @@ test('send and done keeps the message and closes the thread without an answer; f
   assert.equal((await call('POST', '/api/uploads', { name: 'empty.txt', data: '' })).status, 400);
   const made = (await call('POST', '/api/threads', { text: 'Summarise the attached notes', files: [up.data.id, 'no-such-upload'] })).data.thread;
   const first = await ready(made.id);
-  assert.deepEqual(first.messages[0].files, [{ name: 'notes on the meeting.txt', size: 28 }]);
-  assert.ok(fs.existsSync(path.join(data, 'threads', made.id, 'uploads', 'notes on the meeting.txt')));
+  const [upload] = first.messages[0].files;
+  assert.equal(upload.name, 'notes on the meeting.txt');
+  assert.equal(upload.size, 28);
+  assert.match(upload.hash, /^[a-f0-9]{64}$/);
+  assert.ok(upload.id && upload.device && upload.available);
+  assert.equal(upload.summary, 'The board meets on the 14th.');
+  assert.ok(!fs.existsSync(path.join(data, 'threads', made.id, 'uploads', upload.name)));
   assert.ok(!fs.existsSync(path.join(data, 'uploads-pending', up.data.id)), 'the upload moved into the thread');
   const got = await fetch(`${base}/api/threads/${made.id}/upload?name=${encodeURIComponent('notes on the meeting.txt')}`);
   assert.equal(await got.text(), 'The board meets on the 14th.');
