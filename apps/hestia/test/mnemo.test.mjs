@@ -141,6 +141,9 @@ test('the clone is the data repo, partial and checked out only in apps/mnemo; th
 });
 
 test('a brain update commits only in apps/mnemo and hands the commit to Atlas; nothing is pushed from the app', async () => {
+  // Simulate a hub with a name but no usable email, even on a configured developer machine.
+  git(clone, 'config', 'user.name', 'Vault writer');
+  git(clone, 'config', 'user.email', '');
   const t = (await call('POST', '/api/threads', { text: 'First topic' })).data.thread;
   await until(async () => (await thread(t.id)).thread.state === 'ready', 'first thread ready');
   const before = git(dataRepo, 'rev-parse', 'main').trim();
@@ -153,6 +156,8 @@ test('a brain update commits only in apps/mnemo and hands the commit to Atlas; n
   assert.equal(path.resolve(merges[0].from), path.resolve(clone));
   const subjects = git(dataRepo, 'log', '--format=%s', `${before}..main`).trim().split('\n');
   assert.deepEqual(subjects, ['thinking: stand-in brain update from the app'], 'one commit per brain update, as made');
+  assert.equal(git(dataRepo, 'log', '-1', '--format=%an <%ae>', 'main').trim(), 'Vault writer <claude@localhost>');
+  assert.equal(git(clone, 'config', '--local', 'user.email').trim(), '');
   const touched = git(dataRepo, 'show', '--name-only', '--format=', 'main').trim().split('\n');
   assert.ok(touched.length && touched.every((f) => f.startsWith('apps/mnemo/')), touched.join(', '));
   assert.ok(touched.includes('apps/mnemo/Core/App Test.md'));
@@ -164,6 +169,7 @@ test('a brain update commits only in apps/mnemo and hands the commit to Atlas; n
 
 test('Atlas not there: the commit stays here, counted as unpushed, and goes over once Atlas answers', async () => {
   atlasUp = false;
+  git(clone, 'config', 'user.email', 'vault@example.test');
   const t = (await call('POST', '/api/threads', { text: 'Second topic' })).data.thread;
   await until(async () => (await thread(t.id)).thread.state === 'ready', 'second thread ready');
   const before = git(dataRepo, 'rev-parse', 'main').trim();
@@ -172,6 +178,7 @@ test('Atlas not there: the commit stays here, counted as unpushed, and goes over
   assert.equal(run.pushed, false);
   assert.match(run.pushError, /Atlas is not reachable/);
   assert.equal(git(dataRepo, 'rev-parse', 'main').trim(), before, 'GitHub did not get it');
+  assert.equal(git(clone, 'log', '-1', '--format=%ae').trim(), 'vault@example.test');
   assert.equal(git(clone, 'log', '-1', '--format=%s').trim(), 'thinking: stand-in brain update from the app', 'committed here');
   await until(async () => (await call('GET', '/api/state')).data.brain.brain.unpushed === 1, 'counted as unpushed');
 

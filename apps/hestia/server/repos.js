@@ -768,8 +768,13 @@ async function breaches(threadId) {
 export const slug = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 40).replace(/-$/, '') || 'work';
 
 async function identity(dir) {
-  const name = (await git(dir, ['config', 'user.name']).catch(() => '')).trim();
-  return name ? [] : ['-c', 'user.name=Claude (Brain app)', '-c', 'user.email=claude@localhost'];
+  // Supply only missing fields for this invocation, including on headless hosts.
+  const read = key => git(dir, ['config', '--get', key]).catch(() => '');
+  const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+  const args = [];
+  if (!name.trim()) args.push('-c', 'user.name=Claude (Brain app)');
+  if (!email.trim()) args.push('-c', 'user.email=claude@localhost');
+  return args;
 }
 
 async function dirty(dir) {
