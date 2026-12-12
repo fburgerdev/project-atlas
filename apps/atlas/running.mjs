@@ -22,7 +22,7 @@ export async function inspectService(url) {
   } catch { return {}; }
 }
 
-export async function collectInstances({ registry, here, peers, request, inspectLocal, inspect = inspectService, services, remembered = new Map() }) {
+export async function collectInstances({ registry, here, peers, request, inspectLocal, inspect = inspectService, services, autoPaired = () => false, remembered = new Map() }) {
   const reports = new Map(await Promise.all(peers.filter(id => id !== here).map(async id => {
     try { return [id, await request(id)]; } catch { return [id, null]; }
   })));
@@ -44,7 +44,8 @@ export async function collectInstances({ registry, here, peers, request, inspect
   return Promise.all([...installs.values()].map(async ({ app, install }) => {
     const device = install.device, key = installKey(app.id, device);
     const local = device === here;
-    const url = serviceUrl(install.url, !local) || (!local && serviceUrl(services[device]?.[app.path?.split('/').pop() || app.id], true)) || null;
+    const published = serviceUrl(services[device]?.[app.path?.split('/').pop() || app.id], true);
+    const url = !local && autoPaired(device) ? published : serviceUrl(install.url, !local) || (!local && published) || null;
     const report = local ? await inspectLocal(app, install) : reports.get(device)?.[key];
     const service = local ? report : await inspect(url);
     const status = service?.up || report?.status === 'running' ? 'running'

@@ -9,8 +9,9 @@ const {SELF,OTHER,ATLAS_DATA,OTHER_DATA} = process.env;
 const dns = id => id+'.test.ts.net';
 cp.execFile = (bin,args,options,callback) => {
   if (bin === 'ssh') {
-    if (args.at(-2) !== dns(OTHER) || !args.includes('StrictHostKeyChecking=yes')) throw Error('Unexpected SSH target');
-    return execute(process.execPath,['-'],{...options,env:{...process.env,ATLAS_DATA:OTHER_DATA}},callback);
+    if (args.at(-2) !== (process.env.FIXTURE_SSH_TARGET || dns(OTHER)) || !args.includes('StrictHostKeyChecking=yes')) throw Error('Unexpected SSH target');
+    return execute(process.execPath,['-'],{...options,env:{...process.env,ATLAS_DATA:OTHER_DATA,
+      ATLAS_PROJECT_REPO:'',LOCALAPPDATA:OTHER_DATA,HOME:OTHER_DATA}},callback);
   }
   if (bin === 'tailscale') {
     let value;
@@ -30,6 +31,20 @@ cp.execFile = (bin,args,options,callback) => {
     }
     queueMicrotask(() => callback(null,JSON.stringify(value),''));
     return;
+  }
+  if (bin === 'git' && args.includes('--dry-run') && fs.existsSync(path.join(ATLAS_DATA,'fixture-deny-push'))) {
+    queueMicrotask(() => callback(Error('Fixture rejected write access'),'',''));
+    return;
+  }
+  if (fs.existsSync(path.join(ATLAS_DATA,'fixture-use-gh'))) {
+    if (bin === 'gh' && args.join(' ') === 'auth status --hostname github.com') {
+      queueMicrotask(() => callback(null,'Fixture account authenticated',''));
+      return;
+    }
+    if (bin === 'git' && args.includes('--dry-run') && !Object.values(options.env || {}).includes('!gh auth git-credential')) {
+      queueMicrotask(() => callback(Error('Service account requires GitHub CLI credentials'),'',''));
+      return;
+    }
   }
   if (process.env.ATLAS_FIXTURE_REAL_GIT && (['git','systemctl'].includes(bin) || [process.env.ATLAS_AGE,process.env.ATLAS_AGE_KEYGEN].includes(bin)))
     return execute(bin,args,options,callback);

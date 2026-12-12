@@ -27,6 +27,14 @@ export function unmetRequired(app, registry, checks) {
 
 export const installKey = (appId, deviceId) => `${appId}@${deviceId}`;
 
+function peerAddress(live,device,name) {
+  return live.handovers?.services?.[device]?.[name] || live.handovers?.manualServices?.[device]?.[name];
+}
+export function liveInstall(app,install,live) {
+  if (!live.handovers?.autoPaired?.includes(install.device)) return install;
+  const name = app.path?.split('/').pop() || app.id;
+  return {...install,url:live.handovers.services?.[install.device]?.[name] || ''};
+}
 export function launcherAction(app, live, runners = []) {
   if (app.path === 'apps/lyra' && live.handovers?.lyra) {
     const lyra = live.handovers.lyra;
@@ -36,17 +44,17 @@ export function launcherAction(app, live, runners = []) {
   const transfer = live.handovers?.records?.[name];
   const here = live.selfDevice || live.devices.find(d => d.self)?.id;
   const owner = live.handovers?.owners?.[name];
+  const installs = (app.installs || []).map(install => liveInstall(app,install,live));
   if (owner && owner !== here) {
-    const install = app.installs?.find(i => i.device === owner && !i.local && i.url && URL.canParse(i.url)
+    const install = installs.find(i => i.device === owner && !i.local && i.url && URL.canParse(i.url)
       && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(i.url).hostname));
-    const url = live.handovers.services?.[owner]?.[name] || install?.url;
+    const url = peerAddress(live,owner,name) || install?.url;
     return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: owner } : { label: 'Details' };
   }
   if (transfer && !['here', 'checking'].includes(transfer.phase)) {
-    const url = !owner && transfer.phase === 'away' && live.handovers.services?.[transfer.to]?.[transfer.app];
+    const url = !owner && transfer.phase === 'away' && peerAddress(live,transfer.to,transfer.app);
     return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: transfer.to } : { label: 'Details' };
   }
-  const installs = app.installs || [];
   const local = installs.find(i => i.device === here);
   const runner = runners.find(r => app.path === 'apps/' + r.name);
   const probe = i => live.probes?.[installKey(app.id, i.device)];

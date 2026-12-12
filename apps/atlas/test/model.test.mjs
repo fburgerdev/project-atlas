@@ -20,6 +20,17 @@ test('launcher follows probes and the local runner, including legacy registry ID
   assert.equal(launcherAction(app, live).label, 'Install');
 });
 
+test('a removed automatic owner route disappears despite an old registry URL and an up probe', () => {
+  const app = {id:'legacy',path:'apps/athena',installs:[{device:'pi',url:'https://pi.test.ts.net:9443/old/'}]};
+  const live = {selfDevice:'laptop',probes:{'legacy@pi':'up'},handovers:{autoPaired:['pi'],owners:{athena:'pi'},services:{}}};
+  assert.deepEqual(launcherAction(app,live),{label:'Details'});
+  const url = 'https://pi.test.ts.net:14443/athena/';
+  live.handovers.services.pi = {athena:url};
+  assert.deepEqual(launcherAction(app,live),{label:'Open',url,device:'pi'});
+  live.handovers = {owners:{athena:'pi'},manualServices:{pi:{athena:url}}};
+  assert.deepEqual(launcherAction(app,live),{label:'Open',url,device:'pi'});
+});
+
 const reg = {
   apps: [], places: [],
   connections: [

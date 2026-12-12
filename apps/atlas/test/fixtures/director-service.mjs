@@ -3,11 +3,11 @@ import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 // Model the OS registration in the child process's private profile and PATH.
-export async function directorServiceFixture(dir) {
+export async function directorServiceFixture(dir,root) {
   if (process.platform === 'win32') {
     const startup = path.join(dir,'Microsoft','Windows','Start Menu','Programs','Startup');
     await fs.mkdir(startup,{recursive:true});
-    const launcher = fileURLToPath(new URL('../../deploy/windows/run.cmd',import.meta.url));
+    const launcher = root ? path.join(root,'deploy','windows','run.cmd') : fileURLToPath(new URL('../../deploy/windows/run.cmd',import.meta.url));
     const file = path.join(startup,'Atlas.vbs');
     const enable = () => fs.writeFile(file,'CreateObject("WScript.Shell").Run """' + launcher + '""", 0, False');
     await enable();

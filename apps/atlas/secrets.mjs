@@ -1,6 +1,6 @@
 // Credentials, encrypted with age to Florian's key, so they can live in data-atlas next to the registry.
 // Uses the `age` tool (on the PATH, or ATLAS_AGE). The identity (private key) file is found at ATLAS_AGE_IDENTITY,
-// else where Dot keeps it (secretsKey in Dot's config.json); without it Atlas can't read or store credentials.
+// else where Dot keeps it (secretsKey in Dot's config.json), then in the user's age config directory.
 // Values go through stdin and are never logged.
 
 import { execFile, spawn } from 'node:child_process';
@@ -22,7 +22,9 @@ function findIdentity() {
   for (const f of dotConfigs) {
     try { const k = expand(String(JSON.parse(readFileSync(f, 'utf8')).secretsKey || '').trim()); if (k && existsSync(k)) return k; } catch {}
   }
-  return null;
+  const configHome = process.platform === 'win32' ? process.env.APPDATA : process.env.XDG_CONFIG_HOME;
+  const standard = path.join(configHome || path.join(os.homedir(),'.config'),'age','keys.txt');
+  return existsSync(standard) ? standard : null;
 }
 
 function pipe(bin, args, input) {
