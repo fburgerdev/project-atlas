@@ -120,13 +120,13 @@ function portable(state) {
 }
 export const captureLyra = dir => portable(readState(dir));
 
-export function inspectLyraLibrary(dir) {
+export function inspectLyraLibrary(dir, {checkLogin = true} = {}) {
   checkDirectory(dir);
-  const credentials = readLogin(dir);
+  const credentials = checkLogin ? readLogin(dir) : undefined;
   const state = readState(dir, credentials);
   const bytes = state && Buffer.from(portable(state)[fileName], 'base64');
   const snapshot = bytes && createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-  return { snapshot, login: Boolean(credentials.spotify_tokens?.refresh?.trim?.()) };
+  return { snapshot, login: Boolean(credentials?.spotify_tokens?.refresh?.trim?.()) };
 }
 
 // Standbys retain their old files outside the checkout. Only a local login

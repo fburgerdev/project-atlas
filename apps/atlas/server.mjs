@@ -665,7 +665,7 @@ async function localLyraAdoption(op, message = {}) {
     await verifyDirectorService({root:ROOT, run, unit:CONFIG.lyraPeer?.serviceUnit || CONFIG.director?.serviceUnit});
     if (!peer.mayRun() && runner.transfer.inspect('lyra').running) throw new Error('Unexpected Lyra worker');
     const homeId = createHash('sha256').update(HOME_REPO).digest('hex');
-    const state = await peer.inspectAdoption();
+    const state = await peer.inspectAdoption({checkLogin:message.checkLogin === true});
     if (!state.standalone && !runner.transfer.inspect('lyra').running)
       await checkWorkerPort('lyra', localManifest({path:'apps/lyra'})?.port || 4800);
     const route = new URL(serviceUrl(peerServices[peerIds()[0]]?.lyra) || 'about:blank');
@@ -694,6 +694,7 @@ async function localLyraAdoption(op, message = {}) {
       if (target.protocol !== 'https:' || !target.hostname.endsWith('.ts.net'))
         throw new Error('The active Lyra owner needs a verified HTTPS tailnet route for the bookmark');
     }
+    peer.finishAdoption();
   }
   return peer.status();
 }
@@ -701,10 +702,9 @@ async function adoptExistingLyra(choice, onlyStandalone = false) {
   checkLyraAdoption();
   const invoke = (id, op, args) => id === directorDevice ? localLyraAdoption(op, args) : requestTransfer(id, op, args || {});
   const devices = [directorDevice,...peerIds()];
-  const inspected = await Promise.all(devices.map(id => invoke(id,'inspect-lyra')));
-  if (onlyStandalone && !inspected.some(row => row.verified && row.standalone)) return null;
-  return adoptLyraPair({ devices, choice,
-    inspect:id => inspected[devices.indexOf(id)], prepare:(id, args) => invoke(id, 'adopt-lyra', args),
+  return adoptLyraPair({ devices, choice, onlyStandalone,
+    inspect:id => invoke(id, 'inspect-lyra'), preflight:id => invoke(id, 'inspect-lyra', {checkLogin:true}),
+    prepare:(id, args) => invoke(id, 'adopt-lyra', args),
     reconcile:(id, args) => invoke(id, 'reconcile-lyra', args) });
 }
 async function checkWorkerPort(name, port) {
