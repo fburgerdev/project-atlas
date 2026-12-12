@@ -109,10 +109,11 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
         for (let i=0; i<100; i++) { if (await run(expression)) return; await delay(30); }
         assert.fail(expression);
       };
-      await wait("!!document.querySelector('#inspector svg .node')");
+      const executorNode = "[...document.querySelectorAll('.relationship-map button')].find(e=>e.textContent==='Hestia executor')";
+      await wait('!!' + executorNode);
       await run("[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories').click()");
       await wait("[...document.querySelectorAll('summary')].some(e=>e.textContent==='owner/repo')");
-      await run("[...document.querySelectorAll('#inspector svg g.node')].find(e=>e.textContent==='Hestia executor').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+      await run(executorNode + '.click()');
       await wait("document.querySelectorAll('article').length===9 && document.querySelector('article details')");
       assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);
       await call('Network.enable');
