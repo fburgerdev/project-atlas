@@ -111,7 +111,9 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
       };
       const executorNode = "[...document.querySelectorAll('.relationship-map button')].find(e=>e.textContent==='Hestia executor')";
       await wait('!!' + executorNode);
-      await run("[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories').click()");
+      const repositories = "[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories')";
+      await wait('!!' + repositories);
+      await run(repositories + '.click()');
       await wait("[...document.querySelectorAll('summary')].some(e=>e.textContent==='owner/repo')");
       await run(executorNode + '.click()');
       await wait("document.querySelectorAll('article').length===9 && document.querySelector('article details')");
