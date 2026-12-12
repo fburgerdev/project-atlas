@@ -145,3 +145,29 @@ test('private upload is redacted for Echo and cleaned only on its recorded devic
   call('cleanup');
   assert.equal(store.uploadPath(thread.id,file.name),null);
 });
+
+test('the impact index connects owners, actual catalogs, Echo defaults and journey tests', async () => {
+  const {impact} = await import('../scripts/impact.mjs');
+  const graph = await impact();
+  const files = new Set([graph.index]);
+  for (const app of graph.apps) {
+    assert.ok(app.entry.startsWith('apps/'+app.id+'/'),app.id);
+    assert.ok(app.responsibility,app.id);
+    for (const f of [app.entry,app.manifest,app.vision,app.catalog]) if (f) files.add(f);
+  }
+  for (const journey of graph.journeys) {
+    assert.ok(journey.apps.length,journey.title);
+    for (const file of journey.files) files.add(file);
+  }
+  for (const file of files) await fs.access(new URL('../'+file,import.meta.url));
+  const result = await impact('apps/hestia/server/gtd.js');
+  assert.equal(result.scope,'hestia');
+  assert.ok(result.operations.some(o=>o.from==='hestia' && o.to==='athena' &&
+    o.method==='POST' && o.route==='/api/instructions' && o.catalog==='apps/athena/lib/inspector.mjs'));
+  assert.ok(result.echo.some(c=>c.reader==='athena' && c.sources.includes('hestia')));
+  const linked = result.journeys.filter(j=>j.files.includes('apps/hestia/server/gtd.js'));
+  assert.ok(linked.some(j=>j.tests.includes('apps/hestia/test/project-journey.test.mjs')));
+  assert.deepEqual(result.journeys.slice(0,linked.length),linked);
+  assert.equal((await impact('Daedalus')).scope,'deadalus');
+  await assert.rejects(impact('unknown-app'),/Unknown app/);
+});

@@ -4,6 +4,27 @@ Ask for an implementation plan in an ordinary Hestia thread. Hestia reads the ta
 
 Hestia writes a change-named .md file to the thread's artifacts and revises that same file after feedback. The [thread instructions](../../apps/hestia/prompts/thread.md) tell it to address a fresh Codex session directly. The file names the repository and includes the problem, decisions, verified entry points, scope, acceptance criteria and targeted tests. Open the artifact, choose the latest version and use **Copy**. Paste the Markdown into a fresh Codex session for that repository. Earlier revisions remain available from the viewer.
 
+For an explicit request to implement in Hestia, use an ordinary [thread branch](../../apps/hestia/docs/repos.md). Planning alone uses read-only inspection. Interrupted edits stay on the branch until coding resumes. Talos has no execution role.
+
+## Check the impact of a change
+
+Run from the repo root with Node 22 or later. No app needs to be running.
+
+```sh
+npm run impact -- athena
+node scripts/impact.mjs apps/hestia/server/gtd.js --json
+node scripts/impact.mjs --json
+```
+
+The [indexer](../../scripts/impact.mjs) combines the following sources at the current checkout.
+
+- **Ownership** comes from each manifest and the [architecture index](README.md). Check the linked vision before deciding what behavior to change.
+- **Operations** come from [inspector catalogs](utility-inspectors.md). Each declaration keeps its catalog and operation ID. A caller and a handler can describe the same request separately. Compare the implementation on both sides. Legacy entries can describe retired operations.
+- **Echo** shows [configured sources and default intervals](../../apps/echo-consumers.mjs). An app can filter evidence further or use a different local interval. Check the owner’s latest successful review.
+- **Journeys** use headings, app names and linked files in the [interaction map](interactions.md). They include intentions and gaps. A specific file puts sections linking to it first. Shared paths return the workspace view.
+
+Use this as a starting point for code search. Some local tools, file transfers and service calls have no inspector yet. The [integration review](integration-review.md) lists the highest priority gaps. Keep the mapping current by linking handlers, callers and tests from the relevant interaction and updating changed catalog entries. [Ownership tests](../../apps/ownership.test.mjs) exercise the index in CI.
+
 ## Working in parallel
 
 You can also start directly in Codex. The common reference for all sessions is the repository on main. A plan captures the context when it was written. Check what has landed since then.

@@ -3,6 +3,7 @@
   "private": true,
   "description": "All apps of Project Atlas and lib-ui in one repo",
   "scripts": {
+    "impact": "node scripts/impact.mjs",
     "test": "node scripts/test-all.mjs",
     "instance": "node scripts/instance.mjs",
     "dev": "node scripts/dev.mjs"

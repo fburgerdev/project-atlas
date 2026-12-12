@@ -2,6 +2,8 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
+Use [the impact command](development.md#check-the-impact-of-a-change) to trace callers, consumers and tests. The [integration review](integration-review.md) records verified repairs and the remaining cross-app work.
+
 The [workspace contract](workspace-contract.md) covers direct instructions, background review through Echo, failure recovery, approval scope, inspection and undo.
 
 [Independent workspaces](instances.md) explains how to install multiple local instances with separate repositories and port assignments.
@@ -20,7 +22,7 @@ For a change planned in Hestia, see [the Markdown handoff to Codex](development.
 | --- | --- |
 | [Atlas](../../apps/atlas/server.mjs) · [Vision](../../apps/atlas/VISION.md) | Owns the device and app registry, connection broker, runner and data-home management. App manifests describe launch commands and environment. Follow the [Atlas contracts](../../apps/atlas/docs/contracts.md), [Gmail access contract](../../apps/atlas/docs/gmail-access.md) and [data layout](../data.md). |
 | [Hestia](../../apps/hestia/server/index.js) · [Vision](../../apps/hestia/VISION.md) | Owns inbox conversations, agent runs, repo worktrees and versioned Markdown handoffs. Its data directory holds thread metadata, messages, artifacts and the historical Talos ledger. See [repo operations](../../apps/hestia/docs/repos.md) and [provider adapters](../../apps/hestia/docs/providers.md). Each open [client](../../apps/hestia/public/app.js) uses the shared Pomodoro deadline for its screen and [reconciles its local audio clock](../../apps/hestia/public/pomodoro-chime.js) after interruptions. |
-| [Talos](../../apps/talos/server.mjs) · [Vision](../../apps/talos/VISION.md) | Serves a read-only dashboard of saved plans and build history from Hestia. [New work](interactions.md#planning-and-implementing-a-change) goes to Codex. [Plan ordering and storage](../../apps/talos/plans.mjs) describe the preserved legacy ledger. |
+| [Talos](../../apps/talos/server.mjs) · [Vision](../../apps/talos/VISION.md) | Serves a read-only dashboard of saved plans and build history from Hestia. [New work](interactions.md#planning-and-implementing-a-change) goes to Codex or a direct Hestia coding thread. [Plan ordering and storage](../../apps/talos/plans.mjs) describe the preserved legacy ledger. |
 | [Hermes](../../apps/hermes/server.mjs) · [Vision](../../apps/hermes/VISION.md) | Collects and classifies communications, keeps message evidence and exposes a feed. See the [feed contract](../../apps/hermes/docs/inbox-feed.md) and [communication through Hestia](interactions.md#communication-through-hestia). |
 | [Chronos](../../apps/chronos/server.mjs) · [Vision](../../apps/chronos/VISION.md) | Owns [calendar entries and invitations](interactions.md#keeping-the-calendar-current) and currently syncs both ways with Google. Hestia sends calendar operations through its [Chronos client](../../apps/hestia/server/chronos.js). Follow the [calendar service](../../apps/chronos/lib/service.mjs) for persistence and sync. |
 | [Mnemo](../../apps/mnemo/server.mjs) · [Vision](../../apps/mnemo/VISION.md) | Indexes the configured Markdown vault for search, backlinks, project context and history. Readers use its [query API](../../apps/mnemo/README.md). Hestia's vault changes use the [Mnemo checkout workflow](../../apps/hestia/docs/vault-on-mnemo.md). |
