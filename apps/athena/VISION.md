@@ -8,10 +8,13 @@ Athena keeps an accurate picture of what I intend to accomplish. Most of the tim
 
 | Situation | Expected behavior |
 | --- | --- |
-| I say “Create project X” in Hestia | Create the project. My explicit instruction is sufficient. I can also tell Hestia to move a project between areas. |
+| I say “Create project X” in Hestia | Create the project immediately. If I gave no first action, pause the project and ask me through Hestia what to do first. |
 | A clear request arrives by email | Record the task as described in the [email interaction](../../docs/architecture/interactions.md#an-email-changes-my-work). I can correct it afterwards. |
 | There is clear evidence that I finished a task or achieved the project outcome | Mark the corresponding item complete. Finishing the last listed task alone does not establish that the project succeeded. |
 | A project has no active next action | Pause it. If Athena sees a possible next step, ask me through Hestia before adding it. |
+| A paused project is waiting for a document | Keep tracking the wait. When the document arrives, resolve the wait and bring the project back when there is something to do. |
+| A project gains an active next action | Resume automatically if the missing action was the only reason for the pause. Respect any other conditions. |
+| I explicitly ask to move a project between areas | Move it through Hestia without asking me to repeat the instruction in Athena. |
 | Athena thinks a project should be created or moved | Check the context, then ask me through Hestia. A suggestion becomes a change when I agree. |
 | I say “I should learn Spanish at some point” | Ask whether to put it in Someday. Leave the tree unchanged until I answer. |
 

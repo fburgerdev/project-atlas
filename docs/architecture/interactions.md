@@ -122,9 +122,18 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 | Apply a change | The [tree API](../../apps/athena/lib/http.mjs) serves `GET /api/trees/:workflow` and accepts revisioned commands on the same path. The [tree engine](../../apps/athena/lib/tree.mjs) checks parent types, ordering and transitions. | A stale command receives 409. Reread before deciding whether a change is still needed. The ability to execute a move does not establish that the user authorized it. |
 | Show the result | [Hestia](../../apps/hestia/server/gtd.js) reads GTD project state. The [Athena dashboard](../../apps/athena/lib/dashboard.mjs) serves the GTD tree with calendar information from Chronos. | The [graph](../../apps/athena/public/dashboard.js) uses colour for roots, selection and node roles. Distinguishing membership by branch and displaying other workflows need further work. |
 
+### Pausing and resuming a personal project
+
+These are acceptance examples for the intended GTD behavior.
+
+1. Say “Create project Pilot” in Hestia. The project exists immediately, paused for lack of an action. Hestia asks what to do first. Repeating a poll should show the same question.
+2. Answer “Request the signed brief”. Add that action to the same project and resume it. If the project also depends on budget approval, preserve that condition and leave the project paused.
+3. Send the request and verify that the action is complete. If it was the last active action, pause the project. Keep the wait for the signed brief active so [Hermes evidence](../../apps/athena/lib/hermes-waiting.mjs) can resolve it.
+4. A delivery resolves the wait. If there is a clear request to review the brief, the [email decision](#an-email-changes-my-work) supplies the action. If the next step is only a suggestion, ask through Hestia. The project can resume once it has an actionable step and all other conditions are met.
+
 ### Workflow rules and gaps
 
-The [personal workflow](../../apps/athena/workflows/gtd.json) starts projects as active and requires a reactivation condition when pausing one. The engine does not currently enforce a pause when the last active next action disappears. [Waking an action](../../apps/athena/lib/gtd-owner.mjs) currently marks the action done as Hestia opens it. Opening a conversation alone is weak evidence that the underlying task is complete. A future pause rule needs to account for work already under way.
+The [personal workflow](../../apps/athena/workflows/gtd.json) starts projects as active and requires a reactivation condition when pausing one. The engine does not currently enforce a pause when the last active next action disappears. A future implementation needs to distinguish this reason from a separate condition set by the user. The [GTD owner](../../apps/athena/lib/gtd-owner.mjs) currently handles applying commands and asking a question as mutually exclusive outcomes for one assessment. Creating a project and asking about its first step requires both effects. [Waking an action](../../apps/athena/lib/gtd-owner.mjs) currently marks the action done as Hestia opens it. Opening a conversation alone is weak evidence that the underlying task is complete. A future pause rule needs to account for work already under way.
 
 The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next queued sibling card inside the same case. This uses a rule in the workflow definition. It gives no authority to invent the next step for a GTD project. The shared tree supports both definitions. The current conversation integration and dashboard still select GTD explicitly.
 
