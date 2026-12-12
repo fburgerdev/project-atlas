@@ -53,3 +53,31 @@ test('the paired service contract checks both ends and keeps browser requests fo
   assert.equal((await fetch(url+'/api/trees/gtd',{headers:{'x-atlas-service-client':'chronos'}})).status,200);
   assert.equal(calls.at(-1).headers.forwarded,'for=unknown');
 });
+
+test('offline app homepage links to its own Atlas instance, leaving API failures alone',async t=>{
+  let peer='hub';
+  const relays=appRelays({owner:()=>peer,atlasPort:()=>17400,appId:name=>name==='hestia'?'dot':null,request:async()=>{
+    if (peer==='worker') return new Response('App maintenance',{status:503,headers:{'x-atlas-worker-response':'1'}});
+    throw Error('private connection details');
+  }});
+  t.after(()=>relays.close());
+  const local=await server(t,()=>{});
+  const port=local.address().port;
+  await new Promise(done=>local.close(done));
+  await relays.set('hestia',port);
+  const base='http://127.0.0.1:'+port;
+  const html={headers:{accept:'text/html'}};
+  for (const [owner,status] of [[null,503],['hub',502]]) {
+    peer=owner;
+    const page=await fetch(base,html);
+    assert.equal(page.status,status);
+    const text=await page.text();
+    assert.match(text,/Can’t reach Hestia/);
+    assert.ok(text.includes('http://127.0.0.1:17400/#app/dot'));
+    assert.doesNotMatch(text,/private connection details/);
+    assert.equal(await (await fetch(base+'/api/health',html)).text(),'App route unavailable');
+    assert.equal(await (await fetch(base)).text(),'App route unavailable');
+  }
+  peer='worker';
+  assert.equal(await (await fetch(base,html)).text(),'App maintenance');
+});

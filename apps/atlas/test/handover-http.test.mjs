@@ -422,6 +422,17 @@ for (const paired of [false, true]) test(paired
       await fs.writeFile(path.join(out,'Echo/records/one.json'),JSON.stringify({id:'one',source:'hestia'}));
     },options);
     const route = urls.b + '/api/echo/';
+    const notes = path.join(root,'a','data-project-atlas','apps','mnemo');
+    for (const layer of ['Core','Threads']) {
+      await fs.mkdir(path.join(notes,layer),{recursive:true});
+      await fs.writeFile(path.join(notes,layer,'Fixture.md'),'Revised workshop details');
+    }
+    const context = (headers) => post(urls.b,'/api/athena/context',{query:'workshop'},headers);
+    assert.equal((await context({Origin:urls.b})).status,403);
+    const matches = (await ready(await context())).results;
+    assert.deepEqual(matches.map(n=>n.path),['Core/Fixture.md']);
+    assert.ok(matches[0].snippet.includes('workshop'));
+    assert.equal(matches[0].text,undefined);
     assert.equal((await ready(await fetch(route+'revision'))).revision,current.sha);
     assert.ok((await ready(await fetch(route+'diff?from='+initial.sha+'&to='+current.sha))).changes.some(c=>c.record.id==='one'));
     assert.equal((await fetch(route+'revision',{headers:{Origin:urls.b}})).status,403);
@@ -560,7 +571,10 @@ for (const paired of [false, true]) test(paired
   assert.equal(returned.status, 200, await returned.text());
   assert.equal((await state('a')).records.athena.phase, 'here');
   assert.equal((await state('b')).records.athena.phase, 'away');
-  if (!paired) assert.equal((await fetch(urls.b+'/api/echo/revision')).status,409);
+  if (!paired) {
+    assert.equal((await fetch(urls.b+'/api/echo/revision')).status,409);
+    assert.equal((await post(urls.b,'/api/athena/context',{query:'workshop'})).status,409);
+  }
   if (paired) {
     await checkRoutes();
     assert.equal((await ready(await fetch(stable.a + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');

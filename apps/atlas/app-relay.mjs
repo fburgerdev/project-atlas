@@ -74,7 +74,27 @@ export function bridgeSocket(req,socket,head,url,headers) {
   upstream.end();
 }
 
-export function appRelays({request, owner, socketRoute, log = () => {}}) {
+// Recovery for a browser visiting the local home page. Never echo a URL,
+// provider callback, peer error or user data into an app's origin.
+async function unavailable(req,res,status,app,atlasPort,appId) {
+  if (res.headersSent || req.method !== 'GET' || req.url !== '/' ||
+      !req.headers.accept?.includes('text/html') || !/^[a-z0-9-]+$/.test(app)) return fail(res,status);
+  const port = atlasPort?.();
+  let id;
+  try { id = await appId?.(app); } catch { /* the registry may be unavailable too */ }
+  const route = id && /^[a-z0-9-]+$/.test(id) ? 'app/'+id : 'apps';
+  const link = Number.isInteger(port) && port > 0 && port <= 65535
+    ? '<a href="http://127.0.0.1:'+port+'/#'+route+'">Open Atlas</a>' : 'Open Atlas';
+  const name = app[0].toUpperCase()+app.slice(1);
+  res.writeHead(status,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+    'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"});
+  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Can’t reach ${name}</title><style>body{color-scheme:light dark;background:Canvas;color:CanvasText;font:1rem/1.6 system-ui;margin:16vh auto;max-width:32rem;padding:1.5rem}h1{line-height:1.2}a{font-weight:600}</style>
+    <main><h1>Can’t reach ${name}</h1><p>${status===503?'Atlas could not find a running owner. A handover may still be in progress.':'The other device may be offline, disconnected from Tailscale or unable to run the app.'}</p>
+    <p>${link} to check the device and app status.</p><a href="/">Try again</a></main></html>`);
+}
+
+export function appRelays({request, owner, socketRoute, atlasPort, appId, log = () => {}}) {
   const listeners = new Map();
   const pending = new Map();
   const errors = new Map();
@@ -95,7 +115,7 @@ export function appRelays({request, owner, socketRoute, log = () => {}}) {
           .some(key => req.headers[key] !== undefined) || !serviceOperation(client,app,req.method,req.url,req.headers)))
           return fail(res,403);
         const peer = owner(app);
-        if (!peer) return fail(res,503);
+        if (!peer) return unavailable(req,res,503,app,atlasPort,appId);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
         const headers = {...select(req.headers,requestFields), 'x-atlas-service':app,
@@ -104,10 +124,15 @@ export function appRelays({request, owner, socketRoute, log = () => {}}) {
           'x-atlas-local-origin':'http://'+host, 'x-atlas-browser':req.headers.origin ? '1' : '0'};
         const body = ['GET','HEAD'].includes(req.method) ? undefined : req;
         const reply = await request(peer,{method:'POST',headers,body,duplex:'half',signal:controller.signal,redirect:'manual'});
+        if ([502,503,504].includes(reply.status) && !reply.headers.has('x-atlas-worker-response') &&
+            req.method === 'GET' && req.url === '/' && req.headers.accept?.includes('text/html')) {
+          await reply.body?.cancel();
+          return unavailable(req,res,reply.status,app,atlasPort,appId);
+        }
         res.writeHead(reply.status,select(Object.fromEntries(reply.headers),responseFields));
         if (reply.body) await pipeline(Readable.fromWeb(reply.body),res);
         else res.end();
-      } catch { fail(res,502); }
+      } catch { unavailable(req,res,502,app,atlasPort,appId); }
     });
     const sockets = new Set();
     server.on('upgrade',async (req,socket,head) => {
@@ -185,7 +210,7 @@ export async function forwardToWorker(req,res,{port,login,origin}) {
     headers.host = new URL(origin).host;
   }
   const upstream = http.request({host:'127.0.0.1',port,path,method,headers}, response => {
-    res.writeHead(response.statusCode,select(response.headers,responseFields));
+    res.writeHead(response.statusCode,{'x-atlas-worker-response':'1',...select(response.headers,responseFields)});
     response.on('error', () => res.destroy());
     response.pipe(res);
   });

@@ -28,6 +28,7 @@ import { createDataHome } from './datahome.mjs';
 import { publishEcho, publishedEcho, echoRevision } from './echo-publish.mjs';
 import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
+import { createVault } from '../mnemo/lib/vault.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, envFor, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
@@ -186,6 +187,10 @@ if (active()) {
   catch (error) { director = inactiveDirector(directorDevice,directorPeers,director.status().paired,error.message); }
 }
 const homeReady = !!home?.status.ready;
+// A bootstrap standby's data checkout is a seed. Serve subsequent Athena
+// searches from the publisher's current Core without updating that checkout.
+const contextRoot = path.join(HOME_DIR,'apps','mnemo');
+const contextVault = createVault(contextRoot,{coreOnly:true});
 const echoCache = path.join(DATA, 'echo-published.git');
 const ageIdentity = findIdentity();
 // Read only the active writer's approved Echo export. Browser relays
@@ -300,7 +305,7 @@ const runner = PROJECT_REPO ? createRunner({
   runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {
     ATLAS_DEVICE_ID: directorDevice, ...transferredEnv.get(name),
     ...(!process.env.ATLAS_URL && {ATLAS_URL:'http://127.0.0.1:' + server.address().port}),
-    ...(name === 'athena' && CONFIG.bootstrapStandby && BRAIN && {ATHENA_CONTEXT_VAULT:BRAIN}),
+    ...(name === 'athena' && CONFIG.bootstrapStandby && BRAIN && {ATHENA_CONTEXT_VAULT:BRAIN, ATHENA_DIRECTOR_CONTEXT:!directorPeers.length ? "1" : ""}),
     ...(name === 'hestia' && !instance && HOME_REPO && {
       ...(ageIdentity && {ATLAS_AGE_IDENTITY:ageIdentity}),
       APP_AI_VAULT:'atlas', APP_AI_VAULT_ATLAS:'http://127.0.0.1:' + server.address().port,
@@ -508,6 +513,8 @@ async function routingRegistry() {
 }
 const relays = appRelays({
   owner:proxyOwner, log,
+  atlasPort:() => server.address()?.port,
+  appId:async name => (await readRegistry()).apps.find(app=>folderOf(app)===name)?.id,
   async socketRoute(id,app) {
     const peer = configuredPeers[id];
     const url = hubEndpoint(peer.url,'api/handovers/peer/relay');
@@ -2039,6 +2046,17 @@ async function control(req,res) {
         });
       }
     }
+    if (p === '/api/athena/context' && req.method === 'POST') {
+      if (!privateRequest(req) || ['origin','referer','sec-fetch-site','cookie'].some(key => req.headers[key] !== undefined)
+          || req.headers['content-type'] !== 'application/json') return send(res,403,{error:'Private Athena client required'});
+      const owner = CONFIG.bootstrapStandby;
+      const row = transfers.records().athena;
+      if (!owner || directorPeers.length || !autoPaired(owner) || row?.from !== owner || !['here','starting'].includes(row.phase))
+        return send(res,409,{error:'No active Athena handover'});
+      const {query} = JSON.parse(await readBody(req,4096));
+      const result = await requestTransfer(owner,'echo-context',{app:'athena',transfer:row.id,query});
+      return send(res,200,result);
+    }
     // Standby services have no Director authority. Permit private Echo
     // client operations while an app from this publisher runs here.
     if (CONFIG.bootstrapStandby && !directorPeers.length && autoPaired(CONFIG.bootstrapStandby) &&
@@ -2221,7 +2239,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(vault-merge|hestia-google|echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(vault-merge|hestia-google|echo-source|echo-context|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -2285,6 +2303,21 @@ async function handle(req, res) {
           }
           if (!active() || !echo || row.to !== id || !['sending','away'].includes(row.phase))
             return send(res,403,{error:'No active Echo consumer for this peer'});
+          if (peerRoute[1] === 'echo-context') {
+            if (app !== 'athena') return send(res,403,{error:'Athena handover required'});
+            const {query} = message;
+            if (typeof query !== 'string' || !query.trim() || query.length > 512)
+              return send(res,400,{error:'Expected a short search query'});
+            return send(res,200,await director.run(async () => {
+              for (const dir of [contextRoot,path.join(contextRoot,'Core')]) {
+                if (!(await fs.lstat(dir)).isDirectory()) throw Error('Mnemo Core unavailable');
+              }
+              contextVault.refresh({force:true});
+              const results = contextVault.search(query,{layers:['Core'],limit:5})
+                .map(({path,title,snippet})=>({path,title:title.slice(0,200),snippet}));
+              return {results};
+            }));
+          }
           if (peerRoute[1] === 'echo-dirty') {
             if (!['hestia','hermes'].includes(app)) return send(res,403,{error:'Unknown Echo source'});
             return send(res,202,echo.changed());

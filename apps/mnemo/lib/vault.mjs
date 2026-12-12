@@ -86,7 +86,7 @@ export function parseProjectsIndex(text) {
   return map;
 }
 
-export function createVault(dir, { now = () => Date.now() } = {}) {
+export function createVault(dir, { now = () => Date.now(), coreOnly = false } = {}) {
   const root = path.resolve(dir);
   let notes = new Map(); // path → note
   let stamps = new Map(); // path → "mtime:size"
@@ -100,6 +100,7 @@ export function createVault(dir, { now = () => Date.now() } = {}) {
     let entries = [];
     try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
+      if (coreOnly && !rel && e.name !== 'Core') continue;
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name)) walk(path.join(abs, e.name), rel ? `${rel}/${e.name}` : e.name, out);
       } else if (e.isFile() && /\.md$/i.test(e.name)) {

@@ -9,6 +9,17 @@ minute while visible. Refresh joins the scheduled Echo check. Paired owners can 
 and refresh it with their verified Tailscale identity (`ATHENA_OWNER_LOGIN` for a
 manually configured login). Tree command APIs stay local.
 
+The default view shows current work. Switch to paused projects to see them
+with their parents or to Everything to include calendar and completed items.
+Echo and Hermes show separate checks and the previous success after a failure.
+The latest tree change compares observed snapshots. For an individual decision
+and its affected items see the inspector.
+
+A paired bootstrap Hub can import the local Mnemo seed without a running
+Mnemo server. For later context lookups it asks the original Director through
+a private, handover-bound search. The Director returns up to five Core
+snippets. An unavailable Director leaves the review pending.
+
 ## From a Hestia instruction to the tree
 
 A standalone user instruction such as “Create project Pilot” can go directly

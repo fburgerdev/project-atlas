@@ -23,6 +23,7 @@ const reads = [
   ['boundary','atlas','/api/echo/revision','Read Echo boundary','Record the published boundary before importing the legacy graph.'],
   ['changes','atlas','/api/echo/diff','Read Echo changes','Read a page of changed records between pinned revisions.'],
   ['note','mnemo','/api/note','Read canonical notes','Athena imports the legacy GTD graph at its first published Echo boundary.'],
+  ['core-search','atlas','/api/athena/context','Search current Core on the Director','A bootstrap Hub reads up to five relevant snippets for the active Athena handover.'],
   ['search','mnemo','/api/search','Search for context','Athena searches Core for notes relevant to a waiting row.'],
   ['list','mnemo','/api/list','List graph sources','Athena lists area and project notes to assemble the GTD hierarchy.'],
 ];
@@ -33,14 +34,14 @@ export const catalog = {
     ...routes.map(([id,from,method,route,title,description])=>({id,from,to:'athena',method,route,title,description,
       requestFields:['op','revision','result'],responseFields:['ok','revision','nodes','workflows','requests','resolutions','errors','error'],
       responsePolicy:{ok:'boolean',revision:'number'}})),
-    ...reads.map(([id,to,route,title,description])=>({id,from:'athena',to,method:id==='hermes-done'?'POST':'GET',route,title,description,
+    ...reads.map(([id,to,route,title,description])=>({id,from:'athena',to,method:['hermes-done','core-search'].includes(id)?'POST':'GET',route,title,description,
       responseFields:['changes','answers','results','notes','text','url','messages','error']})),
     {id:'assess',from:'athena',to:'codex',method:'CALL',route:'codex exec',title:'Assess evidence',
       description:'Athena checks messages and clarification answers with Codex before saving its assessment.'},
   ],
 };
 for (const op of catalog.operations) {
-  op.inputs = {instruction:'Attributed Hestia turn and stable message identity',command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
+  op.inputs = {'core-search':'Short context query',instruction:'Attributed Hestia turn and stable message identity',command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
   op.access = op.id === 'health' ? 'Service health endpoint.' : op.to === 'athena' ?
     (op.id === 'refresh' || op.id === 'dashboard' ? 'Local dashboard client, same-origin browser requests allowed.' : 'Local service client without Origin or forwarding headers.') :
     ({codex:'Configured local Codex CLI.',chronos:'Read-only Chronos calendar endpoint.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);

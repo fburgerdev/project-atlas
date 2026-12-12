@@ -27,13 +27,22 @@ const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
 // A bootstrap Hub may have the Mnemo checkout without the query service.
-// Use one source for the initial import and subsequent context reads.
+// Import the local seed. Ask the Director for current context when paired.
 let importGraph = () => readGtdGraph(mnemo,fetchPeer);
 if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
   const { localSources } = await import('./lib/local-mnemo.mjs');
   const local = localSources(env.ATHENA_CONTEXT_VAULT);
   importGraph = local.importGraph;
-  echo.context = local.context;
+  echo.context = env.ATHENA_DIRECTOR_CONTEXT !== '1' ? local.context : async (_record, query) => {
+    const response = await fetchPeer(new URL('/api/athena/context',atlasUrl), {
+      method:'POST', headers:{'content-type':'application/json'}, redirect:'error',
+      body:JSON.stringify({query}), signal:AbortSignal.timeout(20000),
+    });
+    if (!response.ok) throw Error('Atlas Core context unavailable (' + response.status + ')');
+    const {results} = await response.json();
+    if (!Array.isArray(results)) throw Error('Invalid Atlas Core context');
+    return results;
+  };
 }
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
