@@ -2,12 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
-export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport) {
+export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport, liveChats) {
   const vaultRoot = path.join(dataRoot, 'apps', 'mnemo');
   if (!(await fs.stat(path.join(vaultRoot, 'Core'))).isDirectory()) throw new Error('Mnemo Core unavailable');
   const { collectEchoSources } = await import('./echo-sources.mjs');
   const { renderEcho } = await import('./echo-render.mjs');
-  const projection = await collectEchoSources({ dataRoot });
+  const projection = await collectEchoSources({ dataRoot, liveChats });
   if (ownerExport) {
     const snapshot = await ownerExport();
     if (!Array.isArray(snapshot?.records)) throw new Error('Invalid Hestia Echo export');

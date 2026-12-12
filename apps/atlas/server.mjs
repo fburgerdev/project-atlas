@@ -32,7 +32,8 @@ import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { lyraLoopback } from './lyra-loopback.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
-import { createSecrets } from './secrets.mjs';
+import { createSecrets, findIdentity } from './secrets.mjs';
+import { appRuntimeFolder } from './app-runtime.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './public/contracts.js';
 import { kindOf, secretPath, validSecret, deviceFile, deviceIndex, handoverScript, googleAuthUrl, GOOGLE_TOKEN_URI } from './connections.mjs';
@@ -184,7 +185,34 @@ if (active()) {
 }
 const homeReady = !!home?.status.ready;
 const echoCache = path.join(DATA, 'echo-published.git');
+const ageIdentity = findIdentity();
+// Read only the active writer's approved Echo export. Browser relays
+// deliberately cannot use local-only export endpoints.
+async function remoteEchoSource(app) {
+  const transfer = transfers.records()[app];
+  if (!transfer || transfer.phase === 'here' || transfer.phase === 'checking') return;
+  if (transfer.phase !== 'away') throw Error('Echo is waiting for ' + app + ' handover');
+  if (autoPaired(transfer.to)) return requestTransfer(transfer.to,'echo-source',{app,transfer:transfer.id});
+}
+async function localEchoSource(app) {
+  if (app === 'hermes') {
+    const {publishedChats} = await import('../mnemo/lib/echo-sources/hermes.mjs');
+    const {reader} = await import('../mnemo/lib/echo-sources/io.mjs');
+    const dir = appRuntimeFolder(DATA,app,runnerDataDir,{seed:false});
+    return publishedChats(await reader(dir).json('messages.json'));
+  }
+  if (app !== 'hestia') throw Error('Unknown Echo source');
+  const port = runner.list().find(row => row.name === app)?.port;
+  if (!port) throw Error('Missing local Hestia server');
+  const response = await fetch('http://127.0.0.1:' + port + '/api/echo/export',
+    {redirect:'error',signal:AbortSignal.timeout(90000)});
+  if (!response.ok) throw Error('Hestia export failed. Check vault redaction on the owner.');
+  return response.json();
+}
 async function echoOwnerRequest(app, endpoint, payload) {
+  const remote = await remoteEchoSource(app);
+  if (remote) return remote;
+  if (ownsRunningApp(app)) return localEchoSource(app);
   const directory = appIntegration ? (await appIntegration.routes.directory()).apps :
     localDirectory(await routingRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
   if (!directory[app]) throw new Error('Echo cannot reach the registered ' + app + ' owner');
@@ -199,12 +227,18 @@ const echo = homeReady ? createEchoJob({
   stateFile: path.join(home.folderFor('atlas'), 'echo-job.json'),
   enabled: active,
   epoch: () => director.status().epoch,
-  publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output,
+  publish: () => director.run(() => publishEcho(async output => renderDataHomeEcho(home.dir, output,
     instance && !runner.has('hestia') && !existsSync(path.join(HOME_DIR,'apps/hestia'))
-      ? undefined : () => echoOwnerRequest('hestia', 'api/echo/export')), { cacheDir: echoCache, repo: CONFIG.echoRepo })),
+      ? undefined : () => echoOwnerRequest('hestia', 'api/echo/export'),
+    await remoteEchoSource('hermes') ?? (ownsRunningApp('hermes') ? await localEchoSource('hermes') : undefined)), { cacheDir: echoCache, repo: CONFIG.echoRepo })),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
+// On a bootstrap Hub the publisher remains on the original device.
+const stopHubWatch = CONFIG.bootstrapStandby && !directorPeers.length ? watchEchoSources(DATA, () => {
+  if (ownsRunningApp('hermes') && transfers.records().hermes?.phase === 'here')
+    requestTransfer(CONFIG.bootstrapStandby,'echo-dirty',{app:'hermes',transfer:transfers.records().hermes.id}).catch(error => log('Hermes Echo:',error.message));
+}, log) : null;
 const stopEchoWatch = echo ? watchEchoSources(home.dir, () => { if (active()) echo.changed(); }, log) : null;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
 // local file (never the old data-atlas repo, which stays untouched once a data home is configured).
@@ -217,10 +251,11 @@ const store = createStore({
 // Only two machines on the same personal Tailscale account can auto-configure.
 const transferredEnv = new Map();
 async function prepareAccess(name, peer) {
-  const variable = contractFor(name)?.loginEnv;
+  const variable = name === 'athena' ? 'ATHENA_OWNER_LOGIN' : contractFor(name)?.loginEnv;
   if (variable && !process.env[variable]) {
     const status = await run('tailscale',['status','--json']);
     const login = status.ok && sameAccountLogin(JSON.parse(status.out),peer);
+    if (!login && name === 'athena') return; // Local dashboard only on unverified networks.
     if (!login) throw new Error('Set ' + variable + ' on the destination to allow private access');
     transferredEnv.set(name, { [variable]: login });
   }
@@ -259,7 +294,10 @@ const runner = PROJECT_REPO ? createRunner({
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {
     ATLAS_DEVICE_ID: directorDevice, ...transferredEnv.get(name),
+    ...(!process.env.ATLAS_URL && {ATLAS_URL:'http://127.0.0.1:' + server.address().port}),
+    ...(name === 'athena' && CONFIG.bootstrapStandby && BRAIN && {ATHENA_CONTEXT_VAULT:BRAIN}),
     ...(name === 'hestia' && !instance && HOME_REPO && {
+      ...(ageIdentity && {ATLAS_AGE_IDENTITY:ageIdentity}),
       APP_AI_VAULT:'atlas', APP_AI_VAULT_ATLAS:'http://127.0.0.1:' + server.address().port,
       APP_AI_VAULT_REPO:path.isAbsolute(HOME_REPO) || HOME_REPO.startsWith('https://') ? HOME_REPO : 'https://github.com/' + HOME_REPO + '.git',
     }),
@@ -1835,6 +1873,7 @@ async function shutdown(code = 0, reason = '') {
   shuttingDown = true;
   echo?.stop();
   stopEchoWatch?.();
+  stopHubWatch?.();
   await relays.close().catch(error => log('relay:',error.message));
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
   const force = setTimeout(() => process.exit(code), 25_000);
@@ -1873,6 +1912,22 @@ async function control(req,res) {
       const state = director.status();
       if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
       return send(res,200,state);
+    }
+    // Standby services have no Director authority. Permit just the private
+    // Echo client operations while an app from this publisher runs here.
+    if (CONFIG.bootstrapStandby && !directorPeers.length && autoPaired(CONFIG.bootstrapStandby) &&
+        ((req.method === 'GET' && ['/api/echo/revision','/api/echo/diff'].includes(p)) ||
+         (req.method === 'POST' && p === '/api/echo/dirty'))) {
+      if (!privateRequest(req) || req.headers.origin) return send(res,403,{error:'Private Echo client required'});
+      const dirty = req.method === 'POST';
+      const app = dirty ? JSON.parse(await readBody(req,1024)).source : undefined;
+      const owner = CONFIG.bootstrapStandby;
+      const record = Object.values(transfers.records()).find(row => row.from === owner &&
+        ['here','starting'].includes(row.phase) && (dirty ? row.app === 'hestia' && row.app === app : true));
+      if (!record) return send(res,409,{error:'No active handover for Echo'});
+      const result = await requestTransfer(owner,dirty ? 'echo-dirty' : 'echo-read',
+        {app:record.app,transfer:record.id,url:req.url});
+      return send(res,dirty ? 202 : 200,result);
     }
     if (director.status().phase === 'inactive' && (sharedPath(p) || p.startsWith('/api/director/'))) return send(res,409,{error:director.status().reason});
     if (p.startsWith('/api/director/')) {
@@ -2035,7 +2090,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -2056,6 +2111,25 @@ async function handle(req, res) {
           return forwardToWorker(req,res,{port,login,origin});
         }
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1].startsWith('echo-')) {
+          const {app,transfer} = message;
+          const row = transfers.records()[app];
+          if (!autoPaired(id) || !row || row.id !== transfer)
+            return send(res,403,{error:'Current paired handover required'});
+          if (peerRoute[1] === 'echo-source') {
+            if (row.from !== id || row.phase !== 'here' || !ownsRunningApp(app) || !['hestia','hermes'].includes(app))
+              return send(res,403,{error:'No active Echo source for this peer'});
+            return send(res,200,await localEchoSource(app));
+          }
+          if (!active() || !echo || row.to !== id || !['sending','away'].includes(row.phase))
+            return send(res,403,{error:'No active Echo consumer for this peer'});
+          if (peerRoute[1] === 'echo-dirty') {
+            if (!['hestia','hermes'].includes(app)) return send(res,403,{error:'Unknown Echo source'});
+            return send(res,202,echo.changed());
+          }
+          const query = new URL(message.url,'http://localhost');
+          return send(res,200,await director.run(() => readEchoChanges(echoCache,query)));
+        }
         if (peerRoute[1] === 'enroll-lyra') {
           if (message.device !== await localDevice()) throw new Error('Lyra enrollment target disagrees');
           if (!runnerReady || !homeReady) throw new Error('Destination runner and shared data home must be ready');

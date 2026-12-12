@@ -142,6 +142,29 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (typeof content !== 'string' || !layers.has(rel.split('/')[0]) || !isMarkdown(rel)) throw Error('Expected published Markdown path and text');
     record(rel, { content });
   }
+  // A small ordered index lets Athena consume human changes in event
+  // order across pages without scanning every note and assistant reply.
+  const evidence = [];
+  function attributed(row) {
+    const content = JSON.stringify(row) + '\n';
+    if (Buffer.byteLength(content) > (2 << 20)) throw new Error('Record exceeds Echo page limit');
+    const id = createHash('sha256').update(row.id).digest('hex');
+    record('Echo/records/' + id + '.json', { content });
+    if (['user','contact'].includes(row.author) && !row.automated && !row.generated) {
+      // Renaming a thread or adding a file receipt does not change what
+      // the person said. A changed answer or message is new evidence.
+      const hash = createHash('sha256').update(JSON.stringify([row.text,row.author,row.confirmation,
+        row.clarificationId,row.choice,row.question])).digest('hex');
+      evidence.push({id,hash,ts:row.ts || 0});
+    }
+  }
+  for (const raw of projection.chatRecords ?? []) {
+    if (raw?.source !== 'whatsapp' || raw.kind !== 'message' || !['user','contact'].includes(raw.author) ||
+        typeof raw.text !== 'string' || !/^whatsapp:[a-f0-9]{20}$/.test(raw.id) || !Number.isFinite(raw.ts))
+      throw Error('Invalid attributed Hermes message');
+    const {source,kind,id,author,text,ts,conversationId,title,sender,group} = raw;
+    attributed({source,kind,id,author,text,ts,conversationId,title,sender,group});
+  }
   for (const raw of projection.records ?? []) {
     if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact'].includes(raw.kind) ||
         !['user', 'assistant', 'system'].includes(raw.author) || typeof raw.text !== 'string' ||
@@ -163,10 +186,10 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       row.confirmation = Object.fromEntries(['answer', 'group', 'line', 'mid']
         .filter(field => typeof raw.confirmation[field] === 'string').map(field => [field, raw.confirmation[field]]));
     }
-    const content = JSON.stringify(row) + '\n';
-    if (Buffer.byteLength(content) > (2 << 20)) throw new Error('Hestia record exceeds Echo page limit');
-    record('Echo/records/' + createHash('sha256').update(row.id).digest('hex') + '.json', { content });
+    attributed(row);
   }
+  evidence.sort((a,b) => a.ts - b.ts || compare(a.id,b.id));
+  record('Echo/athena.json',{content:JSON.stringify(evidence) + '\n'});
   const folders = renderNodes(projection.nodes ?? [], put, directory);
   function workPath(rel) {
     const match = /^((?:Archive\/)?Work\/[^/]+)(\/.*)?$/.exec(rel);

@@ -15,7 +15,7 @@ export function readEchoChanges(cacheDir, url) {
 
 // Resolve both ends against the published branch. A retry or later page can pin
 // its target even if a newer publication landed in the meantime.
-export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50 } = {}) {
+export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50, audience } = {}) {
   const git = async (...args) => (await exec('git', ['--git-dir=' + cacheDir, ...args],
     { maxBuffer: 32 << 20, windowsHide: true })).stdout;
   cursor = Number(cursor);
@@ -31,12 +31,34 @@ export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50 } = 
     await git('merge-base', '--is-ancestor', to, head);
     if (from) await git('merge-base', '--is-ancestor', from, to);
   } catch { throw bad('Echo revision outside published history', 409); }
+  if (audience === 'athena' && await git('ls-tree',to,'--','Echo/athena.json')) {
+    const index = async rev => JSON.parse(await git('cat-file','blob',rev + ':Echo/athena.json'));
+    const previous = from && await git('ls-tree',from,'--','Echo/athena.json');
+    const before = new Map(previous ? (await index(from)).map(row => [row.id,row.hash]) : []);
+    // The first attributed export includes the entire retained history.
+    // Preserve the existing import boundary instead of actioning old chats.
+    const cutoff = from && !previous ? Number(await git('show','-s','--format=%ct',from)) * 1000 : null;
+    const rows = (await index(to)).filter(row => before.get(row.id) !== row.hash &&
+      (cutoff == null || row.ts > cutoff));
+    const changes = [];
+    let i = cursor, bytes = 0;
+    for (; i < rows.length && changes.length < limit; i++) {
+      const {id} = rows[i];
+      if (!/^[a-f0-9]{64}$/.test(id)) throw bad('Invalid Echo record');
+      const raw = await git('cat-file','blob',to + ':' + records + id + '.json');
+      bytes += Buffer.byteLength(raw);
+      if (changes.length && bytes > (2 << 20)) break;
+      changes.push({op:before.has(id) ? 'edit' : 'add',record:JSON.parse(raw)});
+    }
+    return {from:from || null,to,changes,nextCursor:i < rows.length ? i : null};
+  }
   const base = from || '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
   const lines = (await git('diff', '--name-status', '--no-renames', '-z', base, to)).split('\0');
   const changes = [];
   let i = cursor, bytes = 0;
   for (; 2 * i + 1 < lines.length && changes.length < limit; i++) {
     const [status, path] = lines.slice(i * 2, i * 2 + 2);
+    if (path === 'Echo/athena.json') continue;
     const change = { op: { A: 'add', D: 'delete', M: 'edit' }[status] || 'edit' };
     if (path.startsWith(records)) {
       const raw = await git('cat-file', 'blob', (status === 'D' ? from : to) + ':' + path);

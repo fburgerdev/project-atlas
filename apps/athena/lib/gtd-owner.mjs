@@ -47,6 +47,16 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       const commands = decision.commands || [];
       if (!Array.isArray(commands) || (decision.outcome === 'apply' && !commands.length))
         throw Error('Invalid GTD commands');
+      // A contact can supply evidence of delivery, but cannot authorize
+      // arbitrary edits to Florian's tree. Ask him about any proposed work.
+      if ((record.author ?? record.role) === 'contact' && decision.outcome === 'apply' &&
+          commands.some(command => command.op !== 'transition' || command.state !== 'resolved' ||
+            !snapshot.nodes.some(n => n.id === command.id && n.type === 'waiting-for' &&
+              n.state === 'waiting' && !n.details?.trigger && !n.details?.fields?.trigger))) {
+        decision = {outcome:'clarify',question:'Should I update your tree for this message from ' +
+          (record.sender || record.title || 'a contact') + '? ' + record.text.slice(0,240),
+          reason:'The proposed change needs your confirmation.'};
+      }
       if (request?.rowId && decision.outcome === 'apply' && (commands.length !== 1 ||
           commands[0].op !== 'transition' || commands[0].id !== request.rowId || commands[0].state !== 'resolved'))
         throw Error('Waiting answer must address its own row');
@@ -93,12 +103,12 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       if (page.nextCursor != null && (!['number','string'].includes(typeof page.nextCursor) ||
         String(page.nextCursor) === '' || visited.includes(String(page.nextCursor)))) throw Error('Invalid Echo continuation');
       if (!pending) trees.transaction('gtd', tree => {
-        tree.echo.pending = {to:page.cursor,visited:[]};
+        tree.echo.pending = {to:page.cursor,audience:page.audience,visited:[]};
         return {};
       });
       for (const record of page.records) if (eligible(record)) await consume(record, page.cursor);
       trees.transaction('gtd', tree => {
-        if (page.nextCursor != null) tree.echo.pending = {to:page.cursor,nextCursor:page.nextCursor,
+        if (page.nextCursor != null) tree.echo.pending = {to:page.cursor,audience:page.audience,nextCursor:page.nextCursor,
           visited:[...visited,String(page.nextCursor)]};
         else {
           tree.echo.cursor = page.cursor;

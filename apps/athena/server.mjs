@@ -26,6 +26,16 @@ const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'htt
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
+// A bootstrap Hub already has the data checkout. It may have no local
+// Mnemo process when Athena needs context for an ambiguous message.
+if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
+  const {createVault} = await import('../mnemo/lib/vault.mjs');
+  const vault = createVault(env.ATHENA_CONTEXT_VAULT);
+  echo.context = async (_record,query) => {
+    vault.refresh();
+    return vault.search(query,{layers:['Core'],limit:5});
+  };
+}
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
 const service = gtdOwner({ trees, ...echo, pollHermes, importGraph:() => readGtdGraph(mnemo,fetchPeer) });
@@ -33,10 +43,12 @@ async function readCalendar() {
   const base = env.CHRONOS_URL || (await get(atlasUrl, '/api/discovery/chronos')).url;
   return get(base.replace(/\/?$/, '/'), 'api/entries');
 }
-const dashboard = dashboardService({ dir, trees, service, readCalendar, settingsUrl: new URL('/#connections', atlasUrl).href });
+const dashboard = dashboardService({ dir, trees, service, readCalendar,
+  echoMinutes:Number(env.ATHENA_INTERVAL_MINUTES ?? consumers.athena.minutes), settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer(service, trees, dashboard, inspector);
 const automatic = consumer('athena', dir, async () => {
-  await dashboard.round();
+  const checks = await dashboard.round();
+  if (checks.some(check => check.name === 'Echo' && check.status === 'Check failed')) throw Error('Echo check failed');
   return trees.read('gtd').echo?.cursor;
 });
 let draining = false, timer, activeRound;

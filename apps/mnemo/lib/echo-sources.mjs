@@ -1,4 +1,5 @@
 import { reader, date } from './echo-sources/io.mjs';
+import { createHash } from 'node:crypto';
 import { collectHermes } from './echo-sources/hermes.mjs';
 import { collectHestia } from './echo-sources/hestia.mjs';
 
@@ -10,6 +11,25 @@ async function chronos(io, out) {
   const entries = rows.map(e => ['## ' + e.title, e.start ? e.start + ' – ' + e.end : e.when + (e.allDay ? ' (all day, end exclusive)' : ''),
     e.project, e.kind, e.location, e.notes, e.guests?.join(', ')].filter(Boolean).join('\n\n'));
   out.files.push({ path: 'Core/Calendar.md', content: ['# Calendar', ...entries].join('\n\n') + '\n' });
+}
+
+// Workflow titles are prose. Preserve them in the Markdown heading while
+// deriving portable storage names without interpreting slashes as folders.
+function workflowNames(nodes) {
+  const counts = new Map();
+  const names = nodes.map(node => {
+    const title = node.title.normalize('NFC');
+    const base = title.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'-').replace(/^[. ]+|[. ]+$/g,'')
+      .replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i,'_$1$2');
+    const short = [...base].slice(0,55).join('').replace(/[. ]+$/g,'') || 'Untitled';
+    const key = JSON.stringify([node.parentId,short.toLowerCase().replace(/\.md$/,'')]);
+    counts.set(key,(counts.get(key) || 0) + 1);
+    return {node,short,key};
+  });
+  for (const {node,short,key} of names) {
+    if (node.title !== short || counts.get(key) > 1)
+      node.title = short + ' - ' + createHash('sha256').update(node.id).digest('hex').slice(0,12);
+  }
 }
 
 async function athena(io, out) {
@@ -87,14 +107,15 @@ async function published(io, out) {
 }
 
 // dataRoot is the checkout containing apps/ and devices/. Read fresh on every call.
-export async function collectEchoSources({ dataRoot }) {
-  const out = { files: [], nodes: [], people: [], messages: [] };
+export async function collectEchoSources({ dataRoot, liveChats }) {
+  const out = { files: [], nodes: [], people: [], messages: [], chatRecords: [] };
   if (!dataRoot) return out;
   const io = reader(dataRoot);
-  await collectHermes(io, out);
+  await collectHermes(io, out, liveChats);
   await collectHestia(io, out);
   await chronos(io, out);
   await athena(io, out);
+  workflowNames(out.nodes);
   await browsing(io, out);
   await published(io, out);
   return out;

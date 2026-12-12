@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { publishEcho } from '../echo-publish.mjs';
 import { directorServiceFixture } from './fixtures/director-service.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
@@ -369,6 +370,21 @@ for (const paired of [false, true]) test(paired
   await assert.rejects(fetch('http://127.0.0.1:'+calendars.a+'/api/health'));
   if (!paired) {
     const refreshed = await ready(await fetch(urls.a+'/api/state?refresh=1'));
+    // Standby can poll the active publisher but cannot publish or grant
+    // browser-origin access to the private Echo channel.
+    const remote = path.join(root,'echo.git');
+    run('init','--bare','-b','main',remote);
+    const options = {remote,cacheDir:path.join(root,'a','echo-published.git')};
+    const initial = await publishEcho(out=>fs.writeFile(path.join(out,'README.md'),'initial'),options);
+    const current = await publishEcho(async out=>{
+      await fs.mkdir(path.join(out,'Echo/records'),{recursive:true});
+      await fs.writeFile(path.join(out,'Echo/records/one.json'),JSON.stringify({id:'one',source:'hestia'}));
+    },options);
+    const route = urls.b + '/api/echo/';
+    assert.equal((await ready(await fetch(route+'revision'))).revision,current.sha);
+    assert.ok((await ready(await fetch(route+'diff?from='+initial.sha+'&to='+current.sha))).changes.some(c=>c.record.id==='one'));
+    assert.equal((await fetch(route+'revision',{headers:{Origin:urls.b}})).status,403);
+    assert.equal((await post(urls.b,'/api/echo/update',{})).status,409);
     const address = refreshed.live.handovers.services.b.chronos;
     assert.match(address,/^http:\/\/127\.0\.0\.1:\d+\/$/);
     assert.equal((await ready(await fetch(address+'api/health'))).app,'chronos');
@@ -429,6 +445,7 @@ for (const paired of [false, true]) test(paired
   assert.equal(returned.status, 200, await returned.text());
   assert.equal((await state('a')).records.athena.phase, 'here');
   assert.equal((await state('b')).records.athena.phase, 'away');
+  if (!paired) assert.equal((await fetch(urls.b+'/api/echo/revision')).status,409);
   if (paired) {
     await checkRoutes();
     assert.equal((await ready(await fetch(stable.a + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');

@@ -18,9 +18,9 @@ async function fixture(t) {
     async ready() { counts.reads++; },
     async round() { counts.polls++; },
   };
-  const options = { dir, trees, service, settingsUrl: 'http://localhost:4700/#connections' };
+  const options = { dir, trees, service, echoMinutes:3, settingsUrl: 'http://localhost:4700/#connections' };
   const dashboard = dashboardService(options);
-  const server = waitingServer(service, trees, dashboard);
+  const server = waitingServer(service, trees, dashboard, undefined, 'owner@example.test');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   return { dir, directory, trees, service, dashboard, counts, options, url: 'http://127.0.0.1:' + server.address().port };
@@ -75,7 +75,10 @@ test('offline graph and failed feed preserve other panels and answer reconsidera
   assert.ok(payload.instructions.app);
   assert.equal(payload.errors.length, 3);
   assert.ok(payload.changes.some(change => change.summary.includes('Loaded 0')));
-  assert.equal(payload.connections.find(c => c.name === 'Echo').status, 'Check failed');
+  const echo = payload.connections.find(c => c.name === 'Echo');
+  assert.equal(echo.status,'Check failed');
+  assert.equal(echo.minutes,3);
+  assert.ok(Number.isFinite(Date.parse(echo.checkedAt)));
 });
 
 test('active definition edits survive startup alongside existing trees and overrides', async t => {
@@ -89,4 +92,14 @@ test('active definition edits survive startup alongside existing trees and overr
   assert.equal(workflowDirectory(dir, 'custom-directory'), 'custom-directory');
   assert.equal(trees.read('gtd').nodes.length, 1);
   assert.equal((await dashboard.read()).instructions.workflow, definition.instructions);
+});
+
+test('the verified Hub owner can view the dashboard without remote tree command access',async t => {
+  const {url} = await fixture(t);
+  const headers = {forwarded:'for=unknown','tailscale-user-login':'owner@example.test'};
+  assert.equal((await fetch(url+'/api/dashboard',{headers})).status,200);
+  assert.equal((await fetch(url+'/api/dashboard/refresh',{method:'POST',headers})).status,200);
+  assert.equal((await fetch(url+'/api/trees/gtd',{headers})).status,403);
+  headers['tailscale-user-login'] = 'other@example.test';
+  assert.equal((await fetch(url+'/api/dashboard',{headers})).status,403);
 });

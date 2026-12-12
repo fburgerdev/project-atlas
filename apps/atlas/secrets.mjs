@@ -13,7 +13,7 @@ const KEYGEN = process.env.ATLAS_AGE_KEYGEN || 'age-keygen';
 
 const expand = (p) => (p && /^~[\\/]/.test(p) ? path.join(os.homedir(), p.slice(2)) : p);
 
-function findIdentity() {
+export function findIdentity() {
   if (process.env.ATLAS_AGE_IDENTITY) return expand(process.env.ATLAS_AGE_IDENTITY);
   const dotConfigs = [
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'app-ai', 'config.json'),

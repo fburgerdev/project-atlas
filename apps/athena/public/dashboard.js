@@ -268,7 +268,10 @@ function render(data) {
   $('app').textContent = data.instructions.app;
   $('workflow').textContent = data.instructions.workflow;
   rows('changes',data.changes.map(c => c.at+' · '+c.summary),'No changes recorded.');
-  rows('connections',data.connections.map(c => c.name+' · '+c.status),'No connections.');
+  rows('connections',data.connections.map(c => [
+    c.name, c.status, c.checkedAt && new Date(c.checkedAt).toLocaleTimeString(),
+    c.minutes === 0 ? 'Manual checks' : c.minutes && 'Every ' + c.minutes + ' min', c.help,
+  ].filter(Boolean).join(' · ')),'No connections.');
   const link = $('settings');
   link.hidden = true;
   if (data.settingsUrl) {
@@ -277,16 +280,24 @@ function render(data) {
   }
   matchPage=0; search(); layout(); if(autoFit)fitCamera();paint();
 }
-async function load(refresh) {
+async function load(refresh, background = false) {
   const control = $('refresh'), status = $('status');
+  if (control.disabled || (background && document.hidden)) return;
   control.disabled = true;
-  status.dataset.error = 'false';
-  status.textContent = refresh ? 'Refreshing…' : 'Loading hierarchy…';
+  if (!background) {
+    status.dataset.error = 'false';
+    status.textContent = refresh ? 'Refreshing…' : 'Loading hierarchy…';
+  }
   try {
     const res = await fetch(refresh ? '/api/dashboard/refresh' : '/api/dashboard', refresh ?
       {method:'POST',headers:{'Content-Type':'application/json'},body:'{}',mode:'same-origin'} : {mode:'same-origin'});
     if (!res.ok) throw new Error('Request failed ('+res.status+').');
     const data = await res.json();
+    if (background && data.errors.length && !data.graph.nodes.length && index.size) {
+      status.dataset.error = 'true';
+      status.textContent = data.errors.join(' · ');
+      return;
+    }
     render(data);
     status.dataset.error = String(!!data.errors.length);
     status.textContent = data.errors.join(' · ') || (refresh ? 'Refreshed.' : index.size ? '' : 'The hierarchy is empty.');
@@ -297,3 +308,5 @@ async function load(refresh) {
 }
 $('refresh').onclick = () => load(true);
 load(false);
+// Read the local tree without starting extra evidence or model checks.
+setInterval(() => load(false,true),60000);

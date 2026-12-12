@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { extractCode } from '../../../hermes/lib/classify.mjs';
 import { date } from './io.mjs';
 
 const key = s => createHash('sha256').update(s).digest('hex').slice(0, 20);
@@ -46,9 +47,22 @@ async function matchingNotes(io) {
   return { match, lastRecorded };
 }
 
-export async function collectHermes(io, out) {
+// The paired publisher may request only the fields used for WhatsApp
+// history. Never include the inbox, scoped mail, credentials or session data.
+export function publishedChats(chats) {
+  const messages = {};
+  for (const m of Object.values(chats?.messages || {})) {
+    if (!m?.id || !m.chat || typeof m.text !== 'string' || !m.text.trim() ||
+        m.category === 'code' || m.automated || m.generated || m.deleted || extractCode('',m.text)) continue;
+    const {id,chat,chatName,from,fromMe,group,date,text} = m;
+    messages[key(chat + '/' + id)] = {id,chat,chatName,from,fromMe,group,date,text};
+  }
+  return { messages, names:chats?.names || {} };
+}
+
+export async function collectHermes(io, out, liveChats) {
   const inbox = await io.json('apps/hermes/items.json');
-  const chats = await io.json('apps/hermes/messages.json');
+  const chats = liveChats ?? await io.json('apps/hermes/messages.json');
   if (!inbox && !chats) return;
   const { match, lastRecorded } = await matchingNotes(io);
   const contacts = new Map();
@@ -73,10 +87,14 @@ export async function collectHermes(io, out) {
     record({ channel: 'Mails', id: m.id, title: m.subject || 'Outlook mail', name: m.fromName || identity,
       identity, when: m.date, content: [date(m.date), m.fromName, identity, m.summary && 'Hermes summary: ' + m.summary].filter(Boolean).join('\n\n') });
   }
-  for (const m of Object.values(chats?.messages || {})) {
-    if (!m?.id || !m.chat || !m.text) continue;
+  for (const m of Object.values(publishedChats(chats).messages)) {
     const name = m.chatName || chats.names?.[m.chat] || (!m.fromMe && m.from) || m.chat.split('@')[0];
     const sender = m.fromMe ? 'Florian' : m.from;
+    if (typeof m.fromMe === 'boolean' && Number.isFinite(m.date)) {
+      out.chatRecords.push({source:'whatsapp',kind:'message',id:'whatsapp:' + key(m.chat + '/' + m.id),
+        author:m.fromMe ? 'user' : 'contact', text:m.text, ts:m.date,
+        conversationId:key(m.chat), title:name, sender:sender || name, group:!!m.group});
+    }
     record({ channel: 'WhatsApp', id: m.chat + '/' + m.id, title: name, identity: m.chat, name, group: m.group,
       when: m.date, content: [date(m.date), sender, m.text].filter(Boolean).join('\n\n') });
   }

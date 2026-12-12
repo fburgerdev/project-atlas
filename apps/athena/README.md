@@ -1,9 +1,11 @@
 # Athena
 
 Athena owns the ordered GTD and Oater workflow trees. Chronos manages calendar entries.
-The [server](server.mjs) listens on loopback port 4760 by default. Its opening page maps
-service connections. The [dashboard](lib/dashboard.mjs) at `/dashboard` displays the
-canonical Athena GTD tree. Refresh joins the scheduled Echo check.
+The [server](server.mjs) listens on loopback port 4760 by default. The [dashboard](lib/dashboard.mjs)
+at `/` and `/dashboard` displays the canonical Athena GTD tree and rereads it every
+minute while visible. Refresh joins the scheduled Echo check. Paired owners can view
+and refresh it with their verified Tailscale identity (`ATHENA_OWNER_LOGIN` for a
+manually configured login). Tree command APIs stay local.
 
 ## Import and evidence
 
@@ -12,13 +14,21 @@ On the first successful startup Athena records the current published Echo bounda
 The import, boundary and initial cursor commit together. Once imported, the dashboard and
 workflow clients read the local tree even while peers are offline.
 
-The [owner](lib/gtd-owner.mjs) reconciles on startup, every three minutes, on dashboard
-refresh and on `POST /api/echo/wake`. Concurrent callers share one reconciliation.
+The [owner](lib/gtd-owner.mjs) checks on startup, every three minutes and on dashboard
+refresh. Set `ATHENA_INTERVAL_MINUTES` on the owner to
+change the interval or use zero for manual checks. Dashboard Settings shows the interval,
+last check time and result. Concurrent callers share one reconciliation.
 Atlas supplies the current opaque revision at `GET /api/echo/revision`. Athena pins
 the target while consuming `GET /api/echo/diff?from=…&to=…` and persists the page
 continuation alongside the processed records. A restart resumes that revision pair.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
-signed-in Codex CLI. A clarification requests targeted context before creating a card.
+signed-in Codex CLI on the machine running Athena. A paired standby reads the active
+publisher through Atlas. It can read the local Mnemo checkout for clarification context.
+The Athena diff includes Hestia user turns and answers, plus incoming and sent WhatsApp
+messages from Hermes, in event order. The first indexed publication honors the previous
+Echo boundary. Thread renames and delivery receipts do not replay old instructions.
+Incoming messages can resolve a matching wait. New work requires Florian's confirmation.
+A clarification requests targeted context before creating a card.
 Hestia displays the pending requests from `GET /api/waiting/work`. Athena consumes replies
 to its questions through Echo and applies waiting changes to its own tree.
 

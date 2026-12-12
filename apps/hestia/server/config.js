@@ -268,6 +268,7 @@ export function loadConfig() {
     config.selfUpdate = false;
     config.dataRepo = '';
     config.remote = '';
+    config.secretsKey ||= process.env.ATLAS_AGE_IDENTITY;
   }
   if (process.env.ATLAS_INSTANCE) {
     config.selfUpdate = false;

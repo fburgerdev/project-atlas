@@ -7,7 +7,7 @@ function shared(task) {
   return () => running ??= Promise.resolve().then(task).finally(() => { running = undefined; });
 }
 
-export function dashboardService({ dir, service, trees, settingsUrl, readCalendar,
+export function dashboardService({ dir, service, trees, settingsUrl, readCalendar, echoMinutes,
   appFile = new URL('../AGENTS.md', import.meta.url) }) {
   const file = path.join(dir, 'dashboard-history.json');
   let state = { changes: [], graph: null };
@@ -51,16 +51,20 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     return graph;
   });
   let checks = [{ name: 'Echo', status: 'Not checked yet' }];
-  let roundErrors = [];
+  let roundErrors = [], checkedAt, help;
   const round = shared(async () => {
     try {
       checks = await service.round() || [{name:'Echo',status:'Last check succeeded'}];
       roundErrors = [];
+      help = '';
     } catch (error) {
       console.error('Athena reconciliation:', error.message);
+      help = /Codex invocation failed/.test(error.message) ? 'Check the Codex CLI and sign-in on the Athena device.' :
+        /echo\/(revision|diff)/i.test(error.message) ? 'Check the Echo publisher in Atlas.' : '';
       checks = error.checks || [{name:'Echo',status:'Check failed'}];
       roundErrors = checks.filter(check=>check.status==='Check failed').map(check=>check.name+' check failed');
-    }
+    } finally { checkedAt = new Date().toISOString(); }
+    return checks;
   });
   async function snapshot(refresh = false) {
     const errors = [];
@@ -69,7 +73,8 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
       errors.push('Could not read the current GTD graph from Athena');
       return { source:'Athena', nodes:[] };
     });
-    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks];
+    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks.map(check => check.name === 'Echo'
+      ? {...check,checkedAt,minutes:echoMinutes,help} : check)];
     if (readCalendar) {
       try {
         const { entries } = await readCalendar();

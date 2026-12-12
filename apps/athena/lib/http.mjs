@@ -1,3 +1,4 @@
+import { privateRequest } from '../../atlas/client/private-request.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { CommandError } from './tree.mjs';
@@ -20,7 +21,7 @@ const dashboardAssets = new Map([
   ['/dashboard.css', 'text/css; charset=utf-8'],
 ]);
 
-export function waitingServer(service, trees, dashboard, inspector) {
+export function waitingServer(service, trees, dashboard, inspector, ownerLogin = process.env.ATHENA_OWNER_LOGIN) {
   const pending = new Set();
   let draining = false;
   const server = createServer((req, res) => {
@@ -60,10 +61,12 @@ export function waitingServer(service, trees, dashboard, inspector) {
       const port = req.socket.localPort;
       const local = ['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host);
       const dashboardRoute = dashboard && (pathname === '/api/dashboard' || pathname === '/api/dashboard/refresh');
-      const originAllowed = dashboardRoute && req.headers.origin === 'http://' + req.headers.host;
-      if (!local || (req.headers.origin !== undefined && !originAllowed) ||
-        req.headers.forwarded !== undefined || req.headers['x-forwarded-for'] !== undefined ||
-        (dashboardRoute && req.headers['sec-fetch-site'] === 'cross-site')) return json(403, { error: 'Local clients only' });
+      // A verified Tailscale owner may view and refresh the dashboard.
+      // Tree commands and service APIs retain their loopback restriction.
+      const trusted = dashboardRoute ? privateRequest(req, ownerLogin) : local && privateRequest(req);
+      const origin = (local ? 'http://' : 'https://') + req.headers.host;
+      if (!trusted || (req.headers.origin !== undefined && (!dashboardRoute || req.headers.origin !== origin)) ||
+        (dashboardRoute && req.headers['sec-fetch-site'] === 'cross-site')) return json(403, { error: 'Private client required' });
       if (dashboardRoute && req.method === 'GET' && pathname === '/api/dashboard') return json(200, await dashboard.read());
       if (dashboardRoute && req.method === 'POST' && pathname === '/api/dashboard/refresh') return json(200, await dashboard.refresh());
       if (req.method === 'POST' && pathname === '/api/echo/wake') {
