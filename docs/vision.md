@@ -24,7 +24,7 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Atlas](../apps/atlas/VISION.md) is where I set up and repair the workspace, manage devices and connections, install apps and move them between devices.
 
-[Hestia](../apps/hestia/VISION.md) is my everyday interface to the workspace. It helps me decide what deserves attention, asks before taking on work it has identified, and keeps unfinished work from falling through the cracks.
+[Hestia](../apps/hestia/VISION.md) is my everyday interface to the workspace. It helps me decide what deserves attention, asks before taking on new work it proposes, and brings postponed conversations back when I need them. Routine meeting preparation continues automatically.
 
 ## How this guides development
 

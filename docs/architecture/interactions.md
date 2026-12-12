@@ -59,7 +59,7 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 ## Working through the Hestia inbox
 
-**Intended experience.** Follow the [Hestia vision](../../apps/hestia/VISION.md). I can take one item at a time, change direction and set a thread aside without losing its context or having to remember to retrieve it. Hestia can suggest work. I choose whether it starts.
+**Intended experience.** Follow the [Hestia vision](../../apps/hestia/VISION.md). I can take one item at a time, change direction and set a thread aside without losing its context or having to remember to retrieve it. Hestia asks before starting new work it proposes. Routine calendar preparation continues automatically.
 
 ### Decide what deserves attention
 
@@ -77,10 +77,14 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 
 **Known gap.** The [Defer tooltip](../../apps/hestia/public/index.html) describes deletion and the toast describes a later write to a Markdown file. That matches the [legacy test path](../../apps/hestia/server/gtd.js). In the Athena workflow the action has already been saved when Defer succeeds. None of these controls promises that the same conversation will reappear at a particular time.
 
-**Acceptance example.** Finish writing a proposal and postpone asking for feedback. Move on to the next item immediately. After a brain update and a restart, find the completed result through Mnemo and return to the pending request with its context. The completed draft should stay complete and the request should appear once.
+**Return to the same thread.** One click sets a conversation aside and advances the inbox. Hestia suggests a return time that the user can change. Test by changing the suggestion, restarting Hestia and letting the original time pass. At the chosen time the original thread should return once, with its messages and files intact. Simply setting it aside should create no new Athena task.
+
+**Close with some work outstanding.** Finish writing a proposal and postpone asking for feedback. Move on to the next item immediately. After a brain update and a restart, find the completed result through Mnemo and return to the pending request with its context. The completed draft should stay complete and the request should appear once.
 
 ### Preserve context when work branches or comes together
 
-A [spin-off](../../apps/hestia/server/store.js) copies the original messages and files and records where the new conversation begins. [Thread export](../../apps/hestia/server/threadexport.js) and [Echo](../../apps/hestia/server/echo.js) distinguish inherited history from new turns. Combining two threads would need to preserve the same distinction for both sources. For example, a shared earlier instruction should never become a second task just because the two branches meet again.
+**Decided experience.** Choose the plan thread as the one to continue. Fold the feedback thread’s context into it. The next reply in the plan thread should be able to use both sources. The plan thread keeps its identity. How to present the original feedback thread in history and handle conflicting edits remains open.
 
-**Verification today.** [Inbox tests](../../apps/hestia/test/app.test.mjs) exercise ranking and spin-off, [event tests](../../apps/hestia/test/events.test.mjs) cover Focus and legacy deferral, [Athena integration tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover retries after a lost response and [thread export tests](../../apps/hestia/test/threads.test.mjs) cover inherited context. Reliable return after a partial deferral and combining two conversations still need their own tests.
+**Current behavior.** A [spin-off](../../apps/hestia/server/store.js) copies the original messages and files and records where the new conversation begins. [Thread export](../../apps/hestia/server/threadexport.js) and [Echo](../../apps/hestia/server/echo.js) distinguish inherited history from new turns. Combining two threads would need to preserve the same distinction for both sources. For example, a shared earlier instruction should never become a second task just because the two branches meet again.
+
+**Verification today.** [Inbox tests](../../apps/hestia/test/app.test.mjs) exercise ranking and spin-off, [event tests](../../apps/hestia/test/events.test.mjs) cover Focus and legacy deferral, [Athena integration tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover retries after a lost response and [thread export tests](../../apps/hestia/test/threads.test.mjs) cover inherited context. Timed return, partial deferral and combining two conversations still need their own tests.
