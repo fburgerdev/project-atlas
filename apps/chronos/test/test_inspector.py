@@ -23,7 +23,7 @@ class ChronosInspector(unittest.TestCase):
                     browser = driver.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
                     for width in (960,375):
                         page = browser.new_page(viewport={"width":width,"height":700})
-                        page.goto(base)
+                        page.goto(base + "/inspector")
                         diagram = page.get_by_role("region",name="Relationship map")
                         expect(diagram.locator(".map-row")).to_have_count(6)
                         page.get_by_text("Entries",exact=True).press("Enter")

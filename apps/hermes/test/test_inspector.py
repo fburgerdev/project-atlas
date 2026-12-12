@@ -22,7 +22,7 @@ class HermesInspector(unittest.TestCase):
                 browser = driver.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
                 for width in (960, 375):
                     page = browser.new_page(viewport={"width":width, "height":740})
-                    page.goto(base)
+                    page.goto(base + "/inspector")
                     page.get_by_text("Outlook", exact=True).press("Enter")
                     expect(page.get_by_text("No records.")).to_be_visible()
                     self.assertEqual(page.request.get(base+"/api/mail/search").status,400)

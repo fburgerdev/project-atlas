@@ -52,23 +52,31 @@ def check_diagrams(page, base):
     catalog = page.request.get(base + "/api/inspector/catalog").json()
     names = {node["id"]: node["title"] for node in catalog["nodes"]}
     op = next(item for item in catalog["operations"] if item.get("sequence"))
-    diagram = page.locator(".relationship-inspector svg").first
-    expect(diagram).to_be_visible(timeout=15000)
-    arrow = page.get_by_role("button", name=f'{names[op["from"]]} to {names[op["to"]]}', exact=True)
+    diagram = page.locator(".relationship-map")
+    expect(diagram).to_be_visible()
+    group = [item for item in catalog["operations"] if (item["from"], item["to"]) == (op["from"], op["to"])]
+    arrow = diagram.get_by_role("button", name=f'{names[op["from"]]} to {names[op["to"]]} · {group[0]["title"]}', exact=True)
     arrow.press("Enter")
-    menu = page.get_by_role("navigation", name="Individual operations")
-    if menu.count():
-        item = menu.get_by_role("button", name=f'{op["method"]} {op["route"]} → {op["title"]}', exact=True)
+    if len(group) > 1:
+        menu = page.get_by_role("navigation", name="Individual operations")
+        item = menu.get_by_role("link", name=f'{op["method"]} {op["route"]} → {op["title"]}', exact=True)
         if page.viewport_size["width"] == 375:
             item.tap()
         else:
             item.press("Enter")
-    flow = page.locator(".relationship-inspector article svg").first
-    expect(flow).to_be_visible(timeout=15000)
-    for chart in (diagram, flow):
-        sizes = chart.locator("text").evaluate_all("""labels => labels.filter(label =>
+    flow = page.locator("article .operation-sequence")
+    expect(flow.locator("li")).to_have_count(len(op["sequence"]))
+    if page.viewport_size["width"] == 375:
+        expect(flow).to_be_visible()
+        labels = flow.locator("li div")
+    else:
+        svg = page.locator("article svg")
+        expect(svg).to_be_visible(timeout=15000)
+        labels = svg.locator("text")
+    for elements in (diagram.locator(".edge-action"), labels):
+        sizes = elements.evaluate_all("""labels => labels.filter(label =>
             label.textContent.trim() && label.getBoundingClientRect().height > 0
-        ).map(label => parseFloat(getComputedStyle(label).fontSize) * label.getScreenCTM().a)""")
+        ).map(label => parseFloat(getComputedStyle(label).fontSize) * (label.getScreenCTM?.().a ?? 1))""")
         assert sizes and min(sizes) >= 11, f"smallest diagram text: {min(sizes, default=0):.1f}px"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "page overflows viewport"
 
@@ -87,6 +95,9 @@ def verify(page, base):
     expect(page).to_have_url(base + "/inspector")
     expect(inspector).to_have_attribute("aria-current", "page")
     check_diagrams(page, base)
+    if '#' in page.url:
+        page.go_back()
+        expect(page).to_have_url(base + '/inspector')
     page.go_back()
     expect(app).to_have_attribute("aria-current", "page")
     page.go_forward()

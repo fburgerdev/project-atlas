@@ -1,6 +1,8 @@
 # Utility inspectors
 
-The six utility servers serve a read-only inspector at their opening route. Each app owns its operation descriptions, peer relationships, access checks and data adapter. The browser uses that catalog to render the local Mermaid map and navigate to an operation and its recent exchanges. Configured peers remain visible with an empty journal.
+Agora, Athena, Chronos, Hermes, Mnemo and Talos open their original app at `/` and expose the read-only inspector at `/inspector`. The [view switch](../../packages/lib-ui/view-switch.js) remembers the view in origin-local browser storage. A bare root visit restores that choice. Explicit links with a query or fragment and browser history keep their destinations. The App link uses `/?view=app`.
+
+Each app owns its operation descriptions, peer relationships, access checks and data adapter. The browser builds a relationship row per peer with a labelled button for each direction. Grouped operations link to individual routes and recorded exchanges through `#operation=` and `#traffic=` fragments. A selected operation with sequence steps has an ordered transcript on phones and an optional local Mermaid diagram on wider screens. Configured peers remain visible with an empty journal.
 
 | Catalog and adapter | Data available through the tree |
 | --- | --- |
