@@ -276,3 +276,50 @@ The administrator configures folder and document rules by role. For a given acti
 - [Atlas handover](../../apps/atlas/transfer-contracts.mjs) names an Agora data directory. When employee state is introduced, verify that the mode, administrator, rules and assignments survive restart, backup and moving the service to another device.
 
 **Evidence today.** [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The team scenarios above are acceptance checks for future implementation.
+
+## Learning from my work
+
+**Decided on 12 December 2026.** [Daedalus](../../apps/deadalus/VISION.md) learns how to work with a person. That includes creating artifacts, thinking together, researching, asking questions, making recommendations and deciding when to propose work. Hestia collects the person’s actions and presents the choice to improve a type. Mnemo keeps the facts and decisions about the work itself.
+
+### What counts as evidence
+
+| Observation | What Daedalus should learn from |
+| --- | --- |
+| I say an introduction sounds too formal | Keep my words with the version I was reacting to. |
+| I replace two paragraphs or delete half a draft | Compare the assistant’s draft, my edits and the version I used. Distinguish a changed fact from a writing preference. |
+| I send the draft unchanged | Keep it as an example I used as written. One send does not establish a general rule about every choice in the draft. |
+| I decide there is no need to send an email | Learn about when Hestia should propose an email. Avoid judging the writing from that decision. An unsent draft alone leaves my intent unknown. |
+| The recipient praises the email | Leave their reaction in Hermes. Only my own feedback and choices count towards my preferences. |
+| I say a research question helped me change direction | Keep the relevant exchange as an example of method, even if there is no file. |
+| I edit an instruction or tell Hestia a change made things worse | Give the correction strong weight in the next approved round. That round may revise my edit. |
+
+### From examples to active instructions
+
+1. **Collect continuously.** Keep the examples and their context available alongside extracted observations. Preserve which person made each change and which version they saw or used. A thousand individual conclusions cannot substitute for comparing a thousand originals.
+2. **Ask periodically.** Hestia shows sample counts by type. I decide whether there is enough evidence. A decline leaves examples available and instructions unchanged. The Echo polling interval is independent of this review.
+3. **Run one approved round.** Review the selected type across original examples, individual observations, current instructions and manual corrections. Apply the revised instructions and show the changes in Hestia afterwards. One yes covers the update. A later round needs its own decision.
+4. **Use the result.** Hestia needs the current instructions for the person, type and context. If one file branches excessively by audience, project or person, Hestia can suggest a split. Types and their instructions are data. Adding one should require no application release.
+5. **Correct through use.** The user judges quality. Future examples, explicit feedback and manual edits inform the next round. Git history provides recovery. No separate automatic performance evaluation or rollback is planned.
+
+An [Agora administrator](../../apps/agora/VISION.md) may initialize an employee’s preferences with a copy of the administrator’s instructions. Subsequent changes are independent. Keep the source examples with the original person. Approval to improve instructions does not authorize a message, a change to access permissions or a new fact in [Mnemo](#a-decision-changes).
+
+### Current path and where it falls short
+
+| Boundary | Implemented today | Gap |
+| --- | --- | --- |
+| Hestia → Echo | The [store](../../apps/hestia/server/store.js) keeps attributed versions. The [mail route](../../apps/hestia/server/index.js) records the sent version. The [export](../../apps/hestia/server/echo.js) publishes an artifact reference with a version number and a working link. The [renderer](../../apps/mnemo/lib/echo-render.mjs) preserves these fields. | The working link opens the latest version. Hestia supports `GET /api/threads/:id/artifact?name=…&v=…` for a specific version. The exported reference omits version history and the sent version. |
+| Echo → Daedalus | The [consumer](../../apps/echo-consumers.mjs) reads [revision and diff pages](../../apps/atlas/echo-diff.mjs) every 15 minutes by default, filtering for Hestia. The [server](../../apps/deadalus/server.mjs) indexes artifacts by ID and user turns marked `artifactThread`. | Hestia exports the most recent user edit of a Markdown or text file as a separate turn without that flag. Daedalus misses this edit record, ordinary conversations without artifacts and structured send outcomes. It also removes a thread’s generated page when its last artifact disappears. |
+| Daedalus → Echo | For a closed thread, [extraction](../../apps/deadalus/workflows.md) asks for reusable style and method feedback. The server combines results in `Artifacts/Hestia/Pool.md` and publishes Markdown through [Mnemo](../../apps/mnemo/lib/echo-sources.mjs). | The generated pool can be overwritten. It provides neither a durable manual instruction file nor a review of original examples across threads. User turns in the same thread are not necessarily feedback on every artifact. |
+| Daedalus → Hestia | The [Daedalus page](../../apps/deadalus/public/index.html) lists links from `GET /api/artifacts`. [Hestia](../../apps/hestia/server/runner.js) loads vault instructions. | No per-person type catalogue, sample counts, configuration view, review card, approved instruction revision or delivery of the resulting instructions to Hestia is wired through this path. |
+
+### Verification and remaining choices
+
+The [Daedalus replay tests](../../apps/deadalus/echo.test.mjs) use a synthetic Echo feed to verify that two user comments survive an artifact revision and restart, replaying the same comment ID adds no duplicate and assistant, system and recipient records stay out of the feedback. They also check removal of the final artifact. See [Hestia export tests](../../apps/hestia/test/gtd-cutover.test.mjs) and [mail version tests](../../apps/hestia/test/app.test.mjs) for upstream evidence.
+
+**Future acceptance checks**
+
+- Compare short updates where I cut the introduction with first-contact emails where I add context. Check that the round can recover both patterns from the originals even if the individual observations all say “edit the introduction”.
+- Decline a round, then approve a later one. Verify the original examples remain available, the manual edits are considered, the revised instructions reach the next relevant Hestia thread and I see the change afterwards. A replay of the same approval must not run a second round.
+- Add a research example without a file. Verify it is available for that type. Initialize a colleague from my instructions and check that their subsequent corrections do not alter mine.
+
+**Open choices.** The review interval, how to count one sample across several revisions and how to keep original evidence available when source files are intentionally deleted still need decisions.

@@ -8,22 +8,20 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-test('deleting the last Hestia artifact removes its working link and feedback page on replay', async t => {
+async function replay(t, revisions, verify) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(),'daedalus-'));
-  const record = {id:'doc',threadId:'thread',source:'hestia',kind:'artifact',title:'Example',
-    name:'draft.md',working:'/api/threads/thread/artifact?name=draft.md',version:1};
   let revision;
   const atlas = http.createServer((req,res) => {
     const url = new URL(req.url,'http://localhost');
     res.end(JSON.stringify(url.pathname.endsWith('/revision') ? {revision} : {
       from:url.searchParams.get('from'),to:revision,nextCursor:null,
-      changes:[{record,op:revision === 'first' ? 'add' : 'delete'}],
+      changes:revisions[revision],
     }));
   }).listen(0,'127.0.0.1');
   await once(atlas,'listening');
   t.after(async()=>{atlas.close(); await fs.rm(dir,{recursive:true,force:true});});
   const read = async file => JSON.parse(await fs.readFile(path.join(dir,file),'utf8'));
-  for (revision of ['first','second']) {
+  for (revision of Object.keys(revisions)) {
     const proc = spawn(process.execPath,['server.mjs'],{cwd:import.meta.dirname,env:{
       ...process.env,PORT:'0',ATLAS_APP_DATA:dir,DAEDALUS_BRAIN:'',MNEMO_VAULT:'',
       ATLAS_URL:'http://127.0.0.1:'+atlas.address().port, DEADALUS_INTERVAL_MINUTES:'1',
@@ -34,9 +32,7 @@ test('deleting the last Hestia artifact removes its working link and feedback pa
         await sleep(50);
       }
       assert.equal((await read('consumer.json')).revision,revision);
-      const count = revision === 'first' ? 1 : 0;
-      assert.equal(Object.keys(await read('threads.json')).length,count);
-      assert.equal((await read('echo-publication.json')).files.length,count);
+      await verify(revision,await read('threads.json'),(await read('echo-publication.json')).files);
     } finally {
       if (proc.exitCode === null) {
         const done = once(proc,'exit');
@@ -46,4 +42,38 @@ test('deleting the last Hestia artifact removes its working link and feedback pa
     }
     await fs.writeFile(path.join(dir,'consumer.json'),JSON.stringify({revision,started:0}));
   }
+}
+
+const record = {id:'doc',threadId:'thread',source:'hestia',kind:'artifact',title:'Example',
+    name:'draft.md',working:'/api/threads/thread/artifact?name=draft.md',version:1};
+
+test('deleting the last Hestia artifact removes its working link and feedback page on replay', async t => {
+  await replay(t, {first:[{record,op:'add'}],second:[{record,op:'delete'}]}, (revision,threads,files) => {
+    const count = revision === 'first' ? 1 : 0;
+    assert.equal(Object.keys(threads).length,count);
+    assert.equal(files.length,count);
+  });
+});
+
+test('open drafts keep distinct user feedback across revisions without treating other voices as feedback', async t => {
+  const turn = {source:'hestia',kind:'turn',threadId:record.threadId,artifactThread:true,author:'user'};
+  const first = {...turn,id:'shorten',ts:1,text:'Shorten the opening.'};
+  const second = {...turn,id:'keep',ts:2,text:'Keep the last paragraph.'};
+  const add = record => ({op:'add',record});
+  await replay(t, {
+    draft: [add(record),add(first),
+      add({...turn,id:'agent',author:'assistant',text:'Assistant suggestion'}),
+      add({...turn,id:'event',author:'system',text:'App notice'}),
+      add({...turn,id:'reply',source:'whatsapp',author:'contact',text:'Recipient praise'})],
+    revised: [{op:'edit',record:{...record,version:2}},add(first),add(second)],
+  }, (revision,threads,files) => {
+    const [thread] = Object.values(threads);
+    const expected = revision === 'draft' ? [first] : [first,second];
+    assert.deepEqual(Object.keys(thread.feedback).sort(),expected.map(turn=>turn.id).sort());
+    assert.equal(Object.keys(thread.artifacts).length,1);
+    assert.equal(thread.artifacts.doc.version,revision === 'draft' ? 1 : 2);
+    assert.equal(files.length,1);
+    assert.equal(files[0].content.split('## Feedback\n')[1].trim(),expected.map(turn=>turn.text).join('\n\n'));
+    assert.doesNotMatch(JSON.stringify(threads), /Assistant suggestion|App notice|Recipient praise/);
+  });
 });

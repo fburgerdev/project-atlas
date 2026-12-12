@@ -28,7 +28,7 @@ For a change planned in Hestia, see [the Markdown handoff to Codex](development.
 | [Lyra](../../apps/lyra/server/index.js) | Builds a Spotify discovery playlist, tracks listening feedback and advertises the host’s device-local playback target. See its [service and data guide](../../apps/lyra/README.md). |
 | [Odysseus](../../apps/odysseus/src/main/main.js) | Electron browser with persistent profiles and spaces. A handed-off tab grants Hestia temporary navigation access. See the [browser architecture](../../apps/odysseus/docs/architecture/overview.md). |
 | [Dio](../../apps/dio/server.mjs) | Static media-app placeholder serving a page and icon. |
-| [Deadalus](../../apps/deadalus/atlas.json) | [Artifact service](../../apps/deadalus/server.mjs) that reads Hestia feedback from Echo, indexes artifacts and publishes reusable guidance. |
+| [Daedalus](../../apps/deadalus/server.mjs) · [Vision](../../apps/deadalus/VISION.md) | [Collects feedback](../../apps/deadalus/README.md) from Hestia via Echo. See [learning from my work](interactions.md#learning-from-my-work) for evidence, improvement rounds and missing instruction delivery. |
 
 Atlas documents how it [migrates the catalogue, reports running instances and supports web installation](../../apps/atlas/docs/contracts.md#catalogue-installation-and-running-apps).
 

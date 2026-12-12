@@ -12,6 +12,8 @@ A person can hold several roles. Each piece of work has one responsible individu
 
 Agora keeps the links between people and the work, conversations, calendar entries, files and knowledge in the other apps. Each app keeps its own records. For example, Athena knows a machine needs a repair and tracks its progress. Agora knows who is responsible. Hermes can know the supplier’s contact details without making the supplier a workspace member.
 
+When someone joins, the administrator can choose to start them with a copy of the administrator’s [Daedalus instructions](../deadalus/VISION.md). Each employee develops their own preferences. Copying instructions gives no access to the underlying conversations.
+
 ## Delegating through Hestia
 
 Max asks Anna to check a part of his project. She gets a separate task in her own inbox. Max keeps his original thread. He can share a summary or the full thread with Anna. Hestia checks the proposed context for potentially confidential information and asks Max whether to leave it out or send it anyway. Max makes that decision for this handoff.

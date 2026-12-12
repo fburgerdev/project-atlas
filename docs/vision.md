@@ -36,6 +36,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Agora](../apps/agora/VISION.md) is optional for teams. It connects each piece of work to one responsible person and determines access across apps. Everyone works through their own Hestia inbox using the company knowledge their roles permit.
 
+[Daedalus](../apps/deadalus/VISION.md) learns how I want Hestia to work with me. It keeps the examples behind individual lessons so an improvement round can discover patterns across the original work. I decide in Hestia when to run a round.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.

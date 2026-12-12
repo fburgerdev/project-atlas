@@ -42,6 +42,10 @@ Look for work that would take something off my shoulders. Before starting a task
 
 Athena can record a clear request to review a document by Friday without interrupting me. If Hestia offers to do the review, I decide whether it starts. An example card might read “I can review the document against the project brief and flag decisions for you. Start review?”
 
+## Improving how we work together
+
+Periodically show me how many examples [Daedalus](../deadalus/VISION.md) has collected for each kind of work. If I approve a round, update that type’s instructions and show me what changed afterwards. If the instructions start to branch too much, Hestia can suggest separating the contexts. I can tell Hestia when a change made things worse. See [learning from my work](../../docs/architecture/interactions.md#learning-from-my-work).
+
 ## Reflecting on my decisions
 
 Mnemo keeps my current decisions and the lessons behind them available. Hestia can use that history to notice when my actions seem inconsistent with my stated values and raise the question with me. A change in my behavior can be a reason to start a conversation. It does not by itself establish that I changed my values.

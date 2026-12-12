@@ -6,6 +6,8 @@ I want Hestia and the other apps to understand enough about me to make intellige
 
 Mnemo should maintain this knowledge autonomously. It regularly reviews changes from across the workspace, updates the relevant notes and brings unresolved factual questions to me through Hestia. Each app still owns its operational records. For example, Athena owns the task tree and Mnemo can explain why a project matters.
 
+[Daedalus](../deadalus/VISION.md) learns how to work with me. Mnemo keeps the facts and decisions that explain the work. For example, changing a delivery date in an email can update project knowledge without becoming a writing rule.
+
 ## Changing my mind
 
 Exploring an alternative leaves the current decision intact. When I clearly decide to change course, even in ordinary conversation, replace the old direction in the current note. Then extract what is worth carrying forward. I call this *metabolising* the experience. The reason I changed course may be more useful to a future project than the plan I abandoned.
