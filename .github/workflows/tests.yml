@@ -49,6 +49,16 @@ jobs:
       - run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # The paired-device fixture needs real encryption and a running Hestia.
+      # Without these dependencies it skips the handover and vault paths.
+      - name: Install Atlas handover test dependencies
+        if: matrix.folder == 'apps/atlas'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          age-keygen --version
+          npm ci --prefix ../hestia --no-audit --no-fund
+          test -d ../hestia/node_modules/express
       - name: Atlas package tests
         run: npm test
         env:
