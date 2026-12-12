@@ -41,6 +41,18 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 **Current limits.** The [legacy deletion rule](../../apps/talos/plans.mjs) only permits unstarted plans and can leave dependents waiting for a separate decision. The [Hestia plan actions](../../apps/hestia/server/talos.js) offer verification for plans in the reconciliation state. A plan marked as building cannot use that action. [Talos execution is now retired by default](development.md). This incident illustrates a workspace requirement and leaves the retirement decision intact.
 
-**Proposed recovery check.** Ask from a different Hestia thread, identify the exact plan and verify the corresponding commit on the target branch. Record the verified completion, release the affected queue and keep its history. Repeat the request and verify that no other work changes. The behavior when evidence is unavailable is still open.
+**Recovery decision.** Identify the specific plan and check whether its work reached the target branch. A verified merge can be recorded as complete. If verification fails and the user explicitly says to unblock it anyway, release the blocker as a manual exception. Preserve the work and record that the merge remains unverified. Keep that distinction visible to anyone inspecting the history.
+
+**Acceptance example.** From an ordinary Hestia thread, ask to release a stuck plan while GitHub is unreachable. After an explicit override, the queue can proceed. Check that the plan’s work and history survive, that the record makes no claim of a successful merge and that repeating the instruction leaves unrelated plans alone.
 
 **Existing evidence.** The [legacy deletion test](../../apps/hestia/test/talos-deletion.test.mjs) covers dispatch and dependent plans. The [retirement test](../../apps/hestia/test/talos-retirement.test.mjs) checks that the old executor stays frozen. Neither exercises the proposed recovery.
+
+## An app on another device stops responding
+
+**Intended experience.** Follow the [Atlas vision](../../apps/atlas/VISION.md). A Hestia bookmark on Laptop should lead to a useful explanation and a way to investigate in Atlas even when the Hestia process on Hub cannot be reached.
+
+**Current behavior.** The [loopback listener](../../apps/atlas/app-relay.mjs) forwards requests to the recorded owner. It can return a generic 503 when it has no peer, a 502 when forwarding fails, or an error from the peer. The receiving app cannot reliably provide an outage page when it is unreachable.
+
+**Implementation considerations.** The local Atlas instance can present the explanation for a failed browser navigation. Use the actual dashboard address and [registered app ID](../../apps/atlas/seed/registry.json) for the [details view](../../apps/atlas/public/app.js). Hestia’s registry ID is currently `dot`. Keep the same behavior across managed web apps. API clients should still receive their error status and machine-readable response where available. A working app’s own error page should pass through unchanged.
+
+**Acceptance example.** With Hestia on Hub, interrupt the private connection and visit the usual local bookmark. Check the app name, the explanation and the link to the correct workspace on a non-default port. Check another managed web app too. Restore the connection and reload the original URL. The [handover tests](../../apps/atlas/test/handover-http.test.mjs) exercise real relay traffic and the [instance tests](../../apps/atlas/test/instances.test.mjs) cover independent port ranges. The explanatory page and link still need coverage.

@@ -18,10 +18,16 @@ I ask Hestia to do something. Hestia can use the other apps as tools, drawing on
 
 I want to control the workspace through Hestia, including when an app gets stuck. I can tell Hestia to make a one-off exception to the usual workflow and fix the specific problem. For example, if GitHub already shows that a plan was merged but the queue still thinks it is building, I can ask Hestia to clear the blocker. I should be able to do that from the conversation where I noticed it.
 
+If the merge cannot be verified and I explicitly say to unblock it anyway, preserve the work, release the blocker and record my exception. The history must still say that the merge is unverified.
+
+## App visions
+
+[Atlas](../apps/atlas/VISION.md) is where I set up and repair the workspace, manage devices and connections, install apps and move them between devices.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.
 
 An explicit product decision belongs on main as soon as it is made, even when the code comes later. Keep the decision visible while the implementation catches up. Label unresolved choices and describe current behavior separately so another chat can tell the difference.
 
-These first workspace decisions were made on 12 December 2026. Individual app visions are still under discussion.
+These first workspace decisions were made on 12 December 2026. The remaining app visions are under discussion.

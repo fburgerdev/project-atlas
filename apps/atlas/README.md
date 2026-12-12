@@ -1,5 +1,7 @@
 # app-atlas
 
+See the [Atlas vision](VISION.md) for the intended experience and the [interaction map](../../docs/architecture/interactions.md) for known gaps.
+
 Atlas is the workspace: one place for every **device**, every **connection** (an LLM provider, Google, Spotify, Tailscale, GitHub), every **app** and where it runs, and every ground-truth place in a **registry**.
 
 ## App discovery on one device
