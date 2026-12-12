@@ -47,7 +47,7 @@ class InspectorTest(unittest.TestCase):
                 for width in (960,375):
                     page = self.browser.new_page(viewport={"width":width,"height":700},has_touch=True)
                     try:
-                        page.goto(base)
+                        page.goto(base + "/inspector")
                         self.assertEqual(page.request.get(base+"/api/talos/plans").status,502)
                         page.get_by_role("button",name="Talos to Hestia executor",exact=True).press("Enter")
                         item = page.get_by_role("button",name="GET /api/talos/plans → Read the plan inventory",exact=True)
@@ -72,7 +72,7 @@ class InspectorTest(unittest.TestCase):
                 self.addCleanup(page.close)
                 requests = []
                 page.on("request", lambda r: requests.append(r.url))
-                page.goto(self.base)
+                page.goto(self.base + "/inspector")
                 expect(page.locator("#inspector svg .node")).to_have_count(3)
                 expect(page.get_by_text("Team", exact=True)).to_be_visible()
                 self.assertFalse(any("parent=" in url for url in requests))
