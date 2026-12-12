@@ -58,6 +58,10 @@ const request = globalThis.fetch;
 globalThis.fetch = (input,init) => {
   const url = new URL(input);
   if (url.hostname === dns(OTHER)) {
+    if (process.env.FIXTURE_INTERRUPT_BOOKMARK && url.pathname.endsWith('/peer/reconcile-lyra')) {
+      delete process.env.FIXTURE_INTERRUPT_BOOKMARK;
+      throw Error('fixture interrupted bookmark');
+    }
     const status = JSON.parse(fs.readFileSync(path.join(OTHER_DATA,'fixture-serve.json')));
     const handlers = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers || {};
     const mount = Object.keys(handlers).filter(key => url.pathname.startsWith(key)).sort((a,b) => b.length-a.length)[0];

@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { openDb } from '../../lyra/server/db.js';
 import { inspectLyraLibrary } from '../../lyra/server/handover.js';
 import { directorServiceFixture } from './fixtures/director-service.mjs';
+import { privatePairing } from '../peer-pairing.mjs';
 
 async function port() {
   const listener = net.createServer().listen(0, '127.0.0.1');
@@ -22,14 +23,18 @@ async function port() {
   return value;
 }
 
-for (const mode of ['transfer','install','adopt','auto','recover','absent']) test(mode === 'recover' ? 'setup resumes after standalone stop and Atlas restart' :
+for (const mode of ['transfer','install','adopt','auto','recover','absent','bookmark']) test(
+  mode === 'bookmark' ? 'Hub setup with offline Pi resumes interrupted bookmark reconciliation from laptop' :
+  mode === 'recover' ? 'setup resumes after standalone stop and Atlas restart' :
   mode === 'absent' ? 'setup with no Lyra library or login leaves both peers idle' :
   mode === 'auto' ? 'setup adopts a single verified standalone library' :
   mode === 'adopt' ? 'dashboard adoption reconciles bookmark after refresh and restart' :
   mode === 'install' ? 'install twice prepares a standby without starting Lyra' :
-  'two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
+  'two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: process.platform === 'win32' ? 420000 : 180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
-  const install = mode === 'install', adopt = ['adopt','auto','recover','absent'].includes(mode);
+  const install = mode === 'install', adopt = !install && mode !== 'transfer';
+  const multi = ['auto','bookmark'].includes(mode);
+  const piToken = randomBytes(32).toString('hex');
   const children = [];
   const restart = {};
   t.after(async () => {
@@ -78,6 +83,13 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent']) tes
       TCP:{9443:{HTTPS:true}},Web:{[id+'.test.ts.net:9443']:{Handlers:{'/library/':{Proxy:services[id]}}}}
     }));
     await fs.writeFile(mf,JSON.stringify(manifest));
+    if (multi) {
+      privatePairing(dir).pair(other,'https://'+other+'.test.ts.net/',token);
+      const routes = JSON.parse(await fs.readFile(path.join(dir,'fixture-serve.json')));
+      routes.TCP[443] = {HTTPS:true};
+      routes.Web[id+'.test.ts.net:443'] = {Handlers:{'/':{Proxy:origins[id]}}};
+      await fs.writeFile(path.join(dir,'fixture-serve.json'),JSON.stringify(routes));
+    }
     await fs.mkdir(old,{recursive:true});
     if (mode !== 'absent') await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
     if (mode !== 'absent' && (id === 'a' || mode === 'adopt')) {
@@ -87,7 +99,9 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent']) tes
     }
     await fs.writeFile(path.join(dir,'config.json'), JSON.stringify({ repo, dataHome: remote, handoverDevice:id,
       ...(install && { director: {device:id, initialDirector:'a', peers:[other]} }),
-      lyraPeer:{initialOwner:'a',legacy:old}, handoverPeers:{[other]:{url:origins[other],
+      lyraPeer:{...(!multi && {initialOwner:'a'}),legacy:old},
+      handoverPeers:multi ? (id === 'b' ? {pi:{url:'https://pi.test.ts.net/',tokenEnv:'ATLAS_HANDOVER_PI',
+        services:{athena:'https://pi.test.ts.net/athena/'}}} : {}) : {[other]:{url:origins[other],
         tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:adopt ? {} : {lyra:services[other]}}} }));
     const service = await directorServiceFixture(dir);
     let bin = path.dirname(gitBin);
@@ -99,6 +113,8 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent']) tes
     const options = {windowsHide:true,silent:true,execArgv:[],env:{
       SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
       ATLAS_DATA:dir, ATLAS_PORT:new URL(origins[id]).port, ATLAS_HANDOVER_FIXTURE:token,
+      ATLAS_HANDOVER_PI:piToken,
+      ...(mode === 'bookmark' && id === 'a' && {FIXTURE_INTERRUPT_BOOKMARK:'1'}),
       ...(adopt && mode !== 'absent' && id === 'a' && {FIXTURE_STANDALONE:'1'}),
       ...(mode === 'recover' && {FIXTURE_INTERRUPT:'1'}),
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href+(adopt ? ' --import='+new URL('./fixtures/setup-transport.mjs',import.meta.url).href : ''),
@@ -119,8 +135,37 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent']) tes
   if (adopt) {
     const legacy = path.join(root,'a','legacy');
     const original = inspectLyraLibrary(legacy);
-    let setup = await post('b','setup',{target:'a'});
-    assert.equal(setup.services.lyra,'https://a.test.ts.net:9443/library/');
+    if (multi) {
+      for (const op of ['inspect-lyra','adopt-lyra','reconcile-lyra','finish-lyra']) {
+        const response = await fetch(origins.b+'/api/handovers/peer/'+op,{method:'POST',
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+piToken,'X-Atlas-Device':'pi'},
+          body:JSON.stringify({devices:['a','b']})});
+        assert.equal(response.ok,false);
+        assert.match((await response.json()).error,/authenticated peer pi/);
+      }
+    }
+    const target = mode === 'bookmark' ? 'b' : 'a';
+    let setup = await post(target === 'b' ? 'a' : 'b','setup',{target});
+    assert.equal(setup.services.lyra,'https://'+target+'.test.ts.net:9443/library/');
+    if (mode === 'bookmark') {
+      assert.match(setup.adoption.error,/fixture interrupted bookmark/);
+      for (const id of ['a','b']) {
+        const journal = JSON.parse(await fs.readFile(path.join(root,id,'lyra-peer.json')));
+        assert.equal(journal.adoptionIntent.snapshot,original.snapshot);
+        assert.equal(journal.owner,'a');
+      }
+      assert.equal((await fetch(services.a+'/api/health')).status,200);
+      setup = await post('b','setup',{target:'a'});
+    }
+    if (multi) {
+      assert.equal(setup.adoption.owner,'a',JSON.stringify(setup.adoption));
+      const laptop = JSON.parse(await fs.readFile(path.join(root,'b','config.json')));
+      assert.equal(laptop.handoverPeers.pi.services.athena,'https://pi.test.ts.net/athena/');
+      assert.deepEqual(inspectLyraLibrary(legacy),original);
+      const runtime = path.join(root,'a','data-project-atlas','apps','lyra');
+      assert.deepEqual(await fs.readFile(path.join(runtime,'spotify.local.json')),await fs.readFile(path.join(legacy,'spotify.local.json')));
+      assert.equal((await fetch(services.a+'/api/health')).status,200);
+    }
     if (mode === 'absent') {
       assert.equal(setup.adoption,undefined);
       for (const id of ['a','b']) await assert.rejects(fs.access(path.join(root,id,'lyra-peer.json')), {code:'ENOENT'});
@@ -150,7 +195,7 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent']) tes
       assert.equal(preview.choices.length, 2);
       for (const id of ['a','b']) await assert.rejects(fs.access(path.join(root,id,'lyra-peer.json')), {code:'ENOENT'});
       const choice = preview.choices.find(row => row.device === 'a');
-      assert.equal((await post('b','adopt-existing-lyra',{choice})).owner,'a');
+      assert.equal((await post('b','adopt-existing-lyra',{target:'a',choice})).owner,'a');
     }
     async function bookmark() {
       await checkStandby('b');

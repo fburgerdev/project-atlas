@@ -1,12 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { inspectStandaloneLyra, lyraAdoptionDecision, adoptLyraPair } from '../lyra-adoption.mjs';
+import { inspectStandaloneLyra, lyraAdoptionDecision, adoptLyraPair, auditLyraParticipation, verifyAdoptionPair } from '../lyra-adoption.mjs';
 import { lyraPeer } from '../lyra-peer.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { openDb } from '../../lyra/server/db.js';
 import { inspectLyraLibrary, prepareLyraStandby, checkLyraCredentials } from '../../lyra/server/handover.js';
+
+test('only Lyra-specific evidence on a third device blocks the selected pair', () => {
+  const devices = ['hub','laptop'];
+  auditLyraParticipation({devices, services:{pi:{athena:'https://pi.test.ts.net/'}}});
+  for (const [evidence, reason] of [
+    [{grant:{owner:'pi'}}, /pi: existing Lyra grant/],
+    [{initialOwner:'pi'}, /pi: configured initial/],
+    [{transfer:{from:'laptop',to:'pi',phase:'sending'}}, /Pending Lyra transfer laptop to pi/],
+    [{transfer:{from:'laptop',to:'pi',phase:'away'}}, /pi: Lyra transfer destination/],
+    [{intent:{libraries:[{device:'pi'}]}}, /pi: unfinished/],
+    [{installs:[{device:'pi',local:true}]}, /pi: known Lyra installation/],
+    [{services:{pi:{lyra:'https://pi.test.ts.net/'}}}, /pi: configured Lyra service/],
+  ]) assert.throws(() => auditLyraParticipation({devices,...evidence}),reason);
+});
+
+test('a different pair cannot take over an interrupted reconciliation with both grants prepared', () => {
+  const intent = {owner:'hub',snapshot:'original',homeId:'home',
+    libraries:[{device:'hub',snapshot:'original'},{device:'laptop',snapshot:null}]};
+  const peers = ['hub','pi'].map(device => ({device,verified:true,homeId:'home',prepared:true,
+    snapshot:device === 'hub' ? 'original' : null,owner:'hub',intent}));
+  assert.throws(() => lyraAdoptionDecision(peers), /different pair/);
+  assert.throws(() => verifyAdoptionPair(['hub','laptop'],'hub','pi',intent), /authenticated peer/);
+});
 
 test('conflict preview performs zero writes and accepted choice prepares before starting', async () => {
   const writes = [];
