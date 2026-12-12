@@ -1,6 +1,7 @@
 import test from 'node:test';
 import { unitFile } from '../deploy-script.mjs';
 import { publishEcho } from '../echo-publish.mjs';
+import { atlasSources } from '../../chronos/lib/sources.mjs';
 import { directorServiceFixture } from './fixtures/director-service.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
@@ -334,6 +335,24 @@ for (const paired of [false, true]) test(paired
   const proxied = await fetch(lookup.url+'api/health');
   assert.equal(proxied.headers.get('x-atlas-loopback'),'athena');
   await ready(proxied);
+  // Healthy browser bookmarks do not prove app-to-app reads work. Exercise
+  // the exact private contracts Hestia and Chronos need across the pair.
+  const treeUrl = lookup.url+'api/trees/gtd';
+  const client = {'X-Atlas-Client':'hestia'};
+  const tree = await ready(await fetch(treeUrl,{headers:client}));
+  const sources = await atlasSources(urls.a)();
+  assert.equal(sources.athena.error,null);
+  assert.equal(sources.athena.enabled,true);
+  if (paired) {
+    assert.equal(tree.nodes[0].title,'paired fixture');
+    assert.ok(sources.athena.nodes.some(row=>row.title==='paired fixture'));
+  }
+  for (const headers of [{},{...client,Origin:lookup.url.slice(0,-1)},
+      {...client,'sec-fetch-site':'same-origin'}, {'X-Atlas-Service-Client':'hestia'}]) {
+    assert.equal((await fetch(treeUrl,{headers})).status,403);
+  }
+  assert.equal((await post(lookup.url,'api/trees/gtd',{revision:tree.revision,op:'add',type:'area',title:'forbidden'},client)).status,403);
+  assert.equal((await fetch(lookup.url+'api/inspector/data',{headers:client})).status,403);
   if (!paired) {
     const serve = JSON.parse(await fs.readFile(serveFile));
     delete serve.Web['b.test.ts.net:14443'];

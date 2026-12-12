@@ -9,8 +9,8 @@ export const legacyFixture = () => config.fake && !config.athena?.url && !proces
 
 async function request(endpoint, command) {
   const url = new URL(endpoint, (await baseUrl(config)).replace(/\/?$/, '/'));
-  const options = { signal: AbortSignal.timeout(8000), redirect: 'error' };
-  if (command) Object.assign(options, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
+  const options = { signal: AbortSignal.timeout(8000), redirect: 'error', headers: { 'X-Atlas-Client': 'hestia' } };
+  if (command) Object.assign(options, { method: 'POST', headers: { ...options.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
   const result = await fetch(url, options);
   if (!result.ok) throw Object.assign(new Error('Athena GTD returned ' + result.status), { status: result.status });
   return result.json();

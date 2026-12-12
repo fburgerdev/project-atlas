@@ -21,6 +21,21 @@ function select(headers, fields) {
 function valid(method, path) {
   return methods.has(method) && typeof path === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(path) && path.length <= 8192;
 }
+
+// Service traffic shares the local app port. A client label selects a small
+// contract, never a credential. The sender checks the local boundary, then
+// both ends validate the method, exact target and media type. Browser and
+// unmarked traffic always retain forwarding metadata.
+function serviceOperation(client, app, method, path, headers) {
+  if (client === 'chronos' && method === 'GET') {
+    if (app === 'athena') return /^\/api\/trees(?:\/[a-z0-9-]+)?$/.test(path);
+    return ['hermes','agora'].includes(app) && path === '/api/hierarchy';
+  }
+  if (client !== 'hestia' || app !== 'athena') return false;
+  if (method === 'GET') return ['/api/trees/gtd','/api/waiting/work','/api/next-actions'].includes(path);
+  return method === 'POST' && ['/api/instructions','/api/next-actions/defer','/api/next-actions/wake'].includes(path)
+    && headers['content-type']?.split(';')[0] === 'application/json';
+}
 function fail(res, status) {
   if (res.headersSent) return res.destroy();
   res.writeHead(status, {'Cache-Control':'no-store'}).end('App route unavailable');
@@ -75,11 +90,16 @@ export function appRelays({request, owner, socketRoute, log = () => {}}) {
             (!navigation && req.headers['sec-fetch-site'] === 'cross-site') ||
             ['authorization','x-atlas-account','x-atlas-delegate','x-atlas-athena','x-hermes-key'].some(key => req.headers[key]) ||
             (req.headers.origin && req.headers.origin !== 'http://' + host)) return fail(res,403);
+        const client = req.headers['x-atlas-client'];
+        if (client !== undefined && (['origin','referer','cookie','sec-fetch-site','sec-fetch-dest','x-hermes-ui','x-atlas-routed']
+          .some(key => req.headers[key] !== undefined) || !serviceOperation(client,app,req.method,req.url,req.headers)))
+          return fail(res,403);
         const peer = owner(app);
         if (!peer) return fail(res,503);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
         const headers = {...select(req.headers,requestFields), 'x-atlas-service':app,
+          ...(client && {'x-atlas-service-client':client}),
           'x-atlas-method':req.method, 'x-atlas-path':Buffer.from(req.url).toString('base64url'),
           'x-atlas-local-origin':'http://'+host, 'x-atlas-browser':req.headers.origin ? '1' : '0'};
         const body = ['GET','HEAD'].includes(req.method) ? undefined : req;
@@ -150,8 +170,12 @@ export async function forwardToWorker(req,res,{port,login,origin}) {
   const method = req.headers['x-atlas-method'];
   const path = Buffer.from(req.headers['x-atlas-path'] || '', 'base64url').toString('utf8');
   if (!Number.isInteger(port) || !valid(method,path)) return fail(res,403);
-  const headers = {...select(req.headers,requestFields), forwarded:'for=unknown'};
-  if (login) headers['tailscale-user-login'] = login;
+  const client = req.headers['x-atlas-service-client'];
+  if (client !== undefined && (req.headers['x-atlas-browser'] !== '0' ||
+      !serviceOperation(client,req.headers['x-atlas-service'],method,path,req.headers))) return fail(res,403);
+  const headers = client ? select(req.headers,['accept','content-type']) :
+    {...select(req.headers,requestFields), forwarded:'for=unknown'};
+  if (login && !client) headers['tailscale-user-login'] = login;
   // OAuth must return to the browser's own port, including across instances.
   const local = req.headers['x-atlas-local-origin'];
   if (req.headers['x-atlas-service'] === 'hestia' && /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5}$/.test(local))

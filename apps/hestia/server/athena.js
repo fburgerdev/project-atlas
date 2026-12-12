@@ -17,7 +17,7 @@ export async function baseUrl(config) {
 // Athena commits its own resolutions. Hestia only presents outstanding questions.
 export async function refreshQuestions(config) {
   const url = new URL('api/waiting/work', (await baseUrl(config)).replace(/\/?$/, '/'));
-  const result = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  const result = await fetch(url, { headers: { 'X-Atlas-Client': 'hestia' }, redirect: 'error', signal: AbortSignal.timeout(10000) });
   if (!result.ok) throw new Error('Athena waiting work returned ' + result.status);
   const { requests } = await result.json();
   if (!Array.isArray(requests)) throw new Error('Invalid Athena waiting work');

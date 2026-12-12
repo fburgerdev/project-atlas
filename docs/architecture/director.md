@@ -41,3 +41,14 @@ The [owner ledger](../../apps/atlas/app-ownership.mjs) records the app's device 
 On director-paired devices each [runner app with a snapshot contract](../../apps/atlas/transfer-contracts.mjs) uses a [private runtime](../../apps/atlas/app-runtime.mjs) under `paired-apps/<app>`. Only the original owner seeds it from the checkpoint. A new receiver initializes an empty runtime and verifies the exact encrypted transfer revision. Existing private state remains subject to local change checks. The director can checkpoint independently.
 
 The [shared HTTP lifecycle](../../apps/atlas/client/supervise.mjs) acknowledges startup after binding. On drain it closes admission, waits for outstanding handlers even if clients disconnect, and stops app-specific background workers. The [runner](../../apps/atlas/runner.mjs) requires both the receipt and clean process exit before publishing. Athena and Lyra retain their original IPC implementations. See [app handover](../../apps/atlas/README.md#app-handover) for device-local storage and service-only moves.
+
+## Local app calls after handover
+
+A healthy app bookmark can hide a broken caller. For instance, the browser can display Athena on another device while Hestia cannot read the tree. Atlas keeps normal browser requests marked as forwarded. For a small set of private operations a local app identifies its contract with the `X-Atlas-Client` header. The [relay](../../apps/atlas/app-relay.mjs) validates the method, app and route locally and again on the authenticated peer before invoking the owner on loopback. The header alone grants no remote access. The relay rejects browser context and credentials on this path.
+
+| Caller | Operations across the pair |
+| --- | --- |
+| [Hestia](../../apps/hestia/server/gtd.js) | Read the GTD tree, questions and available next actions. Wake or defer an action. Pass a standalone project instruction to an owner that supports it. |
+| [Chronos](../../apps/chronos/lib/sources.mjs) | Read the list of Athena workflows, their trees and the Hermes and Agora hierarchies. |
+
+Both devices need the updated relay. Test [method and caller boundaries](../../apps/atlas/test/app-service.test.mjs) and [two running Atlas processes](../../apps/atlas/test/handover-http.test.mjs) before changing this contract. The private tree editor, inspector and mail grants stay outside it.
