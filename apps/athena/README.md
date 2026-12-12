@@ -27,7 +27,9 @@ publisher through Atlas. It can read the local Mnemo checkout for clarification 
 The Athena diff includes Hestia user turns and answers, plus incoming and sent WhatsApp
 messages from Hermes, in event order. The first indexed publication honors the previous
 Echo boundary. Thread renames and delivery receipts do not replay old instructions.
-Incoming messages can resolve a matching wait. New work requires Florian's confirmation.
+Incoming messages can resolve a matching wait. The current implementation still requires
+confirmation for new work. The [workspace decision on clear requests](../../docs/architecture/interactions.md#an-email-changes-my-work)
+calls for automatic task creation with a way to correct mistakes.
 A clarification requests targeted context before creating a card.
 Hestia displays the pending requests from `GET /api/waiting/work`. Athena consumes replies
 to its questions through Echo and applies waiting changes to its own tree.

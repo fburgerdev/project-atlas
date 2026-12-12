@@ -1,10 +1,10 @@
 # How the apps work together
 
-The [vision](../vision.md) describes the experience. This first map follows two interactions through their producers, owners and consumers. It covers part of the [app inventory](README.md). Use the [inspector catalogs](utility-inspectors.md) for individual operations.
+The [vision](../vision.md) describes the experience. This map follows interactions through their producers, owners and consumers. It covers part of the [app inventory](README.md). Use the [inspector catalogs](utility-inspectors.md) for individual operations.
 
 ## An email changes my work
 
-**Intended experience.** Hermes reads a message, Athena updates the productivity tree and Hestia presents a relevant card. The user can act without copying the message between apps.
+**Intended experience.** A supplier delivers a document and asks for a review by Friday. Hermes supplies the evidence. Athena resolves the matching wait and creates a correctable review task due Friday. A clear request is enough to create the task even without a prior wait. When no decision is needed, the change is visible in history and Hestia stays quiet. A question card is appropriate when a decision is needed.
 
 **Current behavior.** Consider a supplier sending a document that someone is already waiting for.
 
@@ -15,7 +15,13 @@ The [vision](../vision.md) describes the experience. This first map follows two 
 | Hestia presents a question | Hestia reads Athena’s `GET /api/waiting/work` and matches cards by source and question ID. If Athena is unavailable, an existing question survives. | Check the [client](../../apps/hestia/server/athena.js) and [card reconciliation](../../apps/hestia/server/clarifications.js). A reply thread opened from Hermes is a separate interaction. |
 | The user answers | Hestia exports the attributed answer with its question ID. Atlas publishes Echo. Athena reads the revision diff and associates the answer with its own pending question. | Check [Hestia export](../../apps/hestia/docs/athena-gtd.md), [Atlas publication](../../apps/atlas/echo-publish.mjs) and [Athena reconciliation](../../apps/athena/lib/gtd-owner.mjs). Scoped Gmail evidence stays on the authorized Hermes path. |
 
-**Gap to examine.** Suppose the same email also asks for a review by Friday. Athena’s incoming mail assessment checks existing person waits. It returns immediately if there are none. A general mechanism for turning an unrelated new request into an Athena action card does not follow from this path. The current question cards address ambiguity about a wait.
+**Known gaps against the decision of 12 December 2026**
+
+- The [mail assessment](../../apps/athena/lib/evidence.mjs) only evaluates existing waits and returns early without them. The [incoming handler](../../apps/athena/lib/hermes-waiting.mjs) can resolve a wait or ask a question. It has no operation to create the review task.
+- The [Echo instructions](../../apps/athena/lib/echo-client.mjs) require confirmation for new actions. The [tree owner](../../apps/athena/lib/gtd-owner.mjs) converts a contact’s proposed change to a question if it includes anything beyond resolving eligible waits. Updating the instructions alone would leave this restriction in place. The decision covers clear requests for tasks. Separate questions about project creation, sending replies and booking time remain open.
+- The [Athena dashboard](../../apps/athena/lib/dashboard.mjs) summarizes changes between snapshots, such as the number of items added. A count alone cannot show which task to correct.
+
+**Acceptance example for the intended behavior.** Process the supplier’s email twice. Expect one resolved wait, one review task with the Friday deadline and no approval card. Find the change in history, correct the deadline through Hestia and replay the same message. The correction should survive. Repeat with no prior wait and expect the task alone. These checks describe the target for a future implementation.
 
 **Evidence.** [Hermes replay](../../apps/hermes/test/feed.test.mjs), [Athena evidence](../../apps/athena/test/evidence.test.mjs), [Hestia questions during an outage](../../apps/hestia/test/waitingfor.test.mjs) and [answer attribution](../../apps/hestia/test/gtd-cutover.test.mjs) exercise individual steps. The [Echo ingestion test](../../apps/athena/test/echo-ingestion.test.mjs) uses Hestia and WhatsApp records with simulated assessments. A single email containing both delivery and a new request still needs its own end-to-end example.
 
@@ -26,3 +32,15 @@ The [vision](../vision.md) describes the experience. This first map follows two 
 **Current example.** I ask Hestia to schedule time. The [Hestia calendar client](../../apps/hestia/server/chronos.js) discovers Chronos through Atlas or a configured address, reads `GET /api/entries` and submits calendar changes through authenticated `POST /api/mutate`. [Chronos](../../apps/chronos/lib/service.mjs) owns calendar entries and Google synchronization. Hestia can queue a filing request for retry. Queuing a request gives no guarantee that Google has accepted the change.
 
 **Impact and evidence.** A change to request identity, authorization or retry behavior affects both apps. A discovery change also touches Atlas. The [calendar integration tests](../../apps/hestia/test/chronos.test.mjs) exercise Hestia’s tools, filing and route recovery. This example establishes a working pattern. Other tools need their own checks.
+
+## I ask Hestia to clear a stale blocker
+
+**Intended experience.** An app believes work is still in progress. I can ask Hestia in an ordinary thread to check the evidence and override the workflow for that item. Once the mismatch is resolved, other work can proceed. The next item still follows the normal rules.
+
+**Example from Talos.** A change was already on GitHub’s main branch while the plan still appeared to be building. Deleting the plan was the requested way to unblock the queue. The outcome that matters is that completed work stops blocking later work.
+
+**Current limits.** The [legacy deletion rule](../../apps/talos/plans.mjs) only permits unstarted plans and can leave dependents waiting for a separate decision. The [Hestia plan actions](../../apps/hestia/server/talos.js) offer verification for plans in the reconciliation state. A plan marked as building cannot use that action. [Talos execution is now retired by default](development.md). This incident illustrates a workspace requirement and leaves the retirement decision intact.
+
+**Proposed recovery check.** Ask from a different Hestia thread, identify the exact plan and verify the corresponding commit on the target branch. Record the verified completion, release the affected queue and keep its history. Repeat the request and verify that no other work changes. The behavior when evidence is unavailable is still open.
+
+**Existing evidence.** The [legacy deletion test](../../apps/hestia/test/talos-deletion.test.mjs) covers dispatch and dependent plans. The [retirement test](../../apps/hestia/test/talos-retirement.test.mjs) checks that the old executor stays frozen. Neither exercises the proposed recovery.

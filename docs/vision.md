@@ -6,11 +6,17 @@ I want to tell Atlas something once and have it matter wherever it is useful. If
 
 ### When information comes in
 
-An email arrives. Hermes reads it. Athena uses the information to update my productivity tree. Hestia brings me a relevant card. I can pick up the work there without finding the original email and explaining it all over again.
+A supplier sends the document I was waiting for and asks me to review it by Friday. Hermes reads the email. Athena closes the wait and creates the review task with its deadline. I can correct the task afterwards.
+
+When the request is clear and the apps agree, Hestia stays quiet. I can inspect the history to see what changed. If a decision is needed, Hestia brings me a card with enough context to act.
 
 ### When I take the initiative
 
 I ask Hestia to do something. Hestia can use the other apps as tools, drawing on the context they already hold. For example, I can ask it to put time on my calendar and Chronos can handle the calendar change. I can start from what I want to accomplish without deciding which service to call.
+
+### When a rule gets in my way
+
+I want to control the workspace through Hestia, including when an app gets stuck. I can tell Hestia to make a one-off exception to the usual workflow and fix the specific problem. For example, if GitHub already shows that a plan was merged but the queue still thinks it is building, I can ask Hestia to clear the blocker. I should be able to do that from the conversation where I noticed it.
 
 ## How this guides development
 
