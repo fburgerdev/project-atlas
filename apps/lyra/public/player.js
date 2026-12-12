@@ -59,10 +59,10 @@ function loadSdk() {
     sdk.addListener('not_ready', ({ device_id }) => {
       // Spotify dropped this phone's player (sleep, network change). Reconnect it, and if it
       // was playing, carry on where it was.
-      const was = now?.device?.id === device_id && Boolean(now?.is_playing);
-      if (localId === device_id) localId = null;
+      if (localId !== device_id) return;
+      localId = null;
       renderDevice();
-      if (out() === 'local') heal(was || recentlyLocal());
+      if (out() === 'local' && recentlyLocal()) poll();
     });
     sdk.addListener('autoplay_failed', () => toast('Tap play once: the browser held the sound back'));
     sdk.addListener('player_state_changed', () => setTimeout(poll, 200));
@@ -78,8 +78,8 @@ const activate = () => { try { sdk?.activateElement?.(); } catch { /* not needed
 
 /* ---------- playback output ---------- */
 const out = () => preferredOutput(store);
-let lastLocalPlay = 0, userPaused = false, healing = null, lastHeal = 0;
-const recentlyLocal = () => !userPaused && Date.now() - lastLocalPlay < 120e3;
+let playingId = null, lastLocalPlay = 0, userPaused = false, healing = null, lastHeal = 0;
+const recentlyLocal = () => playingId && !userPaused && Date.now() - lastLocalPlay < 120e3;
 
 async function devicesNow() {
   const { devices = [] } = await sp('GET', '/me/player/devices') || {};
@@ -100,19 +100,31 @@ async function ensureLocal(force = false) {
   return waitLocal(10000);
 }
 
-// Reconnect this phone's player; resume: move the song back onto it and play.
-function heal(resume) {
-  if (healing) return healing;
-  if (Date.now() - lastHeal < 15000) return Promise.resolve(null);
-  lastHeal = Date.now();
+// A network change or an empty playback response alone doesn't mean the SDK
+// disconnected. Only replace a missing player, and only resume our own session.
+function heal() {
+  if (healing || Date.now() - lastHeal < 15000) return;
+  const lost = playingId;
+  const canResume = () => recentlyLocal() && playingId === lost && !pending && !switching && out() === 'local';
   healing = (async () => {
     try {
-      const id = await ensureLocal(true);
-      if (id && resume && !switching && out() === 'local') { await sp('PUT', '/me/player', { device_ids: [id], play: true }); setTimeout(poll, 800); setTimeout(poll, 2500); }
-      return id;
-    } catch { return null; } finally { healing = null; }
+      if (localId === lost) {
+        const devices = await devicesNow();
+        if (devices.some(d => d.id === lost) || !canResume()) return;
+      }
+      lastHeal = Date.now();
+      const id = localId && localId !== lost ? localId : await ensureLocal(true);
+      if (!id || !canResume()) return;
+      // The user may have moved playback while the SDK was reconnecting.
+      const state = await sp('GET', '/me/player?additional_types=episode');
+      if (!canResume() || localId !== id) return;
+      if (state?.device && (state.device.id !== lost || !state.is_playing)) return;
+      await sp('PUT', '/me/player', { device_ids: [id], play: true });
+      setTimeout(poll, 800);
+      setTimeout(poll, 2500);
+    } catch { /* Retry on a later poll when connectivity returns. */ }
+    finally { healing = null; }
   })();
-  return healing;
 }
 
 async function chooseDevice(role = out()) {
@@ -145,6 +157,8 @@ export async function toggleOut() {
         now = { ...state, device: { id, name: role === 'host' ? host.receiver : 'Lyra' } };
       } else now = null;
     }, store);
+    playingId = role === 'local' && now?.is_playing ? now.device.id : null;
+    if (playingId) { lastLocalPlay = Date.now(); userPaused = false; }
     renderDevice();
     toast(`Playback output: ${role === 'host' ? host.label : 'This device'}`);
     setTimeout(poll, 600);
@@ -274,7 +288,7 @@ export async function control(action) {
 }
 
 export async function pauseIfLocal() {
-  if (now?.is_playing && now.device?.id === localId) { try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
+  if (now?.is_playing && now.device?.id === localId) { userPaused = true; try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
 }
 
 export async function poll() {
@@ -282,9 +296,16 @@ export async function poll() {
   try {
     const s = await sp('GET', '/me/player?additional_types=episode');
     now = s; nowAt = Date.now();
-    if (s?.device && s.device.id === localId && s.is_playing) lastLocalPlay = Date.now();
-    // This phone was playing, nobody paused, and now nothing plays anywhere: it was dropped.
-    if (out() === 'local' && recentlyLocal() && !pending && (!s?.device || (s.device.name === 'Lyra' && s.device.id !== localId))) heal(true);
+    if (s?.device && localId && s.device.id === localId && s.is_playing) {
+      playingId = localId;
+      lastLocalPlay = nowAt;
+    } else if (s?.device && (s.device.id !== playingId || !s.is_playing)) {
+      // A pause or a transfer (even to another browser called Lyra) ends recovery.
+      playingId = null;
+      userPaused = false;
+    }
+    if (out() === 'local' && recentlyLocal() && !pending && !switching &&
+        (!s?.device || playingId !== localId)) heal();
     if (pending && s?.item && (Date.now() - pending.at > 1200 || s.item.name === pending.title)) pending = null;
     if (pending && Date.now() - pending.at > 15000) pending = null;
     vol.check();
@@ -661,8 +682,8 @@ export async function init() {
   // Also while this phone itself plays with the screen off, so a dropped player is noticed.
   pollTimer = setInterval(() => { if (!document.hidden) poll(); else if ((media.active() || (out() === 'local' && recentlyLocal())) && ++hiddenTick % 2 === 0) poll(); }, 2500);
   tickTimer = setInterval(() => { if (now?.is_playing && !document.hidden) render(); }, 500);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (sdk && out() === 'local') ensureLocal().catch(() => {}); } });
-  window.addEventListener('online', () => { if (sdk && out() === 'local') heal(recentlyLocal()); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  window.addEventListener('online', poll);
   renderDevice();
   return { needsLogin: false };
 }
