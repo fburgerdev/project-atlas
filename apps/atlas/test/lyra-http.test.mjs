@@ -116,7 +116,19 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
     if (process.platform !== 'win32') {
       bin = path.join(dir,'service-bin');
       await fs.symlink(gitBin,path.join(bin,'git'));
-      await fs.writeFile(path.join(bin,'systemctl'), '#!/bin/sh\ncase "$3" in atlas.service) echo UnitFileState=enabled; echo ActiveState=active; echo MainPID=$PPID; echo Restart=on-failure;; *) echo LoadState=not-found;; esac\n', {mode:0o755});
+      await fs.writeFile(path.join(bin,'systemctl'), `#!/bin/sh
+case "$3" in
+  atlas.service) echo UnitFileState=enabled; echo ActiveState=active; echo MainPID=$PPID; echo Restart=on-failure;;
+  app-lyra.service)
+    echo LoadState=loaded
+    if [ -e "$HOME/fixture-active" ]; then
+      echo UnitFileState=enabled; echo ActiveState=active
+    else
+      echo UnitFileState=disabled; echo ActiveState=inactive
+    fi;;
+  *) echo LoadState=not-found;;
+esac
+`, {mode:0o755});
     }
     const options = {windowsHide:true,silent:true,execArgv:[],env:{
       SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
@@ -220,12 +232,39 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       assert.equal(res.headers['x-atlas-loopback'],'lyra');
       assert.ok(!JSON.parse(await fs.readFile(path.join(root,'b','config.json'))).run?.includes('lyra'));
     }
+    if (mode === 'auto' && process.platform === 'linux') {
+      // The old installer leaves its disabled unit behind after adoption.
+      const unit = path.join(root,'a','.config/systemd/user/app-lyra.service');
+      await fs.mkdir(path.dirname(unit),{recursive:true});
+      await fs.writeFile(unit,'[Service]\nExecStart=node server/index.js\n');
+      assert.equal((await fetch(services.a+'/api/health')).status,200);
+      await bookmark();
+      const stopped = once(children[0],'exit');
+      children[0].kill();
+      await stopped;
+      await restart.a();
+      await bookmark();
+      await fs.stat(unit);
+    }
     await bookmark();
     assert.equal((await fetch(origins.b+'/api/state?refresh=1')).status,200);
     await bookmark();
     const exited = once(children[1],'exit');
     children[1].kill(); await exited; await restart.b();
     await bookmark();
+    if (mode === 'auto' && process.platform === 'linux') {
+      // A real conflict must still block startup and must not be proxied.
+      const owner = children.at(-2);
+      const stopped = once(owner,'exit');
+      owner.kill();
+      await stopped;
+      await fs.writeFile(path.join(root,'a','fixture-active'),'');
+      await restart.a();
+      const blocked = await fetch(services.b+'/');
+      assert.equal(blocked.status,503);
+      assert.match((await blocked.json()).error,/independent Lyra unit app-lyra.service/);
+      await assert.rejects(fetch(services.a+'/api/health'));
+    }
     return;
   }
   for (const id of (install ? ['a'] : ['a','b'])) {

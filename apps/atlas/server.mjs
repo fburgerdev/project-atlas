@@ -930,9 +930,12 @@ async function checkConnections(app) {
     if (!found) throw new Error('Missing local connection for ' + cap);
   }
 }
+function isLocalWorker(name,state) {
+  return !!(state?.supported && state.running && !state.fenced && transfers.permitsRun(name) &&
+    (!contractFor(name)?.publication || lyra?.mayRun()));
+}
 function ownsRunningApp(name) {
-  const state = runnerReady && runner.transfer.inspect(name);
-  return !!(state?.supported && state.running && !state.fenced && transfers.permitsRun(name));
+  return runnerReady && isLocalWorker(name,runner.transfer.inspect(name));
 }
 function reportedOwner(name) {
   const matches = httpPeers().filter(id => verifiedWorkers.get(id)?.has(name));
@@ -1009,9 +1012,7 @@ async function handoverState() {
 }
 
 async function localLyraHealth() {
-  const inspect = runner?.transfer.inspect('lyra');
-  if (!lyra?.mayRun() || !transfers.permitsRun('lyra') || !inspect?.supported || !inspect.running || inspect.fenced)
-    return { healthy: false };
+  if (!ownsRunningApp('lyra')) return { healthy: false };
   await lyra.verifyLogin();
   return { healthy: await runner.health('lyra') };
 }
@@ -2191,8 +2192,9 @@ async function handle(req, res) {
         if (!sshLocal && !validHttpPeer(req,id)) return send(res,403,{error:'Trusted peer required'});
         if (relay) {
           const app = req.headers['x-atlas-service'];
-          const port = !sshLocal && relayPort(app,id);
-          if (!port) return send(res,403,{error:'No active worker for this peer'});
+          if (sshLocal) return send(res,403,{error:'Paired HTTP peer required'});
+          const {port,status,error} = await relayTarget(app,id,res);
+          if (!port) return send(res,status,{error});
           const login = req.headers['tailscale-user-login'];
           const origin = app === 'chronos' ? (transferredEnv.get(app)?.CHRONOS_PUBLIC_ORIGIN || process.env.CHRONOS_PUBLIC_ORIGIN) : null;
           return forwardToWorker(req,res,{port,login,origin});
@@ -2583,13 +2585,36 @@ function validHttpPeer(req,id) {
   const wanted = Buffer.from('Bearer ' + peerToken(configuredPeers[id]));
   return actual.length === wanted.length && timingSafeEqual(actual,wanted);
 }
-function relayPort(app,id) {
-  if (!supervised(app) || !ownsRunningApp(app)) return null;
+function relayAllowed(app,id) {
+  if (!supervised(app)) return false;
   const record = transfers.records()[app];
-  const trusted = record
+  return record
     ? record.phase === 'here' && record.from === id || record.phase === 'checking' && record.to === id
     : autoPaired(id) || directorPeers.includes(id) || app === 'lyra' && lyra?.mayRun();
-  return trusted && runner.list().find(row => row.name === app)?.port;
+}
+
+// The Hub accepts peer requests before the runner and its children are ready.
+// Wait only for startup, without replaying a request or launching a second
+// worker. Recheck authorization and the transfer fence after each wait.
+async function relayTarget(app,id,connection) {
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    if (!relayAllowed(app,id)) return {status:403,error:'No active handover for this peer'};
+    const state = runnerReady && runner.transfer.inspect(app);
+    if (!runner || shuttingDown || connection.destroyed || Date.now() >= deadline)
+      return {status:503,error:'Atlas on ' + directorDevice + ' is not ready to serve ' + app + '. Retry shortly.'};
+    if (!state || state.starting && !state.fenced) {
+      await new Promise(resolve => setTimeout(resolve,100));
+      continue;
+    }
+    const worker = runner.list().find(row => row.name === app);
+    if (isLocalWorker(app,state) && worker?.port) return {port:worker.port};
+    // Only return known service diagnostics. Child errors can contain private paths.
+    const conflict = /^Disable the independent Lyra unit [a-z.-]+ before preparing this peer$/.test(worker?.error);
+    const reason = state.reason || (state.fenced || !transfers.permitsRun(app) ? 'handover in progress' :
+      conflict ? worker.error : worker?.state || 'not installed in the runner');
+    return {status:503,error:app + ' is unavailable on ' + directorDevice + ' (' + reason + '). Check the app in Atlas on that device.'};
+  }
 }
 const workerSockets = new Map();
 server.on('upgrade',(req,socket,head) => {
@@ -2597,12 +2622,14 @@ server.on('upgrade',(req,socket,head) => {
   const app = req.headers['x-atlas-service'];
   const route = contractFor(app)?.browserSocket;
   if (!route || req.url !== '/api/handovers/peer/relay' || !validHttpPeer(req,id)) return socket.destroy();
-  const port = relayPort(app,id);
-  if (!port) return socket.destroy();
-  workerSockets.set(socket,app);
-  socket.once('close',() => workerSockets.delete(socket));
-  const url = new URL(route,localUrl(port));
-  bridgeSocket(req,socket,head,url,{Origin:url.origin,Forwarded:'for=unknown'});
+  socket.on('error',() => socket.destroy());
+  relayTarget(app,id,socket).then(({port}) => {
+    if (!port || socket.destroyed) return socket.destroy();
+    workerSockets.set(socket,app);
+    socket.once('close',() => workerSockets.delete(socket));
+    const url = new URL(route,localUrl(port));
+    bridgeSocket(req,socket,head,url,{Origin:url.origin,Forwarded:'for=unknown'});
+  }).catch(() => socket.destroy());
 });
 
 server.on('error', (e) => {

@@ -415,8 +415,9 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
       try { ({reason, unit} = transferEligibility(name, manifestOf(name))); }
       catch { reason = 'App manifest is unavailable'; }
     }
-    if (!reason && a?.child && !a.ipcReady) reason = 'App has not acknowledged supervised startup';
-    return { supported: !reason, reason, ...(unit && {unit}), running: !!a?.child, fenced: fences.held(name) };
+    const starting = !reason && !!a?.child && !a.ipcReady;
+    if (starting) reason = 'App has not acknowledged supervised startup';
+    return { supported: !reason, reason, ...(unit && {unit}), running: !!a?.child, starting, fenced: fences.held(name) };
   }
 
   const transfer = {

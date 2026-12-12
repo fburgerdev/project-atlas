@@ -14,7 +14,9 @@ export function localUnitFile(name, env = process.env) {
 export function transferEligibility(name, manifest, env = process.env, nodeVersion = process.versions.node) {
   const reason = lifecycleReason(name, manifest, env, nodeVersion);
   if (reason) return { reason };
-  const unit = localUnitFile(name, env);
+  // Lyra verifies the actual state of both legacy services and their timers
+  // at preparation, launch and handover. Disabled unit files remain on disk.
+  const unit = lifecycleFor(name) === 'lyra-ipc-v1' ? null : localUnitFile(name, env);
   return unit ? { reason: manifest.name + ' has an independent systemd service', unit } : { reason:null };
 }
 
