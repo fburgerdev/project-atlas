@@ -201,7 +201,7 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
       return allow(input);
     }
 
-    // Gmail and Calendar: the app's own tools, which can read, draft and add, never send.
+    // Gmail sending is separate. Calendar creation with guests can send invitations.
     if (toolName.startsWith('mcp__google__')) {
       if (mode === 'extract' && google && ['calendar_list', 'calendar_file', 'calendar_entries'].includes(toolName.slice('mcp__google__'.length))) return allow(input);
       return mode === 'thread' && google ? allow(input) : deny('Gmail and Calendar are not connected in this app.');

@@ -1,6 +1,6 @@
 # Agora
 
-[The server](server.mjs) serves the app on loopback. Atlas checks `GET /api/health`. Chronos calls `GET /api/hierarchy` to match participants against the people hierarchy. The hierarchy route checks Host, Origin and forwarding headers before reading the vault. Agora makes no outgoing service requests.
+[The server](server.mjs) serves the app on loopback. Atlas checks `GET /api/health`. [Chronos](../chronos/lib/sources.mjs) calls `GET /api/hierarchy` here to match participants when Atlas discovery lists Agora without Hermes. When both are available, Chronos reads the Hermes hierarchy using the existing `agora` assignment key. The hierarchy route checks Host, Origin and forwarding headers before reading the vault. Agora makes no outgoing service requests.
 
 [The catalog and tree adapter](inspector.mjs) describe both incoming operations. Selecting Agora opens groups from `Core/People/People Index.md`. A person appears in every indexed group they belong to. Opening a person reads their labelled contact fields and shows aliases and emails. The tree and hierarchy share the index parser, stable IDs and contact-field rules. The existing hierarchy response remains `{nodes}`. Paths come from indexed filenames, and client-supplied tree IDs only select existing records.
 

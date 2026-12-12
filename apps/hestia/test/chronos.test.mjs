@@ -112,6 +112,49 @@ test('calendar tools, Events moves, conflict answers and brain filing share one 
   assert.ok(store.listThreads().some(t => t.feedKey === 'chronos-rejected-' + missing.requestId));
 });
 
+test('replaying a filed confirmation after cancellation leaves the other meeting with the same title intact', async t => {
+  const dir = await fs.mkdtemp(path.join(DATA_DIR, 'filed-meetings-'));
+  const serviceKey = randomUUID();
+  const server = createServer({ dataDir: dir, core: dir, atlas: 'off', serviceKey, provider: { connected: () => false } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await server.flushInspector();
+    delete process.env.CHRONOS_URL;
+    delete process.env.CHRONOS_SERVICE_KEY;
+  });
+  process.env.CHRONOS_URL = 'http://127.0.0.1:' + server.address().port;
+  process.env.CHRONOS_SERVICE_KEY = serviceKey;
+  await chronos.discover({});
+  const filer = await google.buildGoogleServer({ calendarOnly: true, calendarContext: { filing: true, source: 'brain update' } });
+  const tool = filer.tools.find(tool => tool.name === 'calendar_file');
+  async function file(request) {
+    const result = await tool.handler(request);
+    assert.ok(!result.isError, result.content[0].text);
+    assert.equal(JSON.parse(result.content[0].text).queued, true);
+    await chronos.drain((_, reason) => assert.fail(reason));
+    assert.deepEqual(await fs.readdir(path.join(DATA_DIR, 'chronos-outbox')), []);
+  }
+  const meeting = day => ({
+    op: 'create', source: 'confirmation-' + day,
+    changes: { title: 'Review', start: day + 'T09:00:00Z', end: day + 'T10:00:00Z' },
+  });
+  const first = meeting('2027-01-11');
+  await file(first);
+  const [booked] = await chronos.entries();
+  await file(first);
+  await file(meeting('2027-01-18'));
+  const rows = await chronos.entries();
+  assert.equal(rows.length, 2);
+  const other = rows.find(row => row.id !== booked.id);
+  assert.equal(other.title, booked.title);
+  const cancellation = { op: 'delete', id: booked.id, source: 'cancel-11' };
+  await file(cancellation);
+  await file(cancellation);
+  await file(first);
+  assert.deepEqual(await chronos.entries(), [other]);
+});
+
 test('discovery selects registered or managed Chronos and keeps its route during a coordinator outage', async t => {
   delete process.env.CHRONOS_URL;
   delete process.env.CHRONOS_SERVICE_KEY;

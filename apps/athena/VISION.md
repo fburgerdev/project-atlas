@@ -20,6 +20,10 @@ Athena keeps an accurate picture of what I intend to accomplish. Most of the tim
 
 **Priority order remains an open decision.** My current preference is to keep it under explicit control. Athena can propose a change through Hestia.
 
+## When a task has a deadline
+
+Athena keeps the task and its due date. [Chronos](../chronos/VISION.md) shows the deadline. Hestia can flag the time the work will take without booking a work session.
+
 ## One engine for different workflows
 
 The workspace selects the workflow. Personal GTD can leave the next step undecided. An Oater process can prescribe a sequence of cards and advance to the next existing card when the previous one is complete. Each workflow defines its own hierarchy, order and transition rules. Personal GTD conventions belong in the personal workflow.

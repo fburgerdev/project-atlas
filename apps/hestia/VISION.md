@@ -16,11 +16,15 @@ I want to set a thread aside in one click and go straight to the next item. Hest
 
 Several times a day I want a short summary of all incoming professional messages, including what Athena already handled. A resolved wait can appear there without interrupting me. Keep conversations with friends and family available for context and out of the summary. I read and answer them myself.
 
-Every outgoing message through Atlas needs my click on **Send** here. [Hermes](../hermes/VISION.md) handles delivery. See [communication through Hestia](../../docs/architecture/interactions.md#communication-through-hestia) for the current gaps.
+I click **Send** here for outgoing messages. [Hermes](../hermes/VISION.md) handles delivery. I also confirm calendar invitations here and [Chronos](../chronos/VISION.md) sends them. See [communication through Hestia](../../docs/architecture/interactions.md#communication-through-hestia) for the current gaps.
 
 ## Maintaining my work through conversation
 
 I can tell Hestia to create a project or move it to another area. [Athena](../athena/VISION.md) applies my decision to the tree. When Athena needs clarification, Hestia shows the question in context and returns my answer. Reordering the inbox for today is independent of reordering the tree.
+
+## When the calendar changes
+
+A confirmed meeting goes straight onto my calendar. For proposed times I see each reply and click **Choose & Send** once to book the slot and send the reply. Hestia warns about tentative overlaps without blocking those slots, tells me when a meeting is cancelled and flags an overloaded day. If a Friday deadline will take four hours of work, Hestia brings that to me and leaves the calendar alone. See [how Chronos keeps the calendar current](../../docs/architecture/interactions.md#keeping-the-calendar-current).
 
 ## What a thread means
 

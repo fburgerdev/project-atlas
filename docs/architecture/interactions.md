@@ -18,7 +18,7 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 **Known gaps against the decision of 12 December 2026**
 
 - The [mail assessment](../../apps/athena/lib/evidence.mjs) only evaluates existing waits and returns early without them. The [incoming handler](../../apps/athena/lib/hermes-waiting.mjs) can resolve a wait or ask a question. It has no operation to create the review task.
-- The [Echo instructions](../../apps/athena/lib/echo-client.mjs) require confirmation for new actions. The [tree owner](../../apps/athena/lib/gtd-owner.mjs) converts a contact’s proposed change to a question if it includes anything beyond resolving eligible waits. Updating the instructions alone would leave this restriction in place. The decision covers clear requests for tasks. Creating a [project](#maintaining-a-workflow-through-hestia) requires an explicit instruction or agreement. [Sending a reply](#communication-through-hestia) requires a Send click in Hestia. Booking time is a separate decision.
+- The [Echo instructions](../../apps/athena/lib/echo-client.mjs) require confirmation for new actions. The [tree owner](../../apps/athena/lib/gtd-owner.mjs) converts a contact’s proposed change to a question if it includes anything beyond resolving eligible waits. Updating the instructions alone would leave this restriction in place. The decision covers clear requests for tasks. Creating a [project](#maintaining-a-workflow-through-hestia) requires an explicit instruction or agreement. [Sending a reply](#communication-through-hestia) requires a Send click in Hestia. A deadline alone never reserves work time. See [calendar decisions](#keeping-the-calendar-current).
 - The [Athena dashboard](../../apps/athena/lib/dashboard.mjs) summarizes changes between snapshots, such as the number of items added. A count alone cannot show which task to correct.
 
 **Acceptance example for the intended behavior.** Process the supplier’s email twice. Expect one resolved wait, one review task with the Friday deadline, a digest entry describing both changes and no approval card. Find the change in history, correct the deadline through Hestia and replay the same message. The correction should survive. Repeat with no prior wait and expect the task alone. These checks describe the target for a future implementation.
@@ -29,7 +29,7 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 **Intended experience.** I can ask Hestia to take an action in context. The app responsible for that action carries it out.
 
-**Current example.** I ask Hestia to schedule time. The [Hestia calendar client](../../apps/hestia/server/chronos.js) discovers Chronos through Atlas or a configured address, reads `GET /api/entries` and submits calendar changes through authenticated `POST /api/mutate`. [Chronos](../../apps/chronos/lib/service.mjs) owns calendar entries and Google synchronization. Hestia can queue a filing request for retry. Queuing a request gives no guarantee that Google has accepted the change.
+**Current example.** I ask Hestia to record a confirmed appointment. The [Hestia calendar client](../../apps/hestia/server/chronos.js) discovers Chronos through Atlas or a configured address, reads `GET /api/entries` and submits calendar changes through authenticated `POST /api/mutate`. [Chronos](../../apps/chronos/lib/service.mjs) owns calendar entries and Google synchronization. Hestia can queue a filing request for retry. Queuing a request gives no guarantee that Google has accepted the change.
 
 **Impact and evidence.** A change to request identity, authorization or retry behavior affects both apps. A discovery change also touches Atlas. The [calendar integration tests](../../apps/hestia/test/chronos.test.mjs) exercise Hestia’s tools, filing and route recovery. This example establishes a working pattern. Other tools need their own checks.
 
@@ -162,7 +162,7 @@ The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next q
 
 ### Sending a message
 
-**Required path.** Hestia shows the outgoing message, sending account, recipients and attachments. Only a click on **Send** in Hestia authorizes that message. Hermes delivers it over the chosen channel and reports the result. A prompt, a draft, a timer, an Athena follow-up or a retry after an uncertain result cannot independently authorize a send. Atlas can continue to broker credentials.
+**Required path.** Hestia shows the outgoing message, sending account, recipients and attachments. I authorize that message by clicking **Send** in Hestia or **Choose & Send** for a displayed scheduling reply. Hermes delivers it over the chosen channel and reports the result. A prompt, a draft, a timer, an Athena follow-up or a retry after an uncertain result cannot independently authorize a send. Atlas can continue to broker credentials. [Calendar invitations](#keeping-the-calendar-current) go through Chronos after confirmation in Hestia.
 
 **Current gap.** Hestia’s [send route](../../apps/hestia/server/index.js) at `POST /api/threads/:id/mail/send` calls [Google directly](../../apps/hestia/server/google.js). [WhatsApp](../../apps/hermes/lib/whatsapp.mjs) is receive-only and [Outlook](../../apps/hermes/lib/outlook.mjs) ingests mail. There is no common Hermes delivery operation. The [earlier integration plan](../../apps/hermes/docs/hestia-via-hermes.md) describes a transition.
 
@@ -177,3 +177,39 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 3. Prepare a professional reply. Let the follow-up date pass and restart both apps. Verify no delivery until **Send**. Simulate a lost response after delivery and verify only one message reaches the recipient. Find the sent message under the same contact after clearing the inbox.
 
 **Open questions.** How often should the digest appear, should there also be an on-demand button, and how should Hestia handle a conversation whose personal or professional status is uncertain?
+
+## Keeping the calendar current
+
+**Decided on 12 December 2026.** [Chronos](../../apps/chronos/VISION.md) owns the calendar. Hestia handles choices, workload and preparation. Hermes provides incoming evidence and delivers correspondence. Chronos sends calendar invitations after confirmation in Hestia.
+
+### What crosses the boundary
+
+| Situation | Expected outcome |
+| --- | --- |
+| An email confirms a meeting or travel | File it automatically. Match an existing entry before creating one. Receiving a confirmation grants no permission to invite anyone. |
+| A sender proposes several times | Hestia shows the reply and **Choose & Send** for each slot. One click books only that slot in Chronos and sends that reply through Hermes. No additional confirmation for the reply. |
+| A relevant event might be worth attending | Show it automatically as tentative. Hestia warns about an overlap while leaving the time selectable. |
+| A review is due Friday | Athena keeps the task. Show the clear deadline automatically in Chronos. If the review needs four hours, Hestia raises the workload with me. That estimate produces no calendar change. |
+| A meeting is cancelled | Remove the matching entry automatically. Hestia alerts me and keeps any discussion available. Leave the time free. |
+| The day is overloaded | Hestia asks what to change. Leave commitments in place until I decide. |
+| I want to invite guests | Confirm the event and recipients in Hestia. Chronos sends the invitation. Choosing a meeting time and sending a reply through Hermes do not also authorize guest invitations. |
+
+**Proposed recovery behavior.** For **Choose & Send**, track booking and reply delivery separately against the same choice. A queued write, a successful booking and a delivered reply are different outcomes. If booking fails, avoid telling the recipient the time is booked. If delivery fails after booking, make that visible in Hestia and recover without creating another entry. Check uncertain outcomes before repeating either operation.
+
+### Current implementation and gaps
+
+- **Filing.** [Hestia’s brain update](../../apps/hestia/server/extract.js) supplies [calendar instructions](../../apps/hestia/server/chronos.js) for confirmed dates. The [filing tool](../../apps/hestia/server/google.js) derives a request ID from the source and mutation. The [background poller](../../apps/hestia/server/index.js) drains queued requests through authenticated `POST /api/mutate`. [Chronos](../../apps/chronos/lib/service.mjs) remembers completed requests. Different sources or changed wording can produce different IDs for the same meeting. There is no guarantee of matching email and Google evidence automatically.
+- **Reading.** The [server](../../apps/chronos/server.mjs) serves all rows through `GET /api/entries`. `GET /api/events` excludes tasks and omits the row kind. The [view](../../apps/chronos/public/view.js) distinguishes timed commitments from deadlines. A `landscape` row alone cannot tell Hestia whether a slot is free. Tentative attendance and its availability rule need to survive both reads. [Athena lookups](../../apps/chronos/lib/sources.mjs) provide projects and optional follow-ups, with no general task deadline projection. People come from Hermes or, if absent, Agora.
+- **Changes.** [Hestia’s event reconciliation](../../apps/hestia/server/events.js) updates linked threads by Chronos ID and preserves existing discussion when an appointment disappears. This does not guarantee a cancellation alert or a workload prompt. [Sync conflicts](../../apps/hestia/server/calendarconflicts.js) have their own Hestia threads.
+- **Delivery.** There is no combined slot picker and [Hermes delivery](#sending-a-message) flow. In Hestia, [calendar creation](../../apps/hestia/server/google.js) can pass guests to Chronos or call Google directly when Chronos is disabled. [Tool policy](../../apps/hestia/server/policy.js) allows calendar tools in connected threads. Guest instructions rely on the agent to check agreement. [Chronos’s Google provider](../../apps/chronos/lib/google.mjs) sets `sendUpdates=all` on creation with guests. The [Hestia callback](../../apps/hestia/server/runner.js) records delivery afterwards. An enforced confirmation for the specific invitation is still missing.
+- **Google transition.** Keep two-way sync while Google is the manual editor. Chronos currently imports Google events, merges edits and records conflicting changes. In the future, disconnect Google or publish only from Chronos. A one-way copy must ignore Google additions, moves and deletions as calendar inputs. How Chronos will deliver invitations without Google remains open.
+
+### Verification
+
+[Hestia integration tests](../../apps/hestia/test/chronos.test.mjs) cover replay of a confirmation after cancellation, same-title meetings, invitation retries and conflict resolution. [Ownership tests](../../apps/ownership.test.mjs) check local storage and active waits. [Chronos service tests](../../apps/chronos/test/server.test.mjs) exercise read-only access and two-way sync. [Provider tests](../../apps/chronos/test/provider.test.mjs) check the outgoing Google request. These tests use fixtures.
+
+**Future acceptance checks**
+
+1. Receive three proposed slots, one overlapping a tentative event. Select that slot despite the warning. Simulate a lost delivery response and retry. Expect one booking, one displayed reply delivered through Hermes and zero guest invitations. Confirm a guest invitation separately and expect one Chronos delivery.
+2. Replay confirmation and cancellation evidence from mail and Google in different orders. Keep the cancelled entry off the calendar, preserve another appointment with the same title and surface the cancellation once in Hestia.
+3. Add a Friday deadline and then a four-hour estimate. Expect one deadline, a workload prompt and no reserved work block. Check that the deadline stays visible without the follow-up filter.

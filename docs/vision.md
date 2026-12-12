@@ -12,7 +12,7 @@ When the request is clear and the apps agree, Hestia includes the changes in my 
 
 ### When I take the initiative
 
-I ask Hestia to do something. Hestia can use the other apps as tools, drawing on the context they already hold. For example, I can ask it to put time on my calendar and Chronos can handle the calendar change. I can start from what I want to accomplish without deciding which service to call.
+I ask Hestia to do something. Hestia can use the other apps as tools, drawing on the context they already hold. For example, I can ask it to add an appointment to my calendar and Chronos can handle the calendar change. I can start from what I want to accomplish without deciding which service to call.
 
 ### When a rule gets in my way
 
@@ -30,7 +30,9 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Athena](../apps/athena/VISION.md) maintains the work I intend to accomplish. I can change the tree through Hestia. Each workspace can define its own workflow.
 
-[Hermes](../apps/hermes/VISION.md) keeps my contacts and conversation history. Hestia summarizes incoming professional messages several times a day. Conversations with friends and family remain available as context and stay out of the digest. Every message Atlas sends requires my click on **Send** in Hestia, then Hermes delivers it.
+[Hermes](../apps/hermes/VISION.md) keeps my contacts and conversation history. Hestia summarizes incoming professional messages several times a day. Conversations with friends and family remain available as context and stay out of the digest. I approve outgoing messages with **Send** in Hestia and Hermes delivers them.
+
+[Chronos](../apps/chronos/VISION.md) keeps my fixed commitments, deadlines, travel and events I might attend in view. Hestia helps me decide what to do with my time. I confirm calendar invitations in Hestia and Chronos sends them.
 
 ## How this guides development
 

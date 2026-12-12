@@ -26,7 +26,7 @@ Athena stores the personal GTD tree in `apps/athena/trees/gtd.json`. Its import 
 data-project-atlas/
   apps/
     atlas/      registry.json, contracts/, secrets/*.age
-    chronos/    entries.json
+    chronos/    calendar.json, calendar-sync.json (entries.json for legacy imports)
     hermes/     items.json
     lyra/       music.db.snapshot (the live music.db and spotify.local.json are ignored)
     mnemo/      the brain, with its full history; a mirror of fburgerdev/brain for now
