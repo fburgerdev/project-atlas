@@ -1,3 +1,4 @@
+import { parseFrom } from './classify.mjs';
 import { codex } from '../../athena/lib/evidence.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -48,8 +49,19 @@ export async function readContact(brain, person) {
   }
 }
 
-export async function peopleHierarchy(brain) {
-  const nodes = await peopleIndex(brain);
+export async function peopleHierarchy(brain, includeUnlisted = false) {
+  const nodes = await peopleIndex(brain).catch(error => {
+    if (includeUnlisted && error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const known = new Set(nodes.map(n => n.id));
+  const names = includeUnlisted ? await fs.readdir(path.join(brain,'Core','People')) : [];
+  for (const file of names.sort()) {
+    if (!file.endsWith('.md') || /(?: Index|Community Members)\.md$/i.test(file)) continue;
+    const name = file.slice(0,-3);
+    const id = key('person',name);
+    if (!known.has(id)) nodes.push({id,type:'person',title:name,aliases:[name],emails:[],parentId:null,parentIds:[]});
+  }
   await Promise.all(nodes.filter(n => n.type === 'person').map(person => readContact(brain,person)));
   return nodes;
 }
@@ -60,7 +72,7 @@ const email = value => value.trim().toLowerCase();
 export function reconcileContacts(imported, items, chats, account) {
   const people = new Map(), identities = new Map();
   function add(row, event) {
-    const emails = (row.emails || []).map(email).filter(Boolean);
+    const emails = (row.emails || []).map(email).filter(value => value.includes('@'));
     const phones = (row.phones || []).map(phone).filter(Boolean);
     const keys = [...emails, ...phones];
     const matches = [...new Set(keys.map(k => identities.get(k)).filter(Boolean))];
@@ -84,7 +96,7 @@ export function reconcileContacts(imported, items, chats, account) {
     const gmail = item.provider === 'gmail' && account && item.account === account;
     if (!gmail && item.provider !== 'outlook' && item.source !== 'outlook') continue;
     const address = item.fromMe ? item.toEmail : item.fromEmail;
-    if (!address || item.category === 'code') continue;
+    if (typeof address !== 'string' || !address.trim() || item.category === 'code') continue;
     add({ id:key('person',email(address)), type:'person', title:(item.fromMe ? item.toName : item.fromName) || address,
       emails:[address], parentId:null }, { date:Number(item.date), channel:gmail ? 'gmail' : 'outlook', id:item.id, outgoing:!!item.fromMe });
   }
@@ -97,6 +109,47 @@ export function reconcileContacts(imported, items, chats, account) {
   return [...imported.filter(n => n.type === 'group'), ...people.values()];
 }
 
+// The inbox is a working set. Retain the identifiers, participants and dates
+// separately. Original message content remains behind its provider grant.
+export async function collectGmailHistory(store, gmail, account, now = Date.now()) {
+  const histories = store.data.gmailHistory ??= {};
+  const history = histories[account] ??= {messages:{},since:0};
+  const query = new URLSearchParams({maxResults:'50',q:'-in:drafts -in:trash -in:spam' +
+    (history.since ? ' after:' + Math.floor(history.since/1000 - 60) : '')});
+  if (history.cursor) query.set('pageToken',history.cursor);
+  const started = history.started || now;
+  let page;
+  try { page = await gmail.api('/messages?' + query); }
+  catch (error) {
+    if (history.cursor && [400,410].includes(error.status)) {
+      history.cursor = '';
+      history.started = 0;
+      store.save();
+    }
+    throw error;
+  }
+  for (const {id} of page.messages || []) {
+    if (Object.hasOwn(history.messages,id)) continue;
+    let message;
+    try {
+      message = await gmail.api('/messages/' + encodeURIComponent(id) +
+        '?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc');
+    } catch (error) {
+      if (error.status === 404) continue;
+      throw error;
+    }
+    const sent = message.labelIds?.includes('SENT') === true;
+    const names = sent ? ['to','cc'] : ['from'];
+    const participants = (message.payload?.headers || []).filter(h => names.includes(h.name.toLowerCase()))
+      .flatMap(h => h.value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)).map(parseFrom).filter(p => p.email);
+    history.messages[id] = {date:Number(message.internalDate),sent,participants};
+  }
+  history.cursor = page.nextPageToken || '';
+  history.started = history.cursor ? started : 0;
+  if (!history.cursor) history.since = started;
+  store.save();
+}
+
 export function directory(dir, brain, store, chats) {
   const file = path.join(dir,'contacts.json');
   let pending;
@@ -106,7 +159,7 @@ export function directory(dir, brain, store, chats) {
     try { imported = JSON.parse(await fs.readFile(file,'utf8')).imported; }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      try { imported = await peopleHierarchy(brain); }
+      try { imported = await peopleHierarchy(brain,true); }
       catch (error) {
         if (error.code !== 'ENOENT') throw error;
         return reconcileContacts([], Object.values(store.data.items), chats.data);
@@ -120,7 +173,9 @@ export function directory(dir, brain, store, chats) {
       const row = imported.find(person => person.id === id);
       if (row) Object.assign(row,patch);
     }
-    const nodes = reconcileContacts(imported, Object.values(store.data.items), chats.data);
+    const messages = Object.values(store.data.outlookHistory || {}).flatMap(({participants,...message}) =>
+      participants.map(p => ({...message,...(message.fromMe ? {toName:p.name,toEmail:p.email} : {fromName:p.name,fromEmail:p.email})})));
+    const nodes = reconcileContacts(imported, [...Object.values(store.data.items),...messages], chats.data);
     const content = JSON.stringify({imported,nodes});
     if (await fs.readFile(file,'utf8').catch(() => null) === content) return nodes;
     const temp = file + '.' + randomUUID();
@@ -131,7 +186,14 @@ export function directory(dir, brain, store, chats) {
   }
   const lookup = () => pending ??= refresh().finally(() => { pending = undefined; });
   // Scoped provider identities exist only for the lifetime of an authorized call.
-  lookup.forAccount = async account => reconcileContacts(await lookup(), Object.values(store.data.items), chats.data, account);
+  lookup.forAccount = async account => {
+    const rows = Object.entries(store.data.gmailHistory?.[account]?.messages || {}).flatMap(([id,message]) =>
+      message.participants.map(person => ({
+        id,provider:'gmail',account,date:message.date,fromMe:message.sent,
+        ...(message.sent ? {toEmail:person.email,toName:person.name} : {fromEmail:person.email,fromName:person.name})
+      })));
+    return reconcileContacts(await lookup(), [...Object.values(store.data.items),...rows], chats.data, account);
+  };
   lookup.correct = async record => {
     if (record.author !== 'user' || !/\b(contact|kontakt|alias|phone|telefon|nummer|address|adresse|e-?mail|whatsapp)\b/i.test(record.text)) return;
     const changes = path.join(dir,'contact-corrections.json');

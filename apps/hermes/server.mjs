@@ -15,7 +15,7 @@ import { currentAccount, readScope, syncScope, withGmail, check, denied, setting
 import * as gmail from './lib/gmail.mjs';
 import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
 import { followEcho } from '../echo-consumers.mjs';
-import { directory } from './lib/contacts.mjs';
+import { directory, collectGmailHistory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
 import { openChats, addMessage, conversationText, exactMessage, since as chatsSince } from './lib/chats.mjs';
@@ -103,10 +103,12 @@ async function sync(reason) {
     try {
       const ai = aiAvailable();
       const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN, await contacts()) };
-      await outlook.sync(deps);
+      await outlook.sync({...deps,history:true});
       let r = { unread: 0, added: 0 };
       const account = await currentAccount();
       if (account) r = await withGmail(syncScope(account), async () => {
+        try { await collectGmailHistory(store,gmail,account); }
+        catch { log('Gmail correspondence page deferred'); }
         const scoped = await contacts.forAccount(account);
         return syncOnce(store, { ...deps, account, brain:loadBrain(BRAIN,scoped) }, log);
       });

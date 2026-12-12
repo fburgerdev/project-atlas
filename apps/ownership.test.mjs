@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { consumer } from './echo-consumers.mjs';
-import { reconcileContacts } from './hermes/lib/contacts.mjs';
+import { collectGmailHistory, reconcileContacts } from './hermes/lib/contacts.mjs';
 import { calendarService } from './chronos/lib/service.mjs';
 import { transfer } from './ktesios/filing.mjs';
 
@@ -43,6 +43,28 @@ test('phone and email join across channels, scoped Gmail stays private',() => {
   assert.deepEqual(nodes[0].previousIds,['b']);
   assert.ok(nodes[0].aliases.includes('Al'));
   assert.equal(nodes[0].lastCorrespondence.date,20);
+});
+
+test('correspondence import resumes across pages and separates provider accounts', async () => {
+  const store = {data:{},save(){}};
+  const gmail = {async api(route) {
+    if (route.startsWith('/messages?')) return route.includes('pageToken=next')
+      ? {messages:[{id:'b'}]} : {messages:[{id:'a'}],nextPageToken:'next'};
+    const sent = route.startsWith('/messages/a?');
+    return {internalDate:sent ? '100' : '200',labelIds:sent ? ['SENT'] : [],payload:{headers:[
+      {name:sent ? 'To' : 'From',value:'Alex <alex@example.org>'},{name:'Subject',value:'private subject'}
+    ]}};
+  }};
+  await collectGmailHistory(store,gmail,'account-a',10000);
+  assert.equal(store.data.gmailHistory['account-a'].cursor,'next');
+  await collectGmailHistory(store,gmail,'account-a',12000);
+  const history = store.data.gmailHistory['account-a'];
+  assert.equal(history.since,10000);
+  assert.equal(history.messages.a.sent,true);
+  assert.equal(history.messages.b.sent,false);
+  assert.equal(history.messages.b.participants[0].email,'alex@example.org');
+  assert.doesNotMatch(JSON.stringify(history),/private subject/);
+  assert.equal(store.data.gmailHistory['account-b'],undefined);
 });
 
 test('Chronos seeds once, writes locally, and reads only active Athena chases',async t => {
@@ -95,7 +117,8 @@ test('private upload is redacted for Echo and cleaned only on its recorded devic
   const files = store.attachFiles(thread.id,[pending]);
   store.appendMessage(thread.id,{role:'user',text:'Keep this',files});
   const [file] = committedRecords().find(r => r.threadId === thread.id).attachments;
-  assert.equal(file.summary,'First. Second.');
+  assert.equal(files[0].summary,'First. Second.');
+  assert.equal(file.summary,files[0].summary);
   assert.equal(file.hash,files[0].hash);
   const old = process.env.ATLAS_ATTACHMENT_KEY;
   process.env.ATLAS_ATTACHMENT_KEY = randomUUID();

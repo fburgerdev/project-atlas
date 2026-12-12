@@ -10,6 +10,22 @@ export const privateRoot = process.env.HESTIA_PRIVATE_UPLOADS || (process.env.NO
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const types = {txt:'text/plain',md:'text/markdown',csv:'text/csv',json:'application/json',
   pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};
+// Extract representative sentences without handing private bytes to a provider.
+function summarize(text) {
+  const sentences = text.slice(0,60000).split(/(?<=[.!?])\s+/).filter(Boolean);
+  const words = sentence => sentence.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || [];
+  const frequencies = new Map();
+  for (const word of words(text.slice(0,60000))) frequencies.set(word,(frequencies.get(word) || 0) + 1);
+  const scored = sentences.map((sentence,index) => {
+    const terms = new Set(words(sentence));
+    const sum = Array.from(terms).reduce((total,word) => total + (frequencies.get(word) || 0),0);
+    return {index,sentence,score:sum / Math.sqrt(1 + terms.size)};
+  });
+  const result = scored.sort((a,b) => b.score-a.score).slice(0,2).sort((a,b) => a.index-b.index)
+    .map(row => row.sentence).join(' ');
+  return result.length > 420 ? result.slice(0,419) + '…' : result;
+}
+
 export function describe(threadId,name,file) {
   const bytes = fs.readFileSync(file);
   const extension = path.extname(name).slice(1).toLowerCase();
@@ -18,7 +34,7 @@ export function describe(threadId,name,file) {
   if (type.startsWith('text/') || type === 'application/json') {
     try {
       const text = new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/\s+/g,' ').trim();
-      if (text && !text.includes('\0')) summary = text.split(/(?<=[.!?])\s+/).slice(0,2).join(' ').slice(0,420);
+      if (text && !text.includes('\0')) summary = summarize(text);
     } catch { /* unreadable */ }
   }
   const id = randomUUID();

@@ -34,7 +34,7 @@ function continuation(url, box, auth, collection, key) {
       .some(id => id?.toLowerCase() === segments[0]?.toLowerCase());
   if (owner === 'users') segments.shift();
   const [resource, id, subresource, action] = segments;
-  const valid = collection === 'attachments'
+  const valid = collection === 'history' ? segments.length === 1 && resource?.toLowerCase() === 'messages' : collection === 'attachments'
     ? segments.length === 3 && resource?.toLowerCase() === 'messages' && id === key && subresource?.toLowerCase() === 'attachments'
     : segments.length === 4 && resource?.toLowerCase() === 'mailfolders' && (id === key || id?.toLowerCase() === 'inbox') &&
       subresource?.toLowerCase() === 'messages' && action?.toLowerCase() === 'delta';
@@ -143,6 +143,9 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     for (const [id,i] of Object.entries(store.data.items)) {
       if (i.provider === 'outlook' && i.account === auth?.id && (!name || i.mailbox === name)) delete store.data.items[id];
     }
+    for (const [id,i] of Object.entries(store.data.outlookHistory || {})) {
+      if (i.account === auth?.id && (!name || i.mailbox === name)) delete store.data.outlookHistory[id];
+    }
     store.save();
     if (name) { delete auth.boxes[name]; saveAuth(auth); }
     else { credentials.clear(); auth = pending = access = null; }
@@ -178,10 +181,44 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     if (mailboxKey !== undefined && mailboxKey !== scoped('b',parts[0],parts[1])) throw error(404,'Unknown Outlook mailbox.');
     return message(parts[1],parts[2]);
   }
+  async function historyPage(box,b) {
+    const query = new URLSearchParams({
+      '$select':'id,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,isDraft',
+      '$top':'100', '$orderby':'receivedDateTime desc'
+    });
+    const first = graph + inbox(box) + '/messages?' + query;
+    const page = await graphGet(b.historyCursor ? continuation(b.historyCursor,box,auth,'history') : first);
+    const history = store.data.outlookHistory ??= {};
+    const own = (box === 'me' ? auth.email : box).toLowerCase();
+    let reached = false;
+    for (const message of page.value) {
+      if (message.isDraft || !message.id) continue;
+      const id = scoped('m',auth.id,box,message.id);
+      if (id === b.latest) reached = true;
+      b.newest ||= id;
+      const sent = address(message.from).toLowerCase() === own;
+      const participants = sent ? [...message.toRecipients || [],...message.ccRecipients || []] : [message.from];
+      history[id] = {id,provider:'outlook',account:auth.id,mailbox:box,fromMe:sent,
+        date:Date.parse(sent ? message.sentDateTime : message.receivedDateTime),
+        participants:participants.filter(p => address(p)).map(p => ({email:address(p),name:p.emailAddress.name}))};
+    }
+    store.save();
+    const next = page['@odata.nextLink'];
+    b.historyCursor = next && !reached ? continuation(next,box,auth,'history') : '';
+    if (!b.historyCursor) { b.latest = b.newest; delete b.newest; }
+    saveAuth(auth);
+  }
   async function sync(deps) {
     if (!auth) return;
     for (const [box,b] of Object.entries(state().boxes)) {
       if (b.retryAt > now()) continue;
+      if (deps.history) {
+        try { await historyPage(box,b); }
+        catch (err) {
+          if (err.status === 410) delete b.historyCursor;
+          if (err.retry) { b.retryAt = now() + err.retry * 1000; continue; }
+        }
+      }
       const first = graph+inbox(box)+'/mailFolders/inbox/messages/delta?$select=id,isRead';
       try {
         for (let count=0; count<20; count++) {
