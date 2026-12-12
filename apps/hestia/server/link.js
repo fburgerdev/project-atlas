@@ -22,6 +22,7 @@
 // never far behind. The Pi itself runs with no remote and only answers /api/sync/*.
 
 import fs from 'node:fs';
+import { legacyTalosEnabled } from '../../talos/retirement.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
@@ -99,7 +100,7 @@ export function status() {
 const deviceFile = path.join(DATA_DIR, 'talos-device.json');
 let laptopConfirmed = false;
 let transfer = 0;
-let piPassive = fs.existsSync(deviceFile) && JSON.parse(fs.readFileSync(deviceFile, 'utf8')).passive;
+let piPassive = legacyTalosEnabled() && fs.existsSync(deviceFile) && JSON.parse(fs.readFileSync(deviceFile, 'utf8')).passive;
 export const buildOwner = () => enabled()
   ? laptopConfirmed && choice === 'local' && active === 'local' && !switching
   : !piPassive && !leaseHeld();
@@ -110,10 +111,12 @@ export function setBuildPeer(passive) {
   fs.renameSync(deviceFile + '.tmp', deviceFile);
   piPassive = passive;
 }
-async function confirmBuildOwner() {
+async function syncLocalThreads() {
   const started = transfer;
-  const grant = await remoteCall('POST', '/api/sync/talos?passive=1');
-  if (grant.protocol !== 1) throw Error('Update Hestia on both devices before handing over builds.');
+  if (legacyTalosEnabled()) {
+    const grant = await remoteCall('POST', '/api/sync/talos?passive=1');
+    if (grant.protocol !== 1) throw Error('Update Hestia on both devices before handing over builds.');
+  }
   await remoteCall('POST', '/api/sync/push', { timeout: 120_000 });
   await datasync.pullNow();
   laptopConfirmed = transfer === started && active === 'local' && choice === 'local';
@@ -160,8 +163,10 @@ async function toRemote() {
   await remoteCall('POST', '/api/sync/pull', { timeout: 120_000 });
   ++transfer;
   laptopConfirmed = false;
-  const grant = await remoteCall('POST', '/api/sync/talos?passive=0');
-  if (grant.protocol !== 1) throw Error('Update Hestia on the Pi before handing over builds.');
+  if (legacyTalosEnabled()) {
+    const grant = await remoteCall('POST', '/api/sync/talos?passive=0');
+    if (grant.protocol !== 1) throw Error('Update Hestia on the Pi before handing over builds.');
+  }
   // The Pi does the background work from now on.
   await remoteCall('POST', '/api/sync/lease?release=1&protocol=1', { timeout: 10_000 }).catch(() => {});
   step = '';
@@ -224,7 +229,7 @@ async function tick() {
     await ping();
     await settle();
     if (online && !switching && !laptopConfirmed && active === 'local' && choice === 'local') {
-      await confirmBuildOwner().catch(err => setNote('Builds await device handover: ' + err.message));
+      await syncLocalThreads().catch(err => setNote('Device sync is waiting: ' + err.message));
     }
     // Doing the work here: the Pi leaves the background work to the laptop.
     if (online && active === 'local' && choice === 'local') remoteCall('POST', '/api/sync/lease?protocol=1', { timeout: 10_000 }).catch(() => {});

@@ -27,6 +27,7 @@
 // Managing repos themselves (renaming, creating, describing) goes through GitHub's API
 // with the token the machine already uses for git, or `github.token` in config.json.
 
+import { legacyTalosEnabled } from '../../talos/retirement.mjs';
 import { assertExecution, fenced, planId } from './buildguard.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -131,6 +132,26 @@ export function ensure(full, holderId) {
     await loadSettings(dir, full, base);
     return { dir, base };
   }));
+}
+
+// Use a separate bare cache so planning never waits for a builder's lease or checkout.
+export function readDefaultBranch(full, file = '') {
+  return serial('inspection/' + full, async () => {
+    if (isDataRepo(full)) throw Error('Open the vault as brain.');
+    if (vaultAtlas(full)) {
+      const { dir, base } = await ensureVault();
+      return file ? git(dir, ['show', 'origin/' + base + ':' + file])
+        : git(dir, ['ls-tree', '-r', '--name-only', 'origin/' + base]);
+    }
+    const dir = path.join(DATA_DIR, 'repo-inspection', ...key(full).split('/'));
+    if (!fs.existsSync(path.join(dir, 'HEAD'))) {
+      fs.mkdirSync(dir, { recursive: true });
+      await git(dir, ['init', '--bare', '--quiet']);
+    }
+    await git(dir, ['fetch', '--quiet', '--no-tags', '--depth=1', remoteUrl(full), '+HEAD:refs/heads/default']);
+    const ref = 'refs/heads/default';
+    return file ? git(dir, ['show', ref + ':' + file]) : git(dir, ['ls-tree', '-r', '--name-only', ref]);
+  });
 }
 
 // ---------- the repo's own settings: .app/repo.json on its main branch ----------
@@ -1058,6 +1079,7 @@ export async function dropWorktrees(threadId) {
 // (`repoBreach`) and in it, and ship.js does not merge until Florian has answered.
 export async function saveWork(threadId) {
   const thread = store.getThread(threadId);
+  if (!legacyTalosEnabled() && fenced(thread)) return;
   // Read once: the thread record can change while this waits.
   const { repo: full, repoBranch: branch, title } = thread || {};
   if (!full || !holds(full, threadId)) return;
@@ -1112,6 +1134,7 @@ export async function status(threadId) {
   const full = thread.repo;
   const dir = dirFor(threadId, full);
   const out = { repo: full, branch: thread.repoBranch || '', main: thread.repoMain || 'main', url: `https://github.com/${full}`, cloned: fs.existsSync(path.join(dirOf(full), '.git')), files: [], commits: [], ahead: 0, pushed: false, uncommitted: false, holder: '', merged: thread.repoMerged || 0, parallel: isParallel(full), lock: lockMode(full) };
+  if (!legacyTalosEnabled() && fenced(thread)) out.talosRetired = true;
   // Who else is in it. In a parallel repo others working side by side do not block this
   // thread, so only an exclusive holder is named.
   const others = holders(full).filter((id) => id !== threadId);

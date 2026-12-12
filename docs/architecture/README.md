@@ -8,13 +8,13 @@ See [Atlas Managing Director](director.md) for cross-device authority, fencing a
 
 [Lyra peer handover](director.md#lyra-peer-handover) describes the device launch grant, shared database publication and restart fencing.
 
-For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos development cycle](development.md#dispatch). For an app change, start with the entry point responsible for its data.
+For a change planned in Hestia, see [the Markdown handoff to Codex](development.md). For an app change, start with the entry point responsible for its data.
 
 | Component and entry point | Responsibility, state and boundaries |
 | --- | --- |
 | [Atlas](../../apps/atlas/server.mjs) | Owns the device and app registry, connection broker, runner and data-home management. App manifests describe launch commands and environment. Follow the [Atlas contracts](../../apps/atlas/docs/contracts.md), [Gmail access contract](../../apps/atlas/docs/gmail-access.md) and [data layout](../data.md). |
-| [Hestia](../../apps/hestia/server/index.js) | Owns inbox conversations, agent runs, repo worktrees and the Talos executor. Its data directory holds thread metadata, messages, artifacts and the plan ledger. See [repo operations](../../apps/hestia/docs/repos.md) and [provider adapters](../../apps/hestia/docs/providers.md). Each open [client](../../apps/hestia/public/app.js) uses the shared Pomodoro deadline for its screen and [reconciles its local audio clock](../../apps/hestia/public/pomodoro-chime.js) after interruptions. |
-| [Talos](../../apps/talos/server.mjs) | Serves the build dashboard and forwards actions to Hestia. [Plan ordering and storage](../../apps/talos/plans.mjs) run in the active executor. |
+| [Hestia](../../apps/hestia/server/index.js) | Owns inbox conversations, agent runs, repo worktrees and versioned Markdown handoffs. Its data directory holds thread metadata, messages, artifacts and the historical Talos ledger. See [repo operations](../../apps/hestia/docs/repos.md) and [provider adapters](../../apps/hestia/docs/providers.md). Each open [client](../../apps/hestia/public/app.js) uses the shared Pomodoro deadline for its screen and [reconciles its local audio clock](../../apps/hestia/public/pomodoro-chime.js) after interruptions. |
+| [Talos](../../apps/talos/server.mjs) | Serves a read-only dashboard of saved plans and build history from Hestia. [Plan ordering and storage](../../apps/talos/plans.mjs) describe the preserved legacy ledger. |
 | [Hermes](../../apps/hermes/server.mjs) | Collects and classifies communications, keeps message evidence and exposes a feed. See the [feed contract](../../apps/hermes/docs/inbox-feed.md) and [Hestia integration](../../apps/hermes/docs/hestia-via-hermes.md). |
 | [Chronos](../../apps/chronos/server.mjs) | Owns canonical calendar rows and their Google bindings. Hestia sends calendar operations through its [Chronos client](../../apps/hestia/server/chronos.js). Follow the [calendar service](../../apps/chronos/lib/service.mjs) for persistence and sync. |
 | [Mnemo](../../apps/mnemo/server.mjs) | Indexes the configured Markdown vault for search, backlinks, project context and history. Readers use its [query API](../../apps/mnemo/README.md). Hestia's vault changes use the [Mnemo checkout workflow](../../apps/hestia/docs/vault-on-mnemo.md). |

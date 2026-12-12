@@ -12,6 +12,8 @@ import * as talos from '../server/talos.js';
 import * as ship from '../server/ship.js';
 import { until } from './helpers.mjs';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('Talos starts automatic, persists overrides across reload and checks the owner', async () => {
   const repo = 'Example/Repo';
   assert.deepEqual(mergePolicy(), { default: 'auto', overrides: {} });

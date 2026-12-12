@@ -44,8 +44,9 @@ import { buildPolicy, runAgent } from './agent.js';
 import { initShip, isShipping, anyShipping, shippingIds, onMerged } from './ship.js';
 import { mergeApprovedPlan } from './ship.js';
 import * as talos from './talos.js';
+import { legacyTalosEnabled, TALOS_RETIRED } from '../../talos/retirement.mjs';
 import { mergePolicy, updatePolicy } from './talos-policy.js';
-import { setBuildOwner, ownsBuilds, legacyBuilder, planId } from './buildguard.js';
+import { setBuildOwner, ownsBuilds, fenced, legacyBuilder, planId } from './buildguard.js';
 import { snapshotLegacy, importLegacy } from './talos-migration.js';
 import { initHold } from './hold.js';
 import { initPi } from './pi.js';
@@ -73,7 +74,7 @@ gtd.init(config);
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
 
-snapshotLegacy();
+if (legacyTalosEnabled()) snapshotLegacy();
 brain.initBrain(config);
 secrets.initSecrets(config);
 repos.initRepos(config);
@@ -88,7 +89,7 @@ cards.initCards(config);
 initWorkFiles({ log });
 await datasync.initDataSync(config);
 // Threads are loaded after the data repo had its chance to restore them.
-snapshotLegacy();
+if (legacyTalosEnabled()) snapshotLegacy();
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
 datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels(); });
@@ -176,11 +177,14 @@ const pruner = createPruner({
 // A merge being tested counts too: a restart in the middle would leave it half done.
 // Only this computer's own turns: the other computer's are its to wait for. (The Pi's
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
-const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t)) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
+const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && (legacyTalosEnabled() || !fenced(t))) || extraction.extractionStatus().running || cards.cardsStatus().running || Boolean(days.reportsRunning()) || pruner.status().partRunning || anyShipping();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
-setBuildOwner(link.buildOwner);
-importLegacy();
+if (legacyTalosEnabled()) {
+  setBuildOwner(link.buildOwner);
+  importLegacy();
+}
 app.post('/api/sync/talos', (req, res) => {
+  if (!legacyTalosEnabled()) return res.status(410).json({ error: TALOS_RETIRED });
   try { link.setBuildPeer(req.query.passive === '1'); res.json({ protocol: 1 }); }
   catch (err) { res.status(409).json({ error: err.message }); }
 });
@@ -198,7 +202,7 @@ app.post('/api/sync/pull', async (req, res) => {
 // The laptop says every few seconds that it is doing the work, so the Pi leaves the
 // background work (cards, events) to it; ?release=1 when it hands over.
 app.post('/api/sync/lease', (req, res) => {
-  if (req.query.protocol !== '1' && req.query.release !== '1') {
+  if (legacyTalosEnabled() && req.query.protocol !== '1' && req.query.release !== '1') {
     try { link.setBuildPeer(true); } catch { /* an active build retains its lease */ }
   }
   link.takeLease(req.query.release !== '1');
@@ -268,6 +272,10 @@ app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) 
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
 registerAttachments(app,express.json({limit:'16kb'}),store);
+app.use('/api/talos', (req, res, next) => {
+  if (!legacyTalosEnabled() && req.method === 'POST') return res.status(410).json({ error: TALOS_RETIRED });
+  next();
+});
 app.use('/api', (req, res, next) => (link.isRemote() ? link.passOn(req, res) : next()));
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
@@ -276,7 +284,7 @@ const BIG = new Set(['/api/uploads', '/api/speech/hear']);
 const uploadJson = express.json({ limit: '36mb' });
 app.use((req, res, next) => (BIG.has(req.path) ? uploadJson : smallJson)(req, res, next));
 
-app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, owner: ownsBuilds(), plans: talos.overview(), policy: mergePolicy() }));
+app.get('/api/talos/plans', (req, res) => res.json({ version: version.commit, retired: !legacyTalosEnabled(), owner: ownsBuilds(), plans: talos.overview(), policy: mergePolicy() }));
 app.post('/api/talos/policy', (req, res) => {
   try { res.json(updatePolicy(req.body || {})); }
   catch (err) { res.status(409).json({ error: err.message }); }
@@ -310,7 +318,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // `local` says whether the browser runs on the same computer as the app. Opening a file
 // in another program only makes sense there.
 function publicConfig(req) {
-  return { threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, local: isLocal(req) };
+  return { legacyTalos: legacyTalosEnabled(), threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, local: isLocal(req) };
 }
 
 function connections(req) {
@@ -821,7 +829,7 @@ const lockWaitsFor = () => [
 ];
 // The hold (hold.js): what still runs on this computer besides the holder and its stack.
 const holdWaitsFor = (exempt) => [
-  ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
+  ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && (legacyTalosEnabled() || !fenced(t)) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
   ...(extraction.extractionStatus().running ? [{ title: 'the brain update' }] : []),
   ...(cards.cardsStatus().running ? [{ title: 'the card run' }] : []),
   ...(days.reportsRunning() ? [{ title: 'the daily report' }] : []),
@@ -1388,7 +1396,7 @@ cards.setMayRun(link.mayRunBackground);
 // computer that does the work then.
 runner.watchHolds(link.mayRunBackground);
 stack.watch(link.mayRunBackground);
-setInterval(async () => {
+if (legacyTalosEnabled()) setInterval(async () => {
   if (!link.mayRunBackground() || !brain.brainStatus().ready) return;
   try { await talos.pump(runner.sendMessage, { isRunning: runner.isRunning }); }
   catch (err) { log('Talos: ' + err.message); }
@@ -1451,7 +1459,7 @@ setInterval(settle, Number(config.settleMs) || 60_000).unref?.();
 setTimeout(() => {
   if (!link.mayRunBackground()) return;
   for (const t of store.listThreads()) {
-    if (t.artifactsPruned || t.state === 'working') continue;
+    if (t.artifactsPruned || t.state === 'working' || (!legacyTalosEnabled() && fenced(t))) continue;
     try { store.pruneArtifacts(t.id); } catch (err) { log(`could not tidy the files of thread ${t.id}: ${err.message}`); }
   }
 }, 8_000).unref?.();

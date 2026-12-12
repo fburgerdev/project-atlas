@@ -437,7 +437,8 @@ const pinPlace = (t) => t.pinAt ?? t.event?.start ?? t.createdAt ?? 0;
 // Two kinds, kept apart: events always first and always by date (their order is the
 // information, like a calendar's), then the threads he pinned, in the order he gave them.
 const pinnedEvents = () => all().filter((t) => isPinned(t) && t.event && t.state !== 'done').sort((a, b) => a.event.start - b.event.start);
-const pinnedThreads = () => all().filter((t) => !t.talosWaiting && isPinned(t) && !t.event && t.state !== 'done').sort((a, b) => pinPlace(a) - pinPlace(b));
+const waitingForTalos = t => S.config?.legacyTalos && Boolean(t?.talosWaiting);
+const pinnedThreads = () => all().filter((t) => !waitingForTalos(t) && isPinned(t) && !t.event && t.state !== 'done').sort((a, b) => pinPlace(a) - pinPlace(b));
 const pinned = () => [...pinnedEvents(), ...pinnedThreads()];
 // A pin of his own whose last turn he has not seen yet: one acknowledge-only line at the
 // top of Next up (server/pings.js). In Focus on one project, only that project's.
@@ -467,7 +468,7 @@ function isLater(t, focus = focusNow()) {
   if (focus?.scope === 'project') return !(focus.members?.length ? focus.members : [focus.project]).includes(t.project);
   return isAppThread(t);
 }
-const later = () => (focusOn() ? all().filter((t) => t.state === 'ready' && !t.talosWaiting && !isPinned(t) && isLater(t)).sort((a, b) => a.queuedAt - b.queuedAt) : []);
+const later = () => (focusOn() ? all().filter((t) => t.state === 'ready' && !waitingForTalos(t) && !isPinned(t) && isLater(t)).sort((a, b) => a.queuedAt - b.queuedAt) : []);
 // Mark a thread "Later" (true) or "keep in focus" (false). The mark stays, also once he
 // writes in the thread, until he flips it.
 async function setLater(t, value) {
@@ -477,13 +478,13 @@ async function setLater(t, value) {
   } catch (err) { toast(err.message); }
 }
 function inbox() {
-  const ready = all().filter((t) => t.state === 'ready' && !t.talosWaiting && !isPinned(t) && !(focusOn() && isLater(t))).sort((a, b) => a.queuedAt - b.queuedAt);
+  const ready = all().filter((t) => t.state === 'ready' && !waitingForTalos(t) && !isPinned(t) && !(focusOn() && isLater(t))).sort((a, b) => a.queuedAt - b.queuedAt);
   const pos = new Map(S.queue.order.map((id, i) => [id, i]));
   return ready.sort((a, b) => (pos.get(a.id) ?? 1e6) - (pos.get(b.id) ?? 1e6));
 }
-const working = () => all().filter((t) => t.talosWaiting || (t.state === 'working' && !isPinned(t))).sort((a, b) => a.updatedAt - b.updatedAt);
+const working = () => all().filter((t) => waitingForTalos(t) || (t.state === 'working' && !isPinned(t))).sort((a, b) => a.updatedAt - b.updatedAt);
 // Done lists only what is not in the brain yet: a brain update archives the rest.
-const done = () => all().filter((t) => !t.talosWaiting && t.state === 'done' && t.kind !== 'card' && !t.archived && !t.deferred).sort((a, b) => (b.doneAt || b.updatedAt) - (a.doneAt || a.updatedAt));
+const done = () => all().filter((t) => !waitingForTalos(t) && t.state === 'done' && t.kind !== 'card' && !t.archived && !t.deferred).sort((a, b) => (b.doneAt || b.updatedAt) - (a.doneAt || a.updatedAt));
 const nextReady = (exceptId) => inbox().find((t) => t.id !== exceptId) || null;
 const isUnfiled = (t) => t.kind !== 'card' && (t.lastUserAt || 0) > (t.extractedCount || 0);
 
@@ -550,7 +551,7 @@ function railItem(t) {
   else if (t.state === 'working' && t.held) sub = `${t.held.kind && t.held.kind !== 'limit' ? 'Carries on by itself' : 'Held: carries on'} at ${holdClock(t.held.until)}${t.doneAfter ? ', closes when finished' : ''}`;
   else if (t.state === 'working') sub = `${t.activity || 'Working'}${t.activityAt && Date.now() - t.activityAt > 60_000 ? ` · ${ago(t.activityAt)}` : ''}${t.doneAfter ? ', closes when finished' : ''}`;
   // Cut off by a restart of the app: no error of the turn, and it carries on by itself.
-  else if (t.talosWaiting) sub = t.talosStep || 'Talos is working';
+  else if (waitingForTalos(t)) sub = t.talosStep || 'Talos is working';
   else if (t.state === 'ready' && t.interrupted) sub = 'Restarted mid-turn · carries on by itself';
   else if (t.state === 'ready') sub = t.error ? 'Stopped with an error' : `waiting ${ago(t.queuedAt)}`;
   else sub = isUnfiled(t) ? 'not in the brain yet' : 'in the brain, archived with the next update';
@@ -622,7 +623,7 @@ function queueLists() {
       ? h('span', { class: 'looking' }, h('span', { class: 'pulse' }), 'Looking for opportunities')
       : h('button', { class: 'link', type: 'button', onclick: () => api('POST', '/api/cards/make', {}).catch((e) => toast(e.message)) }, 'Look for opportunities')),
   ], null, 'queue'));
-  if (busy.length) parts.push(section('Working', busy.length, busy.map(t => t.talosWaiting && t.talosLatest
+  if (busy.length) parts.push(section('Working', busy.length, busy.map(t => waitingForTalos(t) && t.talosLatest
     ? h('div', {class: 'talos-working-row'}, railItem(t), h('a', {class: 'link', href: '/talos/#' + encodeURIComponent(t.talosLatest), 'aria-label': 'Open ' + t.title + ' in Talos'}, 'Talos'))
     : railItem(t))));
   const toggle = closed.length ? h('button', { class: 'link', type: 'button', onclick: () => { S.showDone = !S.showDone; renderRail(); } }, S.showDone ? 'Hide' : 'Show') : null;
@@ -2010,7 +2011,7 @@ function renderHead() {
   } else if (t.state === 'ready' && t.kind === 'event' && t.event) {
     status = h('span', { class: 'status status-ready' }, `${eventPhase(t.event)} · ${eventWhen(t.event)}${t.event.where ? ` · ${t.event.where}` : ''}`);
   } else if (t.state === 'ready') {
-    status = h('span', { class: 'status status-ready' }, t.talosWaiting ? 'Waiting for Talos' : 'Waiting for you');
+    status = h('span', { class: 'status status-ready' }, waitingForTalos(t) ? 'Waiting for Talos' : 'Waiting for you');
     // Stopped with an error: one click runs it once more, from where it stopped.
     if (t.error) {
       actions.push('retry', h('button', {
@@ -2055,7 +2056,7 @@ function renderHead() {
   if (files.length) {
     actions.push('files', h('button', { class: 'btn btn-quiet', type: 'button', onclick: toggleFiles }, `${files.length} ${files.length === 1 ? 'file' : 'files'} `, kbdFor('files')));
   }
-  if (t.talosLatest || t.talosPlan) actions.push('talos', h('a', { class: 'btn btn-quiet', href: '/talos/#' + encodeURIComponent(t.talosLatest || t.talosPlan) }, 'Open in Talos'));
+  if (t.talosLatest || t.talosPlan) actions.push('talos', h('a', { class: 'btn btn-quiet', href: '/talos/#' + encodeURIComponent(t.talosLatest || t.talosPlan) }, S.config.legacyTalos ? 'Open in Talos' : 'Talos history'));
   if (t.kind !== 'card' && t.repo) {
     const shortName = t.repo.split('/').pop();
     actions.push('repo', h('button', { class: `btn btn-quiet repo-btn${S.panel?.kind === 'repo' ? ' is-on' : ''}`, type: 'button', title: `This thread works in ${t.repo}${t.repoBranch ? ` on ${t.repoBranch}` : ''}`, onclick: toggleRepo },
@@ -3113,7 +3114,8 @@ async function showRepo(panel) {
   // The buttons: nothing leaves the machine without them.
   const busy = t.state === 'working' || Boolean(st.holder);
   const actions = h('div', { class: 'repo-actions' });
-  if (busy) actions.append(h('p', { class: 'panel-note' }, 'Buttons come back when Claude’s turn ends.'));
+  if (st.talosRetired) actions.append(h('p', { class: 'panel-note' }, 'Talos is retired. This branch is available for inspection.'));
+  else if (busy) actions.append(h('p', { class: 'panel-note' }, 'Buttons come back when Claude’s turn ends.'));
   else if (st.ahead || st.uncommitted) {
     actions.append(
       h('button', { class: 'btn', type: 'button', onclick: async (e) => {
@@ -3227,9 +3229,16 @@ async function showArtifact(panel) {
     }
   }
   let text = null;
-  if (isText) {
-    tools.push(h('button', { class: 'btn btn-quiet', type: 'button', onclick: async () => { try { await copyFilled(text ?? ''); toast('Copied.'); } catch (err) { toast(err.message || 'Could not copy.'); } } }, 'Copy'));
-  }
+  const copy = isText ? h('button', { class: 'btn btn-quiet', type: 'button', disabled: true, onclick: async () => {
+    if (text === null) return;
+    try {
+      if (ext === 'md' && !info?.mail) await navigator.clipboard.writeText(text);
+      else await copyFilled(text);
+      toast('Copied.');
+    }
+    catch (err) { toast(err.message || 'Could not copy.'); }
+  } }, 'Copy') : null;
+  if (copy) tools.push(copy);
   if (S.config.local) tools.push(h('button', { class: 'btn btn-quiet', type: 'button', title: 'Open with the program your computer uses for this kind of file', onclick: () => api('POST', `/api/threads/${threadId}/artifact/open`, { name }).catch((e) => toast(e.message)) }, 'Open in app'));
   tools.push(h('a', { class: 'btn btn-quiet', href: `${url}&download=1` }, 'Download'));
   const saveButton = h('button', { type: 'button', class: 'btn btn-quiet', hidden: isText,
@@ -3242,8 +3251,11 @@ async function showArtifact(panel) {
 
   try {
     if (isText) {
-      text = await (await fetch(url)).text();
+      const response = await fetch(url);
+      if (!response.ok) throw Error('Artifact request failed (' + response.status + ').');
+      text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
       if (S.panel !== panel) return;
+      copy.disabled = false;
       saveButton.hidden = Boolean(parseMail(text));
       // A mail is shown without its header lines; they are on the card.
       const shown = (t) => {
@@ -5259,7 +5271,7 @@ function onThread(t) {
   // A pin he is sitting in while Claude finishes: he sees the reply there, so no ping.
   if (t.ping && t.id === S.current && !S.pad && !document.hidden) clearPing(t);
   if (t.id === S.current && !S.pad) {
-    if (!before || before.state !== t.state || before.talosLatest !== t.talosLatest || before.talosWaiting !== t.talosWaiting || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
+    if (!before || before.state !== t.state || before.talosLatest !== t.talosLatest || waitingForTalos(before) !== waitingForTalos(t) || before.sessionProvider !== t.sessionProvider || JSON.stringify(before.runningTier) !== JSON.stringify(t.runningTier) || before.title !== t.title || before.archived !== t.archived || before.project !== t.project || before.repo !== t.repo || before.repoBranch !== t.repoBranch || JSON.stringify(before.stack || null) !== JSON.stringify(t.stack || null)) {
       const editing = document.activeElement?.classList.contains('thread-title');
       if (!editing) renderHead();
     }
@@ -5277,7 +5289,7 @@ function onThread(t) {
   const here = S.current && !S.pad ? S.threads.get(S.current) : null;
   if (t.stackOf && t.id !== S.current && here && (here.id === t.stackOf || here.stackOf === t.stackOf) && (!before || before.taskState !== t.taskState || before.state !== t.state)) renderHead();
   // On the empty screen with nothing typed, the first thread to finish opens by itself.
-  const arrived = t.state === 'ready' && !t.talosWaiting && (!before || before.state === 'working' || before.talosWaiting);
+  const arrived = t.state === 'ready' && !waitingForTalos(t) && (!before || before.state === 'working' || waitingForTalos(before));
   // A pinned event or a thread waiting for later is not in the queue: nothing opens then.
   const firstUp = inbox()[0];
   if (arrived && firstUp && S.current === null && !S.pad && !els.input.value.trim() && !S.newProject) openThread(firstUp.id, { byQueue: true });

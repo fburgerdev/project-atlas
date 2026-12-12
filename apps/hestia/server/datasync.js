@@ -44,6 +44,7 @@ export const IGNORE = [
   '/cards/state.json',
   '/uploads-pending/',
   '/repos/',
+  '/repo-inspection/',
   '/worktrees/',
   '/shared/',
   '/threads/*/work/',

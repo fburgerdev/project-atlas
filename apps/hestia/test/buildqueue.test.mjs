@@ -13,6 +13,8 @@ import { ledger, setBuildOwner } from '../server/buildguard.js';
 import { git } from '../server/git.js';
 import { inspect } from '../server/buildqueue.js';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 const repo = 'fburgerdev/project-atlas';
 const cfg = { fake: true, repoBase: path.join(DATA_DIR, 'hub'), ci: { pollMs: 5, startMs: 120 }, autoMerge: true };
 const remote = path.join(cfg.repoBase, repo + '.git');

@@ -404,6 +404,18 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     text += await say('The filled form is in **Formular ausgefüllt.pdf**.');
   }
 
+  if (/PLAN-EXPORT-TEST/.test(prompt) && artifactsDir) {
+    await repoTools.inspect({file: 'entry.mjs'});
+    const file = path.join(artifactsDir, 'clock-plan.md');
+    const revision = fs.existsSync(file);
+    const check = revision ? 'Check both clock offsets.' : 'Check the local clock offset.';
+    fs.writeFileSync(file, '# Implement the clock in fburgerdev/project-atlas\r\n\r\nThe timeline needs a reliable local clock.\r\n\r\nStart in entry.mjs. Keep the existing clock API.\r\n\r\nAccept offsets on either side of UTC. Run the clock tests. ' + check + '  \r\n');
+    onEvent?.({ type: 'tool-input', name: revision ? 'Edit' : 'Write', input: { file_path: file } });
+    onEvent?.({ type: 'tool-result' });
+    const text = await say('Open clock-plan.md and use Copy to hand it to Codex.');
+    return { sessionId, text, finalText: text, error: '', aborted: false };
+  }
+
   if (/COPY-TEST/.test(prompt) && artifactsDir) {
     // A file a command copied into the artifacts folder, and one only claimed (served.js).
     fs.mkdirSync(artifactsDir, { recursive: true });

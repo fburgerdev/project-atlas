@@ -12,6 +12,7 @@
 // rewrites queue/profile.md from that log. He can read and correct the profile.
 
 import crypto from 'node:crypto';
+import { waitingForTalos } from './buildguard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, log } from './config.js';
@@ -62,7 +63,7 @@ export function reloadQueue() {
 // app started, or for a project's focus everything of other projects.
 const waiting = () => {
   const focus = focusNow();
-  return store.listThreads().filter((t) => t.state === 'ready' && !t.talosWaiting && !t.hidden && !store.isPinned(t) && !(focus && store.isLater(t, focus))).sort((a, b) => a.queuedAt - b.queuedAt);
+  return store.listThreads().filter((t) => t.state === 'ready' && !waitingForTalos(t) && !t.hidden && !store.isPinned(t) && !(focus && store.isLater(t, focus))).sort((a, b) => a.queuedAt - b.queuedAt);
 };
 
 const requeuedLately = (t) => t.requeuedAt > Date.now() - (Number(config.queue.requeueMinutes) || 20) * 60_000;

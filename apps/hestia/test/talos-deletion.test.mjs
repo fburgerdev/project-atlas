@@ -5,6 +5,8 @@ import { ledger, setBuildOwner } from '../server/buildguard.js';
 import { overview, propose, pump, action } from '../server/talos.js';
 import { approval } from '../../talos/plans.mjs';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('delete before dispatch holds dependents until waived, dispatch before delete protects work', async () => {
   const source = store.createThread({ title: 'Planning' });
   const draft = propose(source, { repo: 'o/r', title: 'A', markdown: '# A', scopes: ['a'] });

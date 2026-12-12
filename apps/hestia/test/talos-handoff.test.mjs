@@ -11,8 +11,10 @@ import { toSdkServers } from '../server/providers/claude.js';
 import { toDynamicTools } from '../server/providers/codexthread.js';
 import { initQueue, queueOrder } from '../server/queue.js';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('both providers expose the same Markdown handoff to an ordinary chat', async () => {
-  const app = await buildAppServer({ repoTools: { handoff: args => args.title } });
+  const app = await buildAppServer({ repoTools: { plans: () => [], handoff: args => args.title } });
   const claude = await toSdkServers({ app });
   assert.ok(claude.app.instance._registeredTools.implement_markdown);
   const codex = toDynamicTools({ app });

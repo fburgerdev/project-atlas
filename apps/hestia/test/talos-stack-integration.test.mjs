@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { git } from '../server/git.js';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('assigned builder integrates and reviews completed stacks locally', async t => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stack-integration-'));
   process.env.APP_AI_DATA = path.join(tmp, 'data');

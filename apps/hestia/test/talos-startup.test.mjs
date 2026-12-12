@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { freePort, until } from './helpers.mjs';
 import { git } from '../server/git.js';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('real startup fences held legacy retries on two restarts; HTTP build hands off a displayed proposal once', async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'talos-startup-'));
   const root = fileURLToPath(new URL('../', import.meta.url));

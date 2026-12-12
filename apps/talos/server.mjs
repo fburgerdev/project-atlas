@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, incomingOperation, children } from './inspector.mjs';
+import { legacyTalosEnabled, TALOS_RETIRED } from './retirement.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { privateRequest } from '../atlas/client/private-request.mjs';
@@ -82,6 +83,7 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
       if (req.method === 'POST') {
         if ((req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) ||
           ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return error(403, 'Same origin required.');
+        if (!legacyTalosEnabled()) return error(410, TALOS_RETIRED);
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return error(415, 'JSON required.');
         const chunks = [];
         let size = 0;
@@ -93,9 +95,15 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
         try { payload.request = JSON.parse(body); } catch { /* The executor validates the original bytes. */ }
       }
       const up = await forward(id,req.method,url.pathname,body,payload);
+      let response = up.text;
+      if (req.method === 'GET' && up.status === 200) {
+        const data = JSON.parse(response);
+        const retired = !legacyTalosEnabled() || data.retired === true;
+        response = JSON.stringify({ ...data, retired, owner: !retired && data.owner });
+      }
       res.writeHead(up.status, { 'Content-Type': 'application/json' });
-      res.end(up.text);
-    } catch { error(502, 'The Hestia executor is unavailable. Check its running revision and device handover.'); }
+      res.end(response);
+    } catch { error(502, 'The Hestia plan inventory is unavailable.'); }
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

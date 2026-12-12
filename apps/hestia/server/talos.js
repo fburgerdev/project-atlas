@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { legacyTalosEnabled, TALOS_RETIRED } from '../../talos/retirement.mjs';
 import { log } from './config.js';
 import * as store from './store.js';
 import * as repos from './repos.js';
@@ -8,11 +9,12 @@ import * as ship from './ship.js';
 import { mergePolicy, effectivePolicy } from './talos-policy.js';
 import { git, gitOk } from './git.js';
 import { ledger, ownsBuilds, legacyBuilder } from './buildguard.js';
-import { importLegacy, inspectLegacy, witness } from './talos-migration.js';
+import { importLegacy, inspectLegacy, legacyQueuePlans, witness } from './talos-migration.js';
 import { acceptReplacement, approval, missing, needsHuman, record, terminal } from '../../talos/plans.mjs';
 import { deletable, deleteQueued, waiveDeleted } from '../../talos/plans.mjs';
 
 function owner() {
+  if (!legacyTalosEnabled()) throw Error(TALOS_RETIRED);
   if (!ownsBuilds()) throw Error('Talos is waiting for the build owner. Check the laptop/Pi handover.');
 }
 function mutate(id, fn) {
@@ -59,6 +61,7 @@ function acknowledge(source, p) {
 
 // Thread state continues to describe the Hestia turn. Only routing follows Talos.
 export function reconcileSource(sourceId, plans = ledger.read()) {
+  if (!legacyTalosEnabled()) return;
   const thread = store.getThread(sourceId);
   if (!thread) return;
   const rows = plans.filter(p => p.source === sourceId && p.status !== 'deleted');
@@ -124,10 +127,15 @@ function readyToMerge(plan, builder) {
 export function inventory() {
   const plans = ledger.read();
   const policy = mergePolicy();
-  return plans.map(p => {
+  const ids = new Set(plans.map(p => p.id));
+  const preserved = legacyTalosEnabled() ? [] : store.listThreads()
+    .filter(t => t.kind === 'build-queue')
+    .flatMap(q => legacyQueuePlans(q, { historical: true }))
+    .filter(p => !ids.has(p.id));
+  return [...plans, ...preserved].map(p => {
     const builder = store.getThread(p.builder);
     const effective = effectivePolicy(p.repo, policy);
-    const canMerge = effective === 'manual' && readyToMerge(p, builder) && !ship.isShipping(builder.id);
+    const canMerge = legacyTalosEnabled() && effective === 'manual' && readyToMerge(p, builder) && !ship.isShipping(builder.id);
     const worker = t => ({ id: t.id, title: t.title, branch: t.repoBranch || t.talosBranch, step: t.activity || t.taskState || t.state });
     const waiting = missing(p, plans);
     const replaced = waiting.filter(id => plans.find(d => d.id === id)?.replacedBy);
@@ -149,7 +157,7 @@ export function inventory() {
 
     } else if (needsHuman(p)) { reason = p.step; next = 'Florian'; }
     else if (terminal(p)) next = 'Complete';
-    return { ...p, step, reason, next, waiting, replaced, deleted, canDelete: deletable(p), effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
+    return { ...p, step, reason, next, waiting, replaced, deleted, canDelete: legacyTalosEnabled() && deletable(p), effectivePolicy: effective, canMerge, branch: builder?.repoBranch || p.branch || p.legacy?.branch,
       workers: store.listThreads().filter(t => t.id === p.builder || (p.builder && t.stackOf === p.builder)).map(worker) };
   });
 }
@@ -157,7 +165,7 @@ export function overview() {
   const plans = inventory();
   const drafts = store.listThreads().filter(t => t.talosDraft && !plans.some(p => p.approval === t.talosDraft.id)).map(t => ({
     ...t.talosDraft, source: t.id, status: 'draft', step: 'Saved draft', next: 'Florian',
-    dependencies: t.talosDraft.proposed || [], waiting: [], replaced: [], deleted: [], workers: [], activity: [], canDelete: true,
+    dependencies: t.talosDraft.proposed || [], waiting: [], replaced: [], deleted: [], workers: [], activity: [], canDelete: legacyTalosEnabled(),
   }));
   return [...drafts, ...plans];
 }
@@ -191,6 +199,7 @@ export function report(id, status, step, detail) {
   });
 }
 export async function integrateStack(id) {
+  owner();
   const { repo, stack } = store.getThread(id) || {};
   if (!stack || !repo || stack.repo !== repo) throw Error('Open the assigned stack repository first.');
   return repos.withMergeLock(repo, stack.branch, async () => {
@@ -225,6 +234,7 @@ export async function integrateStack(id) {
 }
 
 export async function finish(id, review) {
+  owner();
   const b = store.getThread(id);
   if (!b?.talosPlan || !b.repoBranch || !repos.holds(b.repo, id)) throw Error('Open the assigned builder worktree first.');
   if (store.listThreads().some(t => t.stackOf === id && ['queued','running','stuck'].includes(t.taskState))) throw Error('Integrate outstanding workers first.');
