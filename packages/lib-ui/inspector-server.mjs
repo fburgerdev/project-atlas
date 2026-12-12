@@ -116,10 +116,16 @@ export function createInspector({ catalog, directory, children = async () => [],
       rows.push(row);
       if (rows.length > limit) rows.shift();
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-      const tmp = file + '.' + randomUUID();
+      const tmp = file + '.' + randomUUID() + '.tmp';
       try {
         await fs.writeFile(tmp, JSON.stringify(rows), {mode:0o600});
-        await fs.rename(tmp, file);
+        for (let attempt = 1; ; attempt++) {
+          try { await fs.rename(tmp, file); break; }
+          catch (error) {
+            if (attempt === 3 || !['EBUSY','EACCES','EPERM'].includes(error.code)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 25 * attempt));
+          }
+        }
       } finally { await fs.rm(tmp, {force:true}); }
     }).catch(() => onError('Inspector history write failed'));
   }

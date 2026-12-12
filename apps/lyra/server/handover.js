@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.js';
 import { migrate as library } from './library.js';
@@ -118,6 +119,50 @@ function portable(state) {
   } finally { fs.rmSync(stage, { recursive:true, force:true }); }
 }
 export const captureLyra = dir => portable(readState(dir));
+
+export function inspectLyraLibrary(dir) {
+  checkDirectory(dir);
+  const credentials = readLogin(dir);
+  const state = readState(dir, credentials);
+  const bytes = state && Buffer.from(portable(state)[fileName], 'base64');
+  const snapshot = bytes && createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  return { snapshot, login: Boolean(credentials.spotify_tokens?.refresh?.trim?.()) };
+}
+
+// Standbys retain their old files outside the checkout. Only a local login
+// is needed until a verified handover delivers the owner's database.
+export function prepareLyraStandby(sources, destination, accepted, backup) {
+  const dirs = [...new Set([destination, ...sources])];
+  const inspected = dirs.map(dir => ({ dir, ...inspectLyraLibrary(dir) }));
+  const source = inspected.find(row => row.login);
+  if (!source && !backup) throw new Error('Standby requires a private Spotify login');
+  if (!source) checkLyraCredentials(backup);
+  const login = readLogin(source?.dir || backup);
+  if (!login.spotify_tokens) readState(source.dir, login);
+  if (inspected[0].snapshot && inspected[0].snapshot !== accepted) {
+    const backup = fs.mkdtempSync(path.join(stagingParent(destination), '.lyra-preserved-'));
+    fs.renameSync(destination, path.join(backup, 'library'));
+    try { writeStandbyLogin(destination, login); }
+    catch (error) {
+      if (!fs.existsSync(path.join(destination, privateFile))) {
+        if (fs.existsSync(destination)) fs.rmdirSync(destination);
+        fs.renameSync(path.join(backup, 'library'), destination);
+      }
+      throw error;
+    }
+  } else if (!readLogin(destination).spotify_tokens) writeStandbyLogin(destination, login);
+  checkLyraCredentials(destination);
+}
+
+function writeStandbyLogin(destination, login) {
+  fs.mkdirSync(destination, {recursive:true, mode:0o700});
+  const stage = fs.mkdtempSync(path.join(stagingParent(destination), '.lyra-login-'));
+  try {
+    const file = path.join(stage, privateFile);
+    fs.writeFileSync(file, JSON.stringify(login), {mode:0o600, flush:true});
+    fs.renameSync(file, path.join(destination, privateFile));
+  } finally { fs.rmSync(stage, {recursive:true, force:true}); }
+}
 
 function decode(files) {
   if (JSON.stringify(Object.keys(files)) !== JSON.stringify([fileName])) throw new Error('Invalid Lyra snapshot files');

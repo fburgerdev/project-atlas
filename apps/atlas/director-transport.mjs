@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { privateRequest } from './client/private-request.mjs';
+import { hubEndpoint } from './peer-routes.mjs';
 
 const opName = /^[a-z][a-z0-9-]{0,40}$/;
 function httpConfig(peer) {
@@ -71,7 +72,7 @@ export function createDirectorTransport({device, peers, httpPeer = () => null, s
       if (!target) throw new Error('No trusted transport to director peer');
       return viaSsh(target,device,op,body,execute);
     }
-    const result = await fetchImpl(new URL('/api/director/peer/' + op,peer.url), {
+    const result = await fetchImpl(hubEndpoint(peer.url,'api/director/peer/'+op), {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(30000),
       headers:{'Content-Type':'application/json', 'X-Atlas-Device':device, Authorization:'Bearer ' + peer.token},
       body:JSON.stringify(body),

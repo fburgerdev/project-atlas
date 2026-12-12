@@ -1,4 +1,4 @@
-// Only root HTTPS Serve handlers bound to this Hub's own loopback services
+// Only HTTPS Serve handlers bound to this Hub's own loopback services
 // are usable across devices. A Funnel endpoint is public and is excluded.
 export function publishedServices(status, dns, services) {
   const result = Object.create(null);
@@ -9,15 +9,30 @@ export function publishedServices(status, dns, services) {
     if (authority !== host + ':' + port || host.toLowerCase() !== dns.toLowerCase() ||
         !Number.isInteger(port) || port < 1 || port > 65535 ||
         status.TCP?.[port]?.HTTPS !== true || status.AllowFunnel?.[authority]) continue;
-    if (Object.keys(web?.Handlers || {}).length !== 1) continue;
-    const target = web?.Handlers?.['/']?.Proxy;
-    const match = /^http:\/\/(?:127\.0\.0\.1|localhost):([0-9]+)\/?$/.exec(target);
-    if (!match) continue;
-    for (const [name, localPort] of Object.entries(services)) {
-      if (localPort === Number(match[1])) result[name] = new URL('https://' + authority).href;
+    const handlers = Object.entries(web?.Handlers || {});
+    for (const [mount, handler] of handlers) {
+      if (!validMount(mount)) continue;
+      const base = mount.replace(/\/?$/,'/');
+      if (handlers.some(([other]) => other !== mount && other.startsWith(base))) continue;
+      const match = /^http:\/\/(?:127\.0\.0\.1|localhost):([0-9]+)\/?$/.exec(handler?.Proxy);
+      if (!match) continue;
+      for (const [name, localPort] of Object.entries(services)) {
+        if (localPort === Number(match[1])) result[name] = new URL(base,'https://' + authority).href;
+      }
     }
   }
   return result;
+}
+
+export function validMount(value) {
+  return /^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]*$/.test(value) &&
+    !value.split('/').some(part => part === '.' || part === '..');
+}
+
+export function hubEndpoint(base, route) {
+  const url = new URL(base);
+  url.pathname = url.pathname.replace(/\/?$/,'/') + route;
+  return url;
 }
 
 export async function locateHub(device, candidates, request = fetch) {
@@ -26,8 +41,8 @@ export async function locateHub(device, candidates, request = fetch) {
     try {
       const url = new URL(address);
       if (url.protocol !== 'https:' || url.hostname !== device.dns || url.username || url.password ||
-          url.pathname !== '/' || url.search || url.hash) continue;
-      const reply = await request(new URL('/api/hub/identity',url), {
+          !validMount(url.pathname) || url.search || url.hash) continue;
+      const reply = await request(hubEndpoint(url,'api/hub/identity'), {
         redirect:'error',signal:AbortSignal.timeout(2000)
       });
       if (!reply.ok || !reply.headers.get('content-type')?.includes('application/json')) {

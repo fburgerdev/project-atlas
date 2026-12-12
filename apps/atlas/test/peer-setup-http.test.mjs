@@ -33,7 +33,12 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
       ...(paired && {lyraPeer:{initialOwner:'laptop',credentialsDir:path.join(data,'private-login')}}),
       repo:path.join(data,'checkout')
     }));
-    await fs.writeFile(path.join(data,'fixture-serve.json'),JSON.stringify({TCP:{443:{HTTPS:true}},Web:{}}));
+    const status = {TCP:{443:{HTTPS:true}},Web:{}};
+    if (id === 'pi') {
+      status.TCP[8443] = {HTTPS:true};
+      status.Web['pi.test.ts.net:8443'] = {Handlers:{'/hub/':{Proxy:'http://127.0.0.1:'+ports.pi}}};
+    }
+    await fs.writeFile(path.join(data,'fixture-serve.json'),JSON.stringify(status));
   }
   async function boot(id) {
     const other = ids.find(v => v !== id);
@@ -72,7 +77,7 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
     const res = await setup(source,target);
     const reply = await res.json();
     assert.equal(res.status,200,JSON.stringify(reply));
-    assert.deepEqual(reply,{device:target,services:{atlas:'https://'+target+'.test.ts.net:8443/'}});
+    assert.deepEqual(reply,{device:target,services:{atlas:'https://'+target+'.test.ts.net:8443/'+(target === 'pi' ? 'hub/' : '')}});
   }
   const identity = await (await fetch(peerBase+'/api/hub/identity')).json();
   assert.deepEqual(identity,{device:'pi',dns:'pi.test.ts.net',protocol:'atlas-hub-v1'});

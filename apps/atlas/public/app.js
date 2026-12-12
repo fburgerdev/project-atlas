@@ -114,6 +114,21 @@ const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
 let lyraPreparationError = '';
+async function showLyraChoices(button,choices) {
+  const {lyraAdoptionChoices} = await import('./lyra-adoption.js');
+  const container = button.parentElement;
+  container.dataset.lyraChoices = '';
+  lyraAdoptionChoices(container,choices,(selected,clicked) => adoptExistingLyra(clicked,selected));
+}
+async function adoptExistingLyra(button, choice) {
+  button.disabled = true;
+  try {
+    const result = await post('/api/handovers/adopt-existing-lyra', {choice});
+    if (result.choices) await showLyraChoices(button,result.choices);
+    else await load(true);
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+}
 function handoverCard(app) {
   const peerButtons = live.handovers?.lyra && app.path?.split('/')[1] === 'lyra'
     ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Install on ${esc(deviceName(id))}</button>`).join('')
@@ -124,7 +139,9 @@ function handoverCard(app) {
   const owner = live.handovers?.owners?.[app.path?.split('/')[1]];
   const installed = lyra ? lyra.prepared : app.installs?.some(i => i.device === local);
   const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
-  return status + handoverStatus(app) + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
+  const adoption = lyra && live.handovers.peers.length === 1
+    ? '<div class="row"><button data-lyra-adopt>Adopt existing Lyra</button></div>' : '';
+  return status + handoverStatus(app) + adoption + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
 }
 
 function handoverStatus(app) {
@@ -1028,10 +1045,19 @@ document.addEventListener('click', (e) => {
   if (d.setupPeer) {
     b.disabled = true;
     return post('/api/handovers/setup', {target:d.setupPeer})
-      .then(() => toast('Peer identity and routes verified'))
+      .then(async ({adoption}) => {
+        if (adoption?.choices) {
+          await showLyraChoices(b,adoption.choices);
+          return;
+        }
+        if (adoption?.error) toast('Peer ready. Lyra: '+adoption.error,true);
+        else toast(adoption?.owner ? 'Peer ready. Lyra adopted on '+deviceName(adoption.owner) : 'Peer identity and routes verified');
+        await load(true);
+      })
       .catch(error => toast(error.message,true))
-      .finally(() => { b.disabled = false; load(true).catch(() => {}); });
+      .finally(() => { b.disabled = false; });
   }
+  if (d.lyraAdopt !== undefined) return adoptExistingLyra(b);
   if (d.directorTarget || d.directorRetry !== undefined) {
     b.disabled = true;
     const target = d.directorTarget;
@@ -1170,4 +1196,5 @@ if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn)
   history.replaceState(null, '', signinReturn);
 if (gmailRoute(location.hash)) gmail.refresh();
 load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) viewBody.innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
-setInterval(() => { if (!dlg.open) load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);
+setInterval(() => { if (!dlg.open && !$('[data-lyra-choices]') && !$('[data-setup-peer]:disabled'))
+  load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);

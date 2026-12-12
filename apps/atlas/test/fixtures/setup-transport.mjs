@@ -31,7 +31,7 @@ cp.execFile = (bin,args,options,callback) => {
     queueMicrotask(() => callback(null,JSON.stringify(value),''));
     return;
   }
-  if (process.env.ATLAS_FIXTURE_REAL_GIT && (bin === 'git' || [process.env.ATLAS_AGE,process.env.ATLAS_AGE_KEYGEN].includes(bin)))
+  if (process.env.ATLAS_FIXTURE_REAL_GIT && (['git','systemctl'].includes(bin) || [process.env.ATLAS_AGE,process.env.ATLAS_AGE_KEYGEN].includes(bin)))
     return execute(bin,args,options,callback);
   queueMicrotask(() => callback(Error('Fixture command unavailable'),'',''));
 };
@@ -44,9 +44,10 @@ globalThis.fetch = (input,init) => {
   const url = new URL(input);
   if (url.hostname === dns(OTHER)) {
     const status = JSON.parse(fs.readFileSync(path.join(OTHER_DATA,'fixture-serve.json')));
-    const upstream = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers?.['/']?.Proxy;
-    if (!upstream) return Promise.resolve(new Response('Other service',{status:404}));
-    return request(new URL(url.pathname+url.search,upstream),init);
+    const handlers = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers || {};
+    const mount = Object.keys(handlers).filter(key => url.pathname.startsWith(key)).sort((a,b) => b.length-a.length)[0];
+    if (!mount) return Promise.resolve(new Response('Other service',{status:404}));
+    return request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,'')+url.search,handlers[mount].Proxy),init);
   }
   if (!['localhost','127.0.0.1'].includes(url.hostname)) throw Error('External fixture request');
   return request(input,init);

@@ -5,6 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import {createInspector} from '../inspector-server.mjs';
 
+test('failed journal replacement retains queued records for the next save', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(),'inspector-save-'));
+  t.after(() => fs.rm(directory,{recursive:true,force:true}));
+  const errors = [];
+  const config = {directory,onError:msg => errors.push(msg),catalog:{app:'app',nodes:[{id:'app'},{id:'peer'}],
+    operations:[{id:'sample',from:'app',to:'peer',method:'GET'}]}};
+  const journal = createInspector(config);
+  const file = path.join(directory,'inspector-exchanges.json');
+  await journal.record('sample',200);
+  await fs.rename(file,file+'.saved');
+  await fs.mkdir(file);
+  await journal.record('sample',201);
+  assert.deepEqual(errors,['Inspector history write failed']);
+  assert.deepEqual((await fs.readdir(directory)).sort(),['inspector-exchanges.json','inspector-exchanges.json.saved']);
+  await fs.rmdir(file);
+  await fs.rename(file+'.saved',file);
+  await journal.record('sample',202);
+  assert.deepEqual((await createInspector(config).exchanges()).map(row=>row.status),[202,201,200]);
+});
+
 test('safe values, binary and truncation markers survive restart under current policy', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(),'inspector-preview-'));
   t.after(() => fs.rm(directory,{recursive:true,force:true}));

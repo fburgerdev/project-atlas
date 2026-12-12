@@ -43,21 +43,35 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     status: () => ({ prepared: ready(), owner: state?.owner, epoch: state?.epoch,
       revision: state?.revision, pending: !!state?.pending, error: state?.error || '' }),
     mayRun: grant,
-    async prepare() {
+    async verifyStandby(record) {
+      if (ready() && record?.owner !== device)
+        await checkStandby?.([state.releasedSnapshot, state.preparedSnapshot, record?.snapshot]);
+    },
+    async prepare(adoption) {
       return exclusive(async () => {
         if (state && state.device !== device) throw new Error('Lyra device identity changed. Restore the original device journal');
-        await service({ prepare: true });
+        if (!adoption && !ready() && !initialOwner) throw new Error('Use Adopt existing Lyra to select the initial owner');
         await repoReady();
-        await prepare();
+        if (adoption) {
+          if (state?.prepared) throw new Error('Lyra already has a local grant');
+          const current = await read();
+          if (current && (current.owner !== adoption.owner || current.snapshot !== adoption.snapshot))
+            throw new Error('Lyra publication changed before adoption');
+          if (!current && device !== adoption.owner) throw new Error('Prepare the selected Lyra owner first');
+          await adoption.verify();
+        }
+        await service({ prepare: true, adoption: Boolean(adoption) });
+        await prepare(adoption);
         await credentials();
-        await runtimeReady(device === initialOwner ? 'source' : 'target');
+        const firstOwner = adoption?.owner || initialOwner;
+        await runtimeReady(device === firstOwner ? 'source' : 'target');
         let record = await read();
-        if (!record && device === initialOwner) record = await bootstrap();
+        if (!record && device === firstOwner) record = await bootstrap();
         if (!record) throw new Error('Prepare the initial Lyra owner first');
         if (state?.epoch > record.epoch) throw new Error('Shared Lyra record is older than the local fence');
         if (grant()) { owned(record); reconcile(record); }
         if (!grant() && record.owner === device) {
-          if (record.transfer || device !== initialOwner) throw new Error('Restore the device handover journal to recover this Lyra owner');
+          if (record.transfer || device !== firstOwner) throw new Error('Restore the device handover journal to recover this Lyra owner');
           await verify(record);
         }
         const preparedSnapshot = record.owner !== device
