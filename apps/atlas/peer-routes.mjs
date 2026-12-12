@@ -17,7 +17,11 @@ export function publishedServices(status, dns, services) {
       const match = /^http:\/\/(?:127\.0\.0\.1|localhost):([0-9]+)\/?$/.exec(handler?.Proxy);
       if (!match) continue;
       for (const [name, localPort] of Object.entries(services)) {
-        if (localPort === Number(match[1])) result[name] = new URL(base,'https://' + authority).href;
+        if (localPort !== Number(match[1])) continue;
+        const address = new URL(base,'https://' + authority).href;
+        if (result[name] && result[name] !== address)
+          throw new Error('Multiple private routes for ' + name + ' on ' + dns + ': ' + result[name] + ' and ' + address);
+        result[name] = address;
       }
     }
   }
@@ -83,8 +87,16 @@ export async function publishService(run, dns, name, localPort) {
     used.add(Number(authority.split(':').pop()));
   const port = [443,8443,10000,...Array.from({length:32},(_,i) => 10001+i)].find(p => !used.has(p));
   if (!port) throw new Error('No unused Tailscale Serve port available');
-  const result = await run('tailscale',['serve','--bg','--https='+port,'http://127.0.0.1:'+localPort]);
-  if (!result.ok) throw new Error('Cannot publish the private Tailscale Serve route for ' + name);
+  const args = ['serve','--bg','--https='+port,'http://127.0.0.1:'+localPort];
+  const result = await run('tailscale',args);
+  if (!result.ok) {
+    if (/permission|access denied|must be root|operation not permitted|administrator|sudo/i.test(result.err || '')) {
+      const command = 'tailscale ' + args.join(' ');
+      const step = process.platform === 'win32' ? 'in an administrator terminal run ' + command : 'run sudo ' + command;
+      throw new Error('On ' + dns + ', check that HTTPS port ' + port + ' is still free in tailscale serve status, then ' + step + ' and retry setup.');
+    }
+    throw new Error('Cannot publish the private Tailscale Serve route for ' + name + ' on ' + dns);
+  }
   const after = await inspect();
   if (!after.url) throw new Error('Published service failed Tailscale Serve verification');
   return after.url;

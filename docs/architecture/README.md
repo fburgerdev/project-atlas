@@ -4,6 +4,8 @@ The [utility inspectors](utility-inspectors.md) connect each app’s relationshi
 
 See [Atlas Managing Director](director.md) for cross-device authority, fencing and repository leases.
 
+[Peer setup and route discovery](director.md#peer-setup-and-route-discovery) covers dashboard pairing, private HTTPS mappings and standalone Lyra adoption.
+
 [Lyra peer handover](director.md#lyra-peer-handover) describes the device launch grant, shared database publication and restart fencing.
 
 For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos development cycle](development.md#dispatch). For an app change, start with the entry point responsible for its data.

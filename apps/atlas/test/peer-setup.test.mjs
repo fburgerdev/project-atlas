@@ -41,6 +41,20 @@ test('private publication preserves occupied ports, excludes Funnel and reuses a
   assert.equal(writes,1);
 });
 
+test('publication reports ambiguous mappings and resumes after a one-time permission step', async () => {
+  const dns = 'hub.test.ts.net';
+  const proxy = {Proxy:'http://127.0.0.1:4700'};
+  const status = {TCP:{443:{HTTPS:true}},Web:{[dns+':443']:{Handlers:{'/one/':proxy,'/two/':proxy}}}};
+  assert.throws(() => publishedServices(status,dns,{atlas:4700}), /Multiple private routes for atlas/);
+  status.Web[dns+':443'].Handlers = {};
+  const run = async (_bin, args) => args[1] === 'status'
+    ? {ok:true,out:JSON.stringify(status)} : {ok:false,err:'Permission denied'};
+  await assert.rejects(publishService(run,dns,'atlas',4700), /hub\.test\.ts\.net.*tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:4700/);
+  status.TCP[8443] = {HTTPS:true};
+  status.Web[dns+':8443'] = {Handlers:{'/hub/':proxy}};
+  assert.equal(await publishService(run,dns,'atlas',4700),'https://hub.test.ts.net:8443/hub/');
+});
+
 test('pair credentials survive an interrupted exchange and conflicting devices cannot overwrite them',async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'atlas-pair-'));
   t.after(() => fs.rm(root,{recursive:true,force:true}));

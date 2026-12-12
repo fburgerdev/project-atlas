@@ -212,8 +212,8 @@ const runner = PROJECT_REPO ? createRunner({
 
 function run(cmd, args, timeout = 15000) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout) => {
-      resolve({ ok: !err, out: stdout || '' });
+    execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+      resolve({ ok: !err, out: stdout || '', err: stderr || err?.message || '' });
     });
   });
 }

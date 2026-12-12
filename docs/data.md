@@ -165,6 +165,10 @@ An app may keep a credential beside its data in a `*.local.json` file. Git ignor
 
 ## Restoring
 
+The Atlas dashboard reports the last successful Git push and any current checkpoint or push error. The Hermes inspector writes each device-local exchange journal through atomic replacement. Atlas stages each journal from a single read and retries transient Git indexing failures. A failed push retains its target for the next checkpoint tick, including after restart. Each successful retry clears the error for that target.
+
+Device pairing credentials and Lyra launch grants live in the device-local Atlas directory outside the data checkout. The Lyra data-home publication contains the portable library and its owner record. Each device provisions its own Spotify login.
+
 - One app: Atlas → Data → Restore one app. Atlas saves what is there now, stops the app if it runs it, puts the folder back, commits that, and starts the app again. The other apps are not touched. Hestia, a mirror, is restored by hand (above).
 - A new server: clone `data-project-atlas` (`checkpoint` is the newest state, `main` the last day), then start Atlas there with the same `config.json`.
 

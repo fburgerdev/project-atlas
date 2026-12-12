@@ -10,6 +10,14 @@ The [publisher](../../apps/atlas/app-publication.mjs) conditionally updates shar
 
 ## Director handover
 
+### Peer setup and route discovery
+
+The [Atlas server](../../apps/atlas/server.mjs) handles dashboard setup and authenticated peer operations. Initial identification uses the [SSH helper](../../apps/atlas/transfer-ssh.mjs) and the destination Atlas loopback credential. On subsequent requests the destination proves possession of the [device-local pairing credential](../../apps/atlas/peer-pairing.mjs). The [route resolver](../../apps/atlas/peer-routes.mjs) matches HTTPS Serve handlers to the device DNS identity and loopback service port. It preserves the mount path, rejects public or ambiguous routes, and rereads the configuration after publication.
+
+The [Lyra adoption coordinator](../../apps/atlas/lyra-adoption.mjs) checks both devices before selecting a library. The [integration](../../apps/atlas/lyra-integration.mjs) rechecks local evidence during adoption. The owner starts under its persistent launch grant. The standby [loopback listener](../../apps/atlas/lyra-loopback.mjs) redirects browser navigation to the healthy owner and is reconciled at startup and refresh.
+
+### Transfer of director authority
+
 For pairing, both Atlas configurations name the same existing data-home owner in `director.initialDirector`. Each sets its own stable `director.device` and lists the other device in `director.peers`. The existing handover peer configuration supplies transport credentials. The receiving service must pass [platform readiness checks](../../apps/atlas/director-readiness.mjs). Windows checks the installed login launcher. Linux checks that the enabled user service runs the current process with a restart policy. The receiver checks the data-home remote with a Git push dry run. The source reports outstanding leases, jobs or Hestia worktrees before transferring authority.
 
 The [director coordinator](../../apps/atlas/director.mjs) records the current owner, ownership epoch and pending transfer on each device. It drains admitted work before fencing the source. The receiver persists its activation receipt before acknowledging the transfer. Replaying a matching activation after a lost reply returns that receipt.
