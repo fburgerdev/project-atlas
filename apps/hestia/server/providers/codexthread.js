@@ -25,6 +25,7 @@ import { buildPolicy, killRefusal } from '../policy.js';
 import { describeTool } from '../activity.js';
 import { buildAppServer } from '../apptools.js';
 import { isToolServer } from '../mcptools.js';
+import { extractFiles } from './extractfiles.js';
 import { workbenchTool } from './workbench.js';
 
 const WATCHDOG_MS = 20 * 60_000;
@@ -186,8 +187,9 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
   if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }
-  const { specs, handlers } = toDynamicTools(servers);
   const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), repoDir, reposDir, repoRoots, repoShared, vaultWrite: Boolean(vaultWrite) });
+  if (mode === 'extract') servers.extract = extractFiles({ cwd, readDirs, policy });
+  const { specs, handlers } = toDynamicTools(servers);
 
   let sessionId = resume || null;
   let turnId = null;
@@ -292,6 +294,9 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
   const onRequest = async (method, p) => {
     lastAt = Date.now();
     if (method === 'item/tool/call') {
+      if (p.namespace === 'extract' && (ended || signal?.aborted || p.threadId !== sessionId || !turnId || p.turnId !== turnId)) {
+        return { contentItems: [{ type: 'inputText', text: 'Access denied outside the active extraction.' }], success: false };
+      }
       const handler = handlers.get(`${p.namespace || 'app'}/${p.tool}`);
       if (!handler) return { contentItems: [{ type: 'inputText', text: `No tool ${p.namespace}.${p.tool} in this app.` }], success: false };
       const verdict = await policy(`mcp__${p.namespace || 'app'}__${p.tool}`, p.arguments || {});
@@ -365,7 +370,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     conn.notify('initialized');
     if (resume) {
       try {
-        await conn.request('thread/resume', { threadId: resume, ...threadSettings });
+        await conn.request('thread/resume', { threadId: resume, ...threadSettings, ...(mode === 'extract' && { dynamicTools: specs }) });
       } catch (err) {
         // runner.js starts the thread again from its own text on this wording.
         if (/no rollout found|not found/i.test(err.message)) throw new Error(`No conversation found with session ID ${resume} (${err.message})`);

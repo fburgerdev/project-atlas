@@ -34,12 +34,15 @@ const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 let seq = 1000; const waits = new Map();
 const ask = (method, params) => new Promise((r) => { const id = ++seq; waits.set(id, r); out({ id, method, params }); });
 const note = (method, params) => out({ method, params });
-let steered = null; let onSteer = null;
+let steered = null; let onSteer = null; let registered;
 rl.on('line', async (line) => {
   const m = JSON.parse(line);
   if (m.id != null && !m.method) { const r = waits.get(m.id); waits.delete(m.id); r && r(m.result || m.error); return; }
   if (m.method === 'initialize') return out({ id: m.id, result: { userAgent: 'fake' } });
   if (m.method === 'initialized') return;
+  if (['thread/start', 'thread/resume'].includes(m.method)) {
+    registered = m.params.dynamicTools?.find(t => t.name === 'extract')?.tools.map(t => t.name) || [];
+  }
   if ((m.method === 'thread/start' || m.method === 'thread/resume') && m.params.config?.web_search === 'disabled') {
     if (m.params.cwd !== ${JSON.stringify(vault)} || m.params.approvalPolicy !== 'untrusted' || m.params.sandbox !== 'workspace-write') {
       return out({ id: m.id, error: { code: -32602, message: 'Unexpected filing permissions or working directory' } });
@@ -62,6 +65,21 @@ rl.on('line', async (line) => {
   note('turn/started', { threadId: tid, turn: { id: 'tu-1' } });
   if (/SLOW/.test(prompt)) await new Promise((r) => { onSteer = r; });
   const said = [];
+  if (prompt === 'inputs') {
+    const shell = await ask('item/commandExecution/requestApproval', { threadId: tid, turnId: 'tu-1', itemId: 'cmd', cwd: process.cwd(), command: 'node probe.js', commandActions: [{ type: 'unknown', command: 'node probe.js' }] });
+    const call = async (tool, root, path, turnId = 'tu-1') => {
+      const result = await ask('item/tool/call', { threadId: tid, turnId, callId: String(seq), namespace: 'extract', tool, arguments: { root, path } });
+      return result.success ? JSON.parse(result.contentItems[0].text) : result.contentItems[0].text;
+    };
+    const rules = [];
+    for (const file of ['AGENTS.md', 'Agent/Instructions.md', 'Agent/Thinking With Me.md']) rules.push(await call('read_file', 'vault', file));
+    const listing = await call('list_directory', 'transcripts', '.');
+    const input = await call('read_file', 'transcripts', 'Nested folder/Input.md');
+    const stale = await call('read_file', 'vault', 'AGENTS.md', 'old');
+    const text = JSON.stringify({ registered, shell: shell.decision, rules, listing, input, stale });
+    note('item/completed', { threadId: tid, item: { type: 'agentMessage', id: 'msg', text } });
+    return note('turn/completed', { threadId: tid, turn: { id: 'tu-1', status: 'completed' } });
+  }
   if (prompt === 'secret-check') {
     const invoke = async (script) => ask('item/tool/call', { threadId: tid, turnId: 'tu-1', callId: 'probe', namespace: 'app', tool: 'run_workbench_script', arguments: { script, secrets: ['dummy'] } });
     for (const script of ['probe.cjs', '../probe.cjs']) {
@@ -98,6 +116,34 @@ const bin = { command: process.execPath, args: [server] };
 const helpers = { friendlyError: (t) => t, limitFromError: () => null, unavailable: () => false, codexNote: 'NOTE' };
 const tools = { test: defineServer({ name: 'app-test', tools: [defineTool('magic', 'The magic number', { why: z.string() }, async () => ok('4711'))] }) };
 const params = (extra = {}) => ({ prompt: 'Go', cwd: vault, mode: 'thread', artifactsDir: artifacts, workDir: work, readDirs: [], protectedPaths: [], repoDir: () => null, repoShared: () => null, ...extra });
+
+test('only active extractions can discover and read saved inputs without shell approval', async () => {
+  const files = ['AGENTS.md', 'Agent/Instructions.md', 'Agent/Thinking With Me.md'];
+  fs.mkdirSync(path.join(vault, 'Agent'), { recursive: true });
+  for (const file of files) fs.writeFileSync(path.join(vault, file), file);
+  const run = async (mode, resume, batch) => {
+    const folder = path.join(dir, 'Saved batches', batch);
+    fs.mkdirSync(path.join(folder, 'Nested folder'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'Nested folder', 'Input.md'), batch);
+    const opts = params({ mode, resume, prompt: 'inputs', readDirs: [folder], protectedPaths: ['Core/Next Actions.md'] });
+    const result = await runThread(opts, { bin, slug: 'test', ...helpers });
+    assert.equal(result.error, '');
+    return JSON.parse(result.text);
+  };
+  for (const [resume, batch] of [[undefined, 'First'], ['th-codex', 'Second']]) {
+    const out = await run('extract', resume, batch);
+    assert.deepEqual(out.registered, ['list_directory', 'read_file']);
+    assert.equal(out.shell, 'decline');
+    assert.deepEqual(out.rules, files.map(text => ({ text, nextOffset: null })));
+    assert.deepEqual(out.listing.entries, [{ name: 'Nested folder', type: 'directory' }]);
+    assert.deepEqual(out.input, { text: batch, nextOffset: null });
+    assert.match(out.stale, /Access denied/);
+    const ordinary = await run('thread', resume, batch);
+    assert.deepEqual(ordinary.registered, []);
+    assert.match(ordinary.input, /No tool/);
+    assert.match(ordinary.listing, /No tool/);
+  }
+});
 
 test('a Codex extraction can file in the vault and respects protected paths', async () => {
   const opts = params({ mode: 'extract', artifactsDir: null, workDir: undefined });

@@ -205,6 +205,11 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
       return mode === 'thread' && google ? allow(input) : deny('Gmail and Calendar are not connected in this app.');
     }
 
+    // The handlers also check Read on each canonical target and listed entry.
+    if (toolName === 'mcp__extract__list_directory' || toolName === 'mcp__extract__read_file') {
+      return mode === 'extract' ? allow(input) : deny('Only available during a brain update.');
+    }
+
     // The app's own tools for a thread (spinning off another thread).
     if (toolName.startsWith('mcp__app__')) {
       return mode === 'thread' ? allow(input) : deny('That is only available in a thread.');

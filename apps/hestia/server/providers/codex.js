@@ -128,7 +128,13 @@ export async function run(params) {
   }
   if (mode === 'extract' || mode === 'thread') {
     const { runThread } = await import('./codexthread.js');
-    const codexNote = mode === 'extract' ? 'Read the vault and supplied transcripts with shell read commands. Use apply_patch for vault edits. The app handles commits and pushes.' : THREAD_NOTE;
+    const codexNote = mode === 'extract' ? [
+      'Use extract.read_file and extract.list_directory for inputs. No shell is needed.',
+      'Read the three required vault rules first, starting with extract.read_file({"root":"vault","path":"AGENTS.md"}).',
+      'Discover the supplied batch with extract.list_directory({"root":"transcripts","path":"."}). Read listed inputs by relative path, e.g. extract.read_file({"root":"transcripts","path":"Notes for Claude.md"}) when present.',
+      'For each file, repeat with nextOffset as offset until nextOffset is null. If a required read fails, report STATUS: blocked and give the logical path and actual error under ## Failure.',
+      'Use apply_patch for vault edits. The app handles commits and pushes.',
+    ].join('\n') : THREAD_NOTE;
     return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote });
   }
   const { Codex } = await import('@openai/codex-sdk');
