@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from './git.js';
 import { assertLease, withRepoLease } from './atlaslease.js';
-import { vaultRepo } from './repos.js';
+import { identityFor, vaultRepo } from './repos.js';
 import { log, vaultRulesFolder } from './config.js';
 import { containsSecret, redact, refreshSecrets, secretNames } from './secrets.js';
 
@@ -221,7 +221,7 @@ export function refresh({ force = false } = {}) {
 
 async function rebaseOnto(dir, branch) {
   try {
-    await git(dir, ['rebase', '--quiet', `origin/${branch}`]);
+    await git(dir, [...(await identityFor(dir)), 'rebase', '--quiet', `origin/${branch}`]);
   } catch (err) {
     await gitOk(dir, ['rebase', '--abort']);
     throw new Error(`the app's commit conflicts with a newer one on GitHub (${err.message})`);
@@ -333,8 +333,9 @@ export function commitAndPush({ subject, body, verifyChanges, holderId }) {
     for (let i = 0; i + 1 < files.length; i += 2) changes.push({ change: files[i], path: files[i + 1] });
     verifyChanges?.(changes, restored);
 
+    const identity = await identityFor(dir);
     await check();
-    await git(dir, ['commit', '--quiet', '-m', subject, '-m', body]);
+    await git(dir, [...identity, 'commit', '--quiet', '-m', subject, '-m', body]);
     const commit = await head();
     status.head = commit;
 
