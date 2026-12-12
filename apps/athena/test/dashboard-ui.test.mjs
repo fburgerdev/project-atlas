@@ -8,9 +8,10 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const browser = [process.env.ATHENA_TEST_BROWSER,
+// Hosted runners provide stable Chrome in CHROME_BIN alongside a Chromium snapshot.
+const browser = [process.env.ATHENA_TEST_BROWSER, process.env.CHROME_BIN,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/chromium','/usr/bin/google-chrome',
+  '/usr/bin/google-chrome','/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 
 test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:browser ? false : 'Chromium executable unavailable'}, async t => {
@@ -63,6 +64,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   };
   let posts = 0;
   let report;
+  let lastRequest;
   const assets = {
     '/dashboard.js':['text/javascript',new URL('dashboard.js',root)],
     '/dashboard.css':['text/css',new URL('dashboard.css',root)],
@@ -70,6 +72,7 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     '/packages/lib-ui/tokens.css':['text/css',new URL('../../../packages/lib-ui/tokens.css',root)],
   };
   const server = createServer(async (req,res)=>{
+    lastRequest = req.method + ' ' + req.url;
     if(req.url==='/') {
       const html = await readFile(new URL('index.html',root),'utf8');
       res.setHeader('content-type','text/html');
@@ -99,11 +102,14 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     const profile=await mkdtemp(path.join(tmpdir(),'athena-ui-'));
     t.after(()=>rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
     posts=0;
+    lastRequest='no fixture request';
     const result=new Promise(resolve=>{report=resolve;});
     const outcome=await headlessResult(browser,['--disable-gpu','--no-sandbox','--disable-extensions',
       '--disable-background-networking','--disable-background-timer-throttling','--disable-dev-shm-usage',
       '--no-first-run','--disable-component-update','--user-data-dir='+profile,
-      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result);
+      '--window-size='+width+',800','http://127.0.0.1:'+server.address().port],result).catch(error=>{
+        throw new Error(`${browser}, ${width}px, ${lastRequest}: ${error.message}`, {cause:error});
+      });
     assert.equal(outcome,'passed');
     assert.equal(posts,2);
   }
