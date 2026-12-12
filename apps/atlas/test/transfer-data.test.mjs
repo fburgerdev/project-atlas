@@ -71,7 +71,7 @@ test('refuses divergent destination data, secret files and unsupported apps', as
   assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), '{"b":1}');
   await fs.writeFile(path.join(a.dir, '.env'), 'local=yes');
   await assert.rejects(a.preflight('athena'), /storage layout/);
-  await assert.rejects(a.preflight('ktesios'), /Unsupported/);
+  await assert.rejects(a.preflight('hestia'), /Unsupported/);
 });
 
 test('real age round trip with a disposable identity', async t => {
@@ -97,4 +97,37 @@ test('real age round trip with a disposable identity', async t => {
   assert.ok(!blob.includes(bytes));
   await b.receive('athena', revision);
   assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), bytes);
+});
+
+test('portable files round trip by contract, leaving device-local data in place', async t => {
+  const {a,b} = await setup(t);
+  const local = (node, app, rel) => path.join(path.dirname(node.dir), app, rel);
+  async function put(node, app, rel, text) {
+    const file = local(node,app,rel);
+    await fs.mkdir(path.dirname(file),{recursive:true});
+    await fs.writeFile(file,text);
+  }
+  for (const [app,files] of Object.entries({
+    chronos:['entries.json','calendar-sync.json'], hermes:['items.json','inbox-feed/123.json','contacts.json','consumer.json'],
+    deadalus:['Artifacts/Notes and lists/Idea.md','threads.json','echo-publication.json'],
+    agora:[], dio:[], ktesios:[], mnemo:[], talos:[],
+  })) {
+    for (const rel of files) await put(a,app,rel,rel.endsWith('.md') ? '# Idea' : '{}');
+    for (const node of [a,b]) {
+      await put(node,app,'inspector-exchanges.json',node === a ? 'source' : 'target');
+      if (app === 'hermes') await put(node,app,'whatsapp-auth/creds.json',node === a ? 'private' : 'local');
+    }
+    await a.preflight(app);
+    await b.preflight(app,{role:'target'});
+    const {revision} = await a.publish(app,null);
+    await b.receive(app,revision);
+    for (const rel of files)
+      assert.equal(await fs.readFile(local(b,app,rel),'utf8'),rel.endsWith('.md') ? '# Idea' : '{}');
+    assert.equal(await fs.readFile(local(b,app,'inspector-exchanges.json'),'utf8'),'target');
+    if (app === 'hermes') assert.equal(await fs.readFile(local(b,app,'whatsapp-auth/creds.json'),'utf8'),'local');
+  }
+  await put(a,'deadalus','Artifacts/.git/hidden.md','ignored');
+  await assert.rejects(a.preflight('deadalus'),/storage layout/);
+  await put(a,'hermes','passwords.json','{}');
+  await assert.rejects(a.preflight('hermes'),/storage layout/);
 });

@@ -12,11 +12,11 @@ app = {"id": "echo", "name": "Lyra", "path": "apps/lyra", "installs": []}
 fresh = {"id": "fresh", "name": "Fresh", "path": "apps/fresh", "installs": []}
 handovers = {"device": "laptop", "owners": {"lyra": "laptop"}, "peers": ["pi"],
              "eligible": ["lyra"], "records": {}, "blockers": {},
-             "lyra": {"prepared": True, "owner": "laptop", "url": origin + "/owner"}}
+             "apps": {"lyra": {"prepared": True, "peers": ["hub"], "url": origin + "/owner"}},
+             "adoptionPeers": ["hub"], "lyra": {"prepared": True, "owner": "laptop"}}
 state = {"registry": {"apps": [app, fresh], "connections": [], "places": []},
          "live": {"selfDevice": "laptop", "devices": [], "handovers": handovers}}
 installs = []
-prepared = []
 moves = []
 
 
@@ -30,9 +30,6 @@ def respond(route):
         return route.fulfill(content_type="text/html", body="<title>Owner</title>")
     if path == "/api/handovers/move":
         moves.append(route.request.post_data_json)
-        return route.fulfill(json={"ok": True})
-    if path == "/api/handovers/prepare-peer":
-        prepared.append(route.request.post_data_json)
         return route.fulfill(json={"ok": True})
     fixtures = {"/api/state": state, "/api/data": {"apps": []}, "/api/contracts": {},
                 "/api/plan": {"installable": True, "kind": "local"}, "/api/install": {"job": "1"},
@@ -65,7 +62,7 @@ with sync_playwright() as pw:
     hit = page.evaluate(target, [x, y])
     assert "data-transfer-app" in hit, hit
     page.touchscreen.tap(x, y)
-    expect(page.locator("dialog select")).to_have_value("pi")
+    expect(page.locator("dialog select")).to_have_value("hub")
     page.keyboard.press("Escape")
     with page.expect_popup() as touched:
         link.tap()
@@ -81,29 +78,50 @@ with sync_playwright() as pw:
     page.keyboard.press("Tab")
     expect(hand).to_be_focused()
     page.keyboard.press("Space")
-    expect(page.locator("dialog select")).to_have_value("pi")
+    expect(page.locator("dialog select")).to_have_value("hub")
     page.keyboard.press("Escape")
     for _ in range(2):
-        card.get_by_role("button", name="Install on pi").tap()
+        expect(card.get_by_role("button")).to_have_count(1)
         page.locator("[data-install-app=fresh]").tap()
         expect(page.locator("#plan-line")).to_contain_text("project-atlas")
         page.locator("#dlg-ok").click()
         expect(page.locator("#job-log")).to_contain_text("done")
         page.locator("#dlg-ok").click()
     assert installs == [{"app": "fresh", "device": "laptop"}] * 2
-    assert prepared == [{"target": "pi"}] * 2
-    handovers["owners"]["lyra"] = handovers["lyra"]["owner"] = "pi"
+    handovers["owners"]["lyra"] = handovers["lyra"]["owner"] = "hub"
     page.reload(wait_until="networkidle")
     expect(card).to_contain_text("Installed on laptop · Standby")
+    expect(card.get_by_role("button")).to_have_count(1)
+    with page.expect_response(origin + "/api/handovers/move"):
+        card.get_by_role("button", name="Bring here").tap()
+    assert moves.pop() == {"app": "lyra", "acquire": "hub"}
+    card.get_by_role("link", name="Details").click()
+    expect(page.get_by_text("Adopt existing library", exact=False)).to_have_count(0)
+    expect(page.get_by_role("button", name="Install on device")).to_have_count(1)
+    page.goto(origin)
     state["registry"]["deviceNames"] = {"hub": "Hub", "laptop": "Laptop"}
     state["registry"]["apps"].append({"id": "athena", "path": "apps/athena", "name": "Athena",
                                       "installs": [{"device": "laptop"}]})
     handovers["peers"] = ["pi", "hub"]
+    handovers["apps"]["athena"] = {"prepared": True, "peers": ["hub"]}
     handovers["records"]["athena"] = {"id": "saved", "from": "laptop", "to": "hub",
                                        "phase": "checking", "error": "Cannot reach Atlas through trusted SSH on pi"}
     page.reload(wait_until="networkidle")
     with page.expect_response(origin + "/api/handovers/move"):
         page.get_by_role("button", name="Retry to Hub", exact=True).tap()
     assert moves == [{"app": "athena", "target": "hub", "retry": "saved"}]
+    for name in ["agora", "chronos", "deadalus", "dio", "hermes", "ktesios", "mnemo", "talos", "hestia"]:
+        state["registry"]["apps"].append({"id": name, "name": name.title(), "path": "apps/" + name,
+                                          "installs": [{"device": "laptop"}]})
+        handovers["owners"][name] = "laptop"
+        handovers["apps"][name] = {"prepared": True, "peers": ["hub"]}
+        handovers["eligible"].append(name)
+    page.reload(wait_until="networkidle")
+    for name in handovers["eligible"][1:]:
+        tile = page.locator("article").filter(has_text=name.title())
+        tile.get_by_role("button", name="Hand over", exact=True).tap()
+        expect(page.locator("dialog select option")).to_have_count(1)
+        expect(page.locator("dialog select")).to_have_value("hub")
+        page.keyboard.press("Escape")
     browser.close()
-    print("Dashboard touch, keyboard, owner navigation and two install submissions passed.")
+    print("Dashboard touch, keyboard, owner navigation, two installs and per-app handover destinations passed.")

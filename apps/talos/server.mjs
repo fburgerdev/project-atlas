@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
@@ -107,4 +108,4 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  createServer().listen(Number(process.env.TALOS_PORT || process.env.PORT || 4790), '127.0.0.1');
+  supervise(createServer()).listen(Number(process.env.TALOS_PORT || process.env.PORT || 4790), '127.0.0.1');

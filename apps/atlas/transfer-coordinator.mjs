@@ -15,8 +15,8 @@ export function transferAdapters({ runner, data, activating, preflight, installe
     await runner.transfer.quiesce(app);
   }
   return {
-    async preflight(app, role) {
-      const contract = await preflight(app, role);
+    async preflight(app, role, peer) {
+      const contract = await preflight(app, role, peer);
       const state = runner.transfer.inspect(app);
       requireState(state.supported, state.reason);
       requireState(role === 'target' ? !state.running : state.running && !state.fenced,
@@ -134,7 +134,7 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       if (op === 'prepare') {
         const check = async () => {
           await verifyOwner(message);
-          const checked = await preflight(app, 'target') || {};
+          const checked = await preflight(app, 'target', peer) || {};
           const base = checked.revision ?? null;
           requireState(base === (message.base ?? null) && checked.contract === message.contract,
             'Devices disagree on transfer repository, identity or revision');

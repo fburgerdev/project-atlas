@@ -3,30 +3,28 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 
-// Only this audited implementation sends ready after binding and drained after its last write.
+import { contractFor, lifecycleFor } from './transfer-contracts.mjs';
+
 export function transferReason(name, manifest, env = process.env, nodeVersion = process.versions.node) {
-  if (name === 'lyra') {
+  const contract = contractFor(name);
+  if (!contract) return 'No verified drain and complete app data scope for ' + name;
+  const label = manifest?.name || name;
+  if (name === 'lyra' || name === 'ktesios') {
     const [major, minor] = nodeVersion.split('.').map(Number);
-    if (!(major > 22 || (major === 22 && minor >= 13))) return 'Lyra requires Node 22.13 or later with node:sqlite';
-    if (manifest?.transfer?.lifecycle !== 'lyra-ipc-v1' || manifest.transfer.data !== 'apps/lyra' ||
-        manifest.health !== '/api/health' ||
-        manifest.local?.dataEnv !== 'MUSIC_DATA' ||
-        JSON.stringify(manifest.local.start) !== '["node","server/index.js"]')
-      return 'Lyra requires the runner-managed IPC lifecycle';
-    if ([manifest.env, manifest.local.env].some(extra => extra && ('MUSIC_DATA' in extra || 'ATLAS_APP_DATA' in extra)))
-      return 'Lyra overrides its scoped data folder';
-    return null;
+    if (!(major > 22 || (major === 22 && minor >= 13))) return label + ' requires Node 22.13 or later with node:sqlite';
   }
-  if (name !== 'athena') return 'No verified drain and complete app data scope for ' + name;
-  if (manifest?.transfer?.lifecycle !== 'athena-ipc-v1' || manifest.transfer.data !== 'apps/athena' ||
-      manifest.local?.dataEnv !== 'ATHENA_DATA' || JSON.stringify(manifest.local.start) !== '["node","server.mjs"]')
-    return 'Athena requires the runner-managed IPC lifecycle';
-  if (env.ATHENA_WORKFLOWS || manifest.env?.ATHENA_WORKFLOWS || manifest.local.env?.ATHENA_WORKFLOWS)
+  if (manifest?.transfer?.lifecycle !== lifecycleFor(name) || manifest.transfer.data !== 'apps/' + name ||
+      manifest.local?.dataEnv !== contract.dataEnv ||
+      JSON.stringify(manifest.local?.start) !== JSON.stringify(['node', contract.entry || 'server.mjs']) ||
+      (contract.publication && manifest.health !== '/api/health'))
+    return label + ' requires the runner-managed IPC lifecycle';
+  if (name === 'athena' && (env.ATHENA_WORKFLOWS || manifest.env?.ATHENA_WORKFLOWS || manifest.local.env?.ATHENA_WORKFLOWS))
     return 'Athena has an external workflow directory';
-  if ([manifest.env, manifest.local.env].some(extra => extra && ('ATHENA_DATA' in extra || 'ATLAS_APP_DATA' in extra)))
-    return 'Athena overrides its scoped data folder';
-  if (process.platform === 'linux' && fs.existsSync(path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd/user/app-athena.service')))
-    return 'Athena has an independent systemd service';
+  if ([manifest.env, manifest.local.env].some(extra => extra &&
+      ('ATLAS_APP_DATA' in extra || (contract.dataEnv && contract.dataEnv in extra))))
+    return label + ' overrides its scoped data folder';
+  if (process.platform === 'linux' && fs.existsSync(path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd/user/app-' + name + '.service')))
+    return label + ' has an independent systemd service';
   return null;
 }
 

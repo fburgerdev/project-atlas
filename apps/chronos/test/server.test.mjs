@@ -22,7 +22,14 @@ const remoteEntry = {
 async function setup(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-')),
     file = path.join(dir, 'Calendar.md');
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let server;
+  t.after(async () => {
+    if (server) {
+      await new Promise(resolve => server.close(resolve));
+      await server.flushInspector();
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+  });
   await fs.writeFile(file, markdown);
   const remote = new Map(),
     writes = [];
@@ -58,7 +65,7 @@ async function setup(t) {
       await fs.writeFile(file, text);
     },
   };
-  return { opts, service: calendarService(opts), dir, file, remote, writes, provider };
+  return { opts, start: () => server = createServer(opts), service: calendarService(opts), dir, file, remote, writes, provider };
 }
 
 test('row edit preserves unknown cells, loose dates, wiki aliases and CRLF', async (t) => {
@@ -80,14 +87,13 @@ test('row edit preserves unknown cells, loose dates, wiki aliases and CRLF', asy
 });
 
 test('public calendar is read only and trusted service controls mutations', async (t) => {
-  const { opts, dir } = await setup(t);
+  const { start, dir } = await setup(t);
   await fs.writeFile(
     path.join(dir, 'Waiting For.md'),
     '## Project\n| Person | Waiting on | Chase by |\n|---|---|---|\n| A | Reply | 12-12-2026 |\n',
   );
-  const server = createServer(opts);
+  const server = start();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
   const call = (route, method = 'GET', auth = false, body) =>
     fetch('http://127.0.0.1:' + server.address().port + route, {
       method,

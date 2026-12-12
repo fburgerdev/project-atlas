@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 // Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
 // Atlas brokers Gmail requests and provides the sorting model connection.
 
@@ -390,13 +391,21 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
+let timer, stopEcho, initialContacts, sorting;
+supervise(server, async () => {
+  clearInterval(timer);
+  whatsapp.stop();
+  await Promise.all([stopEcho?.(), initialContacts, syncing, sorting]);
+}).listen(PORT, HOST, () => {
   log(`Hermes on http://${HOST}:${PORT}/, sorting every ${EVERY_MIN} min, data in ${DATA}`);
   if (process.env.HERMES_NO_SYNC !== '1') {
-    followEcho('hermes',DATA,contacts.correct);
-    contacts().catch(error => log('Contact import:',error.message));
+    stopEcho = followEcho('hermes',DATA,contacts.correct);
+    initialContacts = contacts().catch(error => log('Contact import:',error.message));
     whatsapp.autostart();
     sync('start');
-    setInterval(() => { if (Date.now() >= nextSync) sync('timer'); sortWhatsApp(); }, 30_000);
+    timer = setInterval(() => {
+      if (Date.now() >= nextSync) sync('timer');
+      if (!sortingChats) sorting = sortWhatsApp();
+    }, 30_000);
   }
 });

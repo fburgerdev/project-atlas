@@ -117,7 +117,6 @@ function capChip(cap, required) {
 const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui-off', '': '' };
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
-let lyraPreparationError = '';
 async function showLyraChoices(button,choices,target) {
   const {lyraAdoptionChoices} = await import('./lyra-adoption.js');
   const container = button.parentElement;
@@ -133,55 +132,61 @@ async function adoptExistingLyra(button, target, choice) {
   } catch (error) { toast(error.message, true); }
   finally { button.disabled = false; }
 }
-function handoverCard(app) {
-  const peerButtons = live.handovers?.lyra && app.path?.split('/')[1] === 'lyra'
-    ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Install on ${esc(deviceName(id))}</button>`).join('')
-    : '';
-  const error = app.path?.split('/')[1] === 'lyra' && lyraPreparationError;
-  const lyra = app.path === 'apps/lyra' && live.handovers?.lyra;
-  const local = live.selfDevice || live.handovers?.device;
-  const owner = live.handovers?.owners?.[app.path?.split('/')[1]];
-  const installed = lyra ? lyra.prepared : app.installs?.some(i => i.device === local);
-  const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
-  const adoption = lyra ? (live.handovers.adoptionPeers || []).map(id =>
-    `<div class="row"><button data-lyra-adopt="${esc(id)}">Adopt existing Lyra with ${esc(deviceName(id))}</button></div>`
-  ).join('') : '';
-  return status + handoverStatus(app) + adoption + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
+// Library reconciliation is a one-time migration in Details. The launcher
+// works exclusively from the runner's shared per-app handover state.
+function librarySetup(app) {
+  const h = live.handovers;
+  if (app.path !== 'apps/lyra' || !h?.lyra || h.records.lyra) return '';
+  const state = h.lyra;
+  const actions = [];
+  if (!state.prepared) {
+    actions.push('<button data-lyra-prepare>Prepare this device</button>');
+    if (!state.owner) for (const id of h.adoptionPeers || [])
+      actions.push(`<button data-lyra-adopt="${esc(id)}">Adopt existing library with ${esc(deviceName(id))}</button>`);
+  }
+  if (state.pending) actions.push('<button data-lyra-publish>Retry publication</button>');
+  return actions.length ? `<div class="row">${actions.join('')}</div>` : '';
 }
 
-function handoverStatus(app) {
-  const name = app.path?.split('/')[1];
+function handoverCard(app) {
+  const name = app.path?.split('/')[1] || app.id;
   const h = live.handovers;
-  const lyra = name === 'lyra' && h?.lyra;
-  if (lyra && !lyra.prepared) return `<div class="row foot" role="status">${esc(lyra.error || '')}
-    <button data-lyra-prepare>Install on this device</button></div>`;
-  const r = h?.records[name];
+  const state = h?.apps?.[name];
+  const local = live.selfDevice || h?.device;
+  const owner = h?.owners?.[name];
+  const installed = state?.prepared || app.installs?.some(i => i.device === local);
+  const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
+  const notice = state?.notice ? `<div role="status">${esc(state.notice)}</div>` : '';
+  return status + notice + (state ? handoverStatus(name, state, h, owner) : '');
+}
+
+function handoverStatus(name, state, h, owner) {
+  if (state.progress) return `<div class="row foot" role="status">${esc(state.progress)}</div>`;
+  const r = h.records[name];
   const button = (label, retry = '') => `<button data-transfer-app="${esc(name)}" data-retry="${esc(retry)}">${label}</button>`;
-  if (lyra?.prepared && !r && lyra.url && lyra.owner !== h.device)
-    return '<div class="row foot"><button data-lyra-acquire>Bring here</button></div>';
-  if (r && r.phase !== 'here') {
+  if (r && !['here','away'].includes(r.phase)) {
     const labels = { checking: 'Checking devices', stopping: 'Stopping', publishing: 'Uploading', sending: 'Contacting destination', prepared: 'Waiting for data', applying: 'Downloading', starting: 'Starting', here: 'Healthy' };
     const phase = r.remotePhase || r.phase;
-    const text = r.phase === 'away' ? 'Active on ' + deviceName(r.to)
-      : deviceName(r.from) + ' → ' + deviceName(r.to) + ' · ' + (labels[phase] || phase);
+    const text = deviceName(r.from) + ' → ' + deviceName(r.to) + ' · ' + (labels[phase] || phase);
     return `<div class="row foot" role="status">${esc(text)} ${esc(r.error || '')}
-      ${r.phase === 'away' || (r.to === h.device && r.previous)
-        ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">${r.phase === 'away' ? 'Bring here' : 'Retry return'}</button>`
+      ${r.to === h.device && r.previous
+        ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">Retry return</button>`
         : r.from === h.device ? button('Retry to ' + esc(deviceName(r.to)), r.id) : ''}</div>`;
   }
-  if (h?.blockers?.[name] || lyra?.error)
-    return `<div class="row foot" role="status">${esc(h.blockers[name] || lyra.error)}
-      ${lyra?.pending ? '<button data-lyra-publish>Retry publication</button>' : ''}</div>`;
-  if (!h?.eligible.includes(name) || !h.peers.length) return '<div class="row foot">App handover unavailable</div>';
-  const published = lyra?.publication?.publishedRevision ?? lyra?.revision;
-  return `<div class="row foot">${button('Hand over')}${lyra && published ? ' · Published revision ' + esc(published) : ''}
-    ${lyra?.pending ? ' · Publication pending' : ''}</div>`;
+  if (r?.phase === 'away')
+    return `<div class="row foot"><button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">Bring here</button></div>`;
+  if (!r && owner && owner !== h.device && state.peers.includes(owner) && (state.canAcquire || state.prepared))
+    return `<div class="row foot"><button data-acquire-app="${esc(name)}" data-owner="${esc(owner)}">Bring here</button></div>`;
+  const error = state.error || h.blockers[name];
+  if (error) return `<div class="row foot" role="status">${esc(error)}</div>`;
+  if (!h.eligible.includes(name) || !state.peers.length || (owner && owner !== h.device)) return '';
+  return `<div class="row foot">${button('Hand over')}${state.pending ? ' · Publication pending' : ''}</div>`;
 }
 
-function handover(name, retry, bringBack) {
+function handover(name, retry, bringBack, acquire) {
   const h = live.handovers;
   const submit = device => {
-    const pending = post('/api/handovers/move', { app: name, target: device, retry, bringBack });
+    const pending = post('/api/handovers/move', { app: name, target: device, retry, bringBack, acquire });
     const poll = setInterval(async () => {
       try {
         const response = await fetch('/api/handovers');
@@ -193,18 +198,26 @@ function handover(name, retry, bringBack) {
       load().catch(() => {});
     });
   };
+  if (acquire) return submit();
   if (retry || bringBack) return submit(h.records[name].to);
-  openDialog({ title: 'Hand over ' + name, okText: 'Hand over',
-    fields: [{ name: 'device', label: 'Destination', type: 'select', options: h.peers.map(id => [id, deviceName(id)]) }],
+  const { peers, note } = h.apps[name];
+  const label = reg.apps.find(app => app.path === 'apps/' + name)?.name || name;
+  openDialog({ title: 'Hand over ' + label, okText: 'Hand over',
+    fields: [{ name: 'device', label: 'Destination', type: 'select', options: peers.map(id => [id, deviceName(id)]) },
+      ...(note ? [{name:'transfer-note',type:'html'}] : [])],
     onSave: values => submit(values.device) });
+  if (note) $('#transfer-note').textContent = note;
 }
 
 function installRow(app, install, label, extra = '') {
   const i = liveInstall(app,install,live);
-  if (app.path === 'apps/lyra' && live.handovers?.lyra) {
-    const lyra = live.handovers.lyra;
-    return `<div class="row"><span>${esc(label)}</span>${lyra.owner === i.device && lyra.url
-      ? `<a href="${esc(lyra.url)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`;
+  const name = app.path?.split('/')[1] || app.id;
+  const state = live.handovers?.apps?.[name];
+  const owner = live.handovers?.owners?.[name];
+  if (state && owner) {
+    const action = launcherAction(app, live, data?.apps);
+    return `<div class="row"><span>${esc(label)} · ${owner === i.device ? 'Owner' : 'Standby'}</span>${owner === i.device && action.url
+      ? `<a href="${esc(action.url)}" target="_blank" rel="noopener">Open</a>` : ''}</div>`;
   }
   const st = installState(app, i, reg, checks(), live.probes);
   // A desktop app with new code: rebuilt by Atlas (at once, or once it is closed).
@@ -291,7 +304,8 @@ const views = {
         }).join('')}
         ${unmet.length ? `<div class="card-about danger-text">Missing connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
         <div class="row foot">
-          ${app.path === 'apps/lyra' && live.handovers?.lyra ? '' : `<button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>`}
+          <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
+          ${librarySetup(app)}
           ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
           ${app.repo && live.instance && !/^[\w-]+\/[\w.-]+$/.test(app.repo) ? `<span class="repo">${esc(app.repo)}</span>` : app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
         </div>
@@ -1074,16 +1088,10 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; load(true).catch(() => {}); });
     return;
   }
-  if (d.lyraPrepare !== undefined || d.lyraPeer !== undefined) {
-    const remote = d.lyraPeer !== undefined;
-    lyraPreparationError = '';
-    return post('/api/handovers/' + (remote ? 'prepare-peer' : 'prepare-local'), remote ? { target: d.lyraPeer } : {})
-      .catch(error => { lyraPreparationError = (remote ? deviceName(d.lyraPeer) + ' · ' : '') + error.message; })
-      .then(() => load());
-  }
-  if (d.lyraAcquire !== undefined || d.lyraPublish !== undefined)
-    return post('/api/handovers/' + (d.lyraAcquire !== undefined ? 'acquire-lyra' : 'publish-lyra'), {})
+  if (d.lyraPrepare !== undefined || d.lyraPublish !== undefined)
+    return post('/api/handovers/' + (d.lyraPrepare !== undefined ? 'prepare-local' : 'publish-lyra'), {})
       .then(() => load()).catch(error => toast(error.message, true));
+  if (d.acquireApp) return handover(d.acquireApp, undefined, undefined, d.owner);
   if (d.transferApp) return handover(d.transferApp, d.retry);
   if (d.returnApp) return handover(d.returnApp, null, d.transfer);
   if (d.gmailRefresh !== undefined) { gmail.refresh(); load().catch(() => {}); }

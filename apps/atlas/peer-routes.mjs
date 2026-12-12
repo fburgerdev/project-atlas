@@ -101,3 +101,13 @@ export async function publishService(run, dns, name, localPort) {
   if (!after.url) throw new Error('Published service failed Tailscale Serve verification');
   return after.url;
 }
+
+export function sameAccountLogin(status, peer) {
+  const self = status?.Self;
+  if (!self?.UserID || self.Tags?.length || status.BackendState !== 'Running') return null;
+  const from = Object.values(status.Peer || {}).find(p =>
+    (p.DNSName || p.HostName || '').split('.')[0].toLowerCase() === peer);
+  if (!from || from.Tags?.length || from.UserID !== self.UserID) return null;
+  const login = status.User?.[self.UserID]?.LoginName;
+  return typeof login === 'string' && login.includes('@') ? login : null;
+}

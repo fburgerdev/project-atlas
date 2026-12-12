@@ -25,7 +25,7 @@ test('a service installed outside the runner checkout clones the verified reposi
     git('init','--bare','-b','main',bare);
     git('init','-b','main',seed);
     if (name === 'project-atlas') {
-      for (const file of ['apps/atlas/server.mjs','apps/athena/server.mjs','apps/athena/atlas.json']) {
+      for (const file of ['apps/atlas/server.mjs','apps/atlas/runner.mjs']) {
         await fs.mkdir(path.dirname(path.join(seed,file)),{recursive:true});
         await fs.writeFile(path.join(seed,file),file.endsWith('.json') ? '{}' : '');
       }

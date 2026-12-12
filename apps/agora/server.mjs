@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -54,4 +55,4 @@ export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MN
   });
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  createServer().listen(Number(process.env.PORT) || 4770, '127.0.0.1');
+  supervise(createServer()).listen(Number(process.env.PORT) || 4770, '127.0.0.1');

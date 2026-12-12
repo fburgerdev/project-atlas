@@ -4,7 +4,7 @@
 
 Local clients resolve registered services through discovery. On paired devices, addresses use the local Atlas prefix `/api/apps/<app>/`. Preserve the path prefix when appending an endpoint. The router resolves the recorded owner on each request and streams the response. A service or director outage can return 503. Retrying a write after losing a response requires the application's own idempotency contract.
 
-The dashboard reads `GET /api/director` and submits a destination device to `POST /api/director/move`. Use `POST /api/director/retry` to resume a pending move. Athena publishes its new owner after the receiving instance passes its health check. See the [director architecture](../../../docs/architecture/director.md).
+The dashboard reads `GET /api/director` and submits a destination device to `POST /api/director/move`. Use `POST /api/director/retry` to resume a pending move. Each managed app publishes its new owner after the receiving instance passes its health check. See the [director architecture](../../../docs/architecture/director.md).
 
 **Abstract.** Atlas holds the contracts: the ground truth that every app, device and connection has to match. Atlas checks them and never bends them. When an app breaks a contract, Atlas brings the app back into line. It doesn't write the code itself: it raises the break in one repair thread for all apps, which Hestia shows, or Atlas's own backup chat if Hestia is down. Florian repairs Atlas by hand. The whole thing is a graph, and Atlas shows it as one. The first thing to build is the app manifest, the checker and the graph view.
 
@@ -97,9 +97,9 @@ The manifest (1) declares the app's side of all the others: which devices it run
 
 **Install on device** stages the selected peer through its authenticated Atlas service. Repeating installation leaves the current launch grant in place. **Open** follows the current owner. **Hand over** opens the destination selector. After transfer, the standby's localhost bookmark issues a temporary, uncached redirect for browser document navigation, preserving the path and query. API requests, credentials and OAuth callbacks stay on their original origin.
 
-The Lyra card also offers **Prepare** for each named peer. The local dashboard posts the selected device to `/api/handovers/prepare-peer`. Atlas authenticates the request to that device, which stages its own runtime and returns its readiness result. Remote preparation leaves the standby stopped.
+The launcher shows the active owner and a single applicable handover action. **Bring here** requests a move from the verified owner or returns a completed transfer. Installation and one-time standalone library adoption live in Details. The dashboard reads per-app capabilities from `GET /api/handovers` and sends moves to `POST /api/handovers/move`. Remote preparation leaves the standby stopped.
 
-Use **Set up** in Devices to establish reciprocal Atlas access through the registered SSH target. Both Hubs inspect their local private Tailscale Serve mappings. The port and mount path belong to the address, including when several apps share one hostname. The Hub checks the paired device identity before sending an authenticated request. Preparing Athena stages a stopped copy. **Hand over** initiates its ownership transfer.
+Use **Set up** in Devices to establish reciprocal Atlas access through the registered SSH target. Both Hubs inspect their local private Tailscale Serve mappings. The port and mount path belong to the address, including when several apps share one hostname. The Hub checks the paired device identity before sending an authenticated request. Preparing a runner app stages a stopped copy. **Hand over** initiates its ownership transfer.
 
 When setup finds a standalone Lyra, both peers inspect the running service, libraries, local Spotify credentials and published ownership. Competing library snapshots produce a choice in the dashboard. Atlas checks that the evidence still matches before applying the selection. **Adopt existing Lyra** retries this operation. Existing manually configured peers continue to use their configured transport.
 

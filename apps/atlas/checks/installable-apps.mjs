@@ -1,3 +1,6 @@
+import { supervised } from '../transfer-contracts.mjs';
+import { drainChild, transferReason } from '../transfer-lifecycle.mjs';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -34,16 +37,23 @@ for (const [app, description] of Object.entries(descriptions)) {
     const port = String(socket.address().port);
     await new Promise(resolve => socket.close(resolve));
     const base = new URL('http://127.0.0.1:' + port + '/');
+    const ipc = supervised(app);
+    if (ipc) {
+      const manifest = JSON.parse(await readFile(new URL('../../'+app+'/atlas.json',import.meta.url)));
+      assert.equal(transferReason(app,manifest,{}),null);
+    }
     const child = spawn(process.execPath, [entries[app] || 'server.mjs'], {
       cwd: new URL('../../' + app + '/', import.meta.url), windowsHide: true,
       env: { ...process.env, PORT: port, ATLAS_PORT: port, APP_AI_PORT: port, APP_AI_FAKE: '1',
         APP_AI_BRAIN_REPO: path.join(data, 'empty.git'), APP_AI_DATA_REPO: '', APP_AI_DATA: data,
-        ATLAS_DATA: data, ATLAS_DATA_HOME: '', ATLAS_RUN: '',
+        ATLAS_URL:'off', ATLAS_DATA: data, ATLAS_DATA_HOME: '', ATLAS_RUN: '',
         ATLAS_APP_DATA:data, AGORA_DATA:data, TALOS_DATA:data, CHRONOS_DATA:data, MNEMO_DATA:data,
         MNEMO_VAULT:data, CHRONOS_KEY_FILE:path.join(data,'chronos.key'), HERMES_NO_SYNC:'1',
         ATHENA_DATA: data, HERMES_DATA: data, KTESIOS_DATA: data, MUSIC_DATA: data },
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'ignore', 'pipe', ...(ipc ? ['ipc'] : [])],
     });
+    let ready = false;
+    child.on('message', msg => { if (msg.atlas === 'ready') ready = true; });
     let errors = '';
     child.stderr.on('data', chunk => errors += chunk);
     const exited = once(child, 'exit');
@@ -86,8 +96,12 @@ for (const [app, description] of Object.entries(descriptions)) {
         assert.equal(bytes.readUInt32BE(16), n);
         assert.equal(bytes.readUInt32BE(20), n);
       }
+      if (ipc) {
+        assert.ok(ready, app+' did not confirm startup');
+        await drainChild(child, 15000);
+      }
     } finally {
-      child.kill();
+      if (child.exitCode === null) child.kill();
       await exited;
     }
   });

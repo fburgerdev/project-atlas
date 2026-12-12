@@ -7,5 +7,6 @@
   "serve": true,
   "env": {},
   "linux": { "install": [], "start": "node server.mjs" },
+  "transfer": { "lifecycle": "http-ipc-v1", "data": "apps/dio" },
   "local": { "start": ["node", "server.mjs"] }
 }

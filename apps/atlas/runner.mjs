@@ -15,6 +15,7 @@
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { supervised, lifecycleFor, transferApps } from './transfer-contracts.mjs';
 import { appRuntimeFolder } from './app-runtime.mjs';
 import { assertPortFree, drainChild, transferFences, transferReason } from './transfer-lifecycle.mjs';
 
@@ -103,7 +104,6 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
   let initialized = false;
   const fences = transferFences(stateFile + '.transfer-fences');
   const acquired = name => stateFile + '.acquired-' + name;
-  const supervised = name => name === 'athena' || name === 'lyra';
   const emptyApp = name => ({ name, manifest: null, port: null, child: null, state: 'stopped', since: 0, restarts: 0, error: null, stopped: false });
   const idleWhenFenced = new Set();
 
@@ -122,7 +122,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
       if (!names.includes(name) || !Number.isSafeInteger(pid) || pid <= 0) continue;
       if (fences.held(name)) continue;
       if (supervised(name)) {
-        // A supervised Athena drains on IPC disconnect. Its HTTP listener can close
+        // A supervised app drains on IPC disconnect. Its HTTP listener can close
         // before the final write. Wait for the process itself, including on Windows.
         const alive = () => {
           if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -212,7 +212,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     fs.mkdirSync(logDir, { recursive: true });
     const out = fs.openSync(path.join(logDir, `${name}.log`), 'a');
     fs.writeSync(out, `\n=== ${new Date().toISOString()} start\n`);
-    const ipc = supervised(name) && manifest.transfer?.lifecycle === name + '-ipc-v1';
+    const ipc = supervised(name) && manifest.transfer?.lifecycle === lifecycleFor(name);
     const child = spawn(bin === 'node' ? process.execPath : bin, args, { cwd: path.join(repo, 'apps', name), env, windowsHide: true, stdio: ipc ? ['ignore', out, out, 'ipc'] : ['ignore', out, out] });
     a.ipcReady = false;
     if (ipc) child.on('message', msg => {
@@ -362,7 +362,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
   }
 
   async function init(include = () => true) {
-    for (const app of ['athena', 'lyra'])
+    for (const app of transferApps)
       if (fs.existsSync(acquired(app)) && !names.includes(app)) names.push(app);
     for (const name of names) apps.set(name, emptyApp(name));
     if (!ports) await clearLeftovers(); // named instances refuse occupied ports and never kill stale PIDs

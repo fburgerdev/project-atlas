@@ -69,7 +69,7 @@ export function startFiling(dir,store) {
       await save({threadId:record.threadId,file,fingerprint,evidence:record.id,reason:decision.reason,done:!decision.file});
     }
   }
-  followEcho('ktesios',dir,collect,{replay:true});
+  const stopEcho = followEcho('ktesios',dir,collect,{replay:true});
   async function retry() {
     await fs.mkdir(queue,{recursive:true});
     for (const name of await fs.readdir(queue)) {
@@ -80,6 +80,16 @@ export function startFiling(dir,store) {
       } catch (error) { console.warn('Ktesios deferred',name,error.message); }
     }
   }
-  const poll = () => retry().catch(error => console.warn(error.message)).finally(() => setTimeout(poll,30000).unref());
+  let stopped = false, running, timer;
+  function poll() {
+    running = retry().catch(error => console.warn(error.message)).finally(() => {
+      if (!stopped) timer = setTimeout(poll,30000).unref();
+    });
+  }
   poll();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    return Promise.all([stopEcho(), running]);
+  };
 }

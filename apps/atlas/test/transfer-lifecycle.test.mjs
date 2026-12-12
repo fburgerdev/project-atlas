@@ -57,7 +57,7 @@ test('the runner needs a drain receipt and a clean exit from the same child', as
 
 test('real Athena remains fenced across runner restart and another app keeps running', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-transfer-'));
-  for (const rel of ['apps/athena', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+  for (const rel of ['apps/athena', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client/supervise.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
     fs.cpSync(path.join(source, rel), path.join(root, rel), { recursive: true });
   for (const name of ['athena', 'dio']) {
     const file = path.join(root, 'apps', name, 'atlas.json');
@@ -81,7 +81,8 @@ test('real Athena remains fenced across runner restart and another app keeps run
   const state = runner.transfer.inspect('athena');
   assert.ok(state.running && state.supported, state.reason);
   const unrelated = runner.list().find(row => row.name === 'dio').pid;
-  assert.throws(() => runner.transfer.fence('dio'), /verified drain/);
+  await runner.transfer.verifyStarted('dio');
+  assert.equal(runner.transfer.inspect('dio').supported, true);
   runner.transfer.fence('athena');
   await runner.transfer.quiesce('athena');
   await runner.restart('athena');
@@ -96,4 +97,34 @@ test('real Athena remains fenced across runner restart and another app keeps run
   assert.equal(await runner.health('athena'), true);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'apps/athena/atlas.json')));
   assert.match(transferReason('athena', manifest, { ATHENA_WORKFLOWS: '/external' }), /external/);
+});
+
+test('shared IPC waits for disconnected HTTP writes and background work before acknowledging', async () => {
+  const {supervise} = await import('../client/supervise.mjs');
+  const {createServer} = await import('node:http');
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(), finished = Promise.withResolvers();
+  const events = [];
+  const parent = Object.assign(new EventEmitter(), {connected:true, send(message,callback) {
+    events.push(message.atlas);
+    if (callback) { callback(); finished.resolve(); }
+  }});
+  const server = supervise(createServer(async () => {
+    entered.resolve();
+    await release.promise;
+    events.push('written');
+  }), async () => events.push('background stopped'), parent);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const controller = new AbortController();
+  const request = fetch('http://127.0.0.1:' + server.address().port,{signal:controller.signal}).catch(() => {});
+  await entered.promise;
+  controller.abort();
+  await request;
+  const closed = once(server,'close');
+  parent.emit('message',{atlas:'drain'});
+  await closed;
+  assert.deepEqual(events,['ready']);
+  release.resolve();
+  await finished.promise;
+  assert.deepEqual(events,['ready','written','background stopped','drained']);
 });

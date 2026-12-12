@@ -36,14 +36,13 @@ export function liveInstall(app,install,live) {
   return {...install,url:live.handovers.services?.[install.device]?.[name] || ''};
 }
 export function launcherAction(app, live, runners = []) {
-  if (app.path === 'apps/lyra' && live.handovers?.lyra) {
-    const lyra = live.handovers.lyra;
-    return lyra.url ? { label: 'Open', url: lyra.url, device: lyra.owner } : { label: 'Details' };
-  }
   const name = app.path?.split('/')[1] || app.id;
   const transfer = live.handovers?.records?.[name];
   const here = live.selfDevice || live.devices.find(d => d.self)?.id;
   const owner = live.handovers?.owners?.[name];
+  const state = live.handovers?.apps?.[name];
+  if (state && Object.hasOwn(state, 'url'))
+    return state.url && owner ? { label: 'Open', url: state.url, device: owner } : { label: 'Details' };
   const installs = (app.installs || []).map(install => liveInstall(app,install,live));
   if (owner && owner !== here) {
     const install = installs.find(i => i.device === owner && !i.local && i.url && URL.canParse(i.url)

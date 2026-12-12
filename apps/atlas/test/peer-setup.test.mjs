@@ -69,3 +69,16 @@ test('pair credentials survive an interrupted exchange and conflicting devices c
   assert.throws(() => target.pair('a','https://other.example.ts.net/',token),/disagree/);
   assert.throws(() => target.read('../bad'),/Invalid/);
 });
+
+test('private app access requires matching untagged Tailscale users', async () => {
+  const {sameAccountLogin} = await import('../peer-routes.mjs');
+  const remote = {DNSName:'laptop.test.ts.net.',UserID:10};
+  const status = {BackendState:'Running',Self:{UserID:10},User:{10:{LoginName:'owner@example.test'}},Peer:{remote}};
+  assert.equal(sameAccountLogin(status,'laptop'),'owner@example.test');
+  assert.equal(sameAccountLogin(status,'another'),null);
+  remote.UserID = 11;
+  assert.equal(sameAccountLogin(status,'laptop'),null);
+  remote.UserID = 10;
+  remote.Tags = ['tag:server'];
+  assert.equal(sameAccountLogin(status,'laptop'),null);
+});

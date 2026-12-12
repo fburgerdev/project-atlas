@@ -78,10 +78,11 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
   const st = { status: 'off', qr: '', since: 0, error: '' };
   let sock = null;
   let stopped = true;
-  let retry = 0;
+  let retry = 0, reconnect;
   const groups = new Map();
 
   async function connect() {
+    if (stopped) return;
     const baileys = await import('@whiskeysockets/baileys');
     const makeWASocket = baileys.default;
     const { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers } = baileys;
@@ -90,6 +91,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     let version;
     try { version = (await outgoing('wa-version', () => fetchLatestBaileysVersion())).version; } catch {}
+    if (stopped) return;
     st.status = 'connecting';
     const options = {
       auth: state,
@@ -101,6 +103,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
       logger: quiet,
     };
     sock = await outgoing('wa-connect', () => makeWASocket(options),options);
+    if (stopped) { sock.end(undefined); return; }
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async (u) => {
       if (u.qr) { st.status = 'qr'; st.qr = await QR.toDataURL(u.qr, { margin: 1, width: 260 }); }
@@ -118,7 +121,7 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
         }
         st.status = 'connecting';
         st.error = u.lastDisconnect?.error?.message || '';
-        if (!stopped) setTimeout(() => connect().catch(fail), Math.min(60_000, 2000 * 2 ** retry++));
+        if (!stopped) reconnect = setTimeout(() => connect().catch(fail), Math.min(60_000, 2000 * 2 ** retry++));
       }
     });
     // 'notify' is what arrives live; 'append' includes what arrived while Hermes was away
@@ -156,6 +159,6 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
       connect().catch(fail);
     },
     // Stops listening; the link stays, so it resumes at the next start. Unlinking is done on the phone.
-    stop() { stopped = true; try { sock?.end(undefined); } catch {} },
+    stop() { stopped = true; clearTimeout(reconnect); try { sock?.end(undefined); } catch {} },
   };
 }

@@ -57,8 +57,8 @@ async function verifyCheckout(git,dir,remote) {
   if (pushUrls && pushUrls.split(/\r?\n/).some(url => repositoryName(url) !== remote))
     throw new Error('Checkout has a different push repository');
   if (remote === codeRepo) {
-    const entries = ['apps/atlas/server.mjs','apps/athena/server.mjs','apps/athena/atlas.json'];
-    await git(dir,['ls-files','--error-unmatch','--',...entries],'Checkout lacks the Atlas and Athena runner');
+    const entries = ['apps/atlas/server.mjs','apps/atlas/runner.mjs'];
+    await git(dir,['ls-files','--error-unmatch','--',...entries],'Checkout lacks the Atlas runner');
     for (const entry of entries) {
       if (path.relative(path.join(dir,entry),await fs.realpath(path.join(dir,entry))))
         throw new Error('Linked app entry in the project checkout');
@@ -133,7 +133,7 @@ export async function provisionPeerRuntime({data,root,repo,configuredHome,homeDi
   if (!/^[a-f0-9]{40,64}$/.test(ref)) throw new Error('Invalid project repository main revision');
   await git(checkout,['fetch','--no-tags','--no-write-fetch-head','origin',ref],'Cannot verify the project checkout ancestry');
   await git(checkout,['merge-base','--is-ancestor','HEAD',ref],'The running checkout is not on the project main history');
-  await git(checkout,['diff','--quiet','HEAD','--','apps/atlas','apps/athena','apps/lyra'],'Local runtime edits prevent automatic bootstrap');
+  await git(checkout,['diff','--quiet','HEAD','--','apps'],'Local runtime edits prevent automatic bootstrap');
   await checkoutAt(git,homeDir,dataName);
   if (!configuredHome) {
     if (await git(homeDir,['status','--porcelain'],'Cannot inspect the existing data home'))

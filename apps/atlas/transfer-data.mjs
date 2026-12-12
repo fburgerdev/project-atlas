@@ -5,28 +5,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { appRuntimeFolder } from './app-runtime.mjs';
 import { promisify } from 'node:util';
+import { contractFor, supportsTransferData } from './transfer-contracts.mjs';
+export { supportsTransferData } from './transfer-contracts.mjs';
 import { inspect } from './guard.mjs';
 
 const exec = promisify(execFile);
 const limit = 16 << 20;
-const layouts = new Map([
-  ['athena', /^(consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/],
-  ['chronos', /^(calendar\.json|entries\.json|calendar-sync\.json)$/],
-  ...['agora', 'dio', 'deadalus', 'talos'].map(app => [app, /(?!)/]),
-]);
-export const supportsTransferData = app => layouts.has(app);
+// A snapshot can originate on another OS. Validate every segment before
+// creating nested folders, even for authenticated, encrypted input.
+function portable(rel) {
+  return rel.split('/').every(part => part && !/^[.]|[ .]$|[<>:"\\|?*\x00-\x1f]|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part));
+}
 
 function checkFile(app, rel, bytes) {
-  if (!layouts.get(app)?.test(rel) || /(^|\/)(con|prn|aux|nul|com\d|lpt\d)\./i.test(rel)) {
+  if (!portable(rel) || !contractFor(app).files?.test(rel)) {
     throw new Error('Unrecognised ' + app + ' storage layout');
   }
   if (bytes.length > limit || bytes.includes(0)) throw new Error('Invalid app data');
-  try { JSON.parse(bytes.toString('utf8')); }
+  try { if (rel.endsWith('.json')) JSON.parse(bytes.toString('utf8')); }
   catch { throw new Error('Invalid JSON in ' + rel); }
   const reason = inspect(rel, { size: Math.min(bytes.length, 2_000_000), read: () => bytes });
   if (reason) throw new Error('App data guard blocked ' + rel);
 }
 async function snapshot(app, dir, pendingFiles = {}) {
+  const contract = contractFor(app);
   const files = {};
   let size = 0;
   async function walk(rel) {
@@ -36,18 +38,20 @@ async function snapshot(app, dir, pendingFiles = {}) {
       const file = rel ? rel + '/' + e.name : e.name;
       // Traffic history belongs to this device. A live preflight can also
       // observe the inspector's temporary file during an atomic replacement.
-      if (app === 'athena' && e.isFile() &&
+      if (e.isDirectory() && file === contract.localDirectory) continue;
+      if (e.isFile() && contract.localFiles?.test(file)) continue;
+      if (e.isFile() &&
           /^inspector-exchanges\.json(?:\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\.tmp)?)?$/.test(file)) continue;
       if (e.isFile() && file.endsWith('.atlas-transfer.tmp') &&
           Object.hasOwn(pendingFiles, file.slice(0, -'.atlas-transfer.tmp'.length))) {
         await fs.unlink(path.join(dir, file));
         continue;
       }
-      if (app === 'athena' && e.isDirectory() && ['trees', 'workflows'].includes(file)) {
+      if (e.isDirectory() && portable(file) && contract.directories?.test(file)) {
         await walk(file);
         continue;
       }
-      if (!e.isFile() || !layouts.get(app).test(file)) throw new Error('Unrecognised ' + app + ' storage layout');
+      if (!e.isFile() || !contract.files?.test(file)) throw new Error('Unrecognised ' + app + ' storage layout');
       const location = path.join(dir, file);
       const info = await fs.lstat(location);
       if (!info.isFile() || info.nlink !== 1 || (size += info.size) > limit) throw new Error('Unsupported app data file');
@@ -75,12 +79,12 @@ async function atomic(file, data, tmp = file + '.' + randomUUID() + '.tmp') {
 export function createTransferData({ repo, stateDir, dataFor, secrets, withExclusive = fn => fn() }) {
   const remote = /^[\w.-]+\/[\w.-]+$/.test(repo) ? 'https://github.com/' + repo + '.git' : repo;
   let queue = Promise.resolve();
-  function run(app, fn) {
+  function run(app, fn, seed = true) {
     const work = queue.then(() => withExclusive(async () => {
       if (!supportsTransferData(app)) throw new Error('Unsupported app data contract');
       if (!remote || (!path.isAbsolute(remote) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(remote))) throw new Error('No supported app data remote');
       if (!secrets || secrets.state?.available === false) throw new Error('Transfer encryption unavailable');
-      const dir = path.resolve(appRuntimeFolder(path.dirname(stateDir), app, dataFor));
+      const dir = path.resolve(appRuntimeFolder(path.dirname(stateDir), app, dataFor, {seed}));
       if (app === 'athena' && process.env.ATHENA_WORKFLOWS &&
           path.resolve(process.env.ATHENA_WORKFLOWS) !== path.join(dir, 'workflows')) throw new Error('External Athena workflows require their own storage adapter');
       await fs.mkdir(dir, { recursive: true });
@@ -163,7 +167,7 @@ export function createTransferData({ repo, stateDir, dataFor, secrets, withExclu
         }
         if (!ctx.revision) await secrets.decrypt(await secrets.encrypt({app, version: 1, files: {}}));
         return {revision: ctx.revision};
-      });
+      }, role === 'source');
     },
     publish(app, expectedRevision) {
       return run(app, async ({files, local, incoming, saved, receipt, revision, git, tmp, ref, head}) => {

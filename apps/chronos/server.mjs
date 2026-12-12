@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 import http from 'node:http';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, children, incomingOperation } from './inspector.mjs';
@@ -75,7 +76,7 @@ export function createServer(opts = {}) {
     atlas,
     lookups: opts.lookups || atlasSources(atlas,tracedFetch),
   });
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const payload = {};
     const send = (status, value, type = 'application/json') => {
       payload.response = value;
@@ -194,10 +195,13 @@ export function createServer(opts = {}) {
       send(e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.message });
     }
   });
+  server.flushInspector = inspector.flush;
+  return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await provisionKey();
-  createServer().listen(
+  const server = createServer();
+  supervise(server, server.flushInspector).listen(
     Number(process.env.CHRONOS_PORT || process.env.PORT) || 4720,
     process.env.HOST || '127.0.0.1',
   );

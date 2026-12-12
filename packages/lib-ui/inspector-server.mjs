@@ -178,5 +178,5 @@ export function createInspector({ catalog, directory, children = async () => [],
     } catch { json(503,{error:'Inspector source unavailable'}); }
     return true;
   }
-  return { handle, incoming, outgoing, exchanges, record };
+  return { handle, incoming, outgoing, exchanges, record, flush: () => queue };
 }

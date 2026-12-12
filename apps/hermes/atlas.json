@@ -14,6 +14,7 @@
     ],
     "start": "node server.mjs"
   },
+  "transfer": { "lifecycle": "http-ipc-v1", "data": "apps/hermes" },
   "local": {
     "start": [
       "node",

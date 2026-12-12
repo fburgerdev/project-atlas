@@ -67,11 +67,12 @@ export function followEcho(app, directory, apply, { replay = false, finish, remo
     await finish?.();
     return revision;
   });
-  const poll = () => tick().catch(error => console.warn(app + ' consumer:',error.message));
+  let running;
+  const poll = () => running = tick().catch(error => console.warn(app + ' consumer:',error.message));
   if (atlas !== 'off') {
     poll();
     const timer = setInterval(poll,30000).unref();
-    return () => clearInterval(timer);
+    return () => { clearInterval(timer); return running; };
   }
   return () => {};
 }

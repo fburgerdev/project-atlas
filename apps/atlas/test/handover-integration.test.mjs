@@ -30,7 +30,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   execFileSync('git', ['init', '-q', '--bare', remote], { windowsHide: true });
   const nodes = {}, runners = {}, folders = {};
   const ledger = appOwnerLedger(path.join(root, 'ownership.json'));
-  ledger.initialize({ athena: 'a' });
+  ledger.initialize({ athena: 'a', dio: 'a' });
   t.after(async () => {
     await Promise.all(Object.values(runners).map(runner => runner.stopAll()));
     await fs.rm(root, { force: true, recursive: true });
@@ -47,7 +47,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   const destinationManifest = path.join(root, 'b', 'apps', 'athena', 'atlas.json');
   for (const id of ['a', 'b']) {
     const dir = path.join(root, id);
-    for (const rel of ['apps/athena', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client/supervise.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(project, rel), path.join(dir, rel), { recursive: true });
     for (const app of ['athena', 'dio']) {
       const file = path.join(dir, 'apps', app, 'atlas.json');
@@ -61,7 +61,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
     folders[id] = dataFor('athena');
     const activating = new Set();
     const ownership = appOwnership({ device: () => id, readOwners: () => ledger.snapshot().owners, compareAndMove: ledger.move });
-    const runner = runners[id] = createRunner({ repo: dir, names: id === 'a' ? ['athena', 'dio'] : ['dio'],
+    const runner = runners[id] = createRunner({ repo: dir, names: id === 'a' ? ['athena', 'dio'] : [],
       dataFor, logDir: dir, stateFile: path.join(dir, 'timers.json'),
       launchAllowed: app => (nodes[id].permitsRun(app) || activating.has(app)) &&
         ownership.canLaunch(app, nodes[id].records()[app], activating.has(app)) });
@@ -74,7 +74,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
     await runner.init();
   }
   for (let n = 0; n < 200 && !runners.a.transfer.inspect('athena').supported; n++) await delay(50);
-  const pids = () => Object.values(runners).map(r => r.list().find(row => row.name === 'dio').pid);
+  const pids = () => runners.a.list().filter(row => row.name === 'dio').map(row => row.pid);
   const unrelated = pids();
   assert.ok(unrelated.every(Boolean));
   const treeUrl = id => 'http://127.0.0.1:' + runners[id].list().find(row => row.name === 'athena').port + '/api/trees/gtd';

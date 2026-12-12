@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 // Mnemo: the brain, read. No model, no git writes, zero dependencies, Node 20+ (docs/mnemo.md).
 //
 //   GET /api/health
@@ -129,12 +130,12 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault, directory = proc
   }
 
   return http.createServer((req, res) => {
-    handle(req, res).catch((e) => send(res, 500, { error: e.message }));
+    return handle(req, res).catch((e) => send(res, 500, { error: e.message }));
   });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.MNEMO_PORT || process.env.PORT || 4730);
   const host = process.env.HOST || '127.0.0.1';
-  createServer().listen(port, host, () => console.log(`mnemo on http://${host}:${port}/ reading ${DEFAULT_VAULT}`));
+  supervise(createServer()).listen(port, host, () => console.log(`mnemo on http://${host}:${port}/ reading ${DEFAULT_VAULT}`));
 }

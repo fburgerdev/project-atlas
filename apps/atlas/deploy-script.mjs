@@ -1,3 +1,4 @@
+import { supportsTransferData } from './transfer-contracts.mjs';
 // Pure builders for what Atlas runs on a Linux device over SSH: the install script, the systemd unit,
 // the uninstall script. No I/O here, so the tests can check them.
 //
@@ -26,7 +27,7 @@ export async function stageRunnerInstall(name, { runner, manifest, lyra }) {
   if (name === 'lyra') {
     const peer = lyra();
     if (!peer.status().prepared) await peer.prepare();
-  } else if (name === 'athena') {
+  } else if (manifest.transfer && supportsTransferData(name)) {
     await runner.transfer.prepare(name);
   } else if (!runner.has(name) && !await runner.installDependencies(name)) {
     throw new Error('Target app dependencies are unavailable');

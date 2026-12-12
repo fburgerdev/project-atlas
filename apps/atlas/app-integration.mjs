@@ -1,3 +1,4 @@
+import { supportsTransferData } from './transfer-contracts.mjs';
 import { appOwnership } from './app-ownership.mjs';
 import { appRouting } from './app-routing.mjs';
 
@@ -22,7 +23,7 @@ export function createAppIntegration({ director, request, ledger, device, regist
         if (from !== body.device) throw new Error('Owner installation must originate on its runner');
         return { revision: ledger.install(body.app, body.device) };
       }
-      if (body.app !== 'athena' || from !== body.to ||
+      if (!supportsTransferData(body.app) || from !== body.to ||
           ![here, ...director.status().peers].includes(body.from))
         throw new Error('Invalid app activation receipt');
       return { revision: ledger.move(body) };

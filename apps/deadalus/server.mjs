@@ -1,3 +1,4 @@
+import { supervise } from '../atlas/client/supervise.mjs';
 import { codex } from '../athena/lib/evidence.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -108,7 +109,7 @@ function update(record, removed = false) {
   if (record.kind === 'artifact') thread.artifacts[record.id] = record;
   else thread.feedback[record.id] = {ts:record.ts,text:record.text};
 }
-followEcho('deadalus',dir,update,{replay:true,finish,remove:record=>update(record,true)});
+const stopEcho = followEcho('deadalus',dir,update,{replay:true,finish,remove:record=>update(record,true)});
 
 const assets = new Map();
 for (const [file,type] of Object.entries({
@@ -116,8 +117,8 @@ for (const [file,type] of Object.entries({
   'icon-192.png':'image/png','icon-512.png':'image/png'
 })) assets.set(file === 'index.html' ? '/' : '/' + file,[type,await fs.readFile(new URL('./public/' + file,import.meta.url))]);
 assets.set('/packages/lib-ui/tokens.css',['text/css',await fs.readFile(new URL('../../packages/lib-ui/tokens.css',import.meta.url))]);
-http.createServer((req,res) => {
-  if (!privateRequest(req)) return res.writeHead(403).end();
+supervise(http.createServer((req,res) => {
+  if (!privateRequest(req, process.env.DAEDALUS_OWNER_LOGIN)) return res.writeHead(403).end();
   if (req.url === '/api/health') return res.end('{"ok":true}');
   const asset = assets.get(req.url.split('?')[0]);
   if (asset) return res.writeHead(200,{'Content-Type':asset[0]}).end(asset[1]);
@@ -128,4 +129,4 @@ http.createServer((req,res) => {
     name:a.name, title:a.title, version:a.version, working:new URL(a.working,origin).href
   }));
   res.end(JSON.stringify(artifacts));
-}).listen(Number(process.env.PORT || 4750),'127.0.0.1');
+}), stopEcho).listen(Number(process.env.PORT || 4750),'127.0.0.1');

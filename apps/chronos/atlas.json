@@ -10,6 +10,7 @@
     "install": [],
     "start": "node server.mjs"
   },
+  "transfer": { "lifecycle": "http-ipc-v1", "data": "apps/chronos" },
   "local": {
     "start": [
       "node",

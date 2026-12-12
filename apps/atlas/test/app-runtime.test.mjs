@@ -19,5 +19,11 @@ test('paired Athena adopts existing data once and subsequent writes leave the di
   await fs.writeFile(path.join(runtime, 'state.json'), 'after');
   assert.equal(await fs.readFile(path.join(folder('athena'), 'state.json'), 'utf8'), 'after');
   assert.equal(await fs.readFile(path.join(previous('athena'), 'state.json'), 'utf8'), 'before');
-  assert.equal(folder('chronos'), previous('chronos'));
+  await fs.mkdir(previous('chronos'), {recursive:true});
+  await fs.writeFile(path.join(previous('chronos'),'entries.json'),'[]');
+  const target = appRuntimeFolder(root,'chronos',previous,{seed:false});
+  assert.deepEqual(await fs.readdir(target),[]);
+  assert.equal(folder('chronos'),target);
+  assert.equal(await fs.readFile(path.join(previous('chronos'),'entries.json'),'utf8'),'[]');
+  assert.equal(folder('hestia'), previous('hestia'));
 });

@@ -1,3 +1,4 @@
+import { supportsTransferData } from './transfer-contracts.mjs';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -34,7 +35,7 @@ export function appOwnership({ device, readOwners, compareAndMove }) {
       throw new Error('Director ownership disagrees with the transfer. Reconnect and check the recorded owner.');
   }
   async function canLaunch(app, record, activating) {
-    if (app !== 'athena') return true;
+    if (!supportsTransferData(app)) return true;
     const owner = (await readOwners())[app], here = await device();
     if (owner === here) return true;
     // Both journals have already fenced the source; only the receiver of

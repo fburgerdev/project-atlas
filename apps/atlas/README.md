@@ -152,10 +152,15 @@ Port and data folder can be set with `ATLAS_PORT` and `ATLAS_DATA`, the state re
 
 ## App handover
 
-Runner-managed Athena supports **Hand over** on its Atlas card. Both devices need the Athena code, the same Git data repository and access to the same age identity. An external workflow directory or an independent Athena systemd service blocks transfer. Atlas keeps the stopped source data for recovery.
+Use **Set up** in Devices to pair two Atlas services. On the active app card, choose **Hand over** and select the destination. Atlas prepares the destination, checks the required connections and route, drains the source, then waits for the destination to report healthy. The stopped source remains available for recovery. **Bring here** moves the app back. For interrupted transfers, **Retry to** keeps the recorded destination and transfer ID.
+
+Agora, Athena, Chronos, Daedalus, Dio, Hermes, Ktesios, Lyra, Mnemo and Talos use the runner. Both devices need current app code and access to the same data repository. The [transfer contracts](transfer-contracts.mjs) define portable files per app. Encrypted snapshots use the same age identity and an independent `atlas-transfer/<app>` branch for each app. Lyra keeps its existing database publication and login checks. Set up a standalone library from Details if needed.
+
+* Hermes moves mail and chat history. Sign-ins and WhatsApp device links stay local. Traffic inspector logs stay local across all apps.
+* Ktesios moves the service only. Its files, versions and selected folder stay on each disk. Mnemo and Agora use the destination’s brain. Talos moves the dashboard while Hestia keeps its plan ledger.
+* Private Daedalus, Ktesios and Talos routes require an owner login. Atlas verifies a matching personal Tailscale account on both devices or uses an explicit `DAEDALUS_OWNER_LOGIN`, `KTESIOS_OWNER_LOGIN` or `TALOS_OWNER_LOGIN` on the destination.
+* Hestia uses the same controls when its local conversation server has a configured remote. It waits for active work and handles its own thread sync. Atlas itself uses the Managing Director control. Odysseus is a desktop installation on each device.
 
 Use the existing reciprocal `deviceSsh` mappings, with each host key already trusted and Node on the remote SSH path. Each mapping uses the device ID reported by Atlas. Set `handoverDevice` in the local Atlas configuration if the host requires an explicit stable ID. A remote SSH session must resolve the same Atlas data directory as the running server. The helper uses that server's loopback port.
 
-Discovery needs the app's reachable URL on each destination. Atlas uses the registered remote install URL or the destination's `handoverPeers.<device>.services.athena` setting in local Atlas configuration. Restart Atlas after changing device configuration. As an alternative to SSH, peers can supply an HTTPS URL (or a loopback tunnel URL) and `tokenEnv` naming a pair-specific `ATLAS_HANDOVER_*` environment variable of at least 32 characters on both devices.
-
-An interrupted handover shows its last step and error on the card. Retry it there. The receiving Atlas verifies the encrypted revision and checks Athena's health before acknowledging ownership. Use **Hand over** on the receiving card or **Bring here** on the original device for the return trip.
+Automatic pairs discover the destination’s private Tailscale Serve route. Manually configured peers can use `handoverPeers.<device>.services.<app>` and an HTTPS URL or loopback tunnel with `tokenEnv` naming a pair-specific `ATLAS_HANDOVER_*` environment variable of at least 32 characters on both devices. Restart Atlas after changing device configuration.

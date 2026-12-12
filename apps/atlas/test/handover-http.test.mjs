@@ -23,8 +23,8 @@ const post = (url, suffix, body, headers = {}) => fetch(url + suffix, { method: 
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 
 for (const paired of [false, true]) test(paired
-  ? 'paired Atlas servers move the director and Athena independently and retain stable app URLs'
-  : 'SSH setup provisions an empty Hub, restarts it as standby, and hands Athena there and back', { timeout: 240000 }, async t => {
+  ? 'paired Atlas servers move the director, Athena and Chronos independently and retain stable app URLs'
+  : 'SSH setup provisions an empty Hub, restarts it as standby, and hands Athena and Chronos there and back', { timeout: 240000 }, async t => {
   const locate = name => execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [name],
     { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/)[0];
   let age, keygen;
@@ -54,6 +54,7 @@ for (const paired of [false, true]) test(paired
   if (process.platform !== 'win32') await fs.symlink(git, path.join(bin, 'git'));
   const trust = randomBytes(32).toString('hex');
   const urls = { a: 'http://127.0.0.1:' + await port(), b: 'http://127.0.0.1:' + await port() };
+  const calendars = { a: await port(), b: await port() };
   const services = { a: await port(), b: await port() };
   const homeRepo = path.join(root, 'home.git');
   const sharedUrl = 'https://github.com/fburgerdev/data-project-atlas.git';
@@ -61,7 +62,8 @@ for (const paired of [false, true]) test(paired
   const codeUrl = 'https://github.com/fburgerdev/project-atlas.git';
   const codeRemote = path.join(root,'code-origin.git'), gitConfig = path.join(root,'fixture.gitconfig');
   const run = (...args) => execFileSync(git,args,{windowsHide:true,stdio:'pipe'});
-  const registry = {apps:[{id:'legacy',name:'Athena',repo:'fburgerdev/project-atlas',path:'apps/athena',requires:['test-key'],installs:[]}],
+  const registry = {apps:[{id:'legacy',name:'Athena',repo:'fburgerdev/project-atlas',path:'apps/athena',requires:['test-key'],installs:[]},
+    {id:'chronos',name:'Chronos',repo:'fburgerdev/project-atlas',path:'apps/chronos',requires:[],installs:[]}],
     connections:[],places:[],...(!paired && {deviceSsh:{b:'flo@hub',pi:'pi'}})};
   {
     const seed = path.join(root, 'seed');
@@ -83,8 +85,10 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
+    const calendarPath = path.join(repo, 'apps/chronos/atlas.json');
+    await fs.writeFile(calendarPath,JSON.stringify({...JSON.parse(await fs.readFile(calendarPath)), port:calendars[id]}));
     const mf = path.join(repo, 'apps/athena/atlas.json');
     const manifest = JSON.parse(await fs.readFile(mf));
     manifest.port = services[id];
@@ -102,11 +106,11 @@ for (const paired of [false, true]) test(paired
       run('-C',repo,'-c','user.name=Atlas','-c','user.email=atlas@localhost','commit','-m','fixture runtime');
       run('-C',repo,'push',codeRemote,'main');
       run('-C',repo,'remote','add','origin',codeUrl);
-    } else await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena'] : [],
+    } else await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena','chronos'] : [],
       handoverRepo: remote, handoverDevice: id,
-      ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a' } } }),
+      ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a', chronos:'a' } } }),
       ...(!paired ? {handoverRepo:transferUrl,dataHome:sharedUrl} : {handoverPeers: {
-        [peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_PAIR',services:{athena:'http://127.0.0.1:'+services[peer]+'/'}}}}),
+        [peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_PAIR',services:{chronos:'http://127.0.0.1:'+calendars[peer]+'/',athena:'http://127.0.0.1:'+services[peer]+'/'}}}}),
     }));
     const service = paired || fresh ? await directorServiceFixture(dir,fresh ? path.join(repo,'apps','atlas') : undefined) : {env:{}};
     const childPath = process.platform === 'win32' ? path.dirname(git)
@@ -309,6 +313,9 @@ for (const paired of [false, true]) test(paired
     old.kill(); await done;
     await ready(await fetch(stable.b + 'api/health'));
     await boot.a();
+    // Wait for the restarted runner to finish checking its owner with b
+    // before deliberately disconnecting the director.
+    for (let i=0;i<200 && !(await state('a')).eligible.includes('chronos');i++) await delay(50);
     assert.equal((await ready(await fetch(urls.a + '/api/director'))).active,false);
     await assert.rejects(fetch('http://127.0.0.1:' + services.a + '/api/health'));
     await checkRoutes();
@@ -322,6 +329,21 @@ for (const paired of [false, true]) test(paired
     await checkRoutes();
     await directorMove('a','a');
   }
+  // A second independent app uses the same paired destination and return
+  // protocol while Athena remains live on b. The SSH-only pi stays unrelated.
+  const source = await state('a');
+  assert.ok(source.eligible.includes('chronos'), JSON.stringify(source.blockers));
+  assert.deepEqual(source.apps.chronos.peers, ['b']);
+  const calendar = paired
+    ? await ready(await post(urls.b, '/api/handovers/move', {app:'chronos', acquire:'a'}, {Origin:urls.b}))
+    : await ready(await move({app:'chronos', target:'b'}));
+  assert.equal(calendar.phase, 'away');
+  assert.equal((await state('b')).owners.chronos, 'b');
+  assert.equal((await state('b')).records.athena.phase, 'here');
+  await ready(await fetch('http://127.0.0.1:'+calendars.b+'/api/health'));
+  await assert.rejects(fetch('http://127.0.0.1:'+calendars.a+'/api/health'));
+  await ready(await move({app:'chronos',bringBack:calendar.id}));
+  assert.equal((await state('a')).records.chronos.phase,'here');
   const returned = await move({ app: 'athena', bringBack: retry });
   assert.equal(returned.status, 200, await returned.text());
   assert.equal((await state('a')).records.athena.phase, 'here');
