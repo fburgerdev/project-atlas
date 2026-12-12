@@ -1,0 +1,31 @@
+nav.utility-view-switch {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-self: start;
+  justify-self: start;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 0 .75rem;
+  border: 1px solid var(--line, #555766);
+  border-radius: 9px;
+  background: var(--panel, #232536);
+  font: 500 14px/1.2 var(--sans, system-ui);
+}
+.utility-view-switch a {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 .75rem;
+  min-height: 40px;
+  border-radius: 6px;
+  color: var(--text, #efedf4);
+  text-decoration: none;
+}
+.utility-view-switch a[aria-current] {
+  color: var(--amber, #f5b75c);
+  background: var(--raised, #373849);
+}
+.utility-view-switch a:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+@media (min-width: 701px) {
+  .frame-expanded .frame-workspace > .utility-view-switch { margin-inline-start: var(--frame-width); }
+}

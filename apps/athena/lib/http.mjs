@@ -5,7 +5,8 @@ import { incomingId } from './inspector.mjs';
 
 const asset = (file, type) => [type, readFileSync(new URL(file, import.meta.url))];
 const assets = new Map([
-  ['/', asset('../public/inspector.html', 'text/html; charset=utf-8')],
+  ['/', asset('../public/index.html', 'text/html; charset=utf-8')],
+  ['/inspector', asset('../public/inspector.html', 'text/html; charset=utf-8')],
   ['/dashboard', asset('../public/index.html', 'text/html; charset=utf-8')],
   ['/icon.svg', asset('../public/icon.svg', 'image/svg+xml')],
   ['/manifest.webmanifest', asset('../public/manifest.webmanifest', 'application/manifest+json')],

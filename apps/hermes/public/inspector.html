@@ -7,6 +7,5 @@
 </head><body><main><header><img src="/icon.svg" width="48" height="48" alt=""><h1>Hermes</h1><a href="/index.html">Inbox and source settings</a></header>
 <div id="inspector"></div></main><script type="module">
 import {mountInspector} from '/packages/lib-ui/inspector.js';
-if (['#read','#inbox'].includes(location.hash)) location.replace('/index.html'+location.hash);
-else mountInspector(document.querySelector('#inspector'));
+mountInspector(document.querySelector('#inspector'));
 </script></body></html>

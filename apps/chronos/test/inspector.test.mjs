@@ -42,6 +42,12 @@ test('local history retains redacted failures across restarts',async t=>{
   }
   const first=await start();
   try {
+    for (const route of ["/","/?view=app","/calendar"]) {
+      const page = await (await first.get(route)).text();
+      assert.match(page, /id="calendar"/);
+      assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
+    }
+    assert.match(await (await first.get('/inspector')).text(), /id="inspector"/);
     assert.equal((await first.get('/api/mutate',{method:'POST'})).status,403);
     assert.equal((await first.get('/api/events?query=private-name')).status,400);
     assert.equal((await first.get('/api/inspector/catalog',{headers:{Forwarded:'for=external'}})).status,403);

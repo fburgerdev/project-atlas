@@ -97,7 +97,7 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
   t.after(() => ui.close());
   const url = 'http://127.0.0.1:' + ui.address().port;
   t.after(() => rm(profile,{recursive:true,force:true,maxRetries:5}));
-  await withDashboard(profile, url, async call => {
+  await withDashboard(profile, url + '/inspector', async call => {
       await call('Emulation.setDeviceMetricsOverride', { width, height:800, mobile:width < 400, deviceScaleFactor:1 });
       await call('Emulation.setEmulatedMedia', { features:[{name:'prefers-reduced-motion',value:'reduce'}] });
       const run = async expression => {
@@ -109,10 +109,13 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
         for (let i=0; i<100; i++) { if (await run(expression)) return; await delay(30); }
         assert.fail(expression);
       };
-      await wait("!!document.querySelector('#inspector svg .node')");
-      await run("[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories').click()");
+      const executorNode = "[...document.querySelectorAll('.relationship-map button')].find(e=>e.textContent==='Hestia executor')";
+      await wait('!!' + executorNode);
+      const repositories = "[...document.querySelectorAll('summary')].find(e=>e.textContent==='Repositories')";
+      await wait('!!' + repositories);
+      await run(repositories + '.click()');
       await wait("[...document.querySelectorAll('summary')].some(e=>e.textContent==='owner/repo')");
-      await run("[...document.querySelectorAll('#inspector svg g.node')].find(e=>e.textContent==='Hestia executor').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+      await run(executorNode + '.click()');
       await wait("document.querySelectorAll('article').length===9 && document.querySelector('article details')");
       assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"),true);
       await call('Network.enable');
@@ -120,7 +123,10 @@ for (const width of [1280, 390]) test('plan detail and settings restore context 
       await run("document.querySelector('article button').click()");
       await wait("document.querySelector('article').textContent.toLowerCase().includes('fetch')");
       await call('Network.setBlockedURLs',{urls:[]});
-      await call('Page.navigate',{url:url+(embedded?'/talos/':'/dashboard')});
+      const appUrl = url + (embedded ? '/talos/' : '/');
+      await call('Page.navigate',{url:appUrl+'#b'});
+      await wait("document.querySelector('#detail pre')?.textContent === " + JSON.stringify(plans[1].markdown));
+      await call('Page.navigate',{url:appUrl});
       await wait("!!document.querySelector('article a')");
       assert.deepEqual(await run("[...document.querySelectorAll('article .symbol')].map(e=>e.ariaLabel)"), ['working','waiting','waiting','idle']);
       assert.equal(await run("getComputedStyle(document.querySelector('.working')).animationName"), 'none');

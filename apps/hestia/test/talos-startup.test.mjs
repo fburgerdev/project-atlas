@@ -42,7 +42,13 @@ test('real startup fences held legacy retries on two restarts; HTTP build hands 
   async function start() {
     child = spawn(process.execPath, ['server/index.js'], { cwd:root, stdio:'ignore',
       env:{...process.env, APP_AI_FAKE:'1',APP_AI_FAKE_SPEED:'0.04'} });
-    await until(async () => (await fetch(base + '/api/health')).ok, 'Hestia server');
+    // The listener opens before the startup clone and refresh finish. Restarting
+    // mid-checkout can leave the next process with an unusable vault.
+    await until(async () => {
+      const { brain } = (await (await fetch(base + '/api/state')).json()).brain;
+      if (brain.error) throw Error(brain.error);
+      return brain.ready && brain.refreshedAt;
+    }, 'Hestia startup vault refresh');
   }
   const inventory = async () => (await (await fetch(base + '/api/talos/plans')).json()).plans;
   for (let boot = 0; boot < 3; boot++) {

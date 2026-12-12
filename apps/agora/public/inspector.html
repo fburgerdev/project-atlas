@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agora</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/packages/lib-ui/inspector.css">
+  <style>
+    body { margin: 0; min-height: 100svh; background: var(--sunken); color: var(--text); }
+    main { width:min(calc(100% - 2rem),60rem); margin:1.5rem auto; }
+    header { display:flex; align-items:center; gap:1rem; }
+    h1 { margin: 0; font: 500 2rem var(--serif); }
+    p { margin: 1rem auto 0; line-height: 1.6; text-wrap: pretty; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><img src="icon.svg" alt="" width="48" height="48">
+    <h1>Agora</h1>
+    </header>
+    <div id="inspector"></div>
+    <script type="module">
+      import {mountInspector} from '/packages/lib-ui/inspector.js';
+      mountInspector(document.querySelector('#inspector'));
+    </script>
+  </main>
+</body>
+</html>
