@@ -9,6 +9,8 @@ import {createServer} from '../server.mjs';
 import {catalog} from '../inspector.mjs';
 import {assertOperationCoverage} from '../../../packages/lib-ui/inspector-coverage.mjs';
 
+process.env.TALOS_LEGACY_EXECUTION = '1';
+
 test('every service boundary has a map link and captures only its matching exchanges',async t=>{
   const routes = [
     ['GET','/api/talos/plans'],['POST','/api/talos/policy'],

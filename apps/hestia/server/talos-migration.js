@@ -46,6 +46,38 @@ export function snapshotLegacy() {
   }
 }
 
+export function legacyQueuePlans(q, { historical = false } = {}) {
+  const batch = q.activeBatch;
+  const builder = store.getThread(batch?.builder);
+  const activeItems = batch && !batch.items?.length
+    ? [{ id: 'legacy-batch-' + q.id + '-' + (batch.builder || 'unknown'), title: 'Unidentified active batch', brief: '' }]
+    : batch?.items || [];
+  const items = [...q.waitingItems || [], ...activeItems];
+  return items.map((item, i) => {
+    const id = item.id || hash(q.id + '/' + i + '/' + JSON.stringify(item));
+    const index = i - (q.waitingItems?.length || 0);
+    const active = index >= 0;
+    const commits = builder?.batchCommits || [];
+    const commit = item.commit || (active && commits.length === activeItems.length && new Set(commits).size === commits.length ? commits[index] : '');
+    const legacy = { queue: q.id, batch: active ? q.id + '/' + (batch.builder || 'unknown') : null, item: id, index: active ? index : null, builder: active ? batch.builder : null,
+      branch: active ? builder?.repoBranch || builder?.repoBranches?.[q.queueRepo] : null,
+      base: active ? builder?.repoMain : null, commit: active ? commit : null,
+      recordedHead: active ? builder?.batchHead : null, recordedCommits: active ? commits : [], recordedMerge: active ? builder?.repoMerged : null };
+    const p = { id, title: item.title, repo: q.queueRepo, markdown: item.brief, source: item.source,
+      approval: item.approval, dependencies: [], proposed: [], scopes: [], activity: [], legacy, created: historical ? q.createdAt : Date.now(),
+      orderReason: (historical ? 'Saved in Hestia queue ' : 'Imported from Hestia queue ') + q.id };
+    if (historical) {
+      p.status = active ? 'reconcile' : 'preserved';
+      p.step = active ? 'Saved batch' : 'Saved queue item';
+      return p;
+    }
+    record(p, active ? 'reconcile' : 'preserved', active
+      ? (builder ? 'Review the original branch and worktree before replacing this item.' : 'Original builder missing. Inspect the batch and approve a recovery plan.')
+      : 'Waiting item preserved. Resume when ready.');
+    return p;
+  });
+}
+
 export function importLegacy() {
   if (!ownsBuilds()) return;
   const queues = store.listThreads().filter(q => q.kind === 'build-queue' && (q.waitingItems?.length || q.activeBatch));
@@ -53,30 +85,9 @@ export function importLegacy() {
   for (const q of queues) {
     const batch = q.activeBatch;
     const builder = store.getThread(batch?.builder);
-    const activeItems = batch && !batch.items?.length
-      ? [{ id: 'legacy-batch-' + q.id + '-' + (batch.builder || 'unknown'), title: 'Unidentified active batch', brief: '' }]
-      : batch?.items || [];
-    const items = [...q.waitingItems || [], ...activeItems];
+    const rows = legacyQueuePlans(q);
     ledger.change(plans => {
-      for (const [i, item] of items.entries()) {
-        const id = item.id || hash(q.id + '/' + i + '/' + JSON.stringify(item));
-        if (plans.some(p => p.id === id)) continue;
-        const index = i - (q.waitingItems?.length || 0);
-        const active = index >= 0;
-        const commits = builder?.batchCommits || [];
-        const commit = item.commit || (active && commits.length === activeItems.length && new Set(commits).size === commits.length ? commits[index] : '');
-        const legacy = { queue: q.id, batch: active ? q.id + '/' + (batch.builder || 'unknown') : null, item: id, index: active ? index : null, builder: active ? batch.builder : null,
-          branch: active ? builder?.repoBranch || builder?.repoBranches?.[q.queueRepo] : null,
-          base: active ? builder?.repoMain : null, commit: active ? commit : null,
-          recordedHead: active ? builder?.batchHead : null, recordedCommits: active ? commits : [], recordedMerge: active ? builder?.repoMerged : null };
-        const p = { id, title: item.title, repo: q.queueRepo, markdown: item.brief, source: item.source,
-          approval: item.approval, dependencies: [], proposed: [], scopes: [], activity: [], legacy, created: Date.now(),
-          orderReason: 'Imported from Hestia queue ' + q.id };
-        record(p, active ? 'reconcile' : 'preserved', active
-          ? (builder ? 'Review the original branch and worktree before replacing this item.' : 'Original builder missing. Inspect the batch and approve a recovery plan.')
-          : 'Waiting item preserved. Resume when ready.');
-        plans.push(p);
-      }
+      for (const row of rows) if (!plans.some(p => p.id === row.id)) plans.push(row);
       return true;
     });
     // The old pump also sees an empty queue if this data is reopened on an older binary.

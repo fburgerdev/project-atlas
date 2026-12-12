@@ -2,6 +2,7 @@
 // described without any provider's SDK (mcptools.js).
 
 import { defineServer, defineTool, ok, fail } from './mcptools.js';
+import { legacyTalosEnabled } from '../../talos/retirement.mjs';
 import { browserRequest } from './odysseus.js';
 
 // The app's own tools for a thread, free of any provider's SDK (mcptools.js); the
@@ -28,7 +29,7 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
           {repo:z.string().optional(),file:z.string().optional()}, async args=>{
             try{return ok(await repoTools.inspect(args));}catch(err){return fail(err);}
           }),
-        ...[
+        ...(legacyTalosEnabled() && repoTools.plans ? [
           ['list_plans', 'Inspect the active and completed Talos plans across repositories.', {}, () => repoTools.plans()],
           ...(repoTools.handoff ? [['implement_markdown', 'Submit the intended Markdown to Talos when Florian requests implementation, explicitly or clearly by implication. Select a thread artifact (optionally its version) or give the exact text. Discussion alone keeps it a draft.', {
             repo: z.string().optional(), title: z.string(), scopes: z.array(z.string()).min(1), proposed: z.array(z.string()).optional(),
@@ -48,7 +49,7 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
           }, args => repoTools.progress(args)],
         ].map(([name, description, schema, call]) => tool(name, description, schema, async args => {
           try { return ok(JSON.stringify(await call(args))); } catch (err) { return fail(err); }
-        })),
+        })) : []),
         tool('open_repo', 'Open one of Florian\'s GitHub repos to work in it during this turn: the app clones or updates it and puts this thread on its own branch. Call it before reading or changing the code, in every turn that needs the code. Most repos take one thread at a time; a repo whose .app/repo.json says "parallel": true lets threads work side by side, each in a worktree of its own. If the repo is in use, this waits a few minutes; after that the turn is parked: end it with one line, and the app starts it again by itself the moment the repo is free. Set exclusive: true when the work needs nobody else working in the repo at the same time: a migration, renaming or moving folders, a dependency upgrade, changing .app/repo.json, writing into a shared read-only folder. Take it on your own judgement, without asking Florian, and say in your reply that you took it and why. Returns the folder to work in.',
           {
             repo: z.string().optional().describe('owner/name or just the name (owner fburgerdev); leave out for this thread\'s own repo'),

@@ -12,6 +12,7 @@
 
 import { describe, device, privateRoot } from './attachments.js';
 import crypto from 'node:crypto';
+import { legacyTalosEnabled } from '../../talos/retirement.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,8 +71,9 @@ export function loadThreads() {
   for (const id of fs.readdirSync(THREADS_DIR)) {
     const meta = readJson(metaFile(id), null);
     if (!meta || meta.id !== id) continue;
+    const retiredBuilder = !legacyTalosEnabled() && (meta.talosPlan || (meta.stackOf && readJson(metaFile(meta.stackOf), {})?.talosPlan));
     // A turn held by the usage limit is not running anywhere: it waits, and stays as it is.
-    if (meta.kind !== 'batch-builder' && !meta.batchQueue && meta.state === 'working' && mine(meta) && !meta.held) {
+    if (!retiredBuilder && meta.kind !== 'batch-builder' && !meta.batchQueue && meta.state === 'working' && mine(meta) && !meta.held) {
       meta.state = 'ready';
       meta.queuedAt = Date.now();
       // The app carries on with it by itself once it runs again (runner.retryInterrupted),
@@ -94,7 +96,7 @@ export function loadThreads() {
     // now, a crash, the laptop shut down): it is tried again by itself shortly
     // (runner.retryMerges), so a finished branch is never left behind. A merge already
     // planned for later keeps its time.
-    if (meta.kind !== 'batch-builder' && !meta.batchQueue && meta.merging && (!meta.merging.on || meta.merging.on === HOST)) {
+    if (!retiredBuilder && meta.kind !== 'batch-builder' && !meta.batchQueue && meta.merging && (!meta.merging.on || meta.merging.on === HOST)) {
       log(`thread "${meta.title}": its merge into main was cut off when the app stopped; trying again by itself`);
       meta.remerge ||= { at: Date.now() + 30_000 };
       meta.merging = null;
@@ -153,6 +155,7 @@ export function settleOrphans({ isRunning, otherGone = false, olderThanMs = 10 *
   const now = Date.now();
   let settled = 0;
   for (const t of threads.values()) {
+    if (!legacyTalosEnabled() && (t.talosPlan || (t.stackOf && threads.get(t.stackOf)?.talosPlan))) continue;
     if (t.kind === 'batch-builder' || t.batchQueue || t.state !== 'working' || t.held || isRunning(t.id)) continue;
     const here = mine(t);
     if (!here && !(otherGone && now - (t.updatedAt || 0) > olderThanMs)) continue;

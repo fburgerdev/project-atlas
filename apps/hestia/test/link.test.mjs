@@ -141,9 +141,10 @@ test('the Pi comes back: the laptop stays, work on both sides merges, taking bac
   await up(pi);
   await until(async () => (await call(lap, 'GET', '/api/link')).data.online, 'laptop sees the Pi again');
   assert.equal((await call(lap, 'GET', '/api/link')).data.active, 'local');
-  // Confirming the laptop fetches the Pi's thread state. Let that initial
-  // sync finish before either device starts its independent continuation.
-  await until(async () => (await call(lap, 'GET', '/api/talos/plans')).data.owner === true, 'laptop confirmed after sync');
+  // Synchronize the shared starting point before the two independent continuations.
+  await call(pi, 'POST', '/api/sync/push', {});
+  await call(lap, 'POST', '/api/sync/pull', {});
+  assert.equal((await call(lap, 'GET', '/api/talos/plans')).data.owner, false);
   // The same thread continued on both (the phone talks to the Pi), and a new one on each.
   await call(pi, 'POST', `/api/threads/${first.id}/messages`, { text: 'Said on the Pi (from the phone)' });
   await answered(pi, first.id, 4);
@@ -176,6 +177,7 @@ test('the Pi comes back: the laptop stays, work on both sides merges, taking bac
   await linkIs('local');
   assert.equal((await thread(lap, piOnly.id)).messages.length, 4, 'the Pi saved before the laptop took everything back');
   assert.equal((await thread(lap, first.id)).messages.length, 10);
+  assert.equal((await call(lap, 'POST', '/api/talos/plans/stale/merge', {})).status, 410);
 });
 
 test('the background work runs on one side only; the status says when the laptop can sleep', async () => {

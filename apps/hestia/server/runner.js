@@ -40,7 +40,8 @@ import * as gate from './gate.js';
 import * as holdAll from './hold.js';
 import * as stack from './stack.js';
 import * as talos from './talos.js';
-import { fenced, assertExecution, planId } from './buildguard.js';
+import { legacyTalosEnabled } from '../../talos/retirement.mjs';
+import { fenced, assertExecution, planId, waitingForTalos } from './buildguard.js';
 import { inspect } from './buildqueue.js';
 import { threadProvider } from './providers/index.js';
 import { planNow } from './plan.js';
@@ -176,11 +177,11 @@ export function sendMessage(threadId, text, { eventId, auto = false, humanReply 
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   assertExecution(thread);
-  if (!auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft && !thread.talosDraft.discussed) {
+  if (legacyTalosEnabled() && !auto && !doneAfter && !files.length && /^build[.!]?$/i.test(text.trim()) && thread.talosDraft && !thread.talosDraft.discussed) {
     const message = store.appendMessage(threadId, { role: 'user', text, talosApproval: true });
     return { ...message, planId: talos.approve(thread).id };
   }
-  if (!auto && thread.talosDraft && !thread.talosDraft.discussed)
+  if (legacyTalosEnabled() && !auto && thread.talosDraft && !thread.talosDraft.discussed)
     store.updateThread(threadId, { talosDraft: { ...thread.talosDraft, discussed: true } });
   if (doneAfter && !auto) {
     const blocked = store.stackClosureError(thread);
@@ -597,7 +598,7 @@ function resumeParked(full, threadId) {
 export function retryMerges({ mayRun = () => true, now = Date.now() } = {}) {
   let started = 0;
   for (const t of store.listThreads()) {
-    if (fenced(t) || t.talosWaiting || !t.remerge || now < t.remerge.at || t.state === 'working' || isRunning(t.id) || ship.isShipping(t.id)) continue;
+    if (fenced(t) || waitingForTalos(t) || !t.remerge || now < t.remerge.at || t.state === 'working' || isRunning(t.id) || ship.isShipping(t.id)) continue;
     if (!mayRun()) return started;
     if (gate.holder() && !gate.allows(t)) continue; // held quiet: merges wait too (hold.js)
     store.updateThread(t.id, { remerge: null }, { quiet: true });
@@ -815,7 +816,7 @@ function threadInstructions(thread) {
       (g.connected ? 'Calendar tools and the user-click Gmail buttons use the separate Google connection.' : 'Calendar tools and the Gmail buttons require a separate Google sign-in.')
     : `Gmail and Google Calendar are connected (${g.email || 'his Gmail account'}), through the google tools. You can search and read mail, download its attachments, read the calendar and add entries to it, with guests when he asks for that. You cannot send mail or save drafts.`;
   const repo = thread.repo
-    ? `This thread's repo is ${thread.repo}${thread.repoBranch ? `; its work so far is on the branch \`${thread.repoBranch}\`` : ''}. Call \`open_repo\` before you read or change its code in this turn.`
+    ? `This thread's repo is ${thread.repo}${thread.repoBranch ? `; its work so far is on the branch \`${thread.repoBranch}\`` : ''}. Call \`open_repo\` before doing direct repository work. Use inspect_build_repo for planning.`
     : 'This thread has no repo yet.';
   return readPrompt('thread.md', {
     repo,
@@ -981,7 +982,7 @@ async function runTurn(threadId, prompt) {
   const stackTools = stack.isPart(thread) || thread.filesItself || thread.kind==='batch-builder' ? undefined : {
     task: async (args) => {
       if (thread.talosPlan && repos.repoName(args.repo || thread.repo)?.toLowerCase() !== thread.repo.toLowerCase()) throw Error('Workers must use the assigned repository.');
-      if (thread.kind === 'chat' && !thread.stack && (thread.talosDraft || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(repos.repoName(args.repo || thread.repo)?.toLowerCase()))) throw Error('Propose the plan in Hestia. The Talos builder can delegate tasks.');
+      if (thread.kind === 'chat' && !thread.stack && ((legacyTalosEnabled() && thread.talosDraft) || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(repos.repoName(args.repo || thread.repo)?.toLowerCase()))) throw Error('Write the implementation plan in Hestia and hand it off to Codex.');
       const t = await stack.addTask(threadId, args);
       return `Started the subthread "${t.title}" (${t.taskState === 'running' ? 'at work now' : 'waits for a free place: at most three run at once'}). Its branch goes into the stack's branch ${t.stackBase}. ${stack.busyLine(threadId)}.`;
     },
@@ -1042,32 +1043,36 @@ async function runTurn(threadId, prompt) {
       if (!full) throw Error('Choose a repository.');
       return inspect(full,file);
     },
-    plans: () => talos.inventory().map(({id, title, repo, scopes, dependencies, step, next, status}) => ({id, title, repo, scopes, dependencies, step, next, status})),
-    propose: draft => talos.propose(store.getThread(threadId), draft),
-    ...(thread.kind === 'chat' && !thread.stack && !thread.stackOf && !thread.talosPlan ? {
-      handoff: args => {
-        if (args.artifact) recordArtifacts();
-        const receipt = talos.handoff(store.getThread(threadId), args);
+    ...(legacyTalosEnabled() ? {
+      plans: () => talos.inventory().map(({id, title, repo, scopes, dependencies, step, next, status}) => ({id, title, repo, scopes, dependencies, step, next, status})),
+      propose: draft => talos.propose(store.getThread(threadId), draft),
+      ...(thread.kind === 'chat' && !thread.stack && !thread.stackOf && !thread.talosPlan ? {
+        handoff: args => {
+          if (args.artifact) recordArtifacts();
+          const receipt = talos.handoff(store.getThread(threadId), args);
+          run.handedOff = true;
+          return receipt;
+        },
+      } : {}),
+      queueBuild: () => {
+        const latest = store.readMessages(threadId).filter(m => m.role === 'user' && !m.event && !m.auto).at(-1);
+        if (!/^build[.!]?$/i.test(latest?.text?.trim() || '')) throw Error('Wait for Florian to say build.');
+        const approved = talos.approve(store.getThread(threadId));
         run.handedOff = true;
-        return receipt;
+        return approved;
       },
+      integrateStack: () => talos.integrateStack(threadId),
+      finish: review => talos.finish(threadId, review),
+      progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
     } : {}),
-    queueBuild: () => {
-      const latest = store.readMessages(threadId).filter(m => m.role === 'user' && !m.event && !m.auto).at(-1);
-      if (!/^build[.!]?$/i.test(latest?.text?.trim() || '')) throw Error('Wait for Florian to say build.');
-      const approved = talos.approve(store.getThread(threadId));
-      run.handedOff = true;
-      return approved;
-    },
-    integrateStack: () => talos.integrateStack(threadId),
-    finish: review => talos.finish(threadId, review),
-    progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
     open: async (input, { exclusive = false } = {}) => {
       const full = repos.repoName(input || store.getThread(threadId)?.repo);
       if (!full) throw new Error(input ? `"${input}" is not a repo name. Give it as owner/name or just the name.` : 'Name the repo to open.');
       const before = store.getThread(threadId);
-      if((before.talosDraft || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(full.toLowerCase())) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
-        throw Error('Use inspect_build_repo to read current files and queue_build to submit approved work. A single builder owns implementation.');
+      if(((legacyTalosEnabled() && before.talosDraft) || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(full.toLowerCase())) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
+        throw Error(legacyTalosEnabled()
+          ? 'Use inspect_build_repo to read current files and queue_build to submit approved work.'
+          : 'Use inspect_build_repo to read current files and write a Markdown plan for Codex.');
       }
       assertExecution(before);
       if (planId(before) && full.toLowerCase() !== before.repo.toLowerCase()) throw Error('Use the assigned plan repository.');
@@ -1165,7 +1170,7 @@ async function runTurn(threadId, prompt) {
         : stack.isPart(thread) ? `${threadInstructions(store.getThread(threadId))}\n\n${readPrompt(thread.kind === stack.MERGE ? 'stack-merge.md' : 'stack-task.md', { lead: thread.lead || '', branch: thread.stackBase || thread.repoBranch || '', repo: thread.repo || '' })}`
           : threadInstructions(store.getThread(threadId)) + (thread.talosPlan
             ? '\nYou are the accountable Talos builder. Integrate workers, test, then review the combined change against the architecture guide as described above. Call finish_plan with the architecture review. Use build_progress for steps, decisions and obstacles.'
-            : '\nFor new features follow the Markdown handoff and proposal instructions above.'),
+            : '\nFor implementation plans follow the Codex handoff instructions above.'),
       repoDir,
       reposDir: config.reposDir,
       repoRoots: [repos.dirsForPolicy().worktrees, repos.dirsForPolicy().shared],
