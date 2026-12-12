@@ -42,7 +42,7 @@ def respond(route):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL", "msedge"))
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) if os.getenv("CHROME_BIN") else pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL", "msedge"))
     context = browser.new_context(viewport={"width": 360, "height": 740}, has_touch=True)
     context.route("**/*", respond)
     page = context.new_page()

@@ -1,29 +1,49 @@
 import { watch } from 'node:fs';
 import path from 'node:path';
 
-// Watch the actual publication inputs. Recursive watches on a whole restore
-// mirror would include transient files, credentials and Hestia tool logs.
+const layers = ['Agent', 'Archive', 'Artifacts', 'Brain', 'Browsing', 'Claude', 'Contacts', 'Core', 'Files', 'Messages', 'Threads', 'Work'];
+const sources = {
+  athena: [], chronos: ['entries.json','calendar.json'], deadalus: [],
+  hermes: ['items.json','messages.json','contacts.json'], hestia: [], odysseus: [],
+};
+
+// A new data home can start before any of the publishers have created their
+// folders. Watch their parents too, and rebind after a restore replaces a tree.
 export function watchEchoSources(root, changed, log) {
   const handles = [];
-  function observe(relative, recursive, accepts) {
+  let stopped = false, refresh;
+  function close() {
+    for (const watcher of handles.splice(0)) watcher.close();
+  }
+  function observe(relative, recursive, accepts, rebind = false) {
     try {
-      const watcher = watch(path.join(root, relative), { recursive, persistent: false }, (_event, file) => {
-        if (!file || accepts(String(file).replaceAll('\\', '/'))) {
-          try { changed(); } catch (error) { log('Echo change signal:', error.message); }
-        }
+      const watcher = watch(path.join(root, relative), { recursive, persistent:false }, (_event,file) => {
+        if (stopped || (file && !accepts(String(file).replaceAll('\\','/')))) return;
+        if (rebind && !refresh) refresh = setTimeout(() => {
+          refresh = null;
+          close();
+          attach();
+          signal();
+        },50).unref();
+        signal();
       });
-      watcher.on('error', error => log('Echo watcher:', error.message));
+      watcher.on('error',error => log('Echo watcher:',error.message));
       handles.push(watcher);
-    } catch (error) { if (error.code !== 'ENOENT') log('Echo watcher:', error.message); }
+    } catch (error) { if (error.code !== 'ENOENT') log('Echo watcher:',error.message); }
   }
-  for (const layer of ['Agent', 'Archive', 'Artifacts', 'Brain', 'Browsing', 'Claude', 'Contacts', 'Core', 'Files', 'Messages', 'Threads', 'Work']) {
-    observe('apps/mnemo/' + layer, true, name => !name.endsWith('.tmp'));
+  function signal() {
+    try { changed(); } catch (error) { log('Echo change signal:',error.message); }
   }
-  for (const [app, names] of Object.entries({
-    athena: [], chronos: ['entries.json','calendar.json'], deadalus: [], hermes: ['items.json', 'messages.json','contacts.json'], hestia: [], odysseus: [],
-  })) {
-    observe('apps/' + app, false, name => name === 'echo-publication.json' || names.includes(name));
+  function attach() {
+    observe('apps',false,name => name === 'mnemo' || Object.hasOwn(sources,name),true);
+    observe('apps/mnemo',false,name => layers.includes(name),true);
+    for (const layer of layers) observe('apps/mnemo/' + layer,true,name => !name.endsWith('.tmp'));
+    for (const [app,names] of Object.entries(sources))
+      observe('apps/' + app,false,name => name === 'echo-publication.json' || names.includes(name));
+    const treeDirs = ['workflows','trees'];
+    observe('apps/athena',false,name => treeDirs.includes(name),true);
+    for (const dir of treeDirs) observe('apps/athena/' + dir,false,name => name.endsWith('.json'));
   }
-  for (const dir of ['workflows', 'trees']) observe('apps/athena/' + dir, false, name => name.endsWith('.json'));
-  return () => { for (const watcher of handles) watcher.close(); };
+  attach();
+  return () => { stopped = true; clearTimeout(refresh); close(); };
 }

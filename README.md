@@ -156,6 +156,10 @@ Each folder was imported with its full history (`git subtree add`, 06-12-2026). 
 
 This repo is the one that runs and gets changed. On the laptop, Hestia runs from its clone, and Atlas runs Chronos, Hermes and Lyra from it and deploys every merge into main ([data and running](docs/data.md)). The original repos are only read now, and nothing writes to them any more. They get archived by hand once everything works.
 
+### Independent workspaces
+
+Run `npm run instance -- install personal --local` and then `npm run instance -- start personal`. Repeat with another name to run a second workspace. The [installer guide](docs/architecture/instances.md) covers GitHub repositories, choosing apps, ports and credentials.
+
 ### Trying it next to the live apps
 
 `npm run dev` starts Hestia, Atlas, Hermes and Chronos from this repo (`npm run dev -- hestia lyra` picks others, `--list` shows all). Each runs on its live port + 1000 (Hestia 5317, Atlas 5700, Hermes 5950, Chronos 5720), with its data in `.dev-data/<app>/`, and nothing goes back to GitHub or to the live apps' data:
@@ -166,9 +170,9 @@ This repo is the one that runs and gets changed. On the laptop, Hestia runs from
 - Chronos: its own data; it reads the live brain's Projects Index.
 - Lyra: no timers. Odysseus: its own profile, no sync (opens a window).
 
-`--fresh` starts an app's data over. Ctrl+C stops all of them. Logs are in `.dev-data/<app>/dev.log`.
+`--fresh` starts an app's data over. Ctrl+C stops all of them. Logs are in `.dev-data/<app>/dev.log`. Ktesios keeps its private folder outside Git. Run `npm run dev -- --list` for the actual paths.
 
-On the laptop the copy for this is started hidden by `scripts/dev-start.ps1` (log in `.dev-data/dev-run.log`); `scripts/dev-stop.ps1` stops it by the ports.
+On the laptop the copy for this is started hidden by `scripts/dev-start.ps1` (log in `.dev-data/dev-run.log`); `scripts/dev-stop.ps1` stops its process tree.
 
 ### Tests
 

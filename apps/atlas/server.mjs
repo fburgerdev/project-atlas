@@ -29,7 +29,7 @@ import { publishEcho, publishedEcho, echoRevision } from './echo-publish.mjs';
 import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
-import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
+import { createRunner, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { lyraLoopback } from './lyra-loopback.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
@@ -82,8 +82,25 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 // it, Hestia's old clone of fburgerdev/brain. ATLAS_DATA_HOME, ATLAS_PROJECT_REPO, ATLAS_RUN (comma
 // list) and ATLAS_BRAIN override it.
 const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; } })();
+const instance = CONFIG.instance;
+const preparedApps = new Set(CONFIG.prepared || []);
+if (instance || process.env.ATLAS_INSTANCE) {
+  if (!instance || process.env.ATLAS_INSTANCE !== instance || CONFIG.ports?.atlas !== PORT ||
+      !CONFIG.echoRepo || !CONFIG.dataHome || !CONFIG.appRepo || path.resolve(CONFIG.repo,'apps/atlas') !== ROOT)
+    throw Error('Invalid Atlas instance configuration. Use the instance launcher.');
+  for (const [name, port] of Object.entries(CONFIG.ports))
+    process.env[name.toUpperCase() + '_URL'] = 'http://127.0.0.1:' + port;
+  Object.assign(process.env, {
+    TALOS_HESTIA_URL: process.env.HESTIA_URL,
+    APP_AI_DATA_REPO: '', APP_AI_VAULT: 'atlas', APP_AI_VAULT_ATLAS: process.env.ATLAS_URL,
+    APP_AI_VAULT_REPO: path.isAbsolute(CONFIG.dataHome) ? CONFIG.dataHome : 'https://github.com/' + CONFIG.dataHome + '.git',
+    APP_AI_VAULT_PREFIX: 'apps/mnemo', APP_AI_VAULT_PUBLISH: 'atlas',
+    APP_AI_VAULT_DIR: path.join(DATA,'hestia','mnemo'),
+    MNEMO_DATA: path.join(DATA,'mnemo'), KTESIOS_DATA: path.join(DATA,'ktesios'),
+  });
+}
 if (CONFIG.bootstrapGitHubCli) Object.assign(process.env,githubCredentialEnvironment(process.env));
-const directorDevice = CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
+const directorDevice = instance ?? CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
 const directorPeers = Array.isArray(CONFIG.director?.peers) ? CONFIG.director.peers : [];
 const pairedMarker = path.join(DATA,'director-paired');
 const previouslyPaired = existsSync(pairedMarker);
@@ -180,7 +197,8 @@ const echo = homeReady ? createEchoJob({
   enabled: active,
   epoch: () => director.status().epoch,
   publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output,
-    () => echoOwnerRequest('hestia', 'api/echo/export')), { cacheDir: echoCache })),
+    instance && !runner.has('hestia') && !existsSync(path.join(HOME_DIR,'apps/hestia'))
+      ? undefined : () => echoOwnerRequest('hestia', 'api/echo/export')), { cacheDir: echoCache, repo: CONFIG.echoRepo })),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
@@ -208,7 +226,7 @@ const runner = PROJECT_REPO ? createRunner({
     if (name === 'athena' && (CONFIG.director || previouslyPaired) && director.status().phase === 'inactive') return false;
     return (transfers.permitsRun(name) || activating.has(name)) && (!appIntegration || await appIntegration.canLaunch(name));
   },
-  repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
+  repo: PROJECT_REPO, names: RUN, ports: CONFIG.ports, brain: BRAIN, log,
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {
     ATLAS_DEVICE_ID: directorDevice,
@@ -243,6 +261,22 @@ async function currentDirector() {
   return owners[0];
 }
 async function readRegistry() {
+  if (instance) {
+    const reg = reconcileCatalogue(await store.read(),shippedApps);
+    // A data clone can contain URLs from another machine or an older installation.
+    reg.deviceSsh = {};
+    reg.deviceNames = {[instance]:instance};
+    for (const app of reg.apps) {
+      const name = folderOf(app);
+      if (!name) { app.installs = []; continue; }
+      app.repo = CONFIG.appRepo;
+      const port = CONFIG.ports[name];
+      app.installs = port && (name === 'atlas' || runner?.has(name))
+        ? [{device:instance, local:true, managed:true, port, url:'http://127.0.0.1:' + port + '/'}]
+        : preparedApps.has(name) ? [{device:instance,local:true,managed:true,prepared:true,port,url:''}] : [];
+    }
+    return reg;
+  }
   if (director.status().phase === 'inactive') {
     const local = await store.read().catch(() => JSON.parse(readFileSync(path.join(ROOT,'seed','registry.json'),'utf8')));
     return reconcileCatalogue(local,shippedApps);
@@ -669,7 +703,8 @@ async function requestTransfer(id, op, record) {
       address = localDirectory(registry, here, PORT, destination, {[id]:configuredPeers[id]?.services})[record.app];
       if (!address) address = (await discoverPeerRoutes(id,publish)).services[record.app];
     }
-    if (!address) throw new Error('Missing discovery URL for ' + record.app + ' on ' + id);
+    if (!address) throw new Error(id + ' did not report a private HTTPS route for ' + record.app +
+      '. Verify the target Atlas version, app manifest and Tailscale Serve mapping, then retry.');
     const installs = registry.apps.find(app => folderOf(app) === record.app)?.installs || [];
     for (const other of new Set([...peerIds(), ...installs.map(i => i.device)])) {
       if (other === here || other === id) continue;
@@ -874,7 +909,7 @@ async function lyraRouteState() {
 function localManifest(app) {
   const folder = folderOf(app);
   if (!PROJECT_REPO || !folder) return null;
-  try { return JSON.parse(readFileSync(path.join(PROJECT_REPO, app.path, 'atlas.json'), 'utf8')); } catch { return null; }
+  try { return localAppManifest(PROJECT_REPO, folder, CONFIG.ports); } catch { return null; }
 }
 // The apps run here are this machine's config "run" list; an install or removal from Atlas changes it.
 function saveRunList() {
@@ -882,11 +917,13 @@ function saveRunList() {
   let cfg = {};
   try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch {}
   cfg.run = runner.names();
+  if (instance) cfg.prepared = [...preparedApps];
   writeFileSync(file + '.tmp', JSON.stringify(cfg, null, 2));
   renameSync(file + '.tmp', file);
 }
 // What Atlas runs here is recorded in the registry as installed on this device.
 async function recordLocalInstalls() {
+  if (instance) return; // Local URLs are projected at read time, never trusted from a different checkout.
   if (!runner || CONFIG.bootstrapStandby && !directorPeers.length) return;
   const reg = await readRegistry();
   const here = await selfDevice();
@@ -899,7 +936,7 @@ async function recordLocalInstalls() {
     const entry = { device: here, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port };
     const i = app.installs.findIndex((x) => x.device === here);
     if (i < 0) { app.installs.push(entry); changed = true; }
-    else if (!app.installs[i].local || app.installs[i].prepared) { app.installs[i] = entry; changed = true; }
+    else if (!app.installs[i].local || app.installs[i].prepared || app.installs[i].port !== m.port || app.installs[i].url !== entry.url) { app.installs[i] = entry; changed = true; }
   }
   // A desktop app already installed here (its atlas.json "local.installed" path exists) counts too.
   for (const app of reg.apps) {
@@ -942,7 +979,7 @@ let desktopBusy = false;
 // After every deploy check: a desktop app installed here whose folder changed is built again, at once
 // if it is closed, else the first time it is found closed (every 5 minutes).
 async function updateDesktopApps() {
-  if (desktopBusy || !PROJECT_REPO) return;
+  if (instance || desktopBusy || !PROJECT_REPO) return;
   desktopBusy = true;
   try {
     const reg = await readRegistry();
@@ -1002,6 +1039,12 @@ async function installPlan(appId, deviceId) {
   const app = reg.apps.find((a) => a.id === appId);
   if (!app) return { error: 'no such app' };
   const local = deviceId === await selfDevice();
+  if (instance) {
+    const manifest = localManifest(app);
+    const reason = !local ? 'Select this instance' : !manifest?.local?.start ? 'No local server' :
+      folderOf(app) === 'hestia' && !MIRRORS.hestia ? 'Enable the Hestia mirror before starting Hestia' : '';
+    return {app,reg,kind:'local',manifest,installable:!reason,reason};
+  }
   if (!atlasServiceRecipe(app.repo, app.path)) {
     const name = folderOf(app);
     const manifest = localManifest(app);
@@ -1097,6 +1140,7 @@ function taskJob(title, fn) {
 
 // Where Dot keeps its Google sign-in on this machine (to take it over without signing in again).
 function dotDir() {
+  if (instance) return existsSync(path.join(DATA,'hestia','config.json')) ? path.join(DATA,'hestia') : null;
   const dirs = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'app-ai'), path.join(os.homedir(), '.local', 'share', 'app-ai')].filter(Boolean);
   return dirs.find((d) => existsSync(path.join(d, 'config.json'))) || null;
 }
@@ -1125,6 +1169,7 @@ function cached(ttlMs, fn) {
 }
 
 const tailscale = cached(20_000, async () => {
+  if (instance) return {running:false, devices:[{id:instance,hostname:os.hostname(),self:true,online:true,os:process.platform}]};
   const r = await run('tailscale', ['status', '--json']);
   if (!r.ok) return { running: false, devices: [] };
   try {
@@ -1144,7 +1189,7 @@ const tailscale = cached(20_000, async () => {
 
 const github = cached(10 * 60_000, async () => {
   const auth = await run('gh', ['auth', 'status']);
-  const owners = ['fburgerdev', 'TheOater'];
+  const owners = instance ? [...new Set([CONFIG.appRepo,HOME_REPO,CONFIG.echoRepo].filter(r=>!path.isAbsolute(r)).map(r=>r.split('/')[0]))] : ['fburgerdev', 'TheOater'];
   const lists = await Promise.all(owners.map((o) =>
     run('gh', ['repo', 'list', o, '--limit', '200', '--json', 'nameWithOwner,isPrivate,pushedAt,description,url'], 30000)));
   const repos = lists.flatMap((r) => { try { return r.ok ? JSON.parse(r.out) : []; } catch { return []; } })
@@ -1158,6 +1203,7 @@ async function probe(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
+      await res.body?.cancel();
       if (res.headers.has('x-atlas-loopback')) return 'down';
       if (res.status < 500) return 'up';
     } catch {}
@@ -1207,6 +1253,7 @@ const dashboardInstances = cached(20000, async () => {
 async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
+    instance, ports: CONFIG.ports, contractRepo: instance ? contractRepo : undefined,
     devices: ts.devices.map(d => ({...d,hub:d.online && visibleHubs[d.id] || null})),
     selfDevice: CONFIG.handoverDevice || ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
     repos: gh.repos,
@@ -1223,12 +1270,16 @@ async function liveState(force = false) {
 /* ---------- Contracts: checked against what the repos, connections and devices really are ---------- */
 
 const CONTRACTS_FILE = 'contracts/contracts.json';
+const contractRepo = instance && path.isAbsolute(HOME_REPO) ? 'local/' + instance : HOME_REPO;
 const CONTRACTS_SEED = path.join(ROOT, 'seed', 'contracts.json');
 
 // With brain: "mnemo", contracts still written on fburgerdev/brain are read as apps/mnemo in the data home.
 async function readContracts() {
   const doc = await readContractsAsStored();
-  return BRAIN_AT.mnemo ? onMnemo(doc) : doc;
+  const result = BRAIN_AT.mnemo ? onMnemo(doc) : doc;
+  if (instance) for (const c of result.contracts)
+    if (c.repo === 'fburgerdev/data-project-atlas') c.repo = contractRepo;
+  return result;
 }
 async function readContractsAsStored() {
   const text = await store.readText(CONTRACTS_FILE);
@@ -1261,6 +1312,7 @@ async function perPush(key, repo, fn) {
 }
 
 async function readManifestFact(repo, dir = '') {
+  if (instance && /^apps\/[a-z0-9-]+$/.test(dir)) return {manifest:localManifest({path:dir})};
   return perPush(`manifest:${manifestKey(repo, dir)}`, repo, async () => {
     const r = await ghContents(repo, dir ? `${dir}/atlas.json` : 'atlas.json', true);
     if (r.status === 'missing') return { manifest: null, error: 'no atlas.json in the repo' };
@@ -1270,6 +1322,10 @@ async function readManifestFact(repo, dir = '') {
 }
 
 async function readPathFact(repo, p) {
+  if (instance && repo === contractRepo) {
+    const file = path.resolve(HOME_DIR,p);
+    return file.startsWith(HOME_DIR + path.sep) && existsSync(file);
+  }
   return perPush(`path:${repo}:${p}`, repo, async () => {
     const r = await ghContents(repo, p, false);
     if (r.status === 'error') return { unreachable: true };
@@ -1546,6 +1602,14 @@ async function dataRoute(p, url, req, res) {
     const rm = /^\/api\/run\/([a-z0-9-]+)\/(start|restart)$/.exec(p);
     if (rm && req.method === 'POST') {
       if (!transfers.permitsRun(rm[1])) return send(res, 409, { error: 'Handover owns this app' });
+      if (instance && rm[2] === 'start' && preparedApps.has(rm[1])) {
+        await transfers.localWrite(rm[1], async () => {
+          await runner.add(rm[1]);
+          preparedApps.delete(rm[1]);
+          saveRunList();
+        });
+        return send(res,200,{ok:true});
+      }
       if (!runner?.has(rm[1])) return send(res, 404, { error: 'not run by Atlas here' });
       if (rm[2] === 'start' && !['stopped', 'crashed'].includes(runner.list().find(a => a.name === rm[1])?.state))
         return send(res, 409, { error: 'App state changed. Check its current status.' });
@@ -2021,6 +2085,17 @@ async function handle(req, res) {
     const plan = await installPlan(body.app, body.device);
     if (!plan.app) return send(res, 404, { error: plan.error });
     if (!plan.installable) return send(res, 400, { error: plan.reason });
+    if (instance && plan.kind === 'local') {
+      const job = taskJob('Install ' + plan.app.name, async () => {
+        const name = folderOf(plan.app);
+        if (runner.has(name)) return;
+        if (!await runner.installDependencies(name)) throw Error('App dependencies are unavailable');
+        preparedApps.add(name);
+        saveRunList();
+        probes.clear();
+      });
+      return send(res,202,{job:job.id});
+    }
     if (plan.kind === 'standby') {
       const name = folderOf(plan.app);
       const needsSetup = body.device !== await selfDevice() && !installPeer(body.device);
@@ -2085,6 +2160,7 @@ async function handle(req, res) {
       probes.clear();
     };
     if (inst.local) {
+      if (instance && preparedApps.delete(folderOf(app))) saveRunList();
       if (!inst.prepared && body.device === await selfDevice() && runner?.has(folderOf(app))) { await runner.remove(folderOf(app)); saveRunList(); }
       await drop(`atlas: ${app.name} taken off ${body.device}`);
       return send(res, 200, { ok: true });
@@ -2138,6 +2214,10 @@ server.on('error', (e) => {
   throw e;
 });
 // A shutdown or logoff (SIGHUP on Windows), Ctrl+C or a stop from systemd: the data goes to GitHub first.
+if (instance && process.send) {
+  process.on('message', msg => { if (msg === 'shutdown') shutdown(); });
+  process.on('disconnect', () => shutdown());
+}
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, () => shutdown(0, sig));
 
 if (active()) await store.init().catch((e) => log('data-atlas:', e.message));
@@ -2146,7 +2226,7 @@ if (ownerLedger && active()) {
     ownerLedger.initialize(initialAppOwners(await readRegistry(),transfers.records(),CONFIG.director?.appOwners));
   else ownerLedger.snapshot();
 }
-for (const [id, target] of Object.entries((await store.read().catch(() => ({}))).deviceSsh || {})) {
+for (const [id, target] of Object.entries(instance ? {} : (await store.read().catch(() => ({}))).deviceSsh || {})) {
   if (/^[a-z0-9][a-z0-9-]*$/.test(id) && typeof target === 'string' && /^[a-z0-9][a-z0-9.@_-]*$/i.test(target)) sshPeers.set(id, target);
 }
 await secrets.init().then((st) => log(st.available ? 'credentials: on' : 'credentials: off, ' + st.reason));
@@ -2180,7 +2260,12 @@ async function startRunner() {
     }
   }
   await recordLocalInstalls().catch(e => log('installs:',e.message));
-  echo?.start();
+  // Wait for the owner's listener before using the first five-minute Echo slot.
+  if (instance && runner.has('hestia')) {
+    for (let i = 0; i < 50 && !shuttingDown && !await runner.health('hestia'); i++)
+      await new Promise(resolve => setTimeout(resolve,200));
+  }
+  if (!shuttingDown) echo?.start();
   setInterval(() => {
     scheduleShared(() => runner.runTimers(name => name !== 'lyra' || !lyraManaged));
     if (lyra?.mayRun() && transfers.permitsRun('lyra'))
@@ -2233,5 +2318,5 @@ server.listen(PORT, '127.0.0.1', () => {
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
   startRunner().catch((e) => log('run:', e.message));
   scheduleShared(() => liveState().then(() => checkContracts()));
-  libUi.afterBoot(); // after start, never before: loading stays as fast as it is
+  if (!instance) libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });

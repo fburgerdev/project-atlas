@@ -264,6 +264,16 @@ export function loadConfig() {
   if (process.env.APP_AI_BRAIN_REPO) config.brainRepo = process.env.APP_AI_BRAIN_REPO;
   if (process.env.APP_AI_DATA_REPO !== undefined) config.dataRepo = process.env.APP_AI_DATA_REPO;
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
+  if (process.env.ATLAS_INSTANCE) {
+    config.selfUpdate = false;
+    config.repair = {auto:false,autoMerge:false};
+    config.remote = '';
+    config.secretsKey = process.env.ATLAS_AGE_IDENTITY;
+    config.hermes.url = process.env.HERMES_URL;
+    config.athena = {url:process.env.ATHENA_URL};
+    config.videoKit = { enabled:false, ...config.videoKit, port:Number(new URL(process.env.VIDEOKIT_URL).port) };
+    config.codeKit = { enabled:false, ...config.codeKit, port:Number(new URL(process.env.CODEKIT_URL).port) };
+  }
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);

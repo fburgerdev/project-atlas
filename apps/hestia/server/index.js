@@ -312,6 +312,11 @@ app.get('/mail.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); 
 // The page and its modules are always checked against the server (a 304 when unchanged),
 // never taken from the browser's cache on trust: after the app updates itself, a cached
 // old module next to a new one stops the whole page (17-11-2026).
+if (process.env.ATLAS_INSTANCE) app.get(['/', '/index.html'], (req,res) => {
+  const html = fs.readFileSync(path.join(ROOT,'public','index.html'),'utf8');
+  res.set('Cache-Control','no-cache').send(html.replace('localhost:4400','localhost:' + config.videoKit.port)
+    .replace('localhost:4600','localhost:' + config.codeKit.port));
+});
 app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 
 // ---------- state and live updates ----------

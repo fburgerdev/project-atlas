@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createMirror } from './mirror.mjs';
-import { makeCheck } from './guard.mjs';
+import { makeCheck, TEXT_LIMIT } from './guard.mjs';
 import { createAppPublication, ownershipPath, protectedPaths } from './app-publication.mjs';
 import { randomUUID } from 'node:crypto';
 import { publicationQueue } from './app-publication-queue.mjs';
@@ -39,11 +39,14 @@ export const IGNORE = [
   '',
 ].join('\n');
 
-function git(cwd, args, { timeout = 120000, input, env = process.env } = {}) {
+function git(cwd, args, { timeout = 120000, input, env = process.env, binary = false } = {}) {
   return new Promise((resolve) => {
-    const child = execFile('git', args, { cwd, timeout, env, windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
-      resolve({ ok: !err, out: (stdout || '').trim(), err: (stderr || '').trim() || String(err?.message || '') }));
-    if (input !== undefined) child.stdin.end(input);
+    const child = execFile('git', args, { cwd, timeout, env, encoding: binary ? 'buffer' : 'utf8', windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: binary ? stdout : (stdout || '').trim(), err: String(stderr || '').trim() || String(err?.message || '') }));
+    if (input !== undefined) {
+      child.stdin.on('error', () => {}); // Git can exit before consuming stdin. Its exit status is authoritative.
+      child.stdin.end(input);
+    }
   });
 }
 function cmd(bin, args, timeout = 600000) {
@@ -321,19 +324,57 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   const check = makeCheck({ allow: guardAllow });
   async function guardIndex() {
     const head = (await rev('HEAD')) ? 'HEAD' : null;
-    const d = await g(['diff', '--cached', '--name-only', '--diff-filter=AM', '-z', ...(head ? [head] : []),
-      '--',...(guarded ? ordinary : ['.'])], { timeout: 300000 });
-    const files = d.ok ? d.out.split(String.fromCharCode(0)).filter(Boolean) : [];
-    const found = [];
-    for (const rel of files) {
-      const file = path.join(dir, rel);
-      let size = 0;
-      try { size = (await fs.stat(file)).size; } catch { continue; }
-      const reason = check(rel, size, (max) => { try { const b = readFileSync(file); return b.length > max ? null : b; } catch { return null; } });
-      if (reason) found.push({ path: rel, reason, at: now().toISOString() });
+    // Inspect the exact indexed objects. A writer may have replaced or removed
+    // a file since git add, and a clean filter can change its contents.
+    const raw = await checked(['diff','--cached','--raw','--no-abbrev','--no-renames','--diff-filter=AMT','-z',
+      ...(head ? [head] : []),'--',...(guarded ? ordinary : ['.'])], { timeout:300000 });
+    const parts = raw.split('\0');
+    const files = [];
+    for (let i=0; i+1<parts.length; i+=2) {
+      const [,mode,,oid] = parts[i].split(' ');
+      if (mode === '160000') throw Error('Nested Git repository in data home: ' + parts[i+1]);
+      files.push({path:parts[i+1],oid});
     }
+    const input = list => list.map(f=>f.oid+'\n').join('');
+    const sizes = files.length ? (await checked(['cat-file','--batch-check=%(objectsize)'],{input:input(files)})).split('\n') : [];
+    const found = [];
+    const inspect = (file,bytes) => {
+      const reason = check(file.path,file.size,()=>bytes);
+      if (reason) found.push({path:file.path,reason,at:now().toISOString()});
+    };
+    // Bound each batch even when many files are near the text limit.
+    let batch = [], total = 0;
+    async function flush() {
+      if (!batch.length) return;
+      const data = await checked(['cat-file','--batch'],{input:input(batch),binary:true});
+      let offset = 0;
+      for (const file of batch) {
+        const end = data.indexOf(10,offset);
+        if (end < 0 || data.toString('ascii',offset,end) !== file.oid+' blob '+file.size ||
+            data[end+1+file.size] !== 10) throw Error('Cannot verify staged file: ' + file.path);
+        inspect(file,data.subarray(end+1,end+1+file.size));
+        offset = end+2+file.size;
+      }
+      batch = [];
+      total = 0;
+    }
+    for (const [i,file] of files.entries()) {
+      file.size = Number(sizes[i]);
+      if (!Number.isSafeInteger(file.size)) throw Error('Cannot inspect staged file: ' + file.path);
+      if (!file.size || file.size > TEXT_LIMIT || /\.snapshot$/i.test(file.path)) inspect(file,null);
+      else {
+        batch.push(file);
+        total += file.size;
+        if (total >= (8 << 20) || batch.length >= 1000) await flush();
+      }
+    }
+    await flush();
     if (found.length) {
-      for (let i = 0; i < found.length; i += 100) await g(['rm', '--cached', '-q', '--ignore-unmatch', '-r', '--', ...found.slice(i, i + 100).map((f) => f.path)]);
+      for (let i = 0; i < found.length; i += 100) {
+        const paths = found.slice(i,i+100).map(f=>f.path);
+        // Keep the last safe version of an already tracked file.
+        await checked(['--literal-pathspecs',...(head ? ['reset','-q',head] : ['rm','--cached','-q','--ignore-unmatch']), '--', ...paths]);
+      }
       const ex = path.join(dir, '.git', 'info', 'exclude');
       let cur = ''; try { cur = readFileSync(ex, 'utf8'); } catch {}
       const have = new Set(cur.split(String.fromCharCode(10)));

@@ -148,3 +148,17 @@ test('the brain: "mnemo" is apps/mnemo in the data home; without a setting, the 
   assert.equal(envFor(read('chronos'), { port: 4720, data: data('chronos'), brain: mnemo.dir, repo: '/r' }).CHRONOS_PROJECTS_INDEX,
     `${mnemo.dir}/Core/Projects/Projects Index.md`);
 });
+
+test('a command that cannot spawn never leaves a phantom running process', async t => {
+  const repo = mkdtempSync(path.join(tmpdir(),'atlas-missing-'));
+  const dir = path.join(repo,'apps','missing');
+  mkdirSync(dir,{recursive:true});
+  writeFileSync(path.join(dir,'package.json'),'{}');
+  writeFileSync(path.join(dir,'atlas.json'),JSON.stringify({port:await freePort(),local:{start:[path.join(dir,'missing-program')]}}));
+  const runner = createRunner({repo,names:['missing'],dataFor:()=>dir,logDir:repo,stateFile:path.join(repo,'state')});
+  t.after(()=>runner.stopAll());
+  await runner.init();
+  assert.ok(await waitFor(()=>runner.list()[0].state === 'broken'));
+  assert.equal(runner.list()[0].pid,null);
+  assert.match(runner.list()[0].error,/ENOENT/);
+});

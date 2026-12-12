@@ -5,14 +5,13 @@ import path from 'node:path';
 import os from 'node:os';
 
 const exec = promisify(execFile);
-const repo = 'fburgerdev/atlas-echo';
-const destination = 'https://github.com/' + repo + '.git';
+const defaultRepo = 'fburgerdev/atlas-echo';
 
-async function privateDestination() {
+async function privateDestination(repo) {
   const { stdout } = await exec('gh', ['api', '--hostname', 'github.com', 'repos/' + repo], { timeout: 30_000 });
   const info = JSON.parse(stdout);
   if (info.full_name !== repo || info.visibility !== 'private' || info.default_branch !== 'main') {
-    throw new Error('Echo requires private github.com/fburgerdev/atlas-echo with default branch main');
+    throw new Error('Echo requires private github.com/' + repo + ' with default branch main');
   }
 }
 
@@ -28,9 +27,19 @@ async function countFiles(dir) {
   return count;
 }
 
-export async function publishEcho(render, { remote = destination, validate = privateDestination, cacheDir } = {}) {
-  if (remote !== destination && !path.isAbsolute(remote)) throw new Error('invalid Echo destination');
-  if (remote === destination && validate !== privateDestination) throw new Error('private Echo validation required');
+export async function publishEcho(render, { repo = defaultRepo, remote, validate, cacheDir } = {}) {
+  if (path.isAbsolute(repo)) remote = repo;
+  if (remote === undefined) {
+    if (!/^[\w-]+\/[\w-][\w.-]*$/.test(repo) || validate) throw new Error('invalid Echo destination');
+    remote = 'https://github.com/' + repo + '.git';
+    validate = () => privateDestination(repo);
+  } else {
+    if (!path.isAbsolute(remote)) throw new Error('invalid Echo destination');
+    validate ??= async () => {
+      const { stdout } = await exec('git', ['-C', remote, 'rev-parse', '--is-bare-repository']);
+      if (stdout.trim() !== 'true') throw new Error('Echo needs a bare repository');
+    };
+  }
   await validate();
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-echo-'));
   const output = path.join(temp, 'output');

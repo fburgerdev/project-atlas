@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 // own secret outside the data checkout on both endpoints.
 export function attachmentKey() {
   if (process.env.ATLAS_ATTACHMENT_KEY) return process.env.ATLAS_ATTACHMENT_KEY;
-  const dir = path.join(os.homedir(),'.config','atlas');
+  const dir = process.env.ATLAS_PRIVATE_DIR || path.join(os.homedir(),'.config','atlas');
   fs.mkdirSync(dir,{recursive:true,mode:0o700});
   const file = path.join(dir,'attachment.key');
   try { fs.writeFileSync(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600}); }

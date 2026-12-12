@@ -1,5 +1,7 @@
 # Architecture index
 
+[Independent workspaces](instances.md) explains how to install multiple local instances with separate repositories and port assignments.
+
 The [utility inspectors](utility-inspectors.md) connect each app’s relationship map, read-only data tree and device-local API history.
 
 See [Atlas Managing Director](director.md) for cross-device authority, fencing and repository leases.
@@ -24,7 +26,7 @@ For a change planned in Hestia, see [the Markdown handoff to Codex](development.
 | [Lyra](../../apps/lyra/server/index.js) | Builds a Spotify discovery playlist, tracks listening feedback and advertises the host’s device-local playback target. See its [service and data guide](../../apps/lyra/README.md). |
 | [Odysseus](../../apps/odysseus/src/main/main.js) | Electron browser with persistent profiles and spaces. A handed-off tab grants Hestia temporary navigation access. See the [browser architecture](../../apps/odysseus/docs/architecture/overview.md). |
 | [Dio](../../apps/dio/server.mjs) | Static media-app placeholder serving a page and icon. |
-| [Deadalus](../../apps/deadalus/atlas.json) | Artifact-improvement placeholder launched by the [shared placeholder server](../../scripts/serve-placeholder.mjs). |
+| [Deadalus](../../apps/deadalus/atlas.json) | [Artifact service](../../apps/deadalus/server.mjs) that reads Hestia feedback from Echo, indexes artifacts and publishes reusable guidance. |
 
 Atlas documents how it [migrates the catalogue, reports running instances and supports web installation](../../apps/atlas/docs/contracts.md#catalogue-installation-and-running-apps).
 

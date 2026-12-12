@@ -39,6 +39,8 @@ for (const [app, description] of Object.entries(descriptions)) {
       env: { ...process.env, PORT: port, ATLAS_PORT: port, APP_AI_PORT: port, APP_AI_FAKE: '1',
         APP_AI_BRAIN_REPO: path.join(data, 'empty.git'), APP_AI_DATA_REPO: '', APP_AI_DATA: data,
         ATLAS_DATA: data, ATLAS_DATA_HOME: '', ATLAS_RUN: '',
+        ATLAS_APP_DATA:data, AGORA_DATA:data, TALOS_DATA:data, CHRONOS_DATA:data, MNEMO_DATA:data,
+        MNEMO_VAULT:data, CHRONOS_KEY_FILE:path.join(data,'chronos.key'), HERMES_NO_SYNC:'1',
         ATHENA_DATA: data, HERMES_DATA: data, KTESIOS_DATA: data, MUSIC_DATA: data },
       stdio: ['ignore', 'ignore', 'pipe'],
     });

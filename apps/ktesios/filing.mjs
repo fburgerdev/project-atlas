@@ -20,7 +20,7 @@ async function post(origin, action, job) {
 export async function transfer(job, store, persist, request = post) {
   const {file} = job;
   const devices = JSON.parse(process.env.HESTIA_STORAGE_DEVICES || '{}');
-  const source = devices[file.device] || (file.device === storageDevice ? 'http://127.0.0.1:4317' : null);
+  const source = devices[file.device] || (file.device === storageDevice ? process.env.HESTIA_URL || 'http://127.0.0.1:4317' : null);
   const owner = process.env.HESTIA_URL || 'http://127.0.0.1:4317';
   if (!job.receipt) {
     const target = 'Hestia/' + file.id + '/' + path.basename(file.name);

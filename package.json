@@ -4,6 +4,7 @@
   "description": "All apps of Project Atlas and lib-ui in one repo",
   "scripts": {
     "test": "node scripts/test-all.mjs",
+    "instance": "node scripts/instance.mjs",
     "dev": "node scripts/dev.mjs"
   },
   "engines": {

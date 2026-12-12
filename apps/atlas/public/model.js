@@ -56,6 +56,7 @@ export function launcherAction(app, live, runners = []) {
     return url && /^https?:\/\//i.test(url) ? { label: 'Open', url, device: transfer.to } : { label: 'Details' };
   }
   const local = installs.find(i => i.device === here);
+  if (live.instance && local?.prepared) return {label:'Start',runner:name,device:here};
   const runner = runners.find(r => app.path === 'apps/' + r.name);
   const probe = i => live.probes?.[installKey(app.id, i.device)];
   const reachable = (owner ? [local] : [local, ...installs]).find(i => i && /^https?:\/\//i.test(i.url) && probe(i) === 'up');

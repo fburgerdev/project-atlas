@@ -51,6 +51,10 @@ async function load(refresh = false) {
   }
   if (!res.ok) throw new Error('state ' + res.status);
   ({ registry: reg, live } = await res.json());
+  if (live.instance) {
+    document.title = 'Atlas · ' + live.instance;
+    $('.brand span').textContent = document.title;
+  }
   live.director = director;
   const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const s = live.sync || {};
@@ -289,7 +293,7 @@ const views = {
         <div class="row foot">
           ${app.path === 'apps/lyra' && live.handovers?.lyra ? '' : `<button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>`}
           ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
-          ${app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
+          ${app.repo && live.instance && !/^[\w-]+\/[\w.-]+$/.test(app.repo) ? `<span class="repo">${esc(app.repo)}</span>` : app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
         </div>
       </article>`;
     return `
@@ -590,8 +594,8 @@ function editContract(id) {
   const written = con.written || [];
   const c = written.find((x) => x.id === id);
   const isNew = !c;
-  const cur = c || { app: sortedApps(reg.apps).find((a) => !isSelfApp(a))?.id || '', repo: BRAIN_REPO, path: `${BRAIN_DIR}/`, access: 'writes', intent: '' };
-  const repoOptions = [...new Set([BRAIN_REPO, ...live.repos.map((r) => r.name), cur.repo])].map((r) => [r, r]);
+  const cur = c || { app: sortedApps(reg.apps).find((a) => !isSelfApp(a))?.id || '', repo: live.contractRepo || BRAIN_REPO, path: `${BRAIN_DIR}/`, access: 'writes', intent: '' };
+  const repoOptions = [...new Set([live.contractRepo || BRAIN_REPO, ...live.repos.map((r) => r.name), cur.repo])].map((r) => [r, r]);
   openDialog({
     title: isNew ? 'Add contract' : 'Edit contract',
     fields: [
@@ -844,7 +848,8 @@ function install(appId, deviceId) {
         if (dlgForm.elements.app?.value !== v.app || dlgForm.elements.device?.value !== v.device) return;
         plan = p;
         const how = p.installable && p.kind === 'local'
-          ? '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in data-project-atlas.</div>'
+          ? live.instance ? '<div class="card-about">Install prepares this app. Select Start in the launcher when you want it to run.</div>'
+          : '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in data-project-atlas.</div>'
           : p.installable && p.kind === 'desktop'
           ? '<div class="card-about">Atlas installs this desktop app on this machine from project-atlas (it builds it first, which takes a few minutes).</div>'
           : p.installable
@@ -950,7 +955,7 @@ function editCredential(conn) {
         form.elements.key.closest('label').hidden = v.source !== 'paste';
         form.elements.name.closest('label').hidden = v.source !== 'brain';
       }
-      $('#cred-note').innerHTML = `<div class="check"><div class="card-about">${conn.secret ? 'Replaces the stored credential. ' : ''}Stored encrypted with your age key in data-atlas; never shown again. Hand it to devices with "Devices".${v.source === 'signin' ? ' Google needs http://127.0.0.1:4700/api/conn/google/callback as an allowed redirect URI of the client.' : ''}</div></div>`;
+      $('#cred-note').innerHTML = `<div class="check"><div class="card-about">${conn.secret ? 'Replaces the stored credential. ' : ''}Stored encrypted with your age key in data-atlas; never shown again. Hand it to devices with "Devices".${v.source === 'signin' ? ' Google needs http://127.0.0.1:' + (live.ports?.atlas || 4700) + '/api/conn/google/callback as an allowed redirect URI of the client.' : ''}</div></div>`;
     },
     onSave(v) {
       if (v.source === 'signin') {

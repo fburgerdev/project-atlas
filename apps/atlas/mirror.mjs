@@ -22,6 +22,7 @@ import path from 'node:path';
 // docs/data.md): what follows is rebuilt by the app or is a log.
 export const DEFAULT_EXCLUDES = {
   hestia: [
+    'config.json', 'google-token.json', '*.agekey', 'mnemo/', 'brain/', 'repos/', 'worktrees/',
     'talos-snapshots/', 'talos-device.json', 'talos-paused',
     'codekit-data/mirrors/', // bare git mirrors of the game repos (4.8 MB); Code Kit clones them again
     'codekit-data/runs/', // Code Kit's checked-out builds of a repo (5.8 MB); made again from the repo

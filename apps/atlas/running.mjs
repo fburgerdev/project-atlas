@@ -16,7 +16,7 @@ export async function inspectService(url) {
     const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(3500) });
     await response.body?.cancel();
     const headers = response.headers;
-    if (headers.has('x-atlas-loopback')) return {};
+    if (response.status >= 500 || headers.has('x-atlas-loopback')) return {};
     return { up: true, preview: response.ok && headers.get('content-type')?.includes('text/html')
       && !headers.has('x-frame-options') && !/frame-ancestors/i.test(headers.get('content-security-policy') || '') };
   } catch { return {}; }
@@ -45,7 +45,8 @@ export async function collectInstances({ registry, here, peers, request, inspect
     const device = install.device, key = installKey(app.id, device);
     const local = device === here;
     const published = serviceUrl(services[device]?.[app.path?.split('/').pop() || app.id], true);
-    const url = !local && autoPaired(device) ? published : serviceUrl(install.url, !local) || (!local && published) || null;
+    const url = local ? serviceUrl(install.url, false)
+      : published || (!autoPaired(device) && serviceUrl(install.url, true)) || null;
     const report = local ? await inspectLocal(app, install) : reports.get(device)?.[key];
     const service = local ? report : await inspect(url);
     const status = service?.up || report?.status === 'running' ? 'running'

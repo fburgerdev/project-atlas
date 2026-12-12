@@ -25,6 +25,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { assertPortFree } from '../apps/atlas/transfer-lifecycle.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const devData = path.join(root, '.dev-data');
@@ -68,29 +70,37 @@ function demoVault(dir) {
   return remote;
 }
 
+// Ktesios deliberately refuses storage inside Git.
+const privateDev = path.join(localData,'atlas-dev',createHash('sha256').update(root).digest('hex').slice(0,20));
+const devFolder = name => name === 'ktesios' ? path.join(privateDev,name) : path.join(devData,name);
 const sync = process.argv.includes('--sync');
 
 const APPS = {
+  ktesios: {
+    port: 5780, cmd: ['server.mjs'],
+    env: data => ({ PORT:'5780', KTESIOS_DATA:data, KTESIOS_INTERVAL_MINUTES:'0' }),
+    health: '/api/health',
+  },
   talos: {
     port: 5790, cmd: ['server.mjs'],
-    env: () => ({ TALOS_PORT: '5790', TALOS_HESTIA_URL: 'http://127.0.0.1:5317' }), health: '/api/health',
+    env: data => ({ TALOS_DATA:data, TALOS_PORT: '5790', TALOS_HESTIA_URL: 'http://127.0.0.1:5317' }), health: '/api/health',
   },
   agora: {
     port: 5770,
-    cmd: ['../../scripts/serve-placeholder.mjs'],
-    env: () => ({ PORT: '5770' }),
+    cmd: ['server.mjs'],
+    env: data => ({ PORT:'5770', AGORA_DATA:data, AGORA_BRAIN:liveBrain }),
     health: '/api/health',
   },
   athena: {
     port: 5760,
-    cmd: ['../../scripts/serve-placeholder.mjs'],
-    env: () => ({ PORT: '5760' }),
+    cmd: ['server.mjs'],
+    env: data => ({ PORT:'5760', ATHENA_DATA:data, ATHENA_INTERVAL_MINUTES:'0' }),
     health: '/api/health',
   },
   deadalus: {
     port: 5750,
-    cmd: ['../../scripts/serve-placeholder.mjs'],
-    env: () => ({ PORT: '5750' }),
+    cmd: ['server.mjs'],
+    env: data => ({ PORT:'5750', ATLAS_APP_DATA:data, DAEDALUS_BRAIN:liveBrain, DEADALUS_INTERVAL_MINUTES:'0' }),
     health: '/api/health',
   },
   hestia: {
@@ -105,7 +115,13 @@ const APPS = {
     env: (data) => {
       const reg = path.join(data, 'registry.json');
       const live = path.join(liveAtlas, 'data-atlas', 'registry.json');
-      if (!fs.existsSync(reg) && fs.existsSync(live)) fs.copyFileSync(live, reg);
+      if (!fs.existsSync(reg)) {
+        const template = fs.existsSync(live) ? live : path.join(root,'apps','atlas','seed','registry.json');
+        const registry = JSON.parse(fs.readFileSync(template,'utf8'));
+        registry.deviceSsh = {};
+        for (const app of registry.apps) app.installs = [];
+        fs.writeFileSync(reg,JSON.stringify(registry,null,2));
+      }
       return { ATLAS_PORT: '5700', ATLAS_DATA: data, ATLAS_DATA_REPO: '', ATLAS_CONNECTIONS_DIR: path.join(data, 'connections') };
     },
     health: '/api/health',
@@ -119,13 +135,13 @@ const APPS = {
   chronos: {
     port: 5720,
     cmd: ['server.mjs'],
-    env: (data) => ({ PORT: '5720', CHRONOS_DATA: data, CHRONOS_PROJECTS_INDEX: path.join(liveBrain, 'Core', 'Projects', 'Projects Index.md') }),
+    env: (data) => ({ PORT: '5720', CHRONOS_DATA: data, CHRONOS_BRAIN:liveBrain, CHRONOS_PROJECTS_INDEX: path.join(liveBrain, 'Core', 'Projects', 'Projects Index.md') }),
     health: '/api/health',
   },
   mnemo: {
     port: 5730,
     cmd: ['server.mjs'],
-    env: () => ({ PORT: '5730', MNEMO_VAULT: liveBrain }),
+    env: data => ({ PORT: '5730', MNEMO_DATA:data, MNEMO_VAULT: liveBrain }),
     health: '/api/health',
   },
   dio: {
@@ -137,7 +153,7 @@ const APPS = {
   lyra: {
     port: 5800,
     cmd: ['server/index.js'],
-    env: (data) => ({ PORT: '5800', MUSIC_DATA: data }),
+    env: (data) => ({ PORT: '5800', MUSIC_DATA: data, MUSIC_PUBLIC_URL:'http://127.0.0.1:5800' }),
     health: '/',
   },
   odysseus: {
@@ -149,12 +165,12 @@ const APPS = {
 const DEFAULT = ['hestia', 'atlas', 'hermes', 'chronos'];
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-const unknown = args.filter((a) => !APPS[a]);
+const unknown = args.filter((a) => !Object.hasOwn(APPS,a));
 if (unknown.length) { console.error(`Unknown app: ${unknown.join(', ')}. Apps: ${Object.keys(APPS).join(', ')}`); process.exit(1); }
-const chosen = args.length ? args : DEFAULT;
+const chosen = [...new Set(args.length ? args : DEFAULT)];
 
 if (process.argv.includes('--list')) {
-  for (const name of Object.keys(APPS)) console.log(`${name.padEnd(9)} ${APPS[name].port ? 'http://127.0.0.1:' + APPS[name].port + '/' : '(window)'}  data .dev-data/${name}`);
+  for (const name of Object.keys(APPS)) console.log(`${name.padEnd(9)} ${APPS[name].port ? 'http://127.0.0.1:' + APPS[name].port + '/' : '(window)'}  data ${devFolder(name)}`);
   console.log(`brain     ${liveBrain}${fs.existsSync(path.join(liveBrain, 'Core')) ? '' : '  (not found)'}`);
   process.exit(0);
 }
@@ -170,6 +186,26 @@ function install(cwd) {
   return r.status === 0;
 }
 
+const devAtlas = path.join(devData,'atlas');
+const common = {...process.env};
+for (const key of Object.keys(common))
+  if (/^(ATLAS|APP_AI|ATHENA|MNEMO|CHRONOS|HERMES|HESTIA|TALOS|KTESIOS|MUSIC|AGORA|DAEDALUS)_/i.test(key)) delete common[key];
+for (const [name,app] of Object.entries(APPS))
+  if (app.port) common[name.toUpperCase() + '_URL'] = 'http://127.0.0.1:' + app.port;
+Object.assign(common,{
+  ATLAS_PRIVATE_DIR:devAtlas, APP_BROWSER_ATLAS:'',
+  ATLAS_DATA:devAtlas, ATLAS_PORT:'5700', ATLAS_DATA_HOME:'', ATLAS_RUN:'',
+  ATLAS_GMAIL_ACCESS_DIR:path.join(devAtlas,'gmail-access'),
+  ATLAS_CONNECTIONS_DIR:path.join(devAtlas,'connections'),
+  ATLAS_AGE_IDENTITY:path.join(devAtlas,'age.key'),
+  CHRONOS_KEY_FILE:path.join(devAtlas,'chronos.key'),
+  HESTIA_PRIVATE_UPLOADS:path.join(devData,'hestia','private'),
+  HERMES_OUTLOOK_CREDENTIAL_DIR:path.join(devAtlas,'outlook'),
+});
+for (const name of chosen) {
+  const {port} = APPS[name];
+  if (port) await assertPortFree(port).catch(()=>{throw Error(name+' dev port '+port+' is occupied')});
+}
 const children = [];
 let stopping = false;
 function stopAll() {
@@ -184,13 +220,14 @@ process.on('SIGTERM', stopAll);
 for (const name of chosen) {
   const app = APPS[name];
   const cwd = path.join(root, 'apps', name);
-  const data = path.join(devData, name);
+  const data = devFolder(name);
   if (process.argv.includes('--fresh')) fs.rmSync(data, { recursive: true, force: true });
   fs.mkdirSync(data, { recursive: true });
   if (!install(cwd)) { console.error(`[dev] ${name}: installing failed, not started`); continue; }
   const logFile = fs.createWriteStream(path.join(data, 'dev.log'), { flags: 'a' });
   logFile.write(`\n=== ${new Date().toISOString()} start\n`);
-  const child = spawn(process.execPath, app.cmd, { cwd, env: { ...process.env, ...app.env(data) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, app.cmd, { cwd, env: { ...common, ...app.env(data),
+    ...(name === 'hermes' && sync && {ATLAS_CONNECTIONS_DIR:process.env.ATLAS_CONNECTIONS_DIR || path.join(os.homedir(),'.config','atlas','connections')}) }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const tag = `[${name}]`.padEnd(11);
   for (const stream of [child.stdout, child.stderr]) {

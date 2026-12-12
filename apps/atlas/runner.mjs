@@ -84,7 +84,16 @@ function commandLine(pid) {
   });
 }
 
-export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged = () => {} }) {
+// Both the runner and Atlas routing must see the same effective manifest.
+export function localAppManifest(repo, name, ports) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'apps', name, 'atlas.json'), 'utf8'));
+  if (!ports) return manifest;
+  if (name === 'hestia') manifest.local = {start:['node','server/index.js'], env:{APP_AI_PORT:'{port}'}};
+  if (manifest.local?.start && !Number.isInteger(ports[name])) throw Error('Missing instance port for ' + name);
+  return {...manifest, port:ports[name]};
+}
+
+export function createRunner({ repo, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged = () => {} }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
@@ -110,7 +119,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     let pids = {};
     try { pids = JSON.parse(fs.readFileSync(pidFile, 'utf8')); } catch { return; }
     for (const [name, pid] of Object.entries(pids)) {
-      if (!names.includes(name)) continue;
+      if (!names.includes(name) || !Number.isSafeInteger(pid) || pid <= 0) continue;
       if (fences.held(name)) continue;
       if (supervised(name)) {
         // A supervised Athena drains on IPC disconnect. Its HTTP listener can close
@@ -131,6 +140,11 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       }
       const line = (await commandLine(pid)).toLowerCase();
       if (!line || !line.includes('node')) continue;
+      if (process.platform !== 'win32') {
+        // Linux may have reassigned a stale PID to a different Node application.
+        const cwd = await fs.promises.realpath('/proc/' + pid + '/cwd').catch(() => null);
+        if (!cwd || cwd !== await fs.promises.realpath(path.join(repo,'apps',name)).catch(() => null)) continue;
+      }
       if (!(await portHeldBy(apps.get(name), pid))) continue;
       try { process.kill(Number(pid)); log(`run: ended ${name} left over from the last Atlas (pid ${pid})`); } catch {}
     }
@@ -147,7 +161,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
   }
 
   function manifestOf(name) {
-    return JSON.parse(fs.readFileSync(path.join(repo, 'apps', name, 'atlas.json'), 'utf8'));
+    return localAppManifest(repo, name, ports);
   }
 
   function npm(cwd, args) {
@@ -187,6 +201,11 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     const local = manifest.local || {};
     if (!local.start) { a.state = 'broken'; a.error = 'atlas.json has no local.start'; return; }
     a.port = manifest.port;
+    if (ports) {
+      try { await assertPortFree(a.port); }
+      catch (error) { a.state = 'broken'; a.error = error.message; return; }
+      if (a.launch !== attempt || a.stopped || stopping || fences.held(name)) return;
+    }
     const data = appRuntimeFolder(path.dirname(stateFile), name, dataFor);
     const env = { ...process.env, ...envFor(manifest, { port: a.port, data, brain, repo }), ...runtimeEnv(name) };
     const [bin, ...args] = local.start;
@@ -206,8 +225,17 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       .then(([v, lock, pkg]) => { if (a.child === child) Object.assign(a, { version: v, lock, pkg }); });
     savePids();
     log(`run: ${name} started on ${a.port} (pid ${child.pid})`);
-    child.on('error', (e) => { a.error = e.message; });
+    child.on('error', (e) => {
+      a.error = e.message;
+      // A spawn failure has no exit event. Leave the app retryable.
+      if (!child.pid && a.child === child) {
+        a.child = null;
+        a.state = 'broken';
+        savePids();
+      }
+    });
     child.on('exit', (code, signal) => {
+      if (a.child !== child) return;
       a.child = null;
       savePids();
       if (fences.held(name)) { a.state = 'fenced'; return; }
@@ -337,7 +365,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     for (const app of ['athena', 'lyra'])
       if (fs.existsSync(acquired(app)) && !names.includes(app)) names.push(app);
     for (const name of names) apps.set(name, emptyApp(name));
-    await clearLeftovers();
+    if (!ports) await clearLeftovers(); // named instances refuse occupied ports and never kill stale PIDs
     for (const name of names) {
       if (!include(name)) continue;
       if (fences.held(name)) { apps.get(name).state = 'fenced'; continue; }

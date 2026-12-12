@@ -25,7 +25,7 @@ class ChronosInspector(unittest.TestCase):
                         page = browser.new_page(viewport={"width":width,"height":700})
                         page.goto(base + "/inspector")
                         diagram = page.get_by_role("region",name="Relationship map")
-                        expect(diagram.locator(".map-row")).to_have_count(6)
+                        expect(diagram.locator(".map-row")).to_have_count(7)
                         page.get_by_text("Entries",exact=True).press("Enter")
                         expect(page.get_by_text("Meeting",exact=True)).to_be_visible()
                         page.request.post(base+"/api/mutate")

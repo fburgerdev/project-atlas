@@ -1,5 +1,6 @@
 {
   "atlas": 1,
+  "instanceVersion": 1,
   "name": "Atlas",
   "about": "Workspace management",
   "port": 4710,

@@ -283,3 +283,21 @@ test('a fresh clone: a database committed before is untracked, a snapshot become
   await assert.rejects(home.mergeFrom(other, 'main', 'mnemo')); // unrelated histories: refused, nothing changed
   assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'settled');
 });
+
+test('checkpoint checks indexed content after Git conversion and retains the last safe version', async t => {
+  const {root,bare} = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,'clone');
+  const home = createDataHome({dir,repo:bare,stateFile:path.join(root,'state.json')});
+  await home.init();
+  const file = path.join(dir,'README.md');
+  // UTF-16 on disk becomes plain UTF-8 in the index.
+  writeFileSync(path.join(dir,'.git/info/attributes'),'README.md working-tree-encoding=UTF-16LE\n');
+  writeFileSync(file,'sk-proj-' + 'x'.repeat(48),'utf16le');
+  writeFileSync(path.join(dir,'safe.txt'),'still published');
+  await home.save('converted file');
+  assert.equal(g(bare,'show','main:README.md'),'# data-project-atlas');
+  assert.equal(g(bare,'show','main:safe.txt'),'still published');
+  assert.equal(home.status.guard.blocked[0].path,'README.md');
+  assert.ok(readFileSync(file,'utf16le').startsWith('sk-proj-'));
+});

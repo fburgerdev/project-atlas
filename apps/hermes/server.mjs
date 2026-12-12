@@ -133,7 +133,7 @@ async function sync(reason) {
 
 // lib-ui's tokens, fetched at start like Atlas does; the bundled copy as fallback.
 const tokenStart = Date.now();
-if (process.env.HERMES_NO_SYNC !== '1') execFile('gh', ['api', 'repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
+if (!process.env.ATLAS_INSTANCE && process.env.HERMES_NO_SYNC !== '1') execFile('gh', ['api', 'repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css', '-H', 'Accept: application/vnd.github.raw'], { timeout: 20_000 }, (err, out) => {
   void inspector.record('tokens',err ? 503 : 200,tokenStart,{response:{bytes:Buffer.byteLength(out || '')}});
   if (!err && String(out).includes(':root')) { writeFileSync(TOKENS_CACHE, out); log('tokens.css taken from lib-ui'); }
 });

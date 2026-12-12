@@ -39,7 +39,7 @@ export function consumer(app, directory, run, now = Date.now) {
   return tick;
 }
 
-export function followEcho(app, directory, apply, { replay = false, finish } = {}) {
+export function followEcho(app, directory, apply, { replay = false, finish, remove } = {}) {
   const atlas = process.env.ATLAS_URL || 'http://127.0.0.1:' + (process.env.ATLAS_PORT || 4700);
   async function get(route) {
     const response = await fetch(new URL('/api/echo/' + route,atlas), {redirect:'error',signal:AbortSignal.timeout(30000)});
@@ -57,7 +57,9 @@ export function followEcho(app, directory, apply, { replay = false, finish } = {
       const page = await get('diff?' + query);
       if (page.to !== revision || page.from !== (from || null)) throw Error('Echo revision changed');
       for (const {record,op} of page.changes) {
-        if (op !== 'delete' && sources.includes(record.source)) await apply(record);
+        if (!sources.includes(record.source)) continue;
+        if (op === 'delete') await remove?.(record);
+        else await apply(record);
       }
       if (page.nextCursor != null && !(page.nextCursor > cursor)) throw Error('Invalid continuation');
       cursor = page.nextCursor;

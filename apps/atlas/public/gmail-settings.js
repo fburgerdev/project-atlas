@@ -74,7 +74,7 @@ export function gmailSettings(redraw, request = fetch) {
     const self = live.devices.find(d => d.self)?.id;
     const back = reg?.apps.find(a => a.id === from || (from && a.path === 'apps/' + from) || (from === 'hestia' && a.id === 'dot'))
       ?.installs?.find(i => i.device === self && /^https?:\/\//i.test(i.url))?.url;
-    const link = from ? `<a id="gmail-back" href="${esc(back || 'http://127.0.0.1:' + apps[from].port + '/')}">Back to ${apps[from].name}</a>` : '';
+    const link = from ? `<a id="gmail-back" href="${esc(back || 'http://127.0.0.1:' + (live?.ports?.[from] || apps[from].port) + '/')}">Back to ${apps[from].name}</a>` : '';
     const conn = reg?.connections.find(c => c.id === 'google');
     let body;
     if (loading) body = '<p role="status">Loading personal Gmail…</p>';

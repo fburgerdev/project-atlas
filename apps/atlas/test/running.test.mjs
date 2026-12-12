@@ -49,3 +49,16 @@ test('blocked HTML and redirects answer the probe without offering an embed', as
   for (const value of ['http://127.1', 'http://[::1]', 'http://x.localhost.', 'javascript:alert(1)', 'http://user@pi'])
     assert.equal(serviceUrl(value, true), null);
 });
+
+test('a failed proxy is not a running app and a current peer route wins over stale registry data', async t => {
+  const server = http.createServer((req,res) => res.writeHead(502).end()).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  assert.deepEqual(await inspectService('http://127.0.0.1:'+server.address().port),{});
+  const [row] = await collectInstances({
+    registry:{apps:[{id:'athena',installs:[{device:'hub',url:'https://old.invalid/'}]}]},
+    here:'laptop',peers:['hub'],services:{hub:{athena:'https://hub.example/athena/'}},
+    request:async()=>({}),inspect:async()=>({up:true}),
+  });
+  assert.equal(row.openUrl,'https://hub.example/athena/');
+});

@@ -18,7 +18,7 @@
 import { excludeMatcher } from './mirror.mjs';
 
 export const MAX_BYTES = 95 * 1000 * 1000;
-const TEXT_LIMIT = 2 * 1000 * 1000;
+export const TEXT_LIMIT = 2 * 1000 * 1000;
 
 const NAME = [
   [/(^|\/)[^/]*passw(or)?d[^/]*\.(csv|txt|json|xlsx?)$/i, 'a password export'],
@@ -37,6 +37,7 @@ const CONTENT = [
   [/-----BEGIN ((RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED) )?PRIVATE KEY/, 'a private key'],
   [/AGE-SECRET-KEY-1[A-Z0-9]{20,}/, 'an age secret key'],
   [/\bsk-ant-[A-Za-z0-9_-]{20,}/, 'an Anthropic API key'],
+  [/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/, 'an API key'],
   [/\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}/, 'a GitHub token'],
   [/\bgithub_pat_[A-Za-z0-9_]{30,}/, 'a GitHub token'],
   [/\bAKIA[0-9A-Z]{16}\b/, 'an AWS key'],

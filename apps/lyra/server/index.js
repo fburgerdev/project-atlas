@@ -30,7 +30,7 @@ const DATA = process.env.MUSIC_DATA || path.join(os.homedir(), '.local/share/app
 const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 
 if (checkLaunch(DATA)) checkLyraCredentials(DATA);
-const outputFile = path.join(os.homedir(), '.config/app-music-ai/playback.env');
+const outputFile = process.env.ATLAS_PRIVATE_DIR ? path.join(process.env.ATLAS_PRIVATE_DIR,'playback.env') : path.join(os.homedir(), '.config/app-music-ai/playback.env');
 const audioEnv = { ...(fs.existsSync(outputFile) ? parseEnv(fs.readFileSync(outputFile, 'utf8')) : {}), ...process.env };
 const hostOutput = playbackHost(os.hostname(), audioEnv);
 const jobs = lifecycle();
