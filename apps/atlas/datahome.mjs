@@ -78,10 +78,10 @@ export function appsIn(paths) {
 export function createDataHome({ dir, repo, stateFile, device, managedLyra = false, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [] }) {
   const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
     .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, log }));
-  let homeError = null, checkpointError = null;
+  let homeError = null, checkpointError = null, syncError = null;
   const status = {
     on: true, repo, dir, ready: false,
-    get error() { return [homeError, checkpointError, ...Object.values(state.failedPushes || {}).map(f => f.error)].filter(Boolean).join('\n') || null; },
+    get error() { return [homeError, checkpointError, syncError, ...Object.values(state.failedPushes || {}).map(f => f.error)].filter(Boolean).join('\n') || null; },
     set error(value) { homeError = value; },
     lastCheckpoint: null, lastPush: null, lastDayCommit: null, pending: false, apps: [],
     mirrors: Object.fromEntries(mirrorList.map((m) => [m.app, m.status])),
@@ -144,12 +144,19 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
       return await checked(['write-tree'],opts);
     } finally { await fs.rm(index,{force:true}); }
   }
+  async function ordinaryChanges(base, remote) {
+    return checked(['diff','--name-only',base,remote,'--',...ordinary]);
+  }
   async function advance(remote) {
     if (!guarded && !await isManaged(remote)) return checked(['merge','--ff-only','-q',remote]);
     guarded = true;
     const before = await rev('HEAD');
-    const next = await overlay(remote,before);
-    await checked(['read-tree','-m','-u',before,next]);
+    // When only Lyra advanced, leave both the ordinary index and working
+    // files alone. A running app may already have written since the last tick.
+    if (await ordinaryChanges(before,remote)) {
+      const next = await overlay(remote,before);
+      await checked(['read-tree','-m','-u',before,next]);
+    }
     await checked(['update-ref','HEAD',remote,before]);
     await checked(['reset','-q',remote,'--',...protectedPaths]);
   }
@@ -164,18 +171,24 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     pending.retry().catch(error => { status.publication.error = error.message; });
     if (standby) { status.ready = true; return true; }
     await g(['config', 'core.longpaths', 'true']);
-    // Only this machine writes, so GitHub can only be ahead if someone pushed by hand: take that
-    // only when nothing here is waiting, never merge.
+    // The Lyra owner publishes independently. Other remote edits require
+    // a clean director checkout before we can fast-forward it.
     const f = await g(['fetch', '-q', 'origin']);
     if (f.ok) {
       const head = await rev('HEAD'), remote = await rev('origin/main');
+      syncError = null;
       if (remote && head !== remote) {
         const behind = (await g(['merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok;
         const ahead = (await g(['merge-base', '--is-ancestor', 'origin/main', 'HEAD'])).ok;
-        guarded ||= await isManaged(remote);
-        const dirty = (await g(['status', '--porcelain','--',...(guarded ? ordinary : ['.'])])).out !== '';
-        if (behind && !dirty) await advance(remote);
-        else if (!ahead) { status.error = 'GitHub has commits this machine does not: nothing is pushed until that is sorted out by hand'; log('data:', status.error); }
+        const managed = await isManaged(remote);
+        guarded ||= managed;
+        const onlyLyra = behind && managed && !await ordinaryChanges(head,remote);
+        if (behind && (onlyLyra || !await checked(['status','--porcelain','--',...(guarded ? ordinary : ['.'])]))) {
+          await advance(remote);
+        } else if (!ahead) {
+          syncError = 'GitHub data differs from this machine. Review local changes and remote main before syncing.';
+          log('data:', syncError);
+        }
       }
     } else log('data: GitHub not reachable at start; working locally');
     if (!existsSync(path.join(dir, '.gitignore'))) await fs.writeFile(path.join(dir, '.gitignore'), IGNORE);
@@ -421,12 +434,15 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
         if (managed || guarded) {
           guarded = true;
           const base = await checked(['merge-base',point,remote]);
-          if (await checked(['diff','--name-only',base,remote,'--',...ordinary]))
+          if (await ordinaryChanges(base,remote))
             throw Error('Remote main has unrelated changes');
           const tree = await overlay(point,remote);
           if (target === 'refs/heads/main' && tree === await treeOf(remote)) point = remote;
           else if (tree !== await treeOf(point) || !(await g(['merge-base','--is-ancestor',remote,point])).ok)
             point = await commitTree(tree,remote,'Atlas data checkpoint');
+        } else if (target === cpRef && remote && !(await g(['merge-base','--is-ancestor',remote,'HEAD'])).ok) {
+          // A checkpoint lease alone cannot detect an unrelated change on main.
+          throw Error('Remote main has unrelated changes');
         }
         // Every checkpoint update leases the previous checkpoint head. A
         // migrated publisher advances both refs atomically, fencing old views.
@@ -445,6 +461,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     } catch (e) { r = {ok:false,err:e.message}; }
     state.failedPushes ||= {};
     if (r.ok) {
+      syncError = null;
       status.lastPush = state.lastPush = now().toISOString();
       delete state.failedPushes[target];
     } else {

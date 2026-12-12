@@ -301,3 +301,58 @@ test('checkpoint checks indexed content after Git conversion and retains the las
   assert.equal(home.status.guard.blocked[0].path,'README.md');
   assert.ok(readFileSync(file,'utf16le').startsWith('sk-proj-'));
 });
+
+test('restart accepts Lyra publications without disturbing pending work or the live database', async t => {
+  const {root,bare} = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,'clone');
+  const options = {dir,repo:bare,stateFile:path.join(root,'state.json'),device:'laptop'};
+  const home = createDataHome(options);
+  await home.init();
+  const notes = path.join(home.folderFor('chronos'),'entries.json');
+  writeFileSync(notes,'[1]');
+  await home.tick();
+  writeFileSync(notes,'[2]');
+  const live = path.join(home.folderFor('lyra'),'music.db');
+  writeFileSync(live,'unpublished local bytes');
+  const capture = path.join(root,'capture.db');
+  const db = new sqlite.DatabaseSync(capture);
+  db.exec('CREATE TABLE kv(key,value)');
+  db.close();
+  const record = await home.publication.bootstrap({app:'lyra',owner:'laptop',file:capture});
+  const restarted = createDataHome(options);
+  await restarted.init();
+  assert.equal(restarted.status.error,null);
+  assert.equal(g(dir,'rev-parse','HEAD'),g(bare,'rev-parse','main'));
+  assert.equal(g(dir,'show',':apps/chronos/entries.json'),'[1]');
+  assert.equal(readFileSync(notes,'utf8'),'[2]');
+  assert.equal(readFileSync(live,'utf8'),'unpublished local bytes');
+  await restarted.tick();
+  assert.equal(restarted.status.error,null);
+  assert.equal(g(bare,'show','checkpoint:apps/chronos/entries.json'),'[2]');
+  assert.equal(g(bare,'rev-parse','checkpoint:apps/lyra/music.db'),record.snapshot);
+});
+
+test('restart with unrelated remote edits protects the previous checkpoint and reports the conflict', async t => {
+  const {root,bare} = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,'clone');
+  const options = {dir,repo:bare,stateFile:path.join(root,'state.json')};
+  const home = createDataHome(options);
+  await home.init();
+  await home.tick();
+  const cp = g(bare,'rev-parse','checkpoint');
+  const other = path.join(root,'w');
+  writeFileSync(path.join(other,'README.md'),'remote');
+  g(other,'-c','user.name=t','-c','user.email=t@t','commit','-qam','manual');
+  g(other,'push','-q','origin','main');
+  writeFileSync(path.join(dir,'README.md'),'local');
+  const restarted = createDataHome(options);
+  await restarted.init();
+  assert.match(restarted.status.error,/GitHub/);
+  await restarted.tick();
+  assert.equal(g(bare,'rev-parse','checkpoint'),cp);
+  assert.equal(g(bare,'show','main:README.md'),'remote');
+  assert.equal(readFileSync(path.join(dir,'README.md'),'utf8'),'local');
+  assert.match(restarted.status.error,/push refused/);
+});
