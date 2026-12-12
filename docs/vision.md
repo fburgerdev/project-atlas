@@ -38,7 +38,7 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Daedalus](../apps/deadalus/VISION.md) learns how I want Hestia to work with me. It keeps the examples behind individual lessons so an improvement round can discover patterns across the original work. I decide in Hestia when to run a round.
 
-[Ktesios](../apps/ktesios/VISION.md) keeps the useful files from Hestia and Hermes in an ordinary folder hierarchy. I can find them without Atlas. Hestia gives me a chance to stop automatic cleanup and asks before sharing with anyone.
+[Ktesios](../apps/ktesios/VISION.md) keeps the useful files from Hestia and Hermes in an ordinary folder hierarchy. I can find them without Atlas. Hestia waits for my decision on proposed cleanup and asks before sharing with anyone.
 
 ## How this guides development
 

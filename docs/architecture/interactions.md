@@ -344,19 +344,29 @@ The [Daedalus replay tests](../../apps/deadalus/echo.test.mjs) use a synthetic E
 | SharePoint | A safety copy of the active collection. Changes on this copy do not flow back. |
 | Separate archive, for example another SharePoint folder | Receive files leaving the active collection under the configured cleanup policy. Keep archive contents separate from the current safety copy. |
 
-These are configurable examples. A later publication may overwrite secondary edits. Multiple destinations supply redundancy. Ktesios has no separate backup and disaster recovery mandate.
+These are configurable examples. A later publication may overwrite edits to one-way copies. Keep separately shared working documents outside that process. Multiple destinations supply redundancy. Ktesios has no separate backup and disaster recovery mandate.
 
 ### Cleanup and sharing
 
-Before automated cleanup, Hestia names the affected files and explains why, what will happen and when. A **Keep** decision stops that removal. Silence can allow the announced cleanup. It cannot authorize sharing.
+Ktesios proposes candidates automatically. Hestia can present the list at the next user-initiated update, explaining why each file was selected and where it would go. Opening an update presents the decision. It does not authorize removal.
+
+| Decision and archive state | Expected behavior |
+| --- | --- |
+| No answer yet | Leave the file active and the decision pending across updates and restarts. No timeout. |
+| Keep | Close the proposal and leave the file in place. |
+| Remove, no archive configured | Move the file to recoverable trash. |
+| Remove, archive configured but unavailable | Keep the file active and wait for the configured destination. Never fall back to trash because of an outage. |
+| Remove, archive available | Verify that the selected revision arrived before removing it from the active collection. |
 
 For a delivery to another person, including a colleague, Hestia needs explicit approval. Support a specific attachment revision, a download link, continuing folder access and an editable shared document. Hermes delivers messages. Ktesios supplies the file or controls access. Apply [Agora’s file and folder permissions](#a-document-inside-a-restricted-folder) with inheritance and exceptions. Giving someone a file identifier alone must never grant access.
+
+**Collaborative editing.** Create a separate editable copy for the approved audience. The primary remains authoritative. Routine publishing must skip that copy. Hestia brings edits back only on request. This is a deliberate import, independent of automatic one-way publication.
 
 ### Current implementation and gaps
 
 - **Primary files.** The [store](../../apps/ktesios/store.mjs) manages a single local working folder, rescan, file IDs, immutable revisions, trash and restore. The [explorer](../../apps/ktesios/public/app.js) offers direct management. [Atlas handover](../../apps/atlas/transfer-contracts.mjs) moves the service only. It leaves the working folder, catalogue and history on their device. Moving an app therefore does not establish a new primary collection.
 - **Hestia artifacts.** A user can save a shown version through [Hestia](../../apps/hestia/server/ktesios.js) using a relative destination. [Ktesios](../../apps/ktesios/server.mjs) accepts `POST /api/files?path=…` and returns an ID, path and revision. `GET /files/:id` follows the current file. `GET /files/:id/versions/:revision` retrieves that retained version. These are private reads, with no external sharing grant.
-- **Hestia uploads.** The [Echo consumer](../../apps/echo-consumers.mjs) checks Hestia by default every ten minutes. [Filing](../../apps/ktesios/filing.mjs) assesses upload metadata and conversation context, then uses `Hestia/<attachment ID>/<filename>`. It verifies the stored revision, records a receipt and requests cleanup from the [source device](../../apps/hestia/server/attachments.js). This removes a temporary duplicate after transfer. There is no readable automatic classification of folders or general cleanup notice yet.
+- **Hestia uploads.** The [Echo consumer](../../apps/echo-consumers.mjs) checks Hestia by default every ten minutes. [Filing](../../apps/ktesios/filing.mjs) assesses upload metadata and conversation context, then uses `Hestia/<attachment ID>/<filename>`. It verifies the stored revision, records a receipt and requests cleanup from the [source device](../../apps/hestia/server/attachments.js). This removes a temporary duplicate after transfer. Automatic folder organization and the pending cleanup decisions above are still missing.
 - **Other inputs and destinations.** [Hermes](../../apps/hermes/server.mjs) exposes mail attachments, but the filing consumer only follows Hestia. Automatic selection of finished Hestia work and Hermes attachments, secondary destinations, separate archiving, team permissions, approved sharing and configuration through Hestia remain gaps.
 
 ### Verification
@@ -366,5 +376,7 @@ The [interrupted filing test](../../apps/ktesios/test/filing.test.mjs) moves and
 **Future acceptance checks**
 
 - Deliver the same contract twice from the same message. Find one useful file on disk without running Atlas. Select it for printing and verify the Drive copy. Edit only that copy and verify that the primary is unchanged.
-- Offer an obsolete draft for cleanup. Choose **Keep**, restart both apps and check that it stays. An outdated notice must not remove a newer revision or another file that now occupies the path.
+- Leave a cleanup question unanswered through another update and a restart. Confirm the file stays active. Choose **Keep** and verify the proposal closes. A stale answer must never remove a newer revision or a replacement at the same path.
+- Approve removal with no archive and restore the file from trash. Repeat with an offline archive. Verify the file stays active and out of trash until the archive returns and the selected revision is verified.
+- Edit a shared proposal and run a normal one-way update. Check that the collaborator’s changes survive and the primary is unchanged. Ask Hestia to bring the edits back and verify the primary reflects them.
 - Approve sending revision one, then save revision two. Verify that only revision one reaches the recipient. Check that the folder and file exceptions apply to the link and its contents.

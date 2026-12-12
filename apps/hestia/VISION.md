@@ -28,7 +28,7 @@ With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a 
 
 ## Looking after my files
 
-I can ask Hestia to find, organize and share files or configure [Ktesios](../ktesios/VISION.md). Hestia tells me about proposed automatic cleanup in time to keep a file. Sharing with another person requires my explicit approval. See [keeping useful files](../../docs/architecture/interactions.md#keeping-useful-files).
+I can ask Hestia to find, organize and share files or configure [Ktesios](../ktesios/VISION.md). Hestia can show me cleanup suggestions at my next update. Leave them pending until I answer. I can also ask Hestia to bring changes from an editable shared copy back to the original. Sharing with another person requires my explicit approval. See [keeping useful files](../../docs/architecture/interactions.md#keeping-useful-files).
 
 ## When the calendar changes
 

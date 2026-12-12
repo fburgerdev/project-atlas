@@ -10,17 +10,21 @@ Mnemo keeps its Markdown. Daedalus keeps its own examples and instructions. They
 
 ## One authoritative folder
 
-For example, the Hub holds the whole active collection. Google Drive receives selected important documents and things I want to print. SharePoint receives a safety copy of the Hub. I can configure these destinations independently. Private copies flow outwards. Editing a copy does not change the original, and a later update can overwrite the edit.
+For example, the Hub holds the whole active collection. Google Drive receives selected important documents and things I want to print. SharePoint receives a safety copy of the Hub. I can configure these destinations independently. Private copies flow outwards. Edits to these one-way copies never flow back to the original. A later update can overwrite those edits.
 
 Multiple destinations give me redundancy. I want a separate destination for an archive if I decide to keep material that has outlived its purpose in the active folder.
 
 ## Keeping the collection current
 
-Ktesios should recognize outdated material. Before it removes anything automatically, Hestia shows me what would go, why, when and where it would end up. Give me a clear way to keep it. If I do nothing, carry out the announced cleanup.
+Ktesios identifies outdated files. Hestia can present them the next time I run an update, with the reason and proposed destination for each. Wait for my answer. There is no countdown. If I leave the question open, the files stay where they are.
+
+If I choose to keep a file, leave it in place. If I approve removal and there is no archive configured, move it to recoverable trash. If an archive is configured, keep the active file until archiving succeeds, even if the destination is offline for a long time.
 
 ## Sharing
 
 I can ask Hestia to send a particular revision as an attachment, create a download link, grant ongoing folder access or share an editable document. I approve anything that reaches another person, including a colleague. [Agora](../agora/VISION.md) applies the same inherited permissions and exceptions to folders and files as it does to knowledge in Mnemo.
+
+For collaboration, create a separate editable copy. If a colleague edits a proposal in Google Drive, those edits stay there until I ask Hestia to bring them back. Keep the shared copy out of routine one-way updates so my colleague’s changes survive.
 
 ## When I open Ktesios
 
