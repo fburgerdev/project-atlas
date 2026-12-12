@@ -1,5 +1,7 @@
 # Architecture index
 
+Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
+
 [Independent workspaces](instances.md) explains how to install multiple local instances with separate repositories and port assignments.
 
 The [utility inspectors](utility-inspectors.md) connect each app’s relationship map, read-only data tree and device-local API history.
