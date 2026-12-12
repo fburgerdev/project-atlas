@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import { log } from './config.js';
 import * as store from './store.js';
 import * as repos from './repos.js';
+import { tasksOf } from './stack.js';
 import * as ship from './ship.js';
 import { mergePolicy, effectivePolicy } from './talos-policy.js';
-import { git } from './git.js';
+import { git, gitOk } from './git.js';
 import { ledger, ownsBuilds, legacyBuilder } from './buildguard.js';
 import { importLegacy, inspectLegacy, witness } from './talos-migration.js';
 import { acceptReplacement, approval, missing, needsHuman, record, terminal } from '../../talos/plans.mjs';
@@ -189,6 +190,40 @@ export function report(id, status, step, detail) {
     return p;
   });
 }
+export async function integrateStack(id) {
+  const { repo, stack } = store.getThread(id) || {};
+  if (!stack || !repo || stack.repo !== repo) throw Error('Open the assigned stack repository first.');
+  return repos.withMergeLock(repo, stack.branch, async () => {
+    owner();
+    const b = store.getThread(id);
+    const plan = ledger.read().find(p => p.id === b?.talosPlan);
+    if (!plan || plan.builder !== id || plan.status !== 'building' || plan.repo !== repo ||
+        b.repo !== repo || b.stack?.branch !== stack.branch || !repos.holds(repo, id))
+      throw Error('Only the active assigned builder can integrate its stack.');
+    await repos.assertLease(repo, id);
+    const tasks = tasksOf(id);
+    if (!tasks.length || tasks.some(t => !['done', 'merged', 'dropped'].includes(t.taskState)))
+      throw Error('Finish outstanding workers first.');
+    const dir = repos.dirFor(id, repo);
+    const branch = (await git(dir, ['branch', '--show-current'])).trim();
+    if (branch !== 'talos/' + plan.id || b.repoBranch !== branch) throw Error('Expected the assigned builder branch.');
+    if ((await git(dir, ['status', '--porcelain', '--untracked-files=all'])).trim()) throw Error('The builder worktree must be clean.');
+    if (await gitOk(dir, ['rev-parse', '--verify', 'MERGE_HEAD'])) throw Error('Finish the existing merge first.');
+    await git(dir, ['fetch', '--no-tags', 'origin', 'refs/heads/' + stack.branch]);
+    const tip = (await git(dir, ['rev-parse', 'FETCH_HEAD^{commit}'])).trim();
+    try {
+      await git(dir, ['merge', '--ff', '--no-edit', '--no-overwrite-ignore', tip]);
+    } catch (error) {
+      const paths = (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean);
+      if (await gitOk(dir, ['rev-parse', '--verify', 'MERGE_HEAD']))
+        await git(dir, ['merge', '--abort']);
+      if (paths.length) throw Error('Stack conflicts in ' + paths.join(', '));
+      throw error;
+    }
+    return { head: (await git(dir, ['rev-parse', 'HEAD'])).trim(), tip };
+  });
+}
+
 export async function finish(id, review) {
   const b = store.getThread(id);
   if (!b?.talosPlan || !b.repoBranch || !repos.holds(b.repo, id)) throw Error('Open the assigned builder worktree first.');

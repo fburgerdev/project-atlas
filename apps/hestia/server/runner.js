@@ -1059,6 +1059,7 @@ async function runTurn(threadId, prompt) {
       run.handedOff = true;
       return approved;
     },
+    integrateStack: () => talos.integrateStack(threadId),
     finish: review => talos.finish(threadId, review),
     progress: ({status, step, evidence}) => talos.report(threadId, status, step, evidence),
     open: async (input, { exclusive = false } = {}) => {

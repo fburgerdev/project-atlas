@@ -22,6 +22,8 @@ The accountable builder uses `build_progress` to record a decision or obstacle w
 
 The builder opens its assigned worktree. [Stack management](../../apps/hestia/server/stack.js) tracks workers and their stack branch. After integration the builder tests the combined change and reviews the target's architecture guide. It commits affected pages or explains why the guide remains accurate. [finish](../../apps/hestia/server/talos.js) checks worker state, stack ancestry and the clean committed head, records the architecture review against that head and sets the builder's publication head. For a refused finish inspect outstanding workers, Git status and the recorded SHA.
 
+The assigned builder calls `integrate_stack` with a clean worktree after its workers finish. The [executor](../../apps/hestia/server/talos.js) serializes integration with publication to the stack branch, fetches its tip and merges it into the local builder branch. The action returns the stack tip and resulting HEAD. A conflict aborts the merge and reports the affected paths. Repeating the action with the same tip preserves HEAD. The builder tests and reviews the integrated commit before calling `finish_plan`.
+
 ## Checks and publication
 
 Talos [merge settings](../../apps/hestia/server/talos-policy.js) live in `talos/merge-policy.json` on the executor. The default is Auto, with per-repository overrides. A held plan's Merge action uses the same reviewed publisher as automatic publication. A final policy check in [repository publication](../../apps/hestia/server/repos.js) applies policy changes during CI.
