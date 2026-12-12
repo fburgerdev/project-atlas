@@ -23,7 +23,7 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
   for (const route of ["/","/?view=app","/dashboard"]) {
     const page = await (await fetch(base + route)).text();
     assert.match(page, /Hierarchy/);
-    assert.match(page, /view-switch\.js/);
+    assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
   }
   assert.match(await (await fetch(base + '/inspector')).text(), /id="inspector"/);
   const incoming=[

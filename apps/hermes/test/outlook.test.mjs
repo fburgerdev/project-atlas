@@ -138,7 +138,7 @@ test('Hermes HTTP settings, sync, feed, exact evidence, detail and local acknowl
   for (const route of ["/","/?view=app","/index.html"]) {
     const page = await (await call(route)).text();
     assert.match(page, /Outlook settings/);
-    assert.match(page, /view-switch\.js/);
+    assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
   }
   assert.match(await (await call('/inspector')).text(), /id="inspector"/);
   assert.match(await (await call('/index.html')).text(),/Outlook settings/);

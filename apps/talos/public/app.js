@@ -2,7 +2,6 @@ import { mountFrame } from './lib-ui/frame.js';
 const view = document.querySelector('#view');
 const feedback = document.querySelector('#feedback');
 const embedded = location.pathname.startsWith('/talos/');
-if (!embedded) void import('/lib-ui/view-switch.js');
 let inventory = [];
 let policy;
 const answers = new Map();

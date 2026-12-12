@@ -45,7 +45,7 @@ test('local history retains redacted failures across restarts',async t=>{
     for (const route of ["/","/?view=app","/calendar"]) {
       const page = await (await first.get(route)).text();
       assert.match(page, /id="calendar"/);
-      assert.match(page, /view-switch\.js/);
+      assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
     }
     assert.match(await (await first.get('/inspector')).text(), /id="inspector"/);
     assert.equal((await first.get('/api/mutate',{method:'POST'})).status,403);

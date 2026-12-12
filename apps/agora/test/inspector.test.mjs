@@ -32,7 +32,7 @@ test('Agora maps both service operations and keeps personal records inside the l
   for (const route of ["/","/?view=app"]) {
     const page = await (await get(route)).text();
     assert.match(page, /Agora gives every person/);
-    assert.match(page, /view-switch\.js/);
+    assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
   }
   assert.match(await (await get('/inspector')).text(), /id="inspector"/);
   const json = async route => (await get('/api/inspector/'+route)).json();

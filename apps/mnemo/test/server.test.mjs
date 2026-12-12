@@ -55,7 +55,7 @@ test('reads, searches and shows history over HTTP, and refuses writes', async ()
     for (const route of ["/","/?view=app","/index.html"]) {
       const page = await (await get(route)).text();
       assert.match(page, /Echo settings/);
-      assert.match(page, /view-switch\.js/);
+      assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
     }
     assert.match(await (await get('/inspector')).text(), /id="inspector"/);
     assert.equal((await get('/api/inspector/catalog',{headers:{origin:'https://example.org'}})).status,403);

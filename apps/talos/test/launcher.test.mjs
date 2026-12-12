@@ -49,7 +49,7 @@ test('Atlas discovers Talos and launches the packaged app with its actual local 
   for (const route of ["/","/?view=app","/dashboard"]) {
     const page = await (await fetch(url + route)).text();
     assert.match(page, /aria-label="Build plans"/);
-    assert.match(page, /src="app\.js"/);
+    assert.ok(page.includes('<script defer src="/packages/lib-ui/view-switch.js"></script>'));
   }
   assert.match(await (await fetch(url + '/inspector')).text(), /id="inspector"/);
   for (const asset of ['/app.js','/lib-ui/tokens.css','/style.css','/icon.svg'])

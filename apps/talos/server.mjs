@@ -71,6 +71,9 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
         if (asset) {
           const bytes = await readFile(new URL(asset[0], import.meta.url));
           res.writeHead(200, { 'Content-Type': asset[1] });
+          // Hestia also serves index.html directly for its embedded plan links.
+          if (asset[0] === 'public/index.html') return res.end(bytes.toString('utf8').replace('</head>',
+            '<script defer src="/packages/lib-ui/view-switch.js"></script></head>'));
           return res.end(bytes);
         }
       }
