@@ -112,6 +112,17 @@ const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
 let lyraPreparationError = '';
+async function adoptExistingLyra(button, choice) {
+  button.disabled = true;
+  try {
+    const result = await post('/api/handovers/adopt-existing-lyra', {choice});
+    if (result.choices) {
+      const {lyraAdoptionChoices} = await import('./lyra-adoption.js');
+      lyraAdoptionChoices(button.parentElement, result.choices, (selected, clicked) => adoptExistingLyra(clicked, selected));
+    } else await load(true);
+  } catch (error) { toast(error.message, true); }
+  finally { button.disabled = false; }
+}
 function handoverCard(app) {
   const peerButtons = live.handovers?.lyra && app.path?.split('/')[1] === 'lyra'
     ? live.handovers.peers.map(id => `<button data-lyra-peer="${esc(id)}">Install on ${esc(deviceName(id))}</button>`).join('')
@@ -122,7 +133,9 @@ function handoverCard(app) {
   const owner = live.handovers?.owners?.[app.path?.split('/')[1]];
   const installed = lyra ? lyra.prepared : app.installs?.some(i => i.device === local);
   const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
-  return status + handoverStatus(app) + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
+  const adoption = lyra && live.handovers.peers.length === 1
+    ? '<div class="row"><button data-lyra-adopt>Adopt existing Lyra</button></div>' : '';
+  return status + handoverStatus(app) + adoption + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
 }
 
 function handoverStatus(app) {
@@ -1018,6 +1031,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
+  if (d.lyraAdopt !== undefined) return adoptExistingLyra(b);
   if (d.directorTarget || d.directorRetry !== undefined) {
     b.disabled = true;
     const target = d.directorTarget;

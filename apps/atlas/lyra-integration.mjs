@@ -20,7 +20,12 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
     }
   }
   const peer = lyraPeer({
-    file, device, initialOwner, service, runtimeReady, repoReady, canPublish, credentials: verifyCredentials,
+    file, device, initialOwner, runtimeReady, repoReady, canPublish, credentials: verifyCredentials,
+    async service(options) {
+      if (options?.prepare && !options.adoption && standalone && await standalone())
+        throw new Error('Use Adopt existing Lyra to verify both devices before stopping the standalone service');
+      return service(options);
+    },
     async prepare(adoption) {
       await runtimeReady();
       const storage = await recipe();
@@ -69,13 +74,22 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
       const record = await (await shared()).read();
       if (journal.prepared && (!record || record.owner !== journal.owner || record.epoch !== journal.epoch))
         throw new Error('Resolve the existing Lyra grant before adoption');
+      if (journal.prepared) {
+        (await recipe()).checkLyraCredentials(runtime);
+        await peer.verifyStandby(record);
+        if (process) throw new Error('Standalone process is running beside a prepared Lyra peer');
+      }
       return { device, verified:true, snapshot, standalone:Boolean(process), owner:record?.owner || null,
+        sourceProcess:process ? [process.unit, process.pid || null] : null,
+        published:record && [record.owner,record.epoch,record.revision,record.snapshot],
         prepared:peer.status().prepared };
     },
-    async adopt({ owner, snapshot, localSnapshot }) {
+    async adopt({ owner, snapshot, localSnapshot, sourceProcess }) {
       return peer.prepare({ owner, snapshot, localSnapshot, verify: async () => {
         if (!standalone) throw new Error('Standalone process verifier required');
-        await standalone();
+        const process = await standalone();
+        if (JSON.stringify(process ? [process.unit, process.pid || null] : null) !== JSON.stringify(sourceProcess))
+          throw new Error('Standalone Lyra process changed since inspection');
         await verifyLibraries({owner, snapshot, localSnapshot});
       } });
     },

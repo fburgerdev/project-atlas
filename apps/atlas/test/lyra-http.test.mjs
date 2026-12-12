@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
+import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -20,9 +21,11 @@ async function port() {
   return value;
 }
 
-for (const install of [false, true]) test(install ? 'install twice prepares a standby without starting Lyra' :
+for (const mode of ['transfer','install','adopt']) test(mode === 'adopt' ? 'dashboard adoption reconciles bookmark after refresh and restart' :
+  mode === 'install' ? 'install twice prepares a standby without starting Lyra' :
   'two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
+  const install = mode === 'install', adopt = mode === 'adopt';
   const children = [];
   const restart = {};
   t.after(async () => {
@@ -46,6 +49,19 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
   const preload = path.join(root, 'fixture-network.mjs');
   await fs.writeFile(preload, `const request = globalThis.fetch;
     globalThis.fetch = (url, opts) => new URL(url).hostname === '127.0.0.1' ? request(url, opts) : Promise.reject(Error('offline fixture'));`);
+  // Substitute only the OS process probe. Credential, database, publication,
+  // peer authentication, managed workers and navigation run normally.
+  if (adopt) await fs.appendFile(preload, `
+    import {registerHooks} from 'node:module';
+    registerHooks({load(url, context, next) {
+      const loaded = next(url, context);
+      if (!url.endsWith('/lyra-adoption.mjs')) return loaded;
+      const source = String(loaded.source).replace('export async function inspectStandaloneLyra',
+        'async function originalProcessProbe') +
+        "export async function inspectStandaloneLyra({dataDirs, inspectLibrary}) { return process.env.FIXTURE_STANDALONE && !fsSync.existsSync(path.join(process.env.ATLAS_DATA,'lyra-peer.json')) ? {unit:'app-music-ai.service',snapshot:(await inspectLibrary(dataDirs[0])).snapshot} : null; } import fsSync from 'node:fs';";
+      return {...loaded, source};
+    }});
+  `);
   const gitBin = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'],
     { encoding:'utf8', windowsHide:true }).trim().split(/\r?\n/)[0];
   for (const id of ['a','b']) {
@@ -69,11 +85,15 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     await fs.writeFile(mf,JSON.stringify(manifest));
     await fs.mkdir(old,{recursive:true});
     await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
-    if (id === 'a') openDb(path.join(old,'music.db')).close();
+    if (id === 'a' || adopt) {
+      const db = openDb(path.join(old,'music.db'));
+      if (adopt) db.prepare('INSERT INTO kv VALUES (?,?)').run('mood',JSON.stringify(id));
+      db.close();
+    }
     await fs.writeFile(path.join(dir,'config.json'), JSON.stringify({ repo, dataHome: remote, handoverDevice:id,
       ...(install && { director: {device:id, initialDirector:'a', peers:[other]} }),
       lyraPeer:{initialOwner:'a',legacy:old}, handoverPeers:{[other]:{url:origins[other],
-        tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:{lyra:services[other]}}} }));
+        tokenEnv:'ATLAS_HANDOVER_FIXTURE',services:{lyra:adopt ? 'https://owner.tail.ts.net' : services[other]}}} }));
     const service = await directorServiceFixture(dir);
     let bin = path.dirname(gitBin);
     if (process.platform !== 'win32') {
@@ -84,6 +104,7 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     const options = {windowsHide:true,silent:true,execArgv:[],env:{
       SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
       ATLAS_DATA:dir, ATLAS_PORT:new URL(origins[id]).port, ATLAS_HANDOVER_FIXTURE:token,
+      ...(adopt && id === 'a' && {FIXTURE_STANDALONE:'1'}),
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
     }};
     restart[id] = async () => {
@@ -97,6 +118,29 @@ for (const install of [false, true]) test(install ? 'install twice prepares a st
     const response = await fetch(origins[id]+'/api/handovers/'+operation,{method:'POST',
       headers:{'Content-Type':'application/json',Origin:origins[id]},body:JSON.stringify(body)});
     const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
+  }
+  if (adopt) {
+    const preview = await post('b','adopt-existing-lyra',{});
+    assert.equal(preview.choices.length, 2);
+    for (const id of ['a','b']) await assert.rejects(fs.access(path.join(root,id,'lyra-peer.json')), {code:'ENOENT'});
+    const choice = preview.choices.find(row => row.device === 'a');
+    assert.equal((await post('b','adopt-existing-lyra',{choice})).owner,'a');
+    async function bookmark() {
+      await checkStandby('b');
+      const res = await new Promise((resolve,reject) => http.get(services.b+'/listen?album=4',
+        {headers:{'sec-fetch-mode':'navigate','sec-fetch-dest':'document'}},resolve).on('error',reject));
+      res.resume();
+      assert.equal(res.statusCode,302);
+      assert.equal(res.headers.location,'https://owner.tail.ts.net/listen?album=4');
+      assert.ok(!JSON.parse(await fs.readFile(path.join(root,'b','config.json'))).run?.includes('lyra'));
+    }
+    await bookmark();
+    assert.equal((await fetch(origins.b+'/api/state?refresh=1')).status,200);
+    await bookmark();
+    const exited = once(children[1],'exit');
+    children[1].kill(); await exited; await restart.b();
+    await bookmark();
+    return;
   }
   for (const id of (install ? ['a'] : ['a','b'])) {
     for (let i=0; i<100; i++) {

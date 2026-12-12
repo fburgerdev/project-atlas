@@ -43,9 +43,14 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     status: () => ({ prepared: ready(), owner: state?.owner, epoch: state?.epoch,
       revision: state?.revision, pending: !!state?.pending, error: state?.error || '' }),
     mayRun: grant,
+    async verifyStandby(record) {
+      if (ready() && record?.owner !== device)
+        await checkStandby?.([state.releasedSnapshot, state.preparedSnapshot, record?.snapshot]);
+    },
     async prepare(adoption) {
       return exclusive(async () => {
         if (state && state.device !== device) throw new Error('Lyra device identity changed. Restore the original device journal');
+        if (!adoption && !ready() && !initialOwner) throw new Error('Use Adopt existing Lyra to select the initial owner');
         await repoReady();
         if (adoption) {
           if (state?.prepared) throw new Error('Lyra already has a local grant');
@@ -55,7 +60,7 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
           if (!current && device !== adoption.owner) throw new Error('Prepare the selected Lyra owner first');
           await adoption.verify();
         }
-        await service({ prepare: true });
+        await service({ prepare: true, adoption: Boolean(adoption) });
         await prepare(adoption);
         await credentials();
         const firstOwner = adoption?.owner || initialOwner;

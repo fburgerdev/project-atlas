@@ -15,7 +15,7 @@ test('conflict preview performs zero writes and accepted choice prepares before 
   const result = await adoptLyraPair(pair);
   assert.deepEqual(writes, []);
   await adoptLyraPair({...pair, choice:result.choices[1]});
-  assert.deepEqual(writes, ['prepare pi','prepare laptop','route laptop','route pi']);
+  assert.deepEqual(writes, ['prepare pi','prepare laptop','route pi','route laptop']);
 });
 
 test('competing standby database and embedded login survive adoption', t => {
@@ -38,6 +38,8 @@ test('conflicts require a choice bound to current content on two verified device
   const preview = lyraAdoptionDecision(peers);
   assert.equal(preview.choices.length, 2);
   assert.deepEqual(lyraAdoptionDecision(peers, preview.choices[0]), {owner:'pi',snapshot:'pi'});
+  peers[1].snapshot = 'other-updated';
+  assert.throws(() => lyraAdoptionDecision(peers, preview.choices[0]), /changed/);
   peers[0].snapshot = 'updated';
   assert.throws(() => lyraAdoptionDecision(peers, preview.choices[0]), /changed/);
   peers[1].verified = false;
@@ -53,5 +55,7 @@ test('standalone evidence binds the running Node process to the approved program
     readFile:async file => file.endsWith('cmdline') ? 'node\0server/index.js\0' : 'MUSIC_DATA='+dir+'\0',
     inspectLibrary:async () => ({login:true,snapshot:'verified'})};
   assert.equal((await inspectStandaloneLyra(options)).snapshot, 'verified');
+  const withoutData = {...options, defaultData:dir, readFile:async file => file.endsWith('environ') ? 'PORT=4800\0' : options.readFile(file)};
+  assert.equal((await inspectStandaloneLyra(withoutData)).snapshot, 'verified');
   await assert.rejects(inspectStandaloneLyra({...options,dataDirs:[]}), /Unverified/);
 });
