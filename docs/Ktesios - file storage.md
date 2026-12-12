@@ -1,5 +1,7 @@
 # Ktesios · Files
 
+**Historical proposal.** See the [Ktesios vision](../apps/ktesios/VISION.md) and [interaction map](architecture/interactions.md#keeping-useful-files) for the decisions of 12 December 2026. The recovery system and retention periods proposed below are not requirements. The chosen design has an authoritative working folder, configurable one-way copies and optional separate archiving.
+
 **First-version proposal for Project Atlas, 10 December 2026.** Start Ktesios on the server that holds your files. Save a PDF there and you can open it with an ordinary file manager. Connect a second site and Ktesios can recover the PDF, its earlier versions and its Atlas links after the first server is lost. Give a colleague a copy and Hestia shows exactly which version they will see.
 
 ## What Florian chose

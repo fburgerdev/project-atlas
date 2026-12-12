@@ -322,4 +322,49 @@ The [Daedalus replay tests](../../apps/deadalus/echo.test.mjs) use a synthetic E
 - Decline a round, then approve a later one. Verify the original examples remain available, the manual edits are considered, the revised instructions reach the next relevant Hestia thread and I see the change afterwards. A replay of the same approval must not run a second round.
 - Add a research example without a file. Verify it is available for that type. Initialize a colleague from my instructions and check that their subsequent corrections do not alter mine.
 
-**Open choices.** The review interval, how to count one sample across several revisions and how to keep original evidence available when source files are intentionally deleted still need decisions.
+**Open choices.** The review interval and how to count one sample across several revisions still need decisions. Daedalus may retain independent examples when [Ktesios retires working files](#keeping-useful-files). How to handle explicit erasure of the source evidence remains open.
+
+## Keeping useful files
+
+**Decided on 12 December 2026.** [Ktesios](../../apps/ktesios/VISION.md) maintains the active collection. Consider files from Hestia and Hermes and use the context to judge what is worth filing. Choose descriptive names and a conventional folder hierarchy that people can navigate without Atlas. The [earlier proposal](../Ktesios%20-%20file%20storage.md) contains additional recovery and retention ideas that were never adopted.
+
+### A signed contract arrives
+
+1. Hermes keeps the correspondence and makes the attachment available to Ktesios. Ktesios identifies the signed contract as useful and files it somewhere understandable, for example `Customers/Example/Contracts/2026 Service Agreement.pdf`.
+2. Hestia can find the working file or refer to the exact revision received. A later rename should preserve both links. In the [email workflow](#an-email-changes-my-work), Athena independently evaluates whether the delivery resolves a wait.
+3. Mnemo keeps the agreement’s meaning in its own Markdown. [Daedalus](#learning-from-my-work) can keep its own drafts and examples. Clearing the working folder must not erase the other apps’ records.
+4. A temporary screenshot from Hestia deserves a different decision. Skipping automatic filing and deleting the only copy are separate actions.
+
+### Where a file goes
+
+| Example destination | Intended behavior |
+| --- | --- |
+| Hub | Authoritative working folder containing the complete active collection. Local edits here affect the current file. |
+| Google Drive | One-way copies of selected files, such as important documents and things to print. |
+| SharePoint | A safety copy of the active collection. Changes on this copy do not flow back. |
+| Separate archive, for example another SharePoint folder | Receive files leaving the active collection under the configured cleanup policy. Keep archive contents separate from the current safety copy. |
+
+These are configurable examples. A later publication may overwrite secondary edits. Multiple destinations supply redundancy. Ktesios has no separate backup and disaster recovery mandate.
+
+### Cleanup and sharing
+
+Before automated cleanup, Hestia names the affected files and explains why, what will happen and when. A **Keep** decision stops that removal. Silence can allow the announced cleanup. It cannot authorize sharing.
+
+For a delivery to another person, including a colleague, Hestia needs explicit approval. Support a specific attachment revision, a download link, continuing folder access and an editable shared document. Hermes delivers messages. Ktesios supplies the file or controls access. Apply [Agora’s file and folder permissions](#a-document-inside-a-restricted-folder) with inheritance and exceptions. Giving someone a file identifier alone must never grant access.
+
+### Current implementation and gaps
+
+- **Primary files.** The [store](../../apps/ktesios/store.mjs) manages a single local working folder, rescan, file IDs, immutable revisions, trash and restore. The [explorer](../../apps/ktesios/public/app.js) offers direct management. [Atlas handover](../../apps/atlas/transfer-contracts.mjs) moves the service only. It leaves the working folder, catalogue and history on their device. Moving an app therefore does not establish a new primary collection.
+- **Hestia artifacts.** A user can save a shown version through [Hestia](../../apps/hestia/server/ktesios.js) using a relative destination. [Ktesios](../../apps/ktesios/server.mjs) accepts `POST /api/files?path=…` and returns an ID, path and revision. `GET /files/:id` follows the current file. `GET /files/:id/versions/:revision` retrieves that retained version. These are private reads, with no external sharing grant.
+- **Hestia uploads.** The [Echo consumer](../../apps/echo-consumers.mjs) checks Hestia by default every ten minutes. [Filing](../../apps/ktesios/filing.mjs) assesses upload metadata and conversation context, then uses `Hestia/<attachment ID>/<filename>`. It verifies the stored revision, records a receipt and requests cleanup from the [source device](../../apps/hestia/server/attachments.js). This removes a temporary duplicate after transfer. There is no readable automatic classification of folders or general cleanup notice yet.
+- **Other inputs and destinations.** [Hermes](../../apps/hermes/server.mjs) exposes mail attachments, but the filing consumer only follows Hestia. Automatic selection of finished Hestia work and Hermes attachments, secondary destinations, separate archiving, team permissions, approved sharing and configuration through Hestia remain gaps.
+
+### Verification
+
+The [interrupted filing test](../../apps/ktesios/test/filing.test.mjs) moves and edits a saved file before Hestia receives its location. On restart the original revision still matches the receipt and the current file holds the edit. See also [source cleanup](../../apps/ownership.test.mjs), [Hestia version selection](../../apps/hestia/test/ktesios.test.mjs), [storage failures](../../apps/ktesios/test/store.test.mjs) and [HTTP access](../../apps/ktesios/test/server.test.mjs).
+
+**Future acceptance checks**
+
+- Deliver the same contract twice from the same message. Find one useful file on disk without running Atlas. Select it for printing and verify the Drive copy. Edit only that copy and verify that the primary is unchanged.
+- Offer an obsolete draft for cleanup. Choose **Keep**, restart both apps and check that it stays. An outdated notice must not remove a newer revision or another file that now occupies the path.
+- Approve sending revision one, then save revision two. Verify that only revision one reaches the recipient. Check that the folder and file exceptions apply to the link and its contents.

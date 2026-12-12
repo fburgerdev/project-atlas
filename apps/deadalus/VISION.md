@@ -12,6 +12,8 @@ A thousand notes about individual emails can miss a pattern I would see by readi
 
 For example, I might keep cutting introductions in short project updates while adding context to first contact emails. A single rule to make all mail shorter would lose the distinction.
 
+Daedalus keeps its own evidence even when [Ktesios](../ktesios/VISION.md) retires an outdated working file. Duplication is acceptable when the example serves a different purpose from the current file.
+
 ## When instructions change
 
 Collect examples as I work. Periodically, Hestia shows me the sample counts by type. I decide from those counts whether it is time for another round. **Yes** authorizes Daedalus to update the instructions for that type and show me what changed afterwards. **No** leaves the instructions and examples intact.

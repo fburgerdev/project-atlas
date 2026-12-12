@@ -26,6 +26,10 @@ I can tell Hestia to create a project or move it to another area. [Athena](../at
 
 With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a separate task with an optional summary or the full thread. Hestia flags potentially confidential material before sharing and asks whether to omit it or send it anyway. I can answer clarification questions on the same task. Hestia uses the permissions of the person it is helping. See [the delegation example](../../docs/architecture/interactions.md#working-together-through-agora).
 
+## Looking after my files
+
+I can ask Hestia to find, organize and share files or configure [Ktesios](../ktesios/VISION.md). Hestia tells me about proposed automatic cleanup in time to keep a file. Sharing with another person requires my explicit approval. See [keeping useful files](../../docs/architecture/interactions.md#keeping-useful-files).
+
 ## When the calendar changes
 
 A confirmed meeting goes straight onto my calendar. For proposed times I see each reply and click **Choose & Send** once to book the slot and send the reply. Hestia warns about tentative overlaps without blocking those slots, tells me when a meeting is cancelled and flags an overloaded day. If a Friday deadline will take four hours of work, Hestia brings that to me and leaves the calendar alone. See [how Chronos keeps the calendar current](../../docs/architecture/interactions.md#keeping-the-calendar-current).

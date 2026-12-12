@@ -6,6 +6,8 @@ Hermes is my phone book and my communication history. I want to look up a person
 
 On a normal day I handle professional communication in Hestia. Hermes connects to the channels, receives messages, keeps the originals and delivers the replies I approve. I open Hermes for settings, troubleshooting or to check a gap in what Hestia saw.
 
+[Ktesios](../ktesios/VISION.md) can file useful attachments from these conversations. Hermes keeps the correspondence and its context. Filing a document does not give anyone else access to it.
+
 ## What gets my attention
 
 I want a short summary in Hestia several times a day covering all incoming professional messages, including ones that need no reply. The exact timing is open. A button to request a fresh summary is an option. I should be able to tell what arrived, what the system already handled and where it needs me. Seeing a message in that overview and being asked to act on it are separate things.
