@@ -26,6 +26,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Hestia](../apps/hestia/VISION.md) is my everyday interface to the workspace. It helps me decide what deserves attention, asks before taking on new work it proposes, and brings postponed conversations back when I need them. Routine meeting preparation continues automatically.
 
+[Mnemo](../apps/mnemo/VISION.md) maintains current knowledge and distils useful lessons when I change course. Echo gives me a portable snapshot that another AI can use even if Atlas disappears.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.

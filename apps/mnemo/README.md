@@ -1,9 +1,11 @@
 # Mnemo
 
-The brain, read. Mnemo indexes every Markdown note in the vault and answers what other apps
-and Hestia's threads ask about it: search, a note with its fields and links, what links to a
-note, where a project left off, and a note's history. It runs no model and writes nothing; git
-writes, leases and commits are Atlas's, the thinking is Hestia's (`docs/mnemo.md`).
+The [Mnemo vision](VISION.md) describes the intended knowledge service and the purpose of Echo.
+The current query service indexes the Markdown vault and answers questions about notes, links,
+history and where a project left off. This service is read-only. Hestia still hosts the
+[scheduled knowledge update](lib/knowledge.mjs) and Atlas publishes Echo using Mnemo’s renderer.
+See the [interaction map](../../docs/architecture/interactions.md#keeping-knowledge-useful-beyond-atlas)
+for the current division of work and the gaps.
 
 - Port 4730, run by Atlas on the laptop (Florian, 07-12-2026: while Hestia is on the Pi, Mnemo
   waits for the laptop). The vault is the path Atlas passes as `{brain}` (`MNEMO_VAULT`): `apps/mnemo` in

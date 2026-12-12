@@ -54,7 +54,7 @@ The apps below are in alphabetical order. Every app is named after a figure from
 
 **Behind the apps**
 
-- **The brain:** a vault of Markdown notes on GitHub that gives the agents context and holds what you decide. It changes only when you press *Update brain*. It lives in its own repo.
+- **[Mnemo](apps/mnemo/VISION.md)** keeps knowledge in a Markdown vault in the data home. Hestia runs scheduled and manual updates. Atlas publishes Echo to a separate private repository so the knowledge can be used outside Atlas.
 - **lib-ui:** the palette, type, components and the icon generator that draws every icon above (`packages/lib-ui`).
 
 ## How it fits together

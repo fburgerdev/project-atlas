@@ -1,6 +1,6 @@
 # Mnemo image · proposed folder map
 
-Open the standalone private Git repo and start in `Core/` for the current picture. Follow a relative link or search a detailed collection for the evidence behind it. The entire path works in a plain checkout. Mnemo refreshes this read-only image at a fixed interval. The manual brain update maintains the condensed notes.
+Open the standalone private Git repo and start in `Core/` for the current picture. Follow a relative link or search a detailed collection for the evidence behind it. The entire path works in a plain checkout. Atlas schedules publication using Mnemo’s renderer. Scheduled and manual brain updates run through Hestia. This proposed map describes the intended layout. See the [interaction map](architecture/interactions.md#keeping-knowledge-useful-beyond-atlas) for current coverage and omissions.
 
 ```text
 /

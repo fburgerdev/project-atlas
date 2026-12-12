@@ -24,6 +24,10 @@ Look for work that would take something off my shoulders. Before starting a task
 
 Athena can record a clear request to review a document by Friday without interrupting me. If Hestia offers to do the review, I decide whether it starts. An example card might read “I can review the document against the project brief and flag decisions for you. Start review?”
 
+## Reflecting on my decisions
+
+Mnemo keeps my current decisions and the lessons behind them available. Hestia can use that history to notice when my actions seem inconsistent with my stated values and raise the question with me. A change in my behavior can be a reason to start a conversation. It does not by itself establish that I changed my values.
+
 ## Combining work
 
 A spin-off lets me take a conversation in two directions. When two threads converge, I choose which one to continue and fold the other’s context into it. If my plan is in one thread and the feedback is in another, I can keep working in the plan thread and ask Hestia to revise it using the feedback.

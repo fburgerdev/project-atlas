@@ -88,3 +88,23 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 **Current behavior.** A [spin-off](../../apps/hestia/server/store.js) copies the original messages and files and records where the new conversation begins. [Thread export](../../apps/hestia/server/threadexport.js) and [Echo](../../apps/hestia/server/echo.js) distinguish inherited history from new turns. Combining two threads would need to preserve the same distinction for both sources. For example, a shared earlier instruction should never become a second task just because the two branches meet again.
 
 **Verification today.** [Inbox tests](../../apps/hestia/test/app.test.mjs) exercise ranking and spin-off, [event tests](../../apps/hestia/test/events.test.mjs) cover Focus and legacy deferral, [Athena integration tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover retries after a lost response and [thread export tests](../../apps/hestia/test/threads.test.mjs) cover inherited context. Timed return, partial deferral and combining two conversations still need their own tests.
+
+## Keeping knowledge useful beyond Atlas
+
+**Intended experience.** Follow the [Mnemo vision](../../apps/mnemo/VISION.md). When a decision changes, a future assistant should find the current direction and the lesson that explains it. It should be possible to resume the work from Echo with no running Atlas services.
+
+### A decision changes
+
+| Boundary | Current implementation | What remains to verify or build |
+| --- | --- | --- |
+| Hestia and other apps → Mnemo | Hestia hosts Mnemo’s [scheduler](../../apps/mnemo/lib/knowledge.mjs), which checks Hestia’s [extraction queue](../../apps/hestia/server/extract.js). The [filing instructions](../../apps/hestia/prompts/extract.md) distinguish user decisions from model suggestions. | Mnemo should maintain knowledge across sources autonomously. A scheduled extraction of Hestia’s backlog alone cannot establish that all relevant app changes have been reviewed. |
+| Mnemo → active knowledge | The [vault service](../../apps/mnemo/lib/vault.mjs) indexes notes and resolves links. Hestia still handles filing and [pruning](../../apps/hestia/server/prune.js). | Test a change of direction. The current note should give the new decision. An active learning note should retain the reason and a useful lesson with a link to the evidence. Reprocessing the same change should leave one lesson. |
+| Mnemo → Hestia | [Search, context and history](../../apps/mnemo/README.md) expose the record. | Distinguish an unresolved fact that Mnemo needs clarified from a pattern Hestia may want to discuss. Hestia owns the judgment about whether recent behavior conflicts with a longer-term value. |
+
+### Continuing with Echo alone
+
+[Source collection](../../apps/mnemo/lib/echo-sources.mjs) brings together published app data including Athena workflow nodes and Chronos entries. The [renderer](../../apps/mnemo/lib/echo-render.mjs) combines these with the vault and converts resolvable links to ordinary Markdown. [Atlas](../../apps/atlas/server.mjs) schedules the job and [publishes](../../apps/atlas/echo-publish.mjs) complete Git trees. Publication and knowledge maintenance are independent. An up-to-date export can still reflect an old decision if filing has fallen behind.
+
+**Limits today.** The root README lists collections and points to the snapshot commit. The timestamp alone cannot establish that each source was current. Some records are deliberately withheld. For example, [Hermes](../../apps/mnemo/lib/echo-sources/hermes.mjs) excludes scoped Gmail, [Hestia](../../apps/hestia/server/echo.js) excludes unsent drafts and tool transcripts, and device-local attachments may be represented only by metadata. A reader needs to distinguish unavailable material from evidence that something never happened.
+
+**Offline check.** The [continuity test](../../apps/mnemo/test/echo-continuity.test.mjs) publishes a synthetic project to a local repository, clones it and removes the original data and repository. It follows Markdown links from the copy to the active decision, an Athena action, the reusable lesson and the source conversation. The fixture supplies the revised note and lesson. It verifies portability, leaving automatic extraction and the freshness of a live deployment as separate checks.

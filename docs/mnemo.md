@@ -1,4 +1,6 @@
-# Mnemo: pitch
+# Mnemo · original pitch
+
+This December 7 proposal records an earlier division of work. The [current vision](../apps/mnemo/VISION.md) gives Mnemo responsibility for autonomous knowledge maintenance. The [interaction map](architecture/interactions.md#keeping-knowledge-useful-beyond-atlas) explains which parts still run in Hestia.
 
 **Abstract.** Mnemo becomes an Atlas app, `apps/mnemo` in `project-atlas`. It runs no model (Florian, 07-12-2026: agentic work is only Hestia's, so nothing is duplicated) and does no git (Atlas manages all the repos, `docs/data.md`). What is left is the brain's knowledge layer: the one place that reads the vault for other apps, and the keeper of its rules, checked by code. Hestia's agent does the thinking, for the brain update and the improvement loop alike, in a working copy from Atlas. Mnemo checks the result and warns; Atlas commits it. Reading and search are built (07-12-2026).
 
