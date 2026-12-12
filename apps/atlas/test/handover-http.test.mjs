@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -486,10 +487,24 @@ for (const paired of [false, true]) test(paired
       await fs.stat(path.join(root,'b','fixture-signed-in'));
       await assert.rejects(fs.stat(path.join(root,'a','fixture-signed-in')),{code:'ENOENT'});
     }
+    const WebSocket = createRequire(new URL('../../hestia/package.json',import.meta.url))('ws');
+    const walk = route.replace('http:','ws:')+'walk/ws';
+    const unauthenticated = new WebSocket(urls.b.replace('http:','ws:')+'/api/handovers/peer/relay',
+      {headers:{'X-Atlas-Device':'a','X-Atlas-Service':'hestia'}});
+    await once(unauthenticated,'error');
+    const foreign = new WebSocket(walk,{origin:'https://other.invalid'});
+    await once(foreign,'error');
+    const voice = new WebSocket(walk,{origin:local,handshakeTimeout:5000});
+    await once(voice,'open');
+    const pong = once(voice,'pong');
+    voice.ping('test audio');
+    assert.equal(String((await pong)[0]),'test audio');
+    const ended = once(voice,'close');
     const duplicate = launch();
     children.push(duplicate);
     assert.equal((await once(duplicate,'exit'))[0],0);
     await ready(await move({app:'hestia',bringBack:moved.id}));
+    await ended;
     assert.ok((await ready(await fetch(local+'/api/health'))).ok);
     assert.equal(route,local+'/');
     assert.equal((await fetch(route+'api/health')).headers.has('x-atlas-loopback'),false);

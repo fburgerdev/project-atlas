@@ -2,6 +2,9 @@
 // Give each app a separate loopback origin so absolute links, uploads and
 // event streams work without serving app scripts under the Atlas origin.
 import http from 'node:http';
+import https from 'node:https';
+import { createHash } from 'node:crypto';
+import { contractFor } from './transfer-contracts.mjs';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -22,7 +25,41 @@ function fail(res, status) {
   if (res.headersSent) return res.destroy();
   res.writeHead(status, {'Cache-Control':'no-store'}).end('App route unavailable');
 }
-export function appRelays({request, owner, log = () => {}}) {
+// Only a reviewed browser endpoint may be upgraded. The peer token travels
+// between Atlas services and is stripped before the worker handshake.
+export function bridgeSocket(req,socket,head,url,headers) {
+  const key = req.headers['sec-websocket-key'];
+  if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+      req.headers['sec-websocket-version'] !== '13' || !/^[a-zA-Z0-9+/]{22}==$/.test(key))
+    return socket.destroy();
+  const expected = createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  const upstream = (url.protocol === 'https:' ? https : http).request(url,{agent:false, headers:{
+    ...headers,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':key,'Sec-WebSocket-Version':'13',
+  }});
+  const timer = setTimeout(() => upstream.destroy(Error('Upgrade timed out')),10000);
+  const close = () => { clearTimeout(timer); socket.destroy(); };
+  socket.on('error',close);
+  socket.once('close',() => upstream.destroy());
+  upstream.on('error',close);
+  upstream.on('response',reply => { reply.destroy(); close(); });
+  upstream.on('upgrade',(reply,other,extra) => {
+    clearTimeout(timer);
+    if (reply.statusCode !== 101 || reply.headers['sec-websocket-accept'] !== expected || socket.destroyed) {
+      other.destroy();
+      return close();
+    }
+    other.on('error',close);
+    other.once('close',close);
+    socket.once('close',() => other.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: '+expected+'\r\n\r\n');
+    if (extra.length) socket.write(extra);
+    if (head.length) other.write(head);
+    socket.pipe(other).pipe(socket);
+  });
+  upstream.end();
+}
+
+export function appRelays({request, owner, socketRoute, log = () => {}}) {
   const listeners = new Map();
   const pending = new Map();
   const errors = new Map();
@@ -52,6 +89,23 @@ export function appRelays({request, owner, log = () => {}}) {
         else res.end();
       } catch { fail(res,502); }
     });
+    const sockets = new Set();
+    server.on('upgrade',async (req,socket,head) => {
+      socket.on('error',() => socket.destroy());
+      try {
+        const host = req.headers.host;
+        const peer = owner(app);
+        if (!peer || req.url !== contractFor(app)?.browserSocket || !privateRequest(req) ||
+            !['127.0.0.1:'+port,'localhost:'+port].includes(host) || req.headers.origin !== 'http://'+host ||
+            req.headers.authorization) return socket.destroy();
+        sockets.add(socket);
+        socket.once('close',() => sockets.delete(socket));
+        const {url,headers} = await socketRoute(peer,app);
+        if (socket.destroyed || peer !== owner(app)) return socket.destroy();
+        bridgeSocket(req,socket,head,url,headers);
+      } catch { socket.destroy(); }
+    });
+    server.closeUpgrades = () => { for (const socket of sockets) socket.destroy(); };
     server.listen(port,'127.0.0.1');
     await once(server,'listening');
     server.unref();
@@ -66,6 +120,7 @@ export function appRelays({request, owner, log = () => {}}) {
       if (current) {
         listeners.delete(app);
         const closed = new Promise(done => current.close(done));
+        current.closeUpgrades();
         current.closeAllConnections();
         await closed;
       }

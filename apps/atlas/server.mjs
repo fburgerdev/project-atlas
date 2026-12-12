@@ -44,7 +44,7 @@ import { pairCredential, privatePairing, routeProof } from './peer-pairing.mjs';
 import { githubCredentialEnvironment, provisionPeerRuntime, repositoryName } from './peer-provision.mjs';
 import { createTransferCoordinator, transferAdapters } from './transfer-coordinator.mjs';
 import { contractFor, transferApps, supervised, supportsTransferData } from './transfer-contracts.mjs';
-import { appRelays, forwardToWorker } from './app-relay.mjs';
+import { appRelays, bridgeSocket, forwardToWorker } from './app-relay.mjs';
 import { desktopHestia, hestiaHandover } from './hestia-handover.mjs';
 import { createTransferData } from './transfer-data.mjs';
 import { createLyraIntegration } from './lyra-integration.mjs';
@@ -461,7 +461,7 @@ const httpPeers = () => Object.keys(configuredPeers).filter(id => {
   } catch { return false; }
 });
 const peerIds = () => [...new Set([...httpPeers(), ...sshPeers.keys()])].filter(id => id !== directorDevice);
-async function verifiedPeerFetch(url, options) {
+async function verifyPeerRoute(url, options) {
   const peer = Object.keys(configuredPeers).find(id => !originalHttpPeers.has(id) &&
     options.headers.Authorization === 'Bearer '+peerToken(configuredPeers[id]));
   if (peer) {
@@ -478,6 +478,9 @@ async function verifiedPeerFetch(url, options) {
     }
     await proof.body?.cancel();
   }
+}
+async function verifiedPeerFetch(url,options) {
+  await verifyPeerRoute(url,options);
   return fetch(url,options);
 }
 const directorTransport = createDirectorTransport({device:directorDevice, peers:directorPeers, loopbackToken,
@@ -504,6 +507,13 @@ async function routingRegistry() {
 }
 const relays = appRelays({
   owner:proxyOwner, log,
+  async socketRoute(id,app) {
+    const peer = configuredPeers[id];
+    const url = hubEndpoint(peer.url,'api/handovers/peer/relay');
+    const headers = {Authorization:'Bearer '+peerToken(peer),'X-Atlas-Device':await localDevice(),'X-Atlas-Service':app};
+    await verifyPeerRoute(url,{headers});
+    return {url,headers};
+  },
   async request(id,options) {
     const peer = configuredPeers[id];
     return verifiedPeerFetch(hubEndpoint(peer.url,'api/handovers/peer/relay'),{
@@ -780,6 +790,7 @@ const transfers = createTransferCoordinator({
     return {...await transferData.preflight(app,{role}), contract};
   },
   async stop(app,id) {
+    for (const [socket,name] of workerSockets) if (name === app) socket.destroy();
     if (desktopSource(app)) await controlDesktop(id);
     await adapters.stop(app);
   },
@@ -1950,6 +1961,7 @@ async function shutdown(code = 0, reason = '') {
   echo?.stop();
   stopEchoWatch?.();
   stopHubWatch?.();
+  for (const socket of workerSockets.keys()) socket.destroy();
   await relays.close().catch(error => log('relay:',error.message));
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
   const force = setTimeout(() => process.exit(code), 25_000);
@@ -2175,20 +2187,12 @@ async function handle(req, res) {
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
-        const actual = Buffer.from(req.headers.authorization || '');
-        const sshLocal = sshPeers.has(id) && privateRequest(req) && actual.toString() === 'Bearer ' + loopbackToken;
-        if (!sshLocal && !httpPeers().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
-        const wanted = Buffer.from('Bearer ' + (sshLocal ? loopbackToken : peerToken(configuredPeers[id])));
-        if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
-          return send(res, 403, { error: 'Trusted peer required' });
+        const sshLocal = sshPeers.has(id) && privateRequest(req) && req.headers.authorization === 'Bearer ' + loopbackToken;
+        if (!sshLocal && !validHttpPeer(req,id)) return send(res,403,{error:'Trusted peer required'});
         if (relay) {
           const app = req.headers['x-atlas-service'];
-          const record = transfers.records()[app];
-          const trusted = autoPaired(id) || directorPeers.includes(id) || app === 'lyra' && lyra?.mayRun();
-          if (sshLocal || !supervised(app) || !ownsRunningApp(app) ||
-              (record ? !(record.phase === 'here' && record.from === id || record.phase === 'checking' && record.to === id) : !trusted))
-            return send(res,403,{error:'No active worker for this peer'});
-          const port = runner.list().find(row => row.name === app)?.port;
+          const port = !sshLocal && relayPort(app,id);
+          if (!port) return send(res,403,{error:'No active worker for this peer'});
           const login = req.headers['tailscale-user-login'];
           const origin = app === 'chronos' ? (transferredEnv.get(app)?.CHRONOS_PUBLIC_ORIGIN || process.env.CHRONOS_PUBLIC_ORIGIN) : null;
           return forwardToWorker(req,res,{port,login,origin});
@@ -2571,6 +2575,34 @@ async function handle(req, res) {
 
 const server = http.createServer((req, res) => {
   control(req, res).catch((e) => { log('error', e); if (!res.headersSent) send(res, 500, { error: String(e.message || e) }); });
+});
+
+function validHttpPeer(req,id) {
+  if (req.headers.origin || !httpPeers().includes(id)) return false;
+  const actual = Buffer.from(req.headers.authorization || '');
+  const wanted = Buffer.from('Bearer ' + peerToken(configuredPeers[id]));
+  return actual.length === wanted.length && timingSafeEqual(actual,wanted);
+}
+function relayPort(app,id) {
+  if (!supervised(app) || !ownsRunningApp(app)) return null;
+  const record = transfers.records()[app];
+  const trusted = record
+    ? record.phase === 'here' && record.from === id || record.phase === 'checking' && record.to === id
+    : autoPaired(id) || directorPeers.includes(id) || app === 'lyra' && lyra?.mayRun();
+  return trusted && runner.list().find(row => row.name === app)?.port;
+}
+const workerSockets = new Map();
+server.on('upgrade',(req,socket,head) => {
+  const id = req.headers['x-atlas-device'];
+  const app = req.headers['x-atlas-service'];
+  const route = contractFor(app)?.browserSocket;
+  if (!route || req.url !== '/api/handovers/peer/relay' || !validHttpPeer(req,id)) return socket.destroy();
+  const port = relayPort(app,id);
+  if (!port) return socket.destroy();
+  workerSockets.set(socket,app);
+  socket.once('close',() => workerSockets.delete(socket));
+  const url = new URL(route,localUrl(port));
+  bridgeSocket(req,socket,head,url,{Origin:url.origin,Forwarded:'for=unknown'});
 });
 
 server.on('error', (e) => {

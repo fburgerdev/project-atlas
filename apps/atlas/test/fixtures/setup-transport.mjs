@@ -1,4 +1,6 @@
 import cp from 'node:child_process';
+import http from 'node:http';
+import https from 'node:https';
 import {syncBuiltinESMExports} from 'node:module';
 import {promisify} from 'node:util';
 import fs from 'node:fs';
@@ -68,6 +70,16 @@ cp.execFile = (bin,args,options,callback) => {
 cp.execFile[promisify.custom] = (...args) => new Promise((resolve,reject) => {
   cp.execFile(...args,(error,stdout,stderr) => error ? reject(error) : resolve({stdout,stderr}));
 });
+const secureRequest = https.request;
+https.request = (url,options,...rest) => {
+  if (url?.hostname !== dns(OTHER) || options?.headers?.Upgrade !== 'websocket')
+    return secureRequest(url,options,...rest);
+  const status = JSON.parse(fs.readFileSync(path.join(OTHER_DATA,'fixture-serve.json')));
+  const handlers = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers || {};
+  const mount = Object.keys(handlers).find(key => url.pathname.startsWith(key));
+  if (!mount) throw Error('Missing fixture socket route');
+  return http.request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,''),handlers[mount].Proxy),options);
+};
 syncBuiltinESMExports();
 const request = globalThis.fetch;
 globalThis.fetch = (input,init) => {
