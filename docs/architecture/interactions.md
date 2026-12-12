@@ -56,3 +56,31 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 **Implementation considerations.** The local Atlas instance can present the explanation for a failed browser navigation. Use the actual dashboard address and [registered app ID](../../apps/atlas/seed/registry.json) for the [details view](../../apps/atlas/public/app.js). Hestia’s registry ID is currently `dot`. Keep the same behavior across managed web apps. API clients should still receive their error status and machine-readable response where available. A working app’s own error page should pass through unchanged.
 
 **Acceptance example.** With Hestia on Hub, interrupt the private connection and visit the usual local bookmark. Check the app name, the explanation and the link to the correct workspace on a non-default port. Check another managed web app too. Restore the connection and reload the original URL. The [handover tests](../../apps/atlas/test/handover-http.test.mjs) exercise real relay traffic and the [instance tests](../../apps/atlas/test/instances.test.mjs) cover independent port ranges. The explanatory page and link still need coverage.
+
+## Working through the Hestia inbox
+
+**Intended experience.** Follow the [Hestia vision](../../apps/hestia/VISION.md). I can take one item at a time, change direction and set a thread aside without losing its context or having to remember to retrieve it. Hestia can suggest work. I choose whether it starts.
+
+### Decide what deserves attention
+
+The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the time, mood line, learned profile and waiting items. Focus filters the list and dragging a thread can fix its position. The ranking prompt does not directly receive free time from Chronos or the goal hierarchy from Athena. The intended experience needs those signals as well as a way for my current instruction to take precedence.
+
+[Proposal cards](../../apps/hestia/server/cards.js) use Athena’s active next actions as input. Accepting a proposal starts work in a thread. [Calendar preparation](../../apps/hestia/server/events.js) currently follows a separate automatic path. Recording a task in Athena and authorizing Hestia to perform it are distinct decisions.
+
+### Set work aside and return to it
+
+| Current control | What happens | What the user can rely on |
+| --- | --- | --- |
+| Requeue | The [queue](../../apps/hestia/server/queue.js) puts the thread behind other items for a configurable period, normally 20 minutes. | Relative order only. It can come up sooner if there is little else to do. |
+| Later | The [inbox](../../apps/hestia/public/app.js) moves the thread out of Focus. | It is eligible again in Catch-up. The control sets no return time. |
+| Defer | [Hestia](../../apps/hestia/server/nextactions.js) submits the note or title to [Athena](../../apps/athena/lib/gtd-owner.mjs) through `POST /api/next-actions/defer` before closing the thread. | The normal Athena integration archives the conversation after filing. [Search](../../apps/hestia/server/index.js) includes archived conversations. Waking the action can start a fresh thread with a [brief](../../apps/hestia/prompts/next-action.md). |
+
+**Known gap.** The [Defer tooltip](../../apps/hestia/public/index.html) describes deletion and the toast describes a later write to a Markdown file. That matches the [legacy test path](../../apps/hestia/server/gtd.js). In the Athena workflow the action has already been saved when Defer succeeds. None of these controls promises that the same conversation will reappear at a particular time.
+
+**Acceptance example.** Finish writing a proposal and postpone asking for feedback. Move on to the next item immediately. After a brain update and a restart, find the completed result through Mnemo and return to the pending request with its context. The completed draft should stay complete and the request should appear once.
+
+### Preserve context when work branches or comes together
+
+A [spin-off](../../apps/hestia/server/store.js) copies the original messages and files and records where the new conversation begins. [Thread export](../../apps/hestia/server/threadexport.js) and [Echo](../../apps/hestia/server/echo.js) distinguish inherited history from new turns. Combining two threads would need to preserve the same distinction for both sources. For example, a shared earlier instruction should never become a second task just because the two branches meet again.
+
+**Verification today.** [Inbox tests](../../apps/hestia/test/app.test.mjs) exercise ranking and spin-off, [event tests](../../apps/hestia/test/events.test.mjs) cover Focus and legacy deferral, [Athena integration tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover retries after a lost response and [thread export tests](../../apps/hestia/test/threads.test.mjs) cover inherited context. Reliable return after a partial deferral and combining two conversations still need their own tests.

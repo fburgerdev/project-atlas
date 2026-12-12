@@ -24,6 +24,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Atlas](../apps/atlas/VISION.md) is where I set up and repair the workspace, manage devices and connections, install apps and move them between devices.
 
+[Hestia](../apps/hestia/VISION.md) is my everyday interface to the workspace. It helps me decide what deserves attention, asks before taking on work it has identified, and keeps unfinished work from falling through the cracks.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.

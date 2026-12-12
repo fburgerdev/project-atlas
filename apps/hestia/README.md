@@ -1,4 +1,6 @@
-# app-ai: an inbox for working with Claude
+# Hestia
+
+See the [Hestia vision](VISION.md) for the intended daily workflow and the [interaction map](../../docs/architecture/interactions.md#working-through-the-hestia-inbox) for what the inbox does today.
 
 **One screen, one thing at a time.** Claude works on many threads in the background. The app shows you only the next thing that needs you: a question, a draft to approve, a mail to send, a contact worth making. You answer, press Enter, and it moves on. Behind it sits a "second brain", a folder of Markdown notes in git, which gives Claude the context and holds what you decide.
 
