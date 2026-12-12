@@ -37,6 +37,8 @@ function serviceGit() {
         usesGh = true;
         try { return await run(); } catch {}
       }
+      if (['clone','fetch','ls-remote','push'].includes(args[0]))
+        throw new Error(error + '. Check repository access for the Hub service account. If it needs GitHub sign-in, run gh auth login --hostname github.com as that account, then retry setup.');
       throw new Error(error);
     }
   }
