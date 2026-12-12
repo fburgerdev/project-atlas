@@ -14,6 +14,26 @@
 
 export const MARK = '# Managed by Atlas.';
 
+// Only Atlas itself has a multi-device service recipe. Other apps can be
+// staged through a paired runner, which never invokes their start command.
+export function atlasServiceRecipe(repo, dir) {
+  return repo === 'fburgerdev/project-atlas' && dir === 'apps/atlas';
+}
+
+export async function stageRunnerInstall(name, { runner, manifest, lyra }) {
+  if (!runner || !manifest?.local?.start || !Number.isInteger(manifest.port))
+    throw new Error('This app has no supported standby recipe');
+  if (name === 'lyra') {
+    const peer = lyra();
+    if (!peer.status().prepared) await peer.prepare();
+  } else if (name === 'athena') {
+    await runner.transfer.prepare(name);
+  } else if (!runner.has(name) && !await runner.installDependencies(name)) {
+    throw new Error('Target app dependencies are unavailable');
+  }
+  return { prepared: true, port: manifest.port };
+}
+
 const NAME = /^[A-Za-z0-9._-]+$/;
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 // The app's folder in its repo, when the repo holds several apps (project-atlas: apps/<name>).
@@ -67,6 +87,7 @@ export function unitFile({ name, manifest, port, about = '', workdir = name }) {
 export function installScript({ repo, path: dir = '', manifest, port, about }) {
   if (!REPO.test(repo)) throw new Error('bad repo name');
   if (dir && !DIR.test(dir)) throw new Error('bad app folder');
+  if (!atlasServiceRecipe(repo, dir)) throw new Error('Singleton apps require a standby recipe on a paired Atlas');
   const name = serviceName(repo, dir);
   const clone = repo.split('/')[1];
   const workdir = dir ? `${clone}/${dir}` : clone;
