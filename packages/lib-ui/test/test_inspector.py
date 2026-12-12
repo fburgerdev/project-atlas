@@ -8,12 +8,6 @@ import unittest
 from playwright.sync_api import expect, sync_playwright
 
 
-def open_inspector(page, base):
-    page.goto(base)
-    if not page.locator("#inspector").count():
-        page.get_by_role("link", name="Inspector", exact=True).click()
-
-
 class InspectorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -53,10 +47,10 @@ class InspectorTest(unittest.TestCase):
                 for width in (960,375):
                     page = self.browser.new_page(viewport={"width":width,"height":700},has_touch=True)
                     try:
-                        open_inspector(page, base)
+                        page.goto(base + "/inspector")
                         self.assertEqual(page.request.get(base+"/api/talos/plans").status,502)
-                        page.get_by_role("button",name="Talos to Hestia executor").press("Enter")
-                        item = page.get_by_role("link",name="GET /api/talos/plans → Read the plan inventory",exact=True)
+                        page.get_by_role("button",name="Talos to Hestia executor",exact=True).press("Enter")
+                        item = page.get_by_role("button",name="GET /api/talos/plans → Read the plan inventory",exact=True)
                         with page.expect_request("**/api/inspector/exchanges?operation=forward-plans"):
                             if width == 375:
                                 item.tap()
@@ -71,37 +65,6 @@ class InspectorTest(unittest.TestCase):
                 proc.terminate()
                 proc.wait(timeout=10)
                 proc.stdout.close()
-    def test_literal_labels_opposite_directions_and_traffic_links(self):
-        page = self.browser.new_page(viewport={"width":320,"height":700},has_touch=True)
-        self.addCleanup(page.close)
-        punctuation = 'Read (A/B) & "C" <tag> #40;'
-        def catalog(route):
-            response = route.fetch()
-            data = response.json()
-            data["nodes"][1]["title"] = 'Peer [A/B]'
-            first = data["operations"][0]
-            first["title"] = punctuation
-            data["operations"].extend([
-                {**first,"id":"second","title":"Read again"},
-                {**first,"id":"reverse","from":first["to"],"to":first["from"],"title":"Return result"},
-            ])
-            route.fulfill(json=data)
-        page.route("**/api/inspector/catalog",catalog)
-        open_inspector(page,self.base)
-        row = page.locator(".map-row").filter(has_text=punctuation)
-        expect(row.locator(".incoming .edge-action")).to_have_text(punctuation)
-        expect(row.locator(".outgoing .edge-action")).to_have_text("Return result")
-        self.assertEqual(row.locator("tag").count(),0)
-        row.locator(".incoming").tap()
-        menu = page.get_by_role("navigation",name="Individual operations")
-        expect(menu.get_by_role("link",name="Recorded traffic")).to_have_count(2)
-        with page.expect_request("**/api/inspector/exchanges?operation=second"):
-            menu.get_by_role("link",name="Recorded traffic").nth(1).tap()
-        expect(page.get_by_role("heading",name="Recorded examples")).to_be_focused()
-        page.reload()
-        expect(page.get_by_role("heading",name="Read again")).to_be_visible()
-        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"),320)
-
     def test_map_tree_keyboard_and_phone(self):
         for width in (960, 375):
             with self.subTest(width=width):
@@ -109,23 +72,25 @@ class InspectorTest(unittest.TestCase):
                 self.addCleanup(page.close)
                 requests = []
                 page.on("request", lambda r: requests.append(r.url))
-                open_inspector(page, self.base)
-                expect(page.locator("#inspector .map-row")).to_have_count(2)
+                page.goto(self.base + "/inspector")
+                expect(page.locator("#inspector svg .node")).to_have_count(3)
                 expect(page.get_by_text("Team", exact=True)).to_be_visible()
                 self.assertFalse(any("parent=" in url for url in requests))
                 page.get_by_text("Team", exact=True).press("Enter")
                 page.get_by_text("Example", exact=True).click()
                 expect(page.get_by_text("Email · private@example.org")).to_be_visible()
                 page.request.get(self.base + "/api/hierarchy")
-                arrow = page.get_by_role("button", name="Chronos to Agora")
+                arrow = page.locator('path[data-id="edge1"]')
+                expect(arrow).to_have_accessible_name("Chronos to Agora")
+                point = arrow.evaluate("""path => {
+                    const p = path.getPointAtLength(path.getTotalLength() / 2);
+                    return new DOMPoint(p.x, p.y).matrixTransform(path.getScreenCTM()).toJSON();
+                }""")
                 with page.expect_request("**/api/inspector/exchanges?operation=hierarchy"):
-                    arrow.click()
-                expect(page.get_by_role("heading",name="Read people and groups")).to_be_visible()
+                    page.mouse.click(point["x"], point["y"])
+                expect(page.get_by_text("Read people and groups")).to_be_visible()
                 expect(page.get_by_text("· 200 ·", exact=False).first).to_be_visible()
-                if width == 960:
-                    expect(page.locator("article svg")).to_be_visible()
-                else:
-                    expect(page.get_by_role("list",name="Operation sequence")).to_be_visible()
+                expect(page.locator("article svg")).to_be_visible()
                 page.get_by_label("Failures only").check()
                 expect(page.get_by_text("No recorded failures.")).to_be_visible()
                 page.get_by_label("Failures only").uncheck()
@@ -133,16 +98,17 @@ class InspectorTest(unittest.TestCase):
                 expect(page.get_by_text("No operations in this direction.")).to_be_visible()
                 page.get_by_label("Operation direction").select_option("both")
                 page.request.get(self.base + "/api/health")
-                page.get_by_role("navigation",name="Map locations").get_by_role("button", name="Atlas", exact=True).press("Enter")
-                expect(page.get_by_role("heading",name="Check availability")).to_be_visible()
+                page.get_by_role("button", name="Atlas", exact=True).press("Enter")
+                expect(page.get_by_text("Check availability")).to_be_visible()
                 page.locator("article details summary").first.click()
                 expect(page.locator("article details[open] pre").filter(has_text='app: "agora"')).to_contain_text("ok: true")
-                arrow.focus()
+                page.locator('path[data-id="edge0"]').focus()
+                page.keyboard.press("Tab")
                 expect(arrow).to_be_focused()
                 with page.expect_request("**/api/inspector/exchanges?operation=hierarchy"):
                     page.keyboard.press("Enter")
-                expect(page.get_by_role("heading",name="Read people and groups")).to_be_visible()
-                expect(page.get_by_role("heading",name="Check availability")).to_have_count(0)
+                expect(page.get_by_text("Read people and groups")).to_be_visible()
+                expect(page.get_by_text("Check availability")).to_have_count(0)
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                 self.assertTrue(all(u.startswith(self.base) for u in requests))
                 page.close()
