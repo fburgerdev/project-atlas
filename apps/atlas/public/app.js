@@ -114,17 +114,17 @@ const TONE = { ok: 'ui-sea', optional: 'ui-lilac', danger: 'ui-danger', off: 'ui
 const STATE_CHIP = { up: 'ok', down: 'danger', blocked: 'danger', recorded: '', unknown: 'off' };
 
 let lyraPreparationError = '';
-async function showLyraChoices(button,choices) {
+async function showLyraChoices(button,choices,target) {
   const {lyraAdoptionChoices} = await import('./lyra-adoption.js');
   const container = button.parentElement;
   container.dataset.lyraChoices = '';
-  lyraAdoptionChoices(container,choices,(selected,clicked) => adoptExistingLyra(clicked,selected));
+  lyraAdoptionChoices(container,choices,(selected,clicked) => adoptExistingLyra(clicked,target,selected));
 }
-async function adoptExistingLyra(button, choice) {
+async function adoptExistingLyra(button, target, choice) {
   button.disabled = true;
   try {
-    const result = await post('/api/handovers/adopt-existing-lyra', {choice});
-    if (result.choices) await showLyraChoices(button,result.choices);
+    const result = await post('/api/handovers/adopt-existing-lyra', {target,choice});
+    if (result.choices) await showLyraChoices(button,result.choices,target);
     else await load(true);
   } catch (error) { toast(error.message, true); }
   finally { button.disabled = false; }
@@ -139,8 +139,9 @@ function handoverCard(app) {
   const owner = live.handovers?.owners?.[app.path?.split('/')[1]];
   const installed = lyra ? lyra.prepared : app.installs?.some(i => i.device === local);
   const status = installed ? `<div class="card-about">Installed on ${esc(deviceName(local))}${owner && owner !== local ? ' · Standby' : ''}</div>` : '';
-  const adoption = lyra && live.handovers.peers.length === 1
-    ? '<div class="row"><button data-lyra-adopt>Adopt existing Lyra</button></div>' : '';
+  const adoption = lyra ? (live.handovers.adoptionPeers || []).map(id =>
+    `<div class="row"><button data-lyra-adopt="${esc(id)}">Adopt existing Lyra with ${esc(deviceName(id))}</button></div>`
+  ).join('') : '';
   return status + handoverStatus(app) + adoption + peerButtons + (error ? `<div role="status">${esc(error)}</div>` : '');
 }
 
@@ -1047,9 +1048,9 @@ document.addEventListener('click', (e) => {
   if (d.setupPeer) {
     b.disabled = true;
     return post('/api/handovers/setup', {target:d.setupPeer})
-      .then(async ({adoption}) => {
+      .then(async ({adoption,device}) => {
         if (adoption?.choices) {
-          await showLyraChoices(b,adoption.choices);
+          await showLyraChoices(b,adoption.choices,device);
           return;
         }
         if (adoption?.error) toast('Peer ready. Lyra: '+adoption.error,true);
@@ -1059,7 +1060,7 @@ document.addEventListener('click', (e) => {
       .catch(error => toast(error.message,true))
       .finally(() => { b.disabled = false; });
   }
-  if (d.lyraAdopt !== undefined) return adoptExistingLyra(b);
+  if (d.lyraAdopt !== undefined) return adoptExistingLyra(b,d.lyraAdopt);
   if (d.directorTarget || d.directorRetry !== undefined) {
     b.disabled = true;
     const target = d.directorTarget;

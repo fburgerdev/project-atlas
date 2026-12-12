@@ -45,7 +45,7 @@ import { githubCredentialEnvironment, provisionPeerRuntime, repositoryName } fro
 import { createTransferCoordinator, transferAdapters } from './transfer-coordinator.mjs';
 import { createTransferData } from './transfer-data.mjs';
 import { createLyraIntegration } from './lyra-integration.mjs';
-import { inspectStandaloneLyra, adoptLyraPair } from './lyra-adoption.mjs';
+import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraParticipation } from './lyra-adoption.mjs';
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
 import { assertPortFree } from './transfer-lifecycle.mjs';
@@ -724,7 +724,7 @@ async function handoverState() {
   if (lyraState) owners.lyra = lyraState.owner;
   const destinations = [...new Set([...peerIds(),...directorPeers])].filter(id => id !== device);
   return { device, peers: destinations, records, services: verifiedServices, manualServices, autoPaired:destinations.filter(autoPaired),
-    setup:setupState, eligible, blockers, owners, lyra: lyraState };
+    setup:setupState, eligible, blockers, owners, lyra: lyraState, adoptionPeers:peerIds().filter(installPeer) };
 }
 
 async function localLyraHealth() {
@@ -747,62 +747,110 @@ function refreshLyraNavigation() {
   return lyraNavigation?.setEnabled(Boolean(state?.prepared && state.owner !== directorDevice &&
     !runner.transfer.inspect('lyra').running));
 }
-function checkLyraAdoption() {
-  const record = transfers.records().lyra;
-  if (MIRRORS.lyra) throw new Error('Lyra adoption requires a private runtime');
-  if (!runnerReady || !home || !installPeer(peerIds()[0]) || peerIds().length !== 1)
-    throw new Error('Lyra adoption requires two paired Atlas devices with a data home');
-  if ((record && !['away','here'].includes(record.phase)) || lyra?.status().pending || home.status.publication?.pending)
-    throw new Error('Resolve the pending Lyra handover or publication first');
-  return requireLyra();
+async function lyraInstalls() {
+  // A new standby can still have the pre-data-home registry. Check the same
+  // sources as store.initHome without initializing or writing on the standby.
+  let registry;
+  if (director.status().phase !== 'inactive') registry = await readRegistry();
+  else {
+    try { registry = await store.read(); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      for (const file of [path.join(DATA,'data-atlas','registry.json'), path.join(DATA,'registry.json')]) {
+        try { registry = JSON.parse(await fs.readFile(file,'utf8')); break; }
+        catch (failure) { if (failure.code !== 'ENOENT') throw failure; }
+      }
+    }
+  }
+  return (registry?.apps ?? shippedApps).filter(app => folderOf(app) === 'lyra' || app.id === 'echo')
+    .flatMap(app => app.installs || []);
 }
-async function localLyraAdoption(op, message = {}) {
-  const peer = checkLyraAdoption();
+async function checkLyraAdoption(other, devices) {
+  verifyAdoptionPair(devices, directorDevice, other);
+  if (MIRRORS.lyra) throw new Error('Lyra adoption requires a private runtime');
+  if (!installPeer(other)) throw new Error('Choose an authenticated Lyra peer');
+  if (!runnerReady || !homeReady) throw new Error('Lyra adoption requires a ready runner and data home');
+  const peer = requireLyra();
+  const installs = await lyraInstalls();
+  auditLyraParticipation({devices, grant:peer.status(), initialOwner:CONFIG.lyraPeer?.initialOwner,
+    transfer:transfers.records().lyra, intent:peer.adoptionIntent(), installs, services:peerServices});
+  if (peer.adoptionPartner() && peer.adoptionPartner() !== other)
+    throw new Error('Existing Lyra adoption with ' + peer.adoptionPartner());
+  if (peer.status().pending || home.status.publication?.pending)
+    throw new Error('Resolve the pending Lyra publication first');
+  return peer;
+}
+async function localLyraAdoption(other, op, message) {
+  const {devices, intent} = message;
+  const peer = await checkLyraAdoption(other, devices);
   if (op === 'inspect-lyra') {
     await verifyDirectorService({root:ROOT, run, unit:CONFIG.lyraPeer?.serviceUnit || CONFIG.director?.serviceUnit});
     if (!peer.mayRun() && runner.transfer.inspect('lyra').running) throw new Error('Unexpected Lyra worker');
     const homeId = createHash('sha256').update(HOME_REPO).digest('hex');
-    const state = await peer.inspectAdoption({checkLogin:message.checkLogin === true});
+    const state = await peer.inspectAdoption({devices, checkLogin:message.checkLogin === true});
     if (!state.standalone && !runner.transfer.inspect('lyra').running)
       await checkWorkerPort('lyra', localManifest({path:'apps/lyra'})?.port || 4800);
-    const route = new URL(serviceUrl(peerServices[peerIds()[0]]?.lyra) || 'about:blank');
+    if (autoPaired(other) && !peerServices[other]?.lyra) await discoverPeerRoutes(other);
+    const route = new URL(serviceUrl(peerServices[other]?.lyra) || 'about:blank');
     const bookmarkReady = route.protocol === 'https:' && route.hostname.endsWith('.ts.net') && !route.search && !route.hash;
-    return {...state, homeId, bookmarkReady};
+    return {...state, devices, homeId, bookmarkReady};
   }
+  verifyAdoptionPair(devices, directorDevice, other, intent);
+  if (!intent || intent.owner !== message.owner || intent.homeId !== createHash('sha256').update(HOME_REPO).digest('hex'))
+    throw new Error('Invalid Lyra adoption intent or data home');
+  const pending = peer.adoptionIntent();
+  if (pending && JSON.stringify(pending) !== JSON.stringify(intent))
+    throw new Error('Lyra adoption differs from its verified intent');
   if (op === 'adopt-lyra') {
-    if (![directorDevice, ...peerIds()].includes(message.owner) || !/^[a-f0-9]{40}$/.test(message.snapshot))
+    if (!/^[a-f0-9]{40}$/.test(message.snapshot))
       throw new Error('Invalid Lyra adoption authority');
     await transfers.localWrite('lyra', () => peer.adopt(message));
-  } else if (op === 'reconcile-lyra') {
-    if (!peer.status().prepared || await peer.owner() !== message.owner) throw new Error('Lyra authority changed');
+  } else {
+    if (!peer.status().prepared || peer.status().owner !== message.owner || await peer.owner() !== message.owner ||
+        peer.mayRun() !== (message.owner === directorDevice)) throw new Error('Lyra authority changed');
+    if (op === 'finish-lyra') {
+      peer.finishAdoption(other);
+      return {device:directorDevice, devices};
+    }
     if (peer.mayRun()) await transfers.localWrite('lyra', async () => {
       if (!runner.transfer.inspect('lyra').running) {
         await runner.add('lyra');
         await runner.transfer.verifyStarted('lyra');
-        saveRunList();
       }
+      if (!(await localLyraHealth()).healthy) throw new Error('Adopted Lyra worker failed its health check');
+      saveRunList();
     });
     else if (runner.transfer.inspect('lyra').running) throw new Error('Unexpected Lyra standby worker');
     await refreshLyraNavigation();
     if (!peer.mayRun()) {
       const port = localManifest({path:'apps/lyra'})?.port || 4800;
       if (!lyraNavigation?.ownsPort(port)) throw new Error('Cannot bind the local Lyra bookmark port');
-      const target = new URL((await lyraRouteState()).url || 'about:blank');
+      const state = await lyraRouteState();
+      if (state.owner !== other) throw new Error(state.error || 'Lyra bookmark owner changed');
+      const target = new URL(state.url || 'about:blank');
       if (target.protocol !== 'https:' || !target.hostname.endsWith('.ts.net'))
         throw new Error('The active Lyra owner needs a verified HTTPS tailnet route for the bookmark');
     }
-    peer.finishAdoption();
   }
-  return peer.status();
+  return {device:directorDevice, devices};
 }
-async function adoptExistingLyra(choice, onlyStandalone = false) {
-  checkLyraAdoption();
-  const invoke = (id, op, args) => id === directorDevice ? localLyraAdoption(op, args) : requestTransfer(id, op, args || {});
-  const devices = [directorDevice,...peerIds()];
+async function adoptExistingLyra(target, choice, onlyStandalone = false) {
+  if (!installPeer(target)) throw new Error('Choose an authenticated Lyra peer');
+  const devices = [directorDevice,target].sort();
+  const invoke = async (id, op, args) => {
+    const message = {...args, devices};
+    try {
+      const result = id === directorDevice ? await localLyraAdoption(target, op, message) : await requestTransfer(id, op, message);
+      if (result.device !== id || JSON.stringify(result.devices) !== JSON.stringify(devices))
+        throw new Error('Lyra response disagrees with the selected pair');
+      return result;
+    } catch (error) { throw new Error(id + ' ' + op + ': ' + error.message); }
+  };
   return adoptLyraPair({ devices, choice, onlyStandalone,
     inspect:id => invoke(id, 'inspect-lyra'), preflight:id => invoke(id, 'inspect-lyra', {checkLogin:true}),
     prepare:(id, args) => invoke(id, 'adopt-lyra', args),
-    reconcile:(id, args) => invoke(id, 'reconcile-lyra', args) });
+    reconcile:(id, args) => invoke(id, 'reconcile-lyra', args),
+    finish:(id, args) => invoke(id, 'finish-lyra', args) });
 }
 async function checkWorkerPort(name, port) {
   if (name === 'lyra' && lyraNavigation?.ownsPort(port)) return;
@@ -1757,7 +1805,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(enroll-lyra|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|inspect-lyra|adopt-lyra|reconcile-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(enroll-lyra|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -1784,9 +1832,9 @@ async function handle(req, res) {
           await checkWorkerPort(name,localManifest({path:'apps/'+name})?.port);
           return send(res,200,await ensurePublished(name));
         }
-        if (['inspect-lyra','adopt-lyra','reconcile-lyra'].includes(peerRoute[1])) {
+        if (['inspect-lyra','adopt-lyra','reconcile-lyra','finish-lyra'].includes(peerRoute[1])) {
           if (!installPeer(id)) return send(res, 403, {error:'Paired Atlas required for Lyra adoption'});
-          return send(res, 200, await localLyraAdoption(peerRoute[1], message));
+          return send(res, 200, await localLyraAdoption(id, peerRoute[1], message));
         }
         if (peerRoute[1] === 'stage-install') {
           if (!installPeer(id)) return send(res, 403, {error: 'Paired Atlas required for standby installation'});
@@ -1838,7 +1886,7 @@ async function handle(req, res) {
           const {lyraInstalled,...setup} = await setupPeer(target);
           if (lyraInstalled !== false && home && localManifest({path:'apps/lyra'})) {
             try {
-              const adoption = await adoptExistingLyra(undefined,true);
+              const adoption = await adoptExistingLyra(setup.device,undefined,true);
               if (adoption) setup.adoption = adoption;
             } catch (error) { setup.adoption = {error:error.message}; }
           }
@@ -1849,8 +1897,10 @@ async function handle(req, res) {
           throw error;
         }
       }
-      if (p === '/api/handovers/adopt-existing-lyra')
-        return send(res, 200, await adoptExistingLyra((JSON.parse(await readBody(req))).choice));
+      if (p === '/api/handovers/adopt-existing-lyra') {
+        const {target,choice} = JSON.parse(await readBody(req));
+        return send(res, 200, await adoptExistingLyra(target,choice));
+      }
       if (p === '/api/handovers/prepare-peer') {
         const { target } = JSON.parse(await readBody(req));
         if (!httpPeers().includes(target) && (directorPeers.includes(target) || visibleHubs[target])) await setupPeer(target);

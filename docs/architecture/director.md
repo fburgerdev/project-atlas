@@ -18,7 +18,11 @@ On a Hub with an unset runner or data home, the [provisioner](../../apps/atlas/p
 
 The [Lyra adoption coordinator](../../apps/atlas/lyra-adoption.mjs) checks both devices before selecting a library. The [integration](../../apps/atlas/lyra-integration.mjs) rechecks local evidence during adoption. The owner starts under its persistent launch grant. The standby [loopback listener](../../apps/atlas/lyra-loopback.mjs) redirects browser navigation to the healthy owner and is reconciled at startup and refresh.
 
-The [Lyra device journal](../../apps/atlas/lyra-peer.mjs) records the verified adoption decision before the legacy service stops. After an interruption, setup compares the observed libraries and shared publication with that decision before resuming.
+Setup returns the authenticated device and its routes separately from the Lyra adoption result. Either dashboard can initiate setup. The selected peer and the local device form the pair for inspection, login preflight, library choice, preparation, reconciliation and retry. Each receiver checks the caller against that pair and each response identifies the same pair. The standby checks the selected owner's HTTPS route. The dashboard's **Adopt existing Lyra** action names the peer to retry with.
+
+Both devices audit the Lyra grant, shared owner, initial owner, transfer journal, pending adoption, service routes and registry installs. A third device registered for other apps can stay offline. A conflicting owner, unfinished transfer, configured Lyra service or potentially live legacy install blocks adoption with the device and reason. A prepared standby entry alone grants no launch rights.
+
+The [Lyra device journal](../../apps/atlas/lyra-peer.mjs) records the verified adoption decision before the legacy service stops. After an interruption, setup compares the observed libraries and shared publication with that decision before resuming. Both devices retain the decision through owner health verification and standby bookmark reconciliation. A retry reuses prepared grants and a running owner. Completion records the partner locally. The original library and device-local Spotify login remain available during recovery.
 
 ### Transfer of director authority
 

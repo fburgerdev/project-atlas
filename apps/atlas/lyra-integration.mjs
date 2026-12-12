@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { lyraPeer } from './lyra-peer.mjs';
 import { lyraShared } from './lyra-shared.mjs';
+import { verifyAdoptionPair } from './lyra-adoption.mjs';
 
 // The Lyra recipe owns the SQLite schema and the private login file. Load it
 // only for an enrolled device so a standalone Atlas can still run by itself.
@@ -64,7 +65,7 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
   }
   return {
     ...peer,
-    async inspectAdoption({checkLogin = false} = {}) {
+    async inspectAdoption({checkLogin = false, devices} = {}) {
       await repoReady();
       if (!standalone) throw new Error('Standalone process verifier required');
       const process = await standalone();
@@ -72,6 +73,8 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
       const snapshot = journal.prepared ? (await recipe()).inspectLyraLibrary(runtime, {checkLogin}).snapshot : await localEvidence(checkLogin);
       if (process && process.snapshot !== snapshot) throw new Error('Running Lyra library changed');
       const record = await (await shared()).read();
+      if (devices && record && !devices.includes(record.owner))
+        throw new Error(record.owner + ': published Lyra owner outside the selected pair');
       if (journal.prepared && (!record || record.owner !== journal.owner || record.epoch !== journal.epoch))
         throw new Error('Resolve the existing Lyra grant before adoption');
       if (journal.prepared) {
@@ -84,7 +87,8 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
         published:record && [record.owner,record.epoch,record.revision,record.snapshot],
         prepared:journal.prepared, intent:peer.adoptionIntent() };
     },
-    async adopt({ owner, snapshot, localSnapshot, sourceProcess, intent }) {
+    async adopt({ devices, owner, snapshot, localSnapshot, sourceProcess, intent }) {
+      verifyAdoptionPair(devices, device, devices?.find(id => id !== device), intent);
       if (!intent || intent.owner !== owner || intent.snapshot !== snapshot ||
           !intent.libraries?.some(row => row.device === device && row.snapshot === localSnapshot))
         throw new Error('Missing verified Lyra adoption intent');

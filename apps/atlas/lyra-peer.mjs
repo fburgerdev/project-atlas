@@ -44,8 +44,9 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
       revision: state?.revision, pending: !!state?.pending, error: state?.error || '' }),
     mayRun: grant,
     adoptionIntent: () => state?.device === device ? structuredClone(state.adoptionIntent) : null,
-    finishAdoption() {
-      if (ready() && state.adoptionIntent) save({adoptionIntent:null});
+    adoptionPartner: () => state?.adoptionPartner,
+    finishAdoption(partner) {
+      if (ready() && state.adoptionIntent) save({adoptionIntent:null, adoptionPartner:partner});
     },
     async verifyStandby(record) {
       if (ready() && record?.owner !== device)
