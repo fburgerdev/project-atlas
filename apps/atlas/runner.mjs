@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { supervised, lifecycleFor, transferApps } from './transfer-contracts.mjs';
 import { appRuntimeFolder } from './app-runtime.mjs';
-import { assertPortFree, drainChild, transferFences, transferReason } from './transfer-lifecycle.mjs';
+import { assertPortFree, drainChild, transferFences, transferEligibility, transferReason } from './transfer-lifecycle.mjs';
 
 export const RESTART_CODE = 75;
 
@@ -408,15 +408,15 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
 
   function inspect(name) {
     const a = apps.get(name);
-    let reason;
+    let reason, unit;
     if (!initialized || stopping) reason = 'Runner is starting or shutting down';
     else if (!a && !supervised(name)) reason = 'App is outside the configured Atlas runner';
     else {
-      try { reason = transferReason(name, manifestOf(name)); }
+      try { ({reason, unit} = transferEligibility(name, manifestOf(name))); }
       catch { reason = 'App manifest is unavailable'; }
     }
     if (!reason && a?.child && !a.ipcReady) reason = 'App has not acknowledged supervised startup';
-    return { supported: !reason, reason, running: !!a?.child, fenced: fences.held(name) };
+    return { supported: !reason, reason, ...(unit && {unit}), running: !!a?.child, fenced: fences.held(name) };
   }
 
   const transfer = {

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { unitFile } from '../deploy-script.mjs';
 import { publishEcho } from '../echo-publish.mjs';
 import { directorServiceFixture } from './fixtures/director-service.mjs';
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 
 for (const paired of [false, true]) test(paired
   ? 'paired Atlas servers move the director, Athena and Chronos independently and retain stable app URLs'
-  : 'SSH setup provisions an empty Hub, restarts it as standby, and hands Athena and Chronos there and back', { timeout: 240000 }, async t => {
+  : 'SSH setup provisions an empty Hub, restarts it as standby, and hands Athena, Chronos and Ktesios there and back', { timeout: 240000 }, async t => {
   const locate = name => execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [name],
     { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/)[0];
   let age, keygen;
@@ -401,10 +402,20 @@ for (const paired of [false, true]) test(paired
       await fs.mkdir(path.dirname(file),{recursive:true});
       await fs.writeFile(file,'');
       assert.match((await (await move(body)).json()).error,/independent systemd service/);
-      await fs.unlink(file);
+      assert.equal(await fs.readFile(file,'utf8'),'');
+      assert.equal((await fetch('http://127.0.0.1:'+files.a+'/api/health')).status,200);
+      const manifest = JSON.parse(await fs.readFile(path.join(root,'b','code/apps/ktesios/atlas.json')));
+      await fs.writeFile(file,unitFile({name:'app-ktesios',manifest,port:files.b,
+        about:'Private server files',workdir:'project-atlas/apps/ktesios'}));
       body.retry = (await state('a')).records.ktesios.id;
     }
     const moved = await ready(await move(body));
+    if (process.platform === 'linux') {
+      const file = path.join(root,'b','systemd/user/app-ktesios.service');
+      await assert.rejects(fs.stat(file),{code:'ENOENT'});
+      assert.match(await fs.readFile(file+'.atlas-retired','utf8'),/Private server files/);
+      await fs.stat(path.join(root,'b','fixture-disabled'));
+    }
     const address = (await state('a')).services.b.ktesios;
     assert.equal((await ready(await fetch(address+'api/files'))).available,false);
     assert.equal((await fetch(address,{headers:{'tailscale-user-login':'spoof'}})).status,403);

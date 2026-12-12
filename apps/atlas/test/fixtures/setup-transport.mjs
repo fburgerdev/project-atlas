@@ -8,6 +8,17 @@ const execute = cp.execFile;
 const {SELF,OTHER,ATLAS_DATA,OTHER_DATA} = process.env;
 const dns = id => id+'.test.ts.net';
 cp.execFile = (bin,args,options,callback) => {
+  if (bin === 'systemctl' && (args.includes('app-ktesios.service') || args.includes('daemon-reload'))) {
+    const file = path.join(ATLAS_DATA,'systemd/user/app-ktesios.service');
+    const disabled = path.join(ATLAS_DATA,'fixture-disabled');
+    if (args[1] === 'disable') fs.writeFileSync(disabled,'');
+    const out = fs.existsSync(file) ? [
+      'LoadState=loaded','FragmentPath='+file,'NeedDaemonReload=no','ActiveState=inactive','MainPID=0',
+      'UnitFileState='+(fs.existsSync(disabled) ? 'disabled' : 'enabled'),
+    ].join('\n') : 'LoadState=not-found';
+    queueMicrotask(() => callback(null,out,''));
+    return;
+  }
   if (bin === 'ssh') {
     if (args.at(-2) !== (process.env.FIXTURE_SSH_TARGET || dns(OTHER)) || !args.includes('StrictHostKeyChecking=yes')) throw Error('Unexpected SSH target');
     return execute(process.execPath,['-'],{...options,env:{...process.env,ATLAS_DATA:OTHER_DATA,

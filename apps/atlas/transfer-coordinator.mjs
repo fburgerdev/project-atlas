@@ -138,21 +138,25 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
           const base = checked.revision ?? null;
           requireState(base === (message.base ?? null) && checked.contract === message.contract,
             'Devices disagree on transfer repository, identity or revision');
-          return { id, base, contract: checked.contract };
+          return { id, base, contract: checked.contract, beforeReserve: checked.beforeReserve };
+        };
+        // Changing a legacy service is only safe after ownership and the
+        // contract agree and the target has a durable record for retry.
+        const finish = async ({beforeReserve, ...reply}) => {
+          await beforeReserve?.();
+          await reserve(app);
+          return reply;
         };
         if (r?.id === id && r.from === from && r.to === to) {
           if (r.phase === 'prepared') {
-            const prepared = await check();
-            await reserve(app);
-            return prepared;
+            return finish(await check());
           }
           return { id, base: r.base };
         }
         requireState(!r || r.phase === 'away', 'Device already owns or is transferring this app');
         const prepared = await check();
         save({ app, id, from, to, base: prepared.base, previous: r?.id, phase: 'prepared' });
-        await reserve(app);
-        return prepared;
+        return finish(prepared);
       }
       const validRevision = app === 'lyra' ? Number.isSafeInteger(revision) && revision > 0 : /^[a-f0-9]{40,64}$/.test(revision);
       requireState(op === 'activate' && r?.id === id && r.from === from && r.to === to && validRevision

@@ -29,7 +29,7 @@ import { publishEcho, publishedEcho, echoRevision } from './echo-publish.mjs';
 import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
-import { createRunner, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
+import { createRunner, envFor, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
 import { lyraLoopback } from './lyra-loopback.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets, findIdentity } from './secrets.mjs';
@@ -52,7 +52,8 @@ import { createLyraIntegration } from './lyra-integration.mjs';
 import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraParticipation } from './lyra-adoption.mjs';
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
-import { assertPortFree } from './transfer-lifecycle.mjs';
+import { inspectLegacyService } from './legacy-service.mjs';
+import { assertPortFree, localUnitFile } from './transfer-lifecycle.mjs';
 import { privateRequest } from './client/private-request.mjs';
 import { createLeases, leaseRoute } from './leases.mjs';
 import { expandEnv, buildDesktop, isRunning, desktopPlan } from './desktop.mjs';
@@ -282,6 +283,7 @@ const runner = PROJECT_REPO ? createRunner({
     if (supportsTransferData(name) && (CONFIG.director || previouslyPaired) && director.status().phase === 'inactive') return false;
     if (!(transfers.permitsRun(name) || activating.has(name)) || (appIntegration && !await appIntegration.canLaunch(name))) return false;
     const record = transfers.records()[name];
+    if (record && localUnitFile(name)) return false;
     if (record && !transferredEnv.has(name)) {
       // A restart while offline must still allow the owner to run locally.
       // Without a verified identity, the app rejects forwarded requests.
@@ -527,14 +529,15 @@ async function localRouteReport(peer) {
 }
 let publishing = Promise.resolve();
 let provisioning = false;
-function ensurePublished(name, peer) {
+function ensurePublished(name, peer, legacyActive = false) {
   const work = publishing.then(async () => {
     const local = await localRouteReport();
     const port = name === 'atlas' ? server.address().port : localManifest({path:'apps/'+name})?.port;
     try {
-      // A conversation server must never gain a tailnet-wide listener.
-      if (contractFor(name)?.privateProfile) {
-        if (!autoPaired(peer) || !local.services.atlas) throw Error('Hestia needs a paired Atlas Hub route');
+      // Never publish a new listener to an old process during discovery.
+      if (legacyActive && local.services[name]) return localRouteReport(peer);
+      if (contractFor(name)?.privateProfile || legacyActive) {
+        if (!autoPaired(peer) || !local.services.atlas) throw Error(name + ' needs a paired Atlas Hub route');
       } else {
         await publishService(run,local.dns,name,port);
         return localRouteReport(peer);
@@ -768,6 +771,11 @@ const transfers = createTransferCoordinator({
   file: path.join(DATA, 'handovers.json'), device: localDevice, peers: peerIds, request: requestTransfer,
   ...adapters,
   async preflight(app, role, peer) {
+    if (role === 'target' && runnerReady && runner.transfer.inspect(app).unit) {
+      const legacy = await destinationService(app,peer);
+      const contract = await checkTransfer(app,role,peer,legacy);
+      return {...await transferData.preflight(app,{role}), contract, beforeReserve:legacy?.retire};
+    }
     if (role !== 'source' || !desktopSource(app)) return adapters.preflight(app,role,peer);
     const contract = await checkTransfer(app,role,peer);
     const state = runner.transfer.inspect(app);
@@ -791,7 +799,23 @@ const transfers = createTransferCoordinator({
   },
 });
 
-async function checkTransfer(name, role, peer) {
+async function destinationService(app,peer) {
+  if (!runnerReady) throw new Error('Destination Atlas runner is still starting. Retry in a moment.');
+  const state = runner.transfer.inspect(app);
+  if (state.running) throw new Error('Destination already runs ' + app + '. Check its owner before retrying.');
+  const manifest = localManifest({path:'apps/'+app});
+  let legacy;
+  if (state.unit && !instance && installPeer(peer)) {
+    await prepareAccess(app,peer);
+    const settings = envFor(manifest,{port:manifest.port,data:runnerDataDir(app),brain:BRAIN,repo:PROJECT_REPO});
+    legacy = await inspectLegacyService({app,manifest,file:state.unit,run,
+      env:{...process.env,...settings,...transferredEnv.get(app)}});
+  } else if (!state.supported) throw new Error('Destination cannot run ' + app + '. ' + state.reason);
+  if (!legacy?.active) await checkWorkerPort(app,manifest.port);
+  return legacy;
+}
+
+async function checkTransfer(name, role, peer, legacy) {
   if (name === 'lyra') {
     requireLyra();
     if (!runnerReady || !HOME_REPO || MIRRORS.lyra) throw new Error('Lyra requires a ready peer with a private runtime');
@@ -823,8 +847,12 @@ async function checkTransfer(name, role, peer) {
     await runner.transfer.verifyStarted(name,'Source');
   if (role === 'target') {
     if (runner.transfer.inspect(name).running) throw new Error('Target already runs ' + name);
-    await prepareAccess(name, peer);
-    await runner.transfer.prepare(name);
+    if (legacy) {
+      if (!await runner.installDependencies(name)) throw Error('Target app dependencies are unavailable');
+    } else {
+      await prepareAccess(name, peer);
+      await runner.transfer.prepare(name);
+    }
   }
   const remote = String(CONFIG.handoverRepo || HOME_REPO).replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '');
   return createHash('sha256').update(JSON.stringify([name, remote, secrets.state.recipient])).digest('hex');
@@ -2141,12 +2169,8 @@ async function handle(req, res) {
           if (message.publish && !supervised(message.publish)) throw new Error('Unsupported peer service');
           if (!message.publish) return send(res,200,await localRouteReport(id));
           const name = message.publish;
-          if (!runnerReady) throw new Error('Destination Atlas runner is still starting. Retry in a moment.');
-          const state = runner.transfer.inspect(name);
-          if (!state.supported) throw new Error('Destination cannot run ' + name + '. ' + state.reason);
-          if (state.running) throw new Error('Destination already runs ' + name + '. Check its owner before retrying.');
-          await checkWorkerPort(name,localManifest({path:'apps/'+name})?.port);
-          return send(res,200,await ensurePublished(name,id));
+          const legacy = await destinationService(name,id);
+          return send(res,200,await ensurePublished(name,id,legacy?.active));
         }
         if (['inspect-lyra','adopt-lyra','reconcile-lyra','finish-lyra'].includes(peerRoute[1])) {
           if (!installPeer(id)) return send(res, 403, {error:'Paired Atlas required for Lyra adoption'});

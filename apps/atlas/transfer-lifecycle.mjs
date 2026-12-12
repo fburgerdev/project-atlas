@@ -5,7 +5,24 @@ import net from 'node:net';
 
 import { contractFor, lifecycleFor } from './transfer-contracts.mjs';
 
-export function transferReason(name, manifest, env = process.env, nodeVersion = process.versions.node) {
+export function localUnitFile(name, env = process.env) {
+  if (process.platform !== 'linux' || !contractFor(name)) return null;
+  const file = path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd/user/app-' + name + '.service');
+  return fs.lstatSync(file, { throwIfNoEntry:false }) ? file : null;
+}
+
+export function transferEligibility(name, manifest, env = process.env, nodeVersion = process.versions.node) {
+  const reason = lifecycleReason(name, manifest, env, nodeVersion);
+  if (reason) return { reason };
+  const unit = localUnitFile(name, env);
+  return unit ? { reason: manifest.name + ' has an independent systemd service', unit } : { reason:null };
+}
+
+export function transferReason(...args) {
+  return transferEligibility(...args).reason;
+}
+
+function lifecycleReason(name, manifest, env, nodeVersion) {
   const contract = contractFor(name);
   if (!contract) return 'No verified drain and complete app data scope for ' + name;
   const label = manifest?.name || name;
@@ -26,8 +43,6 @@ export function transferReason(name, manifest, env = process.env, nodeVersion = 
   if ([manifest.env, manifest.local.env].some(extra => extra &&
       ('ATLAS_APP_DATA' in extra || (contract.dataEnv && contract.dataEnv in extra))))
     return label + ' overrides its scoped data folder';
-  if (process.platform === 'linux' && fs.existsSync(path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd/user/app-' + name + '.service')))
-    return label + ' has an independent systemd service';
   return null;
 }
 
