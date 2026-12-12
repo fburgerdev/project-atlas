@@ -200,7 +200,7 @@ export function createServer(opts = {}) {
           throw fail(400, 'Expected YYYY-MM-DD range');
         return send(200, { entries: from ? inRange(entries, from, to) : entries });
       }
-      const rel = p === '/' || p === '/index.html' ? 'inspector.html' : p === '/calendar' ? 'index.html' : decodeURIComponent(p.slice(1));
+      const rel = p === '/inspector' ? 'inspector.html' : p === '/' || p === '/calendar' ? 'index.html' : decodeURIComponent(p.slice(1));
       if (rel.includes('..') || rel.includes('\\')) throw fail(404, 'File not found');
       const assets = ['frame.css', 'frame.js'].includes(rel) ? '../../packages/lib-ui' : 'public';
       const body = await fs.readFile(path.join(here, assets, rel));

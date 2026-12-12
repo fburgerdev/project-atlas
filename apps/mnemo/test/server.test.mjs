@@ -52,7 +52,12 @@ test('reads, searches and shows history over HTTP, and refuses writes', async ()
     assert.equal((await get('/api/version?path=../x&sha=abcdef1')).status, 404);
 
     assert.equal((await get('/api/note', { method: 'POST' })).status, 405);
-    assert.equal((await get('/')).status, 200);
+    for (const route of ["/","/?view=app","/index.html"]) {
+      const page = await (await get(route)).text();
+      assert.match(page, /Echo settings/);
+      assert.match(page, /view-switch\.js/);
+    }
+    assert.match(await (await get('/inspector')).text(), /id="inspector"/);
     assert.equal((await get('/api/inspector/catalog',{headers:{origin:'https://example.org'}})).status,403);
     assert.equal((await get('/api/echo/update',{method:'POST'})).status,503);
     for (const id of ['echo-update-post','forward-echo-update-post']) {

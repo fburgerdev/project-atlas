@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { privateRequest } from '../atlas/client/private-request.mjs';
 
 const assets = new Map([
-  ['/', ['public/inspector.html', 'text/html; charset=utf-8']],
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/inspector', ['public/inspector.html', 'text/html; charset=utf-8']],
   ['/dashboard', ['public/index.html', 'text/html; charset=utf-8']],
   ['/inspector-page.js', ['public/inspector-page.js', 'text/javascript']],
   ['/inspector-page.css', ['public/inspector-page.css', 'text/css']],

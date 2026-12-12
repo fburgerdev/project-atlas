@@ -46,7 +46,12 @@ test('Atlas discovers Talos and launches the packaged app with its actual local 
     if (!up) await new Promise(r => setTimeout(r, 50));
   }
   assert.ok(up);
-  assert.match(await (await fetch(url)).text(), /Talos relationships/);
+  for (const route of ["/","/?view=app","/dashboard"]) {
+    const page = await (await fetch(url + route)).text();
+    assert.match(page, /aria-label="Build plans"/);
+    assert.match(page, /src="app\.js"/);
+  }
+  assert.match(await (await fetch(url + '/inspector')).text(), /id="inspector"/);
   for (const asset of ['/app.js','/lib-ui/tokens.css','/style.css','/icon.svg'])
     assert.equal((await fetch(url + asset)).status, 200);
   assert.deepEqual((await (await fetch(url + '/api/talos/plans')).json()).plans, []);

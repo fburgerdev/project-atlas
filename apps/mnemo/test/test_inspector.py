@@ -42,7 +42,7 @@ class InspectorTest(unittest.TestCase):
                 self.addCleanup(page.close)
                 requests = []
                 page.on("request", lambda r: requests.append(r.url))
-                page.goto(self.base)
+                page.goto(self.base + "/inspector")
                 expect(page.locator("#inspector svg .node")).to_have_count(5)
                 page.get_by_text("Core", exact=True).press("Enter")
                 expect(page.get_by_text("People", exact=True)).to_be_visible()

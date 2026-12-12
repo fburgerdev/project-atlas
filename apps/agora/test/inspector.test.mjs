@@ -29,6 +29,12 @@ test('Agora maps both service operations and keeps personal records inside the l
   await fs.writeFile(path.join(dir,'Example.md'),'Mail: secret@example.org');
   const get = (route,headers) => fetch('http://127.0.0.1:'+server.address().port+route,{headers});
   for (const op of catalog.operations) assert.equal((await get(op.route+'?private=query')).status,200);
+  for (const route of ["/","/?view=app"]) {
+    const page = await (await get(route)).text();
+    assert.match(page, /Agora gives every person/);
+    assert.match(page, /view-switch\.js/);
+  }
+  assert.match(await (await get('/inspector')).text(), /id="inspector"/);
   const json = async route => (await get('/api/inspector/'+route)).json();
   assert.deepEqual((await json('catalog')).operations.map(o=>o.route).sort(),['/api/health','/api/hierarchy']);
   const groups = (await json('data')).nodes;

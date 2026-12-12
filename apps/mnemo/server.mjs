@@ -119,7 +119,7 @@ export function createServer({ vaultDir = DEFAULT_VAULT, vault, directory = proc
     }
 
     // The page.
-    const file = p === '/' ? 'inspector.html' : p.slice(1);
+    const file = p === '/inspector' ? 'inspector.html' : p === '/' ? 'index.html' : p.slice(1);
     if (file.includes('..') || file.includes('\\')) return send(res, 404, 'not found', 'text/plain');
     try {
       const body = await fs.readFile(path.join(PUBLIC, file));

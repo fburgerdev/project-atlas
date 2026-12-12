@@ -20,6 +20,12 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.drain());
   const base='http://127.0.0.1:'+server.address().port;
+  for (const route of ["/","/?view=app","/dashboard"]) {
+    const page = await (await fetch(base + route)).text();
+    assert.match(page, /Hierarchy/);
+    assert.match(page, /view-switch\.js/);
+  }
+  assert.match(await (await fetch(base + '/inspector')).text(), /id="inspector"/);
   const incoming=[
     ['atlas','GET','/api/health'],['client','GET','/api/dashboard'],['client','POST','/api/dashboard/refresh'],
     ['chronos','GET','/api/trees'],['chronos','GET','/api/trees/:workflow'],['client','POST','/api/trees/:workflow'],

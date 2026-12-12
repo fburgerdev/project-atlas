@@ -11,6 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const key = (type, name) => type + '-' + createHash('sha256').update(name.normalize('NFC')).digest('hex').slice(0, 32);
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/inspector', ['public/inspector.html', 'text/html; charset=utf-8']],
   ['/icon.svg', ['public/icon.svg', 'image/svg+xml']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
   ['/icon-192.png', ['public/icon-192.png', 'image/png']],

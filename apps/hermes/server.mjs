@@ -364,7 +364,7 @@ export const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/css' });
       return res.end(await readFile(file));
     }
-    const rel = p === '/' ? 'inspector.html' : p.slice(1);
+    const rel = p === '/inspector' ? 'inspector.html' : p === '/' ? 'index.html' : p.slice(1);
     const file = path.join(PUBLIC, path.normalize(rel));
     if (!file.startsWith(PUBLIC) || !existsSync(file)) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
