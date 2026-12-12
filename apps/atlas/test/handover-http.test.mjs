@@ -79,6 +79,7 @@ for (const paired of [false, true]) test(paired
     run('-C', seed, 'push', homeRepo, 'HEAD:main');
   }
   const boot = {};
+  const serviceLogs = {a:'',b:''};
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
@@ -120,7 +121,10 @@ for (const paired of [false, true]) test(paired
             ...(id === 'a' && {FIXTURE_SSH_TARGET:'flo@hub'})}),
           ATLAS_CONNECTIONS_DIR: path.join(dir, 'connections'), ATLAS_AGE: age, ATLAS_AGE_KEYGEN: keygen,
           ...(fresh ? {XDG_CONFIG_HOME:dir} : {ATLAS_AGE_IDENTITY:key}) } });
-      children.push(child); child.stdout.resume(); child.stderr.resume();
+      children.push(child);
+      for (const stream of [child.stdout,child.stderr]) stream.on('data',chunk => {
+        serviceLogs[id] = (serviceLogs[id]+chunk).slice(-2000);
+      });
       if (fresh) child.once('exit',code => { if (code === 75) boot[id]().catch(() => {}); });
       await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas exited at startup'); })]);
     };
@@ -148,7 +152,7 @@ for (const paired of [false, true]) test(paired
     await fs.unlink(deny);
     await fs.writeFile(path.join(dest,'fixture-use-gh'),'');
     const reply = await setup();
-    assert.equal(reply.status,200,await reply.text());
+    assert.equal(reply.status,200,(await reply.text())+'\n'+serviceLogs.b);
     const saved = JSON.parse(await fs.readFile(path.join(dest,'config.json')));
     assert.equal(saved.repo,await fs.realpath(path.join(dest,'code')));
     assert.equal(saved.dataHome,sharedUrl); assert.equal(saved.handoverDevice,'b');
@@ -170,6 +174,12 @@ for (const paired of [false, true]) test(paired
     }
     assert.equal(status.state,'done',JSON.stringify(status));
     await assert.rejects(fetch('http://127.0.0.1:'+services.b+'/api/health'));
+    const snapshot = (await (await fetch(urls.a+'/api/state')).json()).registry;
+    const install = snapshot.apps.find(app => app.id === 'legacy').installs.find(i => i.device === 'b');
+    Object.assign(install,{local:false,url:'https://b.test.ts.net:9443/obsolete/'});
+    const updated = await fetch(urls.a+'/api/registry',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(snapshot)});
+    assert.equal(updated.status,200,await updated.text());
   }
   for (let i = 0; i < 200 && !(await state('a')).eligible.includes('athena'); i++) await delay(50);
   assert.ok((await state('a')).eligible.includes('athena'));
@@ -207,6 +217,17 @@ for (const paired of [false, true]) test(paired
     assert.equal((await fetch('http://127.0.0.1:'+services.a+'/api/health')).status,200);
   } finally { await new Promise(resolve => occupied.close(resolve)); }
   const stable = Object.fromEntries(Object.entries(urls).map(([id, url]) => [id, url + '/api/apps/athena/']));
+  const serveFile = path.join(root,'b','fixture-serve.json');
+  if (!paired) {
+    const serve = JSON.parse(await fs.readFile(serveFile));
+    // The failed transfer published once. Its retry must discover the
+    // replacement mount even though the catalogue still has a service URL.
+    assert.ok(serve.Web['b.test.ts.net:10000']);
+    delete serve.Web['b.test.ts.net:10000'];
+    serve.TCP[14443] = {HTTPS:true};
+    serve.Web['b.test.ts.net:14443'] = {Handlers:{'/athena/':{Proxy:'http://127.0.0.1:'+services.b}}};
+    await fs.writeFile(serveFile,JSON.stringify(serve));
+  }
   const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
   async function checkRoutes() {
     for (const id of ['a','b']) {
@@ -226,7 +247,16 @@ for (const paired of [false, true]) test(paired
   const moved = await move({ ...body, retry });
   assert.equal(moved.status, 200, await moved.text());
   const lookup = await (await fetch(urls.a + '/api/discovery/athena')).json();
-  assert.equal(lookup.url, paired ? stable.a : 'https://b.test.ts.net:10000/');
+  assert.equal(lookup.url, paired ? stable.a : 'https://b.test.ts.net:14443/athena/');
+  if (!paired) {
+    const serve = JSON.parse(await fs.readFile(serveFile));
+    delete serve.Web['b.test.ts.net:14443'];
+    await fs.writeFile(serveFile,JSON.stringify(serve));
+    const refreshed = await (await fetch(urls.a+'/api/state?refresh=1')).json();
+    assert.equal(refreshed.live.handovers.services.b.athena,undefined);
+    assert.equal(refreshed.live.runningInstances.find(row => row.key === 'legacy@b')?.openUrl,null);
+    assert.equal((await fetch(urls.a+'/api/discovery/athena')).status,404);
+  }
   if (paired) {
     await checkRoutes();
     assert.equal((await ready(await fetch(stable.b + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');

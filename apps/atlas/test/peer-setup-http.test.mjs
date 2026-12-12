@@ -35,6 +35,11 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
     const data = path.join(dir,id);
     await fs.mkdir(path.join(data,'checkout','apps','atlas'),{recursive:true});
     await fs.writeFile(path.join(data,'checkout','apps','atlas','server.mjs'),'');
+    if (id === 'laptop') {
+      const lyra = path.join(data,'checkout','apps','lyra');
+      await fs.mkdir(lyra,{recursive:true});
+      await fs.writeFile(path.join(lyra,'atlas.json'),JSON.stringify({port:4800}));
+    }
     await fs.writeFile(path.join(data,'config.json'),JSON.stringify({
       handoverDevice:id,...(paired && {director:{device:id,peers:ids.filter(p => p !== id),initialDirector:'laptop'}}),
       ...(paired && {lyraPeer:{initialOwner:'laptop',credentialsDir:path.join(data,'private-login')}}),
@@ -52,6 +57,7 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
     const child = fork(fileURLToPath(new URL('../server.mjs',import.meta.url)),[],{
       silent:true,windowsHide:true,execArgv:['--import',new URL('./fixtures/setup-transport.mjs',import.meta.url).href],
       env:{SystemRoot:process.env.SystemRoot,PATH:path.dirname(gitBin),SELF:id,OTHER:other,ATLAS_FIXTURE_REAL_GIT:'1',
+        ATLAS_HANDOVER_FIXTURE:'manual-pair-secret-for-isolated-fixture',
         HOME:path.join(dir,id),LOCALAPPDATA:path.join(dir,id),ATLAS_DATA:path.join(dir,id),ATLAS_PORT:ports[id],
         OTHER_DATA:path.join(dir,other),...(other === 'pi' && {FIXTURE_SSH_TARGET:'pi'})}
     });
@@ -92,6 +98,10 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
   const serve = JSON.parse(await fs.readFile(serveFile));
   delete serve.Web['pi.test.ts.net:8443'];
   await fs.writeFile(serveFile,JSON.stringify(serve));
+  const refreshed = await (await fetch('http://127.0.0.1:'+ports.laptop+'/api/state?refresh=1')).json();
+  assert.equal(refreshed.live.devices.find(d => d.id === 'pi').hub,null);
+  assert.equal(refreshed.live.handovers.setup.pi.verified,false);
+  assert.equal(refreshed.live.handovers.services.pi,undefined);
   const repaired = await setup('laptop','pi');
   assert.equal(repaired.status,200);
   assert.equal((await repaired.json()).services.atlas,'https://pi.test.ts.net:10000/');
@@ -114,5 +124,24 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
   for (const [source,target] of [['pi','laptop'],['laptop','pi']]) {
     const reply = await setup(source,target);
     assert.equal(reply.status,200,await reply.text());
+  }
+  if (!paired) {
+    await Promise.all(children.filter(c => c.exitCode === null && !c.signalCode).map(async child => {
+      const done = once(child,'exit');
+      child.kill(); await done;
+    }));
+    for (const id of ids) {
+      const target = ids.find(other => other !== id);
+      const file = path.join(dir,id,'config.json');
+      const config = JSON.parse(await fs.readFile(file));
+      config.handoverPeers = {[target]:{url:'http://127.0.0.1:'+ports[target],tokenEnv:'ATLAS_HANDOVER_FIXTURE',
+        services:{athena:'https://'+target+'.test.ts.net:9443/old/'}}};
+      await fs.writeFile(file,JSON.stringify(config));
+    }
+    for (const id of ids) await boot(id);
+    const reply = await setup('laptop','pi');
+    const result = await reply.json();
+    assert.equal(reply.status,200,JSON.stringify(result));
+    assert.deepEqual(result.services,{atlas:'https://pi.test.ts.net:10000/'});
   }
 });

@@ -4,7 +4,7 @@ import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BR
 import { reposView, loadLeases } from './repos-view.js';
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
 import { backupStatus } from './backup-status.js';
-import { launcherAction, runningSlide, runningStep } from './model.js';
+import { launcherAction, liveInstall, runningSlide, runningStep } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -194,7 +194,8 @@ function handover(name, retry, bringBack) {
     onSave: values => submit(values.device) });
 }
 
-function installRow(app, i, label, extra = '') {
+function installRow(app, install, label, extra = '') {
+  const i = liveInstall(app,install,live);
   if (app.path === 'apps/lyra' && live.handovers?.lyra) {
     const lyra = live.handovers.lyra;
     return `<div class="row"><span>${esc(label)}</span>${lyra.owner === i.device && lyra.url
@@ -276,7 +277,8 @@ const views = {
         </div></div>
         <div><div class="ui-label">Installations</div><div class="installs">${installs}</div></div>
         ${runner ? `<div class="card-about">Local runner · ${esc(runner.state)}${runner.error ? ' · ' + esc(runner.error) : ''}</div>` : ''}
-        ${(app.installs || []).map(i => {
+        ${(app.installs || []).map(install => {
+          const i = liveInstall(app,install,live);
           const result = live.probes?.[app.id + '@' + i.device];
           const check = i.desktop ? (result === 'up' ? 'Program installed' : result === 'down' ? 'Program missing' : 'Program not checked')
             : i.url ? (result === 'up' ? 'Answered' : result === 'down' ? 'Did not answer' : 'No result yet') + ' · ' + i.url : 'No address recorded';

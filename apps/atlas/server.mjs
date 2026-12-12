@@ -166,7 +166,7 @@ const homeReady = !!home?.status.ready;
 const echoCache = path.join(DATA, 'echo-published.git');
 async function echoOwnerRequest(app, endpoint, payload) {
   const directory = appIntegration ? (await appIntegration.routes.directory()).apps :
-    localDirectory(await readRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
+    localDirectory(await routingRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
   if (!directory[app]) throw new Error('Echo cannot reach the registered ' + app + ' owner');
   const base = directory[app].replace(/\/$/, '') + '/';
   const response = await fetch(new URL(endpoint, base), { method: payload ? 'POST' : 'GET',
@@ -372,7 +372,23 @@ const directorTransport = createDirectorTransport({device:directorDevice, peers:
   fetchImpl:verifiedPeerFetch,
   httpPeer:id => httpPeers().includes(id) && {url:configuredPeers[id].url, token:peerToken(configuredPeers[id])},
   sshTarget:id => CONFIG.director?.ssh?.[id] || sshPeers.get(id)});
-const peerServices = Object.fromEntries(Object.entries(configuredPeers).map(([id, peer]) => [id, peer.services || {}]));
+const manualServices = Object.fromEntries([...originalHttpPeers].map(id => [id, configuredPeers[id].services || {}]));
+const peerServices = {...manualServices};
+const verifiedServices = Object.create(null);
+const autoPaired = id => Object.hasOwn(configuredPeers,id) && !originalHttpPeers.has(id);
+// The persistent registry remains editable. Operational readers use current
+// Serve reports for automatic pairs, including when a route has disappeared.
+async function routingRegistry() {
+  const registry = await readRegistry();
+  const apps = registry.apps.map(app => {
+    if (!app.installs?.some(install => autoPaired(install.device))) return app;
+    const name = folderOf(app) || app.id;
+    const installs = app.installs.map(install => autoPaired(install.device)
+      ? {...install,url:verifiedServices[install.device]?.[name] || ''} : install);
+    return {...app,installs};
+  });
+  return {...registry,apps};
+}
 const setupState = Object.create(null);
 const visibleHubs = Object.create(null);
 const localDevice = selfDevice;
@@ -446,12 +462,14 @@ async function preparePeer(target) {
     if (ack.proof !== createHash('sha256').update(challenge).digest('hex'))
       throw new Error('Destination did not verify the shared transfer credential');
     const deadline = Date.now()+120000;
+    let waiting;
     do {
       await new Promise(resolve => setTimeout(resolve,750));
-      identity = await identify().catch(() => null);
+      identity = await identify().catch(error => { waiting = error.message; return null; });
       if (identity?.instance !== prior && identity?.device === target && identity.dns === remote.dns &&
           identity.runtimeReady && identity.runtimeConfigured) break;
-      if (Date.now() >= deadline) throw new Error('Destination configuration saved; its supervised Hub has not restarted with a ready runner and data home');
+      if (identity) waiting = identity.instance === prior ? 'previous instance still answering' : 'replacement instance failed identity or runtime readiness';
+      if (Date.now() >= deadline) throw new Error('Destination configuration saved; waiting for its supervised Hub: '+waiting);
     } while (true);
   }
   if (!identity.runtimeReady) throw new Error('Destination runner or data home failed readiness; check its service and repository access');
@@ -470,13 +488,13 @@ async function preparePeer(target) {
 }
 async function completePeerSetup(target) {
   const here = await localDevice();
-  const setup = {device:target,services:peerServices[target]};
   checkEnrollment(here);
   const remote = await requestTransfer(target,'enroll-lyra',{device:target});
   if (remote.device !== target) throw new Error('Remote Lyra enrollment identity disagrees');
   if (!remote.enrolled) throw new Error('Remote Lyra enrollment was not verified');
   enrollLyra(here);
-  return setup;
+  if (!verifiedServices[target]) throw new Error('Peer routes changed during setup; retry discovery');
+  return {device:target,services:verifiedServices[target],lyraInstalled:remote.lyraInstalled};
 }
 function checkEnrollment(device) {
   if (!runner || device !== directorDevice)
@@ -503,10 +521,26 @@ function isPeerHub(url,dns) {
   return url.protocol === 'https:' && url.hostname === dns && validMount(url.pathname) &&
     !url.username && !url.password && !url.search && !url.hash;
 }
-async function discoverPeerRoutes(id, publish) {
+function forgetRoutes(id,error) {
+  delete verifiedServices[id];
+  if (autoPaired(id)) delete visibleHubs[id];
+  peerServices[id] = manualServices[id] || {};
+  if (setupState[id] || autoPaired(id)) setupState[id] = {verified:false,error};
+}
+const routeRequests = new Map();
+function discoverPeerRoutes(id,publish) {
+  const previous = routeRequests.get(id) || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => readPeerRoutes(id,publish)).catch(error => {
+    forgetRoutes(id,error.message);
+    throw error;
+  }).finally(() => { if (routeRequests.get(id) === next) routeRequests.delete(id); });
+  routeRequests.set(id,next);
+  return next;
+}
+async function readPeerRoutes(id, publish) {
   const report = await requestTransfer(id, 'routes', {publish});
   const device = (await tailscale()).devices.find(d => !d.self && d.id === id);
-  if (!device?.dns || report.device !== id || report.dns !== device.dns)
+  if (!device?.online || !device.dns || report.device !== id || report.dns !== device.dns)
     throw new Error('Remote Atlas identity disagrees with Tailscale');
   const discovered = Object.create(null);
   for (const [name, address] of Object.entries(report.services)) {
@@ -516,17 +550,19 @@ async function discoverPeerRoutes(id, publish) {
         url.search || url.hash) throw new Error('Invalid published Atlas route');
     discovered[name] = url.href;
   }
-  peerServices[id] = {...configuredPeers[id]?.services, ...discovered};
+  if (autoPaired(id) && !discovered.atlas) throw new Error('Peer no longer reports a private Atlas Hub route');
+  verifiedServices[id] = discovered;
+  peerServices[id] = originalHttpPeers.has(id) ? {...manualServices[id],...discovered} : discovered;
   if (discovered.atlas) visibleHubs[id] = discovered.atlas;
-  setupState[id] = {verified:true, hub:peerServices[id].atlas || null};
-  return {device:id, runtimeReady:report.runtimeReady === true, services:peerServices[id]};
+  setupState[id] = {verified:true, hub:discovered.atlas || null};
+  return {device:id, runtimeReady:report.runtimeReady === true, services:discovered};
 }
 let runnerReady = false;
 const activating = new Set();
 const ownerLedger = directorPeers.length && homeReady ? appOwnerLedger(path.join(home.folderFor('atlas'),'app-owners.json')) : null;
 const appIntegration = directorPeers.length ? createAppIntegration({
   director, request:(...args) => directorTransport.request(...args), ledger:ownerLedger, device:localDevice,
-  registry:readRegistry, peerServices, port:() => server.address().port, records:() => transfers.records(), activating,
+  registry:routingRegistry, peerServices, port:() => server.address().port, records:() => transfers.records(), activating,
 }) : null;
 const secrets = createSecrets();
 const transferData = createTransferData({
@@ -623,10 +659,16 @@ async function requestTransfer(id, op, record) {
     const registry = record.app === 'lyra' ? { apps: shippedApps } : await readRegistry();
     const here = await localDevice();
     const destination = {[record.app]:{phase:'away',to:id}};
-    if (!localDirectory(registry, here, PORT, destination, {[id]:configuredPeers[id]?.services})[record.app])
-      await discoverPeerRoutes(id,record.app);
-    const announced = localDirectory(registry, here, PORT, destination, peerServices);
-    if (!announced[record.app]) throw new Error('Missing discovery URL for ' + record.app + ' on ' + id);
+    const publish = ['athena','lyra'].includes(record.app) ? record.app : undefined;
+    let address;
+    if (autoPaired(id)) {
+      const report = await discoverPeerRoutes(id,publish);
+      address = report.services[record.app];
+    } else {
+      address = localDirectory(registry, here, PORT, destination, {[id]:configuredPeers[id]?.services})[record.app];
+      if (!address) address = (await discoverPeerRoutes(id,publish)).services[record.app];
+    }
+    if (!address) throw new Error('Missing discovery URL for ' + record.app + ' on ' + id);
     const installs = registry.apps.find(app => folderOf(app) === record.app)?.installs || [];
     for (const other of new Set([...peerIds(), ...installs.map(i => i.device)])) {
       if (other === here || other === id) continue;
@@ -636,8 +678,9 @@ async function requestTransfer(id, op, record) {
   }
   if (!httpPeers().includes(id)) return sshTransfer(sshPeers.get(id), await localDevice(), op, record);
   const peer = configuredPeers[id];
+  const readRoutes = op === 'routes' && !record.publish;
   const result = await verifiedPeerFetch(hubEndpoint(peer.url,'api/handovers/peer/'+op), {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'instances' ? 10000 : ['status','lyra-health'].includes(op) ? 3500 : 180000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(op === 'instances' || readRoutes ? 10000 : ['status','lyra-health'].includes(op) ? 3500 : 180000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peerToken(peer), 'X-Atlas-Device': await localDevice() },
     body: JSON.stringify(record),
   });
@@ -680,7 +723,8 @@ async function handoverState() {
   const lyraState = lyraManaged ? await lyraRouteState() : null;
   if (lyraState) owners.lyra = lyraState.owner;
   const destinations = [...new Set([...peerIds(),...directorPeers])].filter(id => id !== device);
-  return { device, peers: destinations, records, services: peerServices, setup:setupState, eligible, blockers, owners, lyra: lyraState };
+  return { device, peers: destinations, records, services: verifiedServices, manualServices, autoPaired:destinations.filter(autoPaired),
+    setup:setupState, eligible, blockers, owners, lyra: lyraState };
 }
 
 async function localLyraHealth() {
@@ -1073,7 +1117,7 @@ async function probe(url) {
 }
 
 const probes = cached(20_000, async () => {
-  const reg = await readRegistry();
+  const reg = await routingRegistry();
   const here = await selfDevice();
   const jobs = reg.apps.flatMap((a) => (a.installs || []).filter((i) => serviceUrl(i.url, i.device !== here)).map(async (i) => [installKey(a.id, i.device), await probe(i.url)]));
   const out = Object.fromEntries(await Promise.all(jobs));
@@ -1106,7 +1150,7 @@ const localInstances = cached(5000, async () => {
 const rememberedInstalls = new Map();
 const dashboardInstances = cached(20000, async () => {
   const [registry, here, local] = await Promise.all([readRegistry(), selfDevice(), localInstances(true)]);
-  return collectInstances({ registry, here, peers: peerIds(), services: peerServices, remembered: rememberedInstalls,
+  return collectInstances({ registry, here, peers: peerIds(), services: peerServices, autoPaired, remembered: rememberedInstalls,
     request: id => requestTransfer(id, 'instances', {}),
     inspectLocal: (app, i) => local[installKey(app.id, i.device)] });
 });
@@ -1632,14 +1676,14 @@ async function handle(req, res) {
     if (lyraManaged) return discoveryRoute(req, res, p, async () => {
       const apps = p === '/api/discovery/lyra' ? {} : appIntegration
         ? (await appIntegration.routes.directory().catch(() => ({ apps: {} }))).apps
-        : localDirectory(await readRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
+        : localDirectory(await routingRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
       delete apps.lyra;
       if ((await lyraRouteState()).url) apps.lyra = 'http://127.0.0.1:' + server.address().port + '/api/apps/lyra/';
       return { apps, cached: false };
     });
     if (appIntegration) return discoveryRoute(req,res,p,appIntegration.routes.directory);
     return discoveryRoute(req, res, p, async () => ({
-      apps: localDirectory(await readRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
+      apps: localDirectory(await routingRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
     }));
   }
 
@@ -1696,9 +1740,13 @@ async function handle(req, res) {
             });
             await provisionPeerRuntime({data,root:ROOT,repo:PROJECT_REPO,configuredHome:HOME_REPO,homeDir:HOME_DIR,
               config,source:id,device:local.device,contract:msg.contract,serviceUnit:unit});
-            const restart = () => setImmediate(() => shutdown(RESTART_CODE,'peer setup'));
+            const restart = () => {
+              res.off('finish',restart);
+              res.off('close',restart);
+              setImmediate(() => shutdown(RESTART_CODE,'peer setup'));
+            };
             if (res.destroyed) restart();
-            else res.once('close',restart);
+            else res.once('finish',restart).once('close',restart);
             return send(res,200,{proof:createHash('sha256').update(decoded.bootstrap).digest('hex')});
           } catch (error) { provisioning = false; throw error; }
         }
@@ -1725,7 +1773,7 @@ async function handle(req, res) {
           if (!runnerReady || !homeReady) throw new Error('Destination runner and shared data home must be ready');
           enrollLyra(message.device);
           await discoverPeerRoutes(id);
-          return send(res,200,{device:message.device,enrolled:true});
+          return send(res,200,{device:message.device,enrolled:true,lyraInstalled:Boolean(localManifest({path:'apps/lyra'}))});
         }
         if (peerRoute[1] === 'routes') {
           if (message.publish && !['athena','lyra'].includes(message.publish)) throw new Error('Unsupported peer service');
@@ -1787,8 +1835,8 @@ async function handle(req, res) {
         if (!(await tailscale(true)).devices.some(d => !d.self && d.online && d.id === target))
           throw new Error('Choose an online Tailscale peer');
         try {
-          const setup = await setupPeer(target);
-          if (home && localManifest({path:'apps/lyra'})) {
+          const {lyraInstalled,...setup} = await setupPeer(target);
+          if (lyraInstalled !== false && home && localManifest({path:'apps/lyra'})) {
             try {
               const adoption = await adoptExistingLyra(undefined,true);
               if (adoption) setup.adoption = adoption;
@@ -1863,6 +1911,7 @@ async function handle(req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
+    if (force) await refreshRoutes(true);
     if (force && lyraNavigation) await refreshLyraNavigation();
     const [registry, live, runningInstances] = await Promise.all([
       readRegistry().catch(error => {
@@ -2105,27 +2154,24 @@ async function startRunner() {
   setTimeout(deployAll, 60_000).unref();
 }
 
+const refreshRoutes = cached(60000,async () => {
+  const network = await tailscale(true);
+  const online = new Set(network.devices.filter(d => network.running && d.online && !d.self).map(d => d.id));
+  for (const id of Object.keys(visibleHubs)) if (!online.has(id)) delete visibleHubs[id];
+  const registry = await store.read().catch(() => ({}));
+  const installs = registry.apps?.filter(app => folderOf(app) === 'atlas').flatMap(app => app.installs || []) || [];
+  await Promise.all(network.devices.filter(d => online.has(d.id) && !autoPaired(d.id)).map(async d => {
+    const candidates = [configuredPeers[d.id]?.url,peerServices[d.id]?.atlas,
+      ...installs.filter(i => i.device === d.id).map(i => i.url)].filter(Boolean);
+    visibleHubs[d.id] = await locateHub(d,candidates);
+  }));
+  await Promise.allSettled(peerIds().map(async id => {
+    if (online.has(id)) await discoverPeerRoutes(id);
+    else forgetRoutes(id,'Peer offline');
+  }));
+  return true;
+});
 server.listen(PORT, '127.0.0.1', () => {
-  const refreshRoutes = cached(60000,async () => {
-    const network = await tailscale();
-    if (!network.running) return;
-    const registry = await store.read().catch(() => ({}));
-    const installs = registry.apps?.filter(app => folderOf(app) === 'atlas').flatMap(app => app.installs || []) || [];
-    await Promise.all(network.devices.filter(d => !d.self && d.online).map(async d => {
-      const candidates = [configuredPeers[d.id]?.url,peerServices[d.id]?.atlas,
-        ...installs.filter(i => i.device === d.id).map(i => i.url)].filter(Boolean);
-      visibleHubs[d.id] = await locateHub(d,candidates);
-    }));
-    await Promise.allSettled(peerIds().map(async id => {
-      const online = network.devices.some(d => !d.self && d.online && d.id === id);
-      if (online) {
-        try { await discoverPeerRoutes(id); return; } catch {}
-      }
-      peerServices[id] = {...configuredPeers[id]?.services};
-      if (setupState[id]?.verified) setupState[id] = {verified:false,error:online ? 'Cannot verify peer routes' : 'Peer offline'};
-    }));
-    return true;
-  });
   refreshRoutes().catch(() => {});
   setInterval(() => refreshRoutes().catch(() => {}),60000).unref();
   const credentialFile = path.join(DATA,'handover-loopback.json');
