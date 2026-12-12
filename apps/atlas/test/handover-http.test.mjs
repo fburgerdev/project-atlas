@@ -431,7 +431,8 @@ for (const paired of [false, true]) test(paired
     assert.equal((await context({Origin:urls.b})).status,403);
     const matches = (await ready(await context())).results;
     assert.deepEqual(matches.map(n=>n.path),['Core/Fixture.md']);
-    assert.ok(matches[0].snippet.includes('workshop'));
+    assert.deepEqual(matches[0].snippet,{line:1,text:'Revised workshop details'});
+    for (const layer of ['Core','Threads']) await fs.unlink(path.join(notes,layer,'Fixture.md'));
     assert.equal(matches[0].text,undefined);
     assert.equal((await ready(await fetch(route+'revision'))).revision,current.sha);
     assert.ok((await ready(await fetch(route+'diff?from='+initial.sha+'&to='+current.sha))).changes.some(c=>c.record.id==='one'));
