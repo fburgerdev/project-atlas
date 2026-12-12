@@ -8,7 +8,7 @@ import { createServer } from '../server.mjs';
 import { createServer as agoraServer } from '../../agora/server.mjs';
 import { waitingServer } from '../../athena/lib/http.mjs';
 import { treeStore } from '../../athena/lib/tree.mjs';
-import { assignEntries } from '../lib/sources.mjs';
+import { assignEntries, atlasSources } from '../lib/sources.mjs';
 
 async function listen(t, server) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -134,4 +134,25 @@ test('generic workflow depth, ambiguous labels, independent guests and explicit 
   assert.deepEqual(assignments({ title: 'North Park or Park', project: 'Orders' }), { athena: 'c' });
   assert.deepEqual(assignments({ title: 'Robin', guests: ['a@example.org', 'b@example.org'] }), { agora: ['a', 'b'] });
   assert.deepEqual(assignments({ title: 'North Park', assignments: { athena: 'p' } }), { athena: 'p' });
+});
+
+test('calendar participant matching uses one directory at a time under the legacy agora key', async () => {
+  const apps = { agora: 'http://agora.test/', hermes: 'http://hermes.test/' };
+  const lookup = atlasSources('http://atlas.test/', async (_id, url) => {
+    if (url.pathname === '/api/discovery') return Response.json({ apps });
+    if (url.pathname !== '/api/hierarchy') return new Response(null, { status: 404 });
+    const id = url.hostname === 'hermes.test' ? 'contact' : 'vault-person';
+    return Response.json({ nodes: [{ id, type: 'person', title: 'Sam', emails: ['sam@example.org'] }] });
+  });
+  const event = { title: 'Visit', guests: ['sam@example.org'] };
+  const participants = async () => assignEntries([event], await lookup(true))[0].assignments;
+  assert.deepEqual(await participants(), { agora: 'contact' });
+  delete apps.agora;
+  assert.deepEqual(await participants(), { agora: 'contact' });
+  delete apps.hermes;
+  apps.agora = 'http://agora.test/';
+  assert.deepEqual(await participants(), { agora: 'vault-person' });
+  delete apps.agora;
+  assert.deepEqual(await participants(), {});
+  assert.equal(event.assignments, undefined, 'matching a guest leaves the stored event untouched');
 });

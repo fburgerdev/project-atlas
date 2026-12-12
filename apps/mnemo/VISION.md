@@ -14,6 +14,10 @@ For example, suppose I abandon a public launch because too few volunteers are av
 
 Mnemo keeps the record coherent. If two accounts disagree about what I decided, Mnemo can ask which one is current. If my recent choices appear to conflict with a principle I hold, Hestia decides whether to challenge me about that pattern.
 
+## Shared company knowledge
+
+With [Agora](../agora/VISION.md) enabled, what Hestia can use depends on whose question it is answering. The same document permissions apply to search results, project context, earlier versions and summaries. A restricted document can be acknowledged without revealing its contents. A complete recovery snapshot needs separate protection from everyday employee access.
+
 ## If Atlas stopped working tomorrow
 
 I want one understandable snapshot of the knowledge distributed across Atlas. I will rarely browse it myself. I should be able to give **Echo** to another AI, continue my work and eventually build a different system around it. The reader should be able to find my current direction, understand why it changed, trace the supporting evidence and work out what remains to be done without running Atlas.

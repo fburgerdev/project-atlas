@@ -22,6 +22,10 @@ I click **Send** here for outgoing messages. [Hermes](../hermes/VISION.md) handl
 
 I can tell Hestia to create a project or move it to another area. [Athena](../athena/VISION.md) applies my decision to the tree. When Athena needs clarification, Hestia shows the question in context and returns my answer. Reordering the inbox for today is independent of reordering the tree.
 
+## Working with colleagues
+
+With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a separate task, include relevant context and answer a colleague’s questions without giving them my whole thread. Hestia uses the permissions of the person it is helping. See [the delegation example](../../docs/architecture/interactions.md#working-together-through-agora).
+
 ## When the calendar changes
 
 A confirmed meeting goes straight onto my calendar. For proposed times I see each reply and click **Choose & Send** once to book the slot and send the reply. Hestia warns about tentative overlaps without blocking those slots, tells me when a meeting is cancelled and flags an overloaded day. If a Friday deadline will take four hours of work, Hestia brings that to me and leaves the calendar alone. See [how Chronos keeps the calendar current](../../docs/architecture/interactions.md#keeping-the-calendar-current).

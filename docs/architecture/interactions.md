@@ -213,3 +213,60 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 1. Receive three proposed slots, one overlapping a tentative event. Select that slot despite the warning. Simulate a lost delivery response and retry. Expect one booking, one displayed reply delivered through Hermes and zero guest invitations. Confirm a guest invitation separately and expect one Chronos delivery.
 2. Replay confirmation and cancellation evidence from mail and Google in different orders. Keep the cancelled entry off the calendar, preserve another appointment with the same title and surface the cancellation once in Hestia.
 3. Add a Friday deadline and then a four-hour estimate. Expect one deadline, a workload prompt and no reserved work block. Check that the deadline stays visible without the follow-up filter.
+
+## Working together through Agora
+
+**Decided on 12 December 2026.** [Agora](../../apps/agora/VISION.md) is optional. In a team workspace everyone works through a personal Hestia inbox. Company records stay with the app responsible for them. Agora keeps the relationships between those records, employees and roles. **The current directory does not enforce this design.** Keep Agora out of routine personal workflows.
+
+### What the other apps need from Agora
+
+These are intended operations. There are no corresponding team endpoints yet.
+
+| Interaction | What the caller needs | What stays with the caller |
+| --- | --- | --- |
+| Join the workspace | The sole administrator invites an employee, associates their GitHub account and assigns one or more roles through Hestia. Resolve the specific person and roles before changing access. | Hestia owns the conversation. A matching name in Hermes or a calendar entry cannot establish identity. |
+| Find my work | Given a workspace and employee, identify the records for which that person is responsible. Each task has exactly one owner even if the owner holds several roles. | Athena keeps the task, workflow position and progress. Hestia shows the responsible person their inbox. |
+| Read or act | Given the employee, requested action and resource, determine whether any role permits that action. Apply the result before giving content to a person or an agent. | Mnemo keeps notes, Ktesios keeps files, Hermes keeps correspondence, Chronos keeps appointments and Hestia keeps threads. Each app still applies its own rules, including send confirmation. |
+| Delegate or clarify | Identify the delegated task and its current owner, then move responsibility to the next individual. Replaying a request must preserve one assignment and one task. | Hestia presents the question and reply. Athena tracks the separate task. The original conversation remains with its author. |
+
+### A document inside a restricted folder
+
+The administrator configures folder and document rules by role. For a given action, apply inherited rules and more specific exceptions **within each role**. Then allow the action if any of the person’s roles grants it. Someone may be told that restricted information exists. That alone gives no access to the contents.
+
+| Resource | Sales role | Finance role | Person with both roles |
+| --- | --- | --- | --- |
+| Customer folder | Allow | Restrict | Allow |
+| Visit notes | Inherit allow | Inherit restriction | Allow |
+| Margin analysis | Explicitly restrict | Explicitly allow | Allow |
+| Management assessment | Explicitly restrict | Inherit restriction | Restrict |
+
+**Future check.** Remove the Finance role. The same person can still read the visit notes. The margin analysis must disappear from the content they can retrieve, including excerpts in search results, project context, historical versions and new model inputs. Recheck access when a queued job resumes. A shared Echo snapshot or a link to a file must never become an alternate route to restricted contents.
+
+### A handoff that needs clarification
+
+1. Max keeps his original task and thread. He delegates a separate inspection to Anna. Hestia offers optional context. Anna gets the inspection in her inbox.
+2. Anna sends the inspection back with a question. Max owns it while he clarifies it. Anna’s question remains attached to that inspection.
+3. Max answers. The inspection returns to Anna with the answer. A second round follows the same path. A retry of an earlier request must neither duplicate the inspection nor reverse a later handoff.
+
+**Assignment preference.** Automatic selection with an optional decision by the role lead is the leading proposal. The default has not been settled.
+
+### Workspace transitions
+
+| Event | Required behavior |
+| --- | --- |
+| Enable Agora | Establish exactly one administrator. Assign existing combined inbox threads to that person. Employees sign in for their individual views. |
+| Lose contact with an enabled Agora | Pause operations that require Agora until it recovers. Keep inboxes separate. A failed discovery request or device handover cannot authorize a mode change. |
+| Administrator explicitly disables Agora | Merge the inboxes and stop requiring employee sign-in. Retain the information, assignments and access rules unless explicitly purged. Existing restrictions are inactive in this mode. |
+| Enable it again | Put the combined inbox under the administrator. Preserve prior records without silently restoring earlier inbox ownership. |
+
+**Future check.** Start with two employees and distinct inboxes. Disconnect Agora, restart Hestia and try to open an assigned task. Expect a pause with no combined inbox. Reconnect and verify the original views. Then explicitly disable and re-enable Agora. Verify one combined inbox during the disabled period, one administrator afterwards and no lost history.
+
+### Current code and implementation gaps
+
+- [Agora](../../apps/agora/server.mjs) exposes `GET /api/health` and local `GET /api/hierarchy`. The latter returns `{nodes}` from the [people index parser](../../apps/hermes/lib/contacts.mjs). The [inspector](../../apps/agora/inspector.mjs) shows contact groups. Employee invitations, roles, status, permissions, assignments and the administration graph still need implementation.
+- [Chronos](../../apps/chronos/lib/sources.mjs) prefers Hermes for participants and falls back to Agora when Hermes is absent from discovery. Its historical `assignments.agora` key can identify multiple contacts. It cannot establish an employee’s identity, authority or task ownership.
+- [Hestia](../../apps/hestia/server/index.js) returns the shared [thread list](../../apps/hestia/server/store.js) from `GET /api/state`. Search, direct thread reads, background jobs and inbox updates all need employee context. The current spin-off copies a thread. Cross-person delegation needs a separate operation. [Thread transcripts](../../apps/hestia/server/threadexport.js) assume a single human author. The [Echo export](../../apps/hestia/server/echo.js) identifies user turns without a workspace employee ID.
+- [Athena’s tree API](../../apps/athena/lib/http.mjs) exposes workflow nodes and revisions. The [tree editor](../../apps/athena/lib/tree.mjs) has no Agora assignment exchange. [Mnemo queries](../../apps/mnemo/server.mjs), [Echo publication](../../apps/atlas/echo-publish.mjs) and [Ktesios file access](../../apps/ktesios/README.md) need a consistent policy for direct and derived content. Existing device or owner checks cannot express employee roles.
+- [Atlas handover](../../apps/atlas/transfer-contracts.mjs) names an Agora data directory. When employee state is introduced, verify that the mode, administrator, rules and assignments survive restart, backup and moving the service to another device.
+
+**Evidence today.** [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The team scenarios above are acceptance checks for future implementation.

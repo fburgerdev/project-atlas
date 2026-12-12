@@ -11,6 +11,10 @@ I open Atlas to set up a workspace, install an app, hand it over to another devi
 - On Laptop and Hub, I can keep using the same local bookmark for a managed web app after handover. Atlas handles the private connection to the device running it.
 - When a remote app is unreachable, its usual address tells me which app cannot be reached. Give a likely reason when there is evidence and a direct link to investigate in this workspace’s Atlas.
 
+## When the workspace has a team
+
+[Agora](../agora/VISION.md) is optional. If it is enabled, losing the connection to it pauses work that requires its access decisions. Only an explicit administrator action can switch back to a combined inbox without employee sign-in. That choice belongs to the workspace and must survive an app handover.
+
 ## A broken connection
 
 Hestia is running on Hub. I open its usual address on Laptop while Laptop cannot reach Hub. An example of useful wording is “Can’t reach Hestia. This laptop couldn’t connect to Hub.” The page offers **Investigate in Atlas**. If Atlas only knows that Hestia failed to respond, it should say that much. A failed request alone cannot establish that Hub is offline.

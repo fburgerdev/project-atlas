@@ -28,6 +28,8 @@ Athena keeps the task and its due date. [Chronos](../chronos/VISION.md) shows th
 
 The workspace selects the workflow. Personal GTD can leave the next step undecided. An Oater process can prescribe a sequence of cards and advance to the next existing card when the previous one is complete. Each workflow defines its own hierarchy, order and transition rules. Personal GTD conventions belong in the personal workflow.
 
+In a team workspace Athena keeps the work and its progress. [Agora](../agora/VISION.md) links each task to one person. Returning a delegated task for clarification changes who is responsible while preserving the task and its history.
+
 ## When I open Athena
 
 I want a readable graph of the whole tree. Colour should help me see which work belongs together and where each item sits. I also open Athena to adjust settings, diagnose errors, repair the tree and improve the workflow. Routine work should remain possible through Hestia.

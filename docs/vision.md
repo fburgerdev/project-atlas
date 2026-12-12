@@ -34,6 +34,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Chronos](../apps/chronos/VISION.md) keeps my fixed commitments, deadlines, travel and events I might attend in view. Hestia helps me decide what to do with my time. I confirm calendar invitations in Hestia and Chronos sends them.
 
+[Agora](../apps/agora/VISION.md) is optional for teams. It connects each piece of work to one responsible person and determines access across apps. Everyone works through their own Hestia inbox using the company knowledge their roles permit.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.
