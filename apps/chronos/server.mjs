@@ -63,21 +63,6 @@ export function createServer(opts = {}) {
   const atlas = opts.atlas || atlasBase();
   const inspector = createInspector({catalog, directory:dir, children:parent=>children(service,parent)});
   const tracedFetch = (id,url,init) => inspector.outgoing(id,()=>fetch(url,init));
-  async function writeCalendar(body) {
-    const origin = new URL(process.env.HESTIA_URL || 'http://127.0.0.1:4317');
-    if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))
-      throw fail(503, 'Local Hestia writer required');
-    const token = await secret();
-    if (!token) throw fail(503, 'Vault writer credential unavailable');
-    const res = await tracedFetch('write',new URL('/api/chronos/calendar-write', origin), {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(90000),
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw fail(res.status, 'Hestia calendar write failed');
-  }
   const service = calendarService({
     dir,
     core,
@@ -86,7 +71,7 @@ export function createServer(opts = {}) {
       const id = {GET:item?'read':'list',POST:'create',PATCH:'update',DELETE:'delete'}[init.method];
       return tracedFetch(id,url,init);
     },()=>accessToken('google',(url,init)=>tracedFetch('renew',url,init))),
-    writeCalendar: opts.writeCalendar || writeCalendar,
+    writeCalendar: opts.writeCalendar,
     atlas,
     lookups: opts.lookups || atlasSources(atlas,tracedFetch),
   });

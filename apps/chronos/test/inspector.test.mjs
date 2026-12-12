@@ -17,7 +17,7 @@ test('calendar handlers and peer clients have directed map operations',()=>{
   group('hestia','chronos','POST','/api/refresh /api/mutate');
   group('atlas','chronos','GET','/api/health');
   group('calendar','chronos','POST','/api/view/refresh');
-  group('chronos','hestia','POST','/api/chronos/calendar-write');
+  group('chronos','hermes','GET','/api/hierarchy');
   group('chronos','athena','GET','/api/trees /api/trees/:workflow');
   group('chronos','atlas','GET','/api/discovery');
   group('chronos','agora','GET','/api/hierarchy');

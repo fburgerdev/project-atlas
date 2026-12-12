@@ -35,7 +35,7 @@ reason,commands?,query?,question?}. For missing evidence request a short targete
 before asking Florian. Commands are add(type,title,parent), rename(id,title), move(id,parent,index),
 transition(id,state,condition), remove(id). Apply only the minimal warranted changes.`;
 
-export function echoClient({ get, atlas, mnemo, model = codex }) {
+export function echoClient({ sources, get, atlas, mnemo, model = codex }) {
   async function boundary() {
     const {revision} = await get(atlas,'/api/echo/revision');
     if (typeof revision !== 'string' || !revision) throw Error('Missing published Echo revision');
@@ -52,6 +52,7 @@ export function echoClient({ get, atlas, mnemo, model = codex }) {
     for (const {op,record} of page.changes) {
       if (op === 'delete') continue;
       if (!['add','edit'].includes(op) || !record?.id) throw Error('Malformed Echo change');
+      if (sources && !sources.includes(record.source)) continue;
       records.push({...record, version:to});
     }
     return {cursor:to, records, nextCursor:page.nextCursor};

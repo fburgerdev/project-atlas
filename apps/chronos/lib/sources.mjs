@@ -17,7 +17,10 @@ async function athenaNodes(base, request) {
     throw new Error('Invalid Athena workflows');
   return (await Promise.all(workflows.map(async workflow => {
     const tree = await get(base, '/api/trees/' + workflow,'tree',request);
-    return tree.nodes.map(({ id, title, type, parent }) => ({ id, parentId: parent ?? null, title, type, workflow }));
+    return tree.nodes.map(({ id, title, type, parent, state, details, archived }) => ({
+      id, parentId: parent ?? null, title, type, workflow,
+      ...(type === 'waiting-for' && {state, details, archived}),
+    }));
   }))).flat();
 }
 
@@ -56,6 +59,8 @@ export function atlasSources(atlas = atlasBase(), request = (_id,url,init)=>fetc
     } catch (e) {
       return Object.fromEntries(sourceNames.map(name => [name, { ...snapshot[name], error: 'Atlas discovery: ' + e.message }]));
     }
+    // Retain the assignment key used by existing rows and saved filters.
+    if (apps.hermes) apps = { ...apps, agora: apps.hermes };
     return Object.fromEntries(await Promise.all(sourceNames.map(async name => {
       if (!Object.hasOwn(apps, name)) {
         locations.delete(name);
@@ -64,7 +69,7 @@ export function atlasSources(atlas = atlasBase(), request = (_id,url,init)=>fetc
       const previous = locations.get(name) === apps[name] ? snapshot[name] : empty();
       locations.set(name, apps[name]);
       try {
-        const nodes = validate(name === 'athena' ? await athenaNodes(apps[name],request) : (await get(apps[name], '/api/hierarchy','people',request)).nodes);
+        const nodes = validate(name === 'athena' ? await athenaNodes(apps[name],request) : (await get(apps[name], '/api/hierarchy',apps.hermes ? 'contacts' : 'people',request)).nodes);
         return [name, { enabled: true, nodes, refreshedAt: new Date().toISOString(), error: null, manageUrl }];
       } catch (e) {
         return [name, { ...previous, enabled: true, error: e.message }];
@@ -99,7 +104,11 @@ function hierarchy(nodes) {
       labels.get(label).push(n.id);
     }
   }
-  const within = (id, parent) => id === parent || ancestors.get(id)?.has(parent);
+  const canonical = new Map(nodes.flatMap(node => (node.previousIds || []).map(id => [id,node.id])));
+  const within = (id, parent) => {
+    const current = canonical.get(id) || id;
+    return current === parent || ancestors.get(current)?.has(parent);
+  };
   function match(entry, source) {
     const project = String(entry.project || '').split('|')[0].replace(/^\[\[|\]\]$/g, '');
     const anchors = source === 'athena' ? labels.get(tokens(project)) || [] : [];

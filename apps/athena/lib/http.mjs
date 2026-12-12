@@ -67,7 +67,7 @@ export function waitingServer(service, trees, dashboard, inspector) {
       if (dashboardRoute && req.method === 'GET' && pathname === '/api/dashboard') return json(200, await dashboard.read());
       if (dashboardRoute && req.method === 'POST' && pathname === '/api/dashboard/refresh') return json(200, await dashboard.refresh());
       if (req.method === 'POST' && pathname === '/api/echo/wake') {
-        await service.round();
+        // The owner polls the published revision on its own clock.
         return json(200, { ok:true });
       }
       if (req.method === 'GET' && pathname === '/api/waiting/work') {

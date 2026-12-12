@@ -25,6 +25,15 @@ export function committedRecords() {
     const artifacts = store.listArtifacts(thread.id);
     const ownEdit = v => v.by === 'you' && (!thread.spunFrom || v.ts >= thread.createdAt);
     if (!messages.some(visibleUserTurn) && !thread.notes?.text && !artifacts.some(a => a.versions.some(ownEdit))) continue;
+    for (const artifact of artifacts) {
+      const version = artifact.versions.at(-1);
+      if (!version || (thread.spunFrom && version.ts < thread.createdAt)) continue;
+      const name = redact(artifact.name);
+      if (name !== artifact.name) continue;
+      add('artifact:' + createHash('sha256').update(name).digest('hex'), 'artifact', 'system', name, version.ts, {
+        name, version:version.v, working:'/api/threads/' + thread.id + '/artifact?' + new URLSearchParams({name})
+      });
+    }
     let previousReply;
     const replies = new Map();
     for (const m of messages) {
@@ -38,8 +47,17 @@ export function committedRecords() {
       } else if (visibleUserTurn(m)) {
         const author = m.event && !m.confirm ? 'system' : 'user';
         const reply = m.confirm?.mid ? replies.get(m.confirm.mid) : previousReply;
+        const filingContext = m.files?.length ? messages.filter(turn => visibleUserTurn(turn) &&
+          (turn.id === m.id || (turn.ts > m.ts && /ktesios|file (?:it|this|the)|abl[ae]gen|speichern/i.test(turn.text || ''))))
+          .map(turn => redact(turn.text || '')).join('\n').slice(-4000) : '';
         const text = m.text || (m.files || []).map(file => 'Attached file: ' + file.name).join('\n');
         add(m.id, 'turn', author, text, m.ts, {
+          ...(artifacts.length && {artifactThread:true,closed:thread.state === 'done'}),
+          ...(m.files?.length && {filingContext,attachments:m.files.filter(f => f.id).map(f => ({
+            id:f.id, name:redact(f.name), type:f.type, size:f.size, hash:f.hash, device:f.device,
+            summary:f.summary ? redact(f.summary) : null, summaryStatus:f.summaryStatus,
+            ...(f.location && {fileId:f.location.fileId, revision:f.location.revision})
+          }))}),
           ...(author === 'user' && reply && { replyTo: reply }),
           ...(m.confirm && { confirmation: { answer: redact(m.confirm.answer), group: redact(m.confirm.group),
             line: redact(m.confirm.line), mid: m.confirm.mid || '' } })
@@ -94,7 +112,7 @@ export function observeSaves(config) {
   };
   store.events.on('message', signal);
   store.events.on('artifacts', signal);
-  const marker = t => String(t.notes?.ts || '') + '/' + (t.card?.answer ? t.doneAt : '');
+  const marker = t => String(t.state === 'done') + JSON.stringify(t.filed || {}) + String(t.notes?.ts || '') + '/' + (t.card?.answer ? t.doneAt : '');
   const markers = new Map(store.listThreads().map(t => [t.id, marker(t)]));
   store.events.on('thread', t => {
     const next = marker(t);

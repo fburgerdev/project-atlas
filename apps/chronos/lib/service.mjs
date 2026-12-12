@@ -110,7 +110,8 @@ const applied = (e, v) => {
 };
 
 export function calendarService({ dir, core, provider, writeCalendar, lookups = async () => ({}), atlas = atlasBase() }) {
-  const file = path.join(core, 'Calendar.md'),
+  const seed = path.join(core, 'Calendar.md');
+  const file = writeCalendar ? seed : path.join(dir,'calendar.json'),
     journal = path.join(dir, 'calendar-sync.json');
   const local = {
     mnemo: { refreshedAt: null, error: null },
@@ -126,7 +127,27 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
       throw e;
     }
   }
-  const read = () => sourceText('mnemo', file);
+  async function persist(text, initial = false) {
+    const entries = document(text).entries;
+    await fs.mkdir(dir, {recursive:true});
+    const tmp = file + '.' + randomUUID();
+    await fs.writeFile(tmp, JSON.stringify({text, entries}), {mode:0o600});
+    if (!initial) return fs.rename(tmp,file);
+    try { await fs.link(tmp,file); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    finally { await fs.unlink(tmp); }
+  }
+  async function read() {
+    if (writeCalendar) return sourceText('mnemo',file);
+    const decode = raw => JSON.parse(raw).text;
+    try { return await sourceText('mnemo',file,decode); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const text = await optional(seed, '# Calendar\n');
+      await persist(document(text).identify(), true);
+      return sourceText('mnemo',file,decode);
+    }
+  }
   let chain = Promise.resolve();
   const serial = (fn) => {
     const job = chain.then(fn);
@@ -143,7 +164,11 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
     await fs.rename(tmp, journal);
   }
   async function commitText(before, after) {
-    await writeCalendar({ beforeHash: hash(before), text: after });
+    if (writeCalendar) await writeCalendar({ beforeHash: hash(before), text: after });
+    else {
+      if (await read() !== before) throw fail(409,'Calendar changed during sync; retry');
+      await persist(after);
+    }
     if ((await read()) !== after) throw fail(503, 'Canonical write not visible yet');
   }
   async function edit(id, e, expected) {
@@ -166,9 +191,19 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
       if (!ids.has(e.id) && !s.bases[e.id] && !s.migrated?.includes(e.id))
         rows.push({ ...e, legacy: true, readOnly: true });
     if (chase) {
-      const waiting = await sourceText('waitingFor', path.join(core, 'Waiting For.md'), text => document(text, true).entries)
-        .catch(() => []);
-      rows.push(...waiting);
+      if (writeCalendar) {
+        const waiting = await sourceText('waitingFor', path.join(core, 'Waiting For.md'), text => document(text, true).entries).catch(() => []);
+        rows.push(...waiting);
+      } else {
+        const athena = (await lookups()).athena;
+        local.waitingFor = { refreshedAt: athena?.refreshedAt, error: athena?.error };
+        for (const node of athena?.nodes || []) {
+          const when = node.details?.chaseBy;
+          if (node.type !== 'waiting-for' || node.state !== 'waiting' || !when || node.archived) continue;
+          rows.push({ id:'chase-' + node.id, when, ...schedule(when), title:node.details.waitingOn || node.title,
+            person:node.details.person, kind:'task', relation:'on', readOnly:true, guests:[], project:'' });
+        }
+      }
     }
     return assignEntries(rows, await lookups(), filters);
   }
@@ -444,6 +479,7 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
       sources[name] = { ...local[name], enabled, manageUrl: manageLink(atlas, 'apps') };
     }
     for (const [name, { nodes, ...info }] of Object.entries(await lookups())) sources[name] = info;
+    if (!writeCalendar) sources.waitingFor = { ...sources.athena };
     sources.google = { enabled: provider.connected(), refreshedAt: s.googleRefreshedAt || null,
       error: s.googleError || null, manageUrl: manageLink(atlas, 'connections') };
     for (const [name, info] of Object.entries(sources))

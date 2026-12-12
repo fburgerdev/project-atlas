@@ -14,6 +14,17 @@ async function matchingNotes(io) {
     if (!identities.has(id)) identities.set(id, new Set());
     identities.get(id).add(path);
   }
+  const directory = await io.json('apps/hermes/contacts.json');
+  if (directory?.nodes) {
+    for (const person of directory.nodes) {
+      if (person.type !== 'person' || !person.aliases?.length) continue;
+      const note = 'Core/People/' + person.aliases[0] + '.md';
+      if (/[\\/]/.test(person.aliases[0]) || !(await io.text('apps/mnemo/' + note))) continue;
+      for (const alias of [...person.aliases, ...person.emails, person.title]) add(alias,note);
+      for (const phone of person.phones) add(phone + '@s.whatsapp.net',note);
+    }
+    return {match,lastRecorded};
+  }
   for (const file of await io.names('apps/mnemo/Core/People')) {
     if (!file.endsWith('.md') || /(?: Index|Community Members)\.md$/i.test(file)) continue;
     const path = 'Core/People/' + file;

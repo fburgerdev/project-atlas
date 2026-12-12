@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const peers = { hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',whatsapp:'WhatsApp',github:'GitHub' };
+const peers = { chronos:'Chronos',hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',whatsapp:'WhatsApp',github:'GitHub' };
 const operations = [];
 const routes = [];
 const workflows = {
+  chronos:'Chronos resolves local participants using Hermes contact identities and groups.',
   atlas:'Atlas probes the health endpoint before advertising Hermes as available.',
   hestia:'Hestia requests mail or chat data. Hermes checks the applicable grant, reads the source and returns the result. Hestia marks accepted handoffs and filed waiting events through separate writes.',
   athena:'Athena polls changes with a cursor, selects a published message and requests its exact evidence before updating a waiting row.',
@@ -15,6 +16,7 @@ function incoming(from, method, route, title) {
   operations.push({ id, from, to:'hermes', method, route, title, description:workflows[from], requestFields:['kind','ids','result','thread','mailbox','since','t','q','max'], responseFields:['ok','error','changes','done','failed','files','categories','connected'] });
   routes.push({ id, from, method, pattern:new RegExp('^' + route.replace(/:[a-z]+/g,'[^/]+') + '$') });
 }
+incoming('chronos','GET','/api/hierarchy','Read contact hierarchy');
 incoming('atlas','GET','/api/health','Check availability');
 incoming('operator','GET','/settings/gmail','Open Atlas Gmail settings');
 for (const [path,title] of Object.entries({state:'Read inbox state','outlook/status':'Read mailbox status','code/:id':'Read a login code','text/:id':'Read original text'})) incoming('operator','GET','/api/'+path,title);

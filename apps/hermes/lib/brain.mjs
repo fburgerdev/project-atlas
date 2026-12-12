@@ -105,7 +105,7 @@ export function notesAbout(index, names) {
   return (names || []).slice(0, 3).map((n) => `${n}: ${fieldLines(index.files?.[n])}`);
 }
 
-export function loadBrain(root) {
+export function loadBrain(root, contacts) {
   if (!root || !existsSync(path.join(root, 'Core'))) return buildIndex({});
   const core = path.join(root, 'Core');
   const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -115,6 +115,12 @@ export function loadBrain(root) {
   const goals = {};
   for (const dir of ['People', 'Organizations', 'Projects', 'Areas']) {
     for (const f of mdFiles(path.join(core, dir))) files[nameOf(f)] = read(f);
+  }
+  for (const person of contacts || []) {
+    if (person.type !== 'person') continue;
+    const name = person.aliases[0] || person.title;
+    const context = (files[name] || '').split('\n').filter(line => !/^[-*\s]*(?:e-?mail|mail|phone|last contacted|aliases?)\**:/i.test(line));
+    files[name] = ['Hermes: ' + person.id, 'Email: ' + person.emails.join(', '), 'Phone: ' + person.phones.join(', '), ...context].join('\n');
   }
   for (const f of [...projectFiles, ...areaFiles]) goals[nameOf(f)] = goalOf(files[nameOf(f)]);
   return buildIndex({

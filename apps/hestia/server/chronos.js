@@ -115,4 +115,4 @@ export async function drain(onRejected) {
     }
   }
 }
-export const filingPrompt = 'Calendar.md is managed by Chronos. For confirmed calendar rows and dates fixed in mail, read calendar_entries first, match existing entries and use calendar_file for additions, changes or deletions. Skip requests already filed. Use the original mail/message id as source. Never edit Calendar.md directly. Filing queues work until the vault writer is free. Report queued work accurately.';
+export const filingPrompt = 'Calendar.md is managed by Chronos. For confirmed calendar rows and dates fixed in mail, read calendar_entries first, match existing entries and use calendar_file for additions, changes or deletions. Skip requests already filed. Use the original mail/message id as source. Never edit Calendar.md directly. Chronos stores the calendar and retries pending sync operations. Report queued work accurately.';

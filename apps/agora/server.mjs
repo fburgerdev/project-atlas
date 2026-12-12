@@ -3,12 +3,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { peopleHierarchy, peopleIndex, readContact } from '../hermes/lib/contacts.mjs';
+export { peopleHierarchy };
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, dataChildren } from './inspector.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const key = (type, name) => type + '-' + createHash('sha256').update(name.normalize('NFC')).digest('hex').slice(0, 32);
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/inspector', ['public/inspector.html', 'text/html; charset=utf-8']],
@@ -18,53 +18,6 @@ const assets = new Map([
   ['/icon-512.png', ['public/icon-512.png', 'image/png']],
   ['/packages/lib-ui/tokens.css', ['../../packages/lib-ui/tokens.css', 'text/css']],
 ]);
-
-// The index groups actual person notes. Links in explanatory prose and roster pointers aren't people.
-async function peopleIndex(brain) {
-  const dir = path.join(brain, 'Core', 'People');
-  const [files, index] = await Promise.all([fs.readdir(dir), fs.readFile(path.join(dir, 'People Index.md'), 'utf8')]);
-  const names = new Set(files.filter(f => f.endsWith('.md')).map(f => f.slice(0, -3)));
-  const nodes = new Map();
-  let group;
-  for (const line of index.split(/\r?\n/)) {
-    const heading = /^##\s+(.+?)\s*$/.exec(line);
-    if (heading) {
-      const title = heading[1];
-      group = { id: key('group', title), type: 'group', title, parentId: null };
-      continue;
-    }
-    const link = /^\s*[-*]\s+\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(line);
-    if (!link) continue;
-    const name = link[1].replace(/^Core\/People\//, '').trim();
-    if (!names.has(name) || ['People Index', 'PBU Community Members'].includes(name)) continue;
-    const id = key('person', name), short = name.replace(/\s+\([^()]*\)$/, '');
-    const person = nodes.get(id) || { id, type: 'person', title: short, parentId: group?.id || null, parentIds: [], aliases: [name], emails: [] };
-    if (link[2] && !person.aliases.includes(link[2])) person.aliases.push(link[2]);
-    if (group && !person.parentIds.includes(group.id)) {
-      nodes.set(group.id, group);
-      person.parentId ??= group.id;
-      person.parentIds.push(group.id);
-    }
-    nodes.set(id, person);
-  }
-  return [...nodes.values()];
-}
-
-async function readContact(brain, person) {
-  const dir = path.join(brain, 'Core', 'People');
-  const note = await fs.readFile(path.join(dir, person.aliases[0] + '.md'), 'utf8');
-  // Only the person's own labelled contact field, never an address quoted in their history.
-  for (const line of note.split(/\r?\n/)) {
-    const field = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:e-?)?mail(?:\*\*)?:\s*(?:\*\*)?(.*)$/i.exec(line);
-    if (field) person.emails.push(...(field[1].match(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}/ig) || []));
-  }
-}
-
-export async function peopleHierarchy(brain) {
-  const nodes = await peopleIndex(brain);
-  await Promise.all(nodes.filter(n => n.type === 'person').map(person => readContact(brain,person)));
-  return nodes;
-}
 
 export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MNEMO_VAULT || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain'),
   directory = process.env.AGORA_DATA || path.join(os.homedir(), '.local','share','agora') } = {}) {

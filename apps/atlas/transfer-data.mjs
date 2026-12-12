@@ -10,8 +10,8 @@ import { inspect } from './guard.mjs';
 const exec = promisify(execFile);
 const limit = 16 << 20;
 const layouts = new Map([
-  ['athena', /^(waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/],
-  ['chronos', /^(entries\.json|calendar-sync\.json)$/],
+  ['athena', /^(consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/],
+  ['chronos', /^(calendar\.json|entries\.json|calendar-sync\.json)$/],
   ...['agora', 'dio', 'deadalus', 'talos'].map(app => [app, /(?!)/]),
 ]);
 export const supportsTransferData = app => layouts.has(app);

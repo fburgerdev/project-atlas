@@ -226,20 +226,8 @@ async function writeThreads(dir, changed) {
         artifactLines.push(`- "${artifact.name}" version ${version.v}, ${who}, ${dateTimeDMY(version.ts)}${sent}: \`${dest}\``);
       }
     }
-    // What Florian attached is copied next to the thread file, so the update can read it.
-    const attached = new Map();
-    for (const m of messages.slice(0, count)) {
-      for (const f of m.files || []) {
-        const src = store.uploadPath(thread.id, f.name);
-        if (!src) continue;
-        fs.mkdirSync(filesDir, { recursive: true });
-        const dest = path.join(filesDir, `attached - ${safeFileName(f.name, 120)}`);
-        fs.copyFileSync(src, dest);
-        attached.set(f.name, dest);
-      }
-    }
     const mailLines = await mailFileLines(thread, filesDir);
-    const render = (m) => `### ${speaker(m)}, ${dateTimeDMY(m.ts)}\n\n${messageText(m) || '(no text)'}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => `"${f.name}"${attached.has(f.name) ? ` at \`${attached.get(f.name)}\`` : ''}`).join(', ')}]` : ''}`;
+    const render = (m) => `### ${speaker(m)}, ${dateTimeDMY(m.ts)}\n\n${messageText(m) || '(no text)'}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => `"${f.name}"${f.id ? ' [' + f.id + '] ' + (f.summary || 'Summary unavailable') : ''}`).join(', ')}]` : ''}`;
     const upTo = messages.slice(0, count);
     let earlier = upTo.slice(0, thread.extractedCount).map(render).join('\n\n');
     if (earlier.length > 40_000) earlier = `(the beginning is cut)\n\n${earlier.slice(-40_000)}`;
@@ -661,7 +649,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       readDirs: [dir],
       // Threads/ is written by the app's export alone, and what is in Archive/ is frozen:
       // a note is moved there (git mv), never edited there.
-      protectedPaths: [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(calendar ? [brain.corePath('Calendar.md')] : [])],
+      protectedPaths: [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, brain.corePath('Calendar.md'), 'Artifacts'],
       title: `${mailOnly ? 'Gmail update' : 'Brain update'} ${dateDMY()}`,
       fake: config.fake,
       onEvent: (ev) => {

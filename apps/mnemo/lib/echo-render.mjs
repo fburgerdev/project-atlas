@@ -143,16 +143,20 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     record(rel, { content });
   }
   for (const raw of projection.records ?? []) {
-    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer'].includes(raw.kind) ||
+    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact'].includes(raw.kind) ||
         !['user', 'assistant', 'system'].includes(raw.author) || typeof raw.text !== 'string' ||
         typeof raw.id !== 'string' || !raw.id || typeof raw.threadId !== 'string' || !raw.threadId)
       throw new Error('Invalid attributed Hestia record');
     const row = { id: raw.id, source: raw.source, kind: raw.kind, author: raw.author, text: raw.text, threadId: raw.threadId };
-    for (const field of ['clarificationSource', 'clarificationId', 'question', 'choice', 'project', 'title']) {
+    for (const field of ['clarificationSource', 'clarificationId', 'question', 'choice', 'project', 'title', 'filingContext']) {
       if (typeof raw[field] === 'string') row[field] = raw[field];
     }
+    if (raw.kind === 'artifact') Object.assign(row,{name:raw.name,version:raw.version,working:raw.working});
+    if (Array.isArray(raw.attachments)) row.attachments = raw.attachments.map(file => Object.fromEntries(
+      ['id','name','type','size','hash','device','summary','summaryStatus','fileId','revision']
+        .filter(k => typeof file[k] === 'string' || (k === 'size' && Number.isSafeInteger(file[k]))).map(k => [k,file[k]])));
     if (Number.isFinite(raw.ts)) row.ts = raw.ts;
-    for (const flag of ['automated', 'generated']) if (raw[flag] === true) row[flag] = true;
+    for (const flag of ['automated', 'generated', 'artifactThread', 'closed']) if (raw[flag] === true) row[flag] = true;
     if (raw.replyTo?.author === 'assistant' && typeof raw.replyTo.text === 'string')
       row.replyTo = { id: raw.replyTo.id, author: 'assistant', text: raw.replyTo.text };
     if (raw.confirmation) {
@@ -183,7 +187,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       if (original !== rel) originalPaths.set(rel, original);
       if (isMarkdown(rel)) {
         record(rel, { content: await fs.readFile(full, 'utf8') });
-        if (original === 'Core/Calendar.md' || original.startsWith('Work/')) baselineOverlays.add(original);
+        if (original === 'Core/Calendar.md' || original.startsWith('Work/') || original.startsWith('Artifacts/')) baselineOverlays.add(original);
       }
       else if (dest.split('/')[0] === 'Files' || /\.(pdf|docx?|pptx?|xlsx?|od[tps]|csv|tsv|txt|rtf|html?|png|jpe?g|gif|webp|svg|mp[34]|mov|webm|wav|age)$/i.test(rel)) {
         if (/\.age$/i.test(rel)) {

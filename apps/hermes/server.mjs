@@ -14,9 +14,11 @@ import { fileURLToPath } from 'node:url';
 import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
 import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
+import { followEcho } from '../echo-consumers.mjs';
+import { directory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
-import { openChats, addMessage, conversationText, exactMessage, since as chatsSince, prune as pruneChats } from './lib/chats.mjs';
+import { openChats, addMessage, conversationText, exactMessage, since as chatsSince } from './lib/chats.mjs';
 import { extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import { createWhatsApp } from './lib/whatsapp.mjs';
@@ -37,6 +39,7 @@ const KEY = process.env.HERMES_KEY || '';
 
 const store = openStore(DATA);
 const chats = openChats(DATA);
+const contacts = directory(DATA, BRAIN, store, chats);
 const inspector = createInspector({ catalog, directory:DATA, children:childrenFor(async source => {
   if (source === 'whatsapp') return Object.values(chats.data.messages).map(rec => ({
     id:rec.id, chat:rec.chat, subject:chats.data.names[rec.chat] || rec.chatName || rec.chat, summary:rec.text
@@ -87,7 +90,7 @@ async function sortWhatsApp() {
   sortingChats = true;
   try {
     const ai = aiAvailable();
-    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) }, log);
+    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN, await contacts()) }, log);
   } catch (e) { log('whatsapp sorting failed:', e.message); }
   finally { sortingChats = false; }
 }
@@ -99,17 +102,20 @@ async function sync(reason) {
   syncing = (async () => {
     try {
       const ai = aiAvailable();
-      const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN) };
+      const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN, await contacts()) };
       await outlook.sync(deps);
       let r = { unread: 0, added: 0 };
       const account = await currentAccount();
-      if (account) r = await withGmail(syncScope(account), () => syncOnce(store, { ...deps, account }, log));
+      if (account) r = await withGmail(syncScope(account), async () => {
+        const scoped = await contacts.forAccount(account);
+        return syncOnce(store, { ...deps, account, brain:loadBrain(BRAIN,scoped) }, log);
+      });
       else {
         store.data.lastSync = Date.now();
         store.data.lastError = '';
         store.save();
       }
-      pruneChats(chats);
+      await contacts();
       log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
     } catch (e) {
       store.data.lastError = e.message;
@@ -160,6 +166,13 @@ export const server = http.createServer(async (req, res) => {
       (!req.headers.origin || new URL(req.headers.origin).host === req.headers.host);
     if (serviceRequest && !p.startsWith('/api/mail/') && !decodeURIComponent(p).startsWith('/api/text/wa:')) throw denied();
     if (await inspector.handle(req,res)) return;
+    if (p === '/api/hierarchy' && req.method === 'GET') {
+      const port = req.socket.localPort;
+      if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+          !['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port].includes(req.headers.host) ||
+          req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return send(res,403,{error:'Local clients only'});
+      return send(res,200,{ nodes:await contacts() });
+    }
     if (p === '/api/health') return send(res, 200, { ok: true });
     if (p.startsWith('/api/outlook/')) {
       if (p === '/api/outlook/status') return send(res, 200, outlook.status());
@@ -378,6 +391,8 @@ export const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   log(`Hermes on http://${HOST}:${PORT}/, sorting every ${EVERY_MIN} min, data in ${DATA}`);
   if (process.env.HERMES_NO_SYNC !== '1') {
+    followEcho('hermes',DATA,contacts.correct);
+    contacts().catch(error => log('Contact import:',error.message));
     whatsapp.autostart();
     sync('start');
     setInterval(() => { if (Date.now() >= nextSync) sync('timer'); sortWhatsApp(); }, 30_000);

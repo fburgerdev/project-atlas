@@ -18,7 +18,9 @@ import { registerEchoExport, observeSaves } from './echo.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as chronos from './chronos.js';
-import { writeCalendar } from './calendarwriter.js';
+import { consumer } from '../../echo-consumers.mjs';
+import { scheduleKnowledge } from '../../mnemo/lib/knowledge.mjs';
+import { registerAttachments, privateRoot } from './attachments.js';
 import { collectConflicts, reportRejected } from './calendarconflicts.js';
 import * as handoff from './handoff.js';
 import * as waitingFor from './waitingfor.js';
@@ -265,14 +267,7 @@ app.get('/api/videokit/held', (req, res) => {
 app.post('/api/videokit/save', express.json({ limit: '5mb' }), async (req, res) => {
   try { res.json(await videokit.save(repos.repoName(req.body?.repo), req.body?.files, String(req.body?.message || '').slice(0, 200), { from: req.body?.from ?? null, handover: req.body?.handover === true })); } catch (err) { res.status(err.stale ? 409 : 400).json({ error: err.message, ...(err.stale ? { stale: true, paths: err.paths } : {}) }); }
 });
-// A local Chronos reads this host's checkout. Never proxy its writer credential.
-app.post('/api/chronos/calendar-write', (req, res, next) => {
-  if (!chronos.authorized(req.headers.authorization)) return res.status(403).json({ error: 'Trusted Chronos service required' });
-  next();
-}, express.json({ limit: '5mb' }), async (req, res) => {
-  try { res.json(await writeCalendar(req.body, config)); }
-  catch (err) { res.status(err.status || 503).json({ error: err.message }); }
-});
+registerAttachments(app,express.json({limit:'16kb'}),store);
 app.use('/api', (req, res, next) => (link.isRemote() ? link.passOn(req, res) : next()));
 
 // Uploads carry a whole file and get a larger limit; everything else stays small.
@@ -536,7 +531,7 @@ const cleanText = (value) => String(value ?? '').replace(/\r\n/g, '\n').trim();
 // A file is uploaded as soon as he picks it and waits in a folder of its own until the
 // message it belongs to is sent; then it moves into that thread.
 
-const PENDING = path.join(DATA_DIR, 'uploads-pending');
+const PENDING = path.join(privateRoot, 'uploads-pending');
 const MAX_UPLOAD = 25 * 1024 * 1024;
 fs.rmSync(PENDING, { recursive: true, force: true }); // what was never sent is not kept
 
@@ -548,19 +543,27 @@ app.post('/api/uploads', (req, res) => {
   if (!data?.length) return res.status(400).json({ error: 'That file is empty.' });
   if (data.length > MAX_UPLOAD) return res.status(413).json({ error: 'That file is larger than 25 MB.' });
   const id = store.newId();
-  fs.mkdirSync(path.join(PENDING, id), { recursive: true });
-  fs.writeFileSync(path.join(PENDING, id, name), data);
+  fs.mkdirSync(path.join(PENDING, id), { recursive: true, mode:0o700 });
+  fs.writeFileSync(path.join(PENDING, id, name), data, {mode:0o600});
   res.json({ id, name, size: data.length });
 });
 
 // The upload ids a message names, as the folders they wait in.
 const pendingFiles = (ids) => (Array.isArray(ids) ? ids : []).slice(0, 20)
-  .map((id) => path.join(PENDING, path.basename(String(id))))
+  .filter(id => typeof id === 'string' && /^[a-z0-9]+$/.test(id))
+  .map((id) => path.join(PENDING, id))
   .filter((dir) => fs.existsSync(dir));
 
 app.get('/api/threads/:id/upload', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  const attachment = store.readMessages(thread.id).flatMap(message => message.files || []).find(file => file.name === req.query.name);
+  if (attachment?.location) {
+    const {fileId,revision} = attachment.location;
+    const origin = process.env.KTESIOS_URL || 'http://127.0.0.1:4780';
+    return res.redirect(new URL('/files/' + encodeURIComponent(fileId) + '/versions/' + encodeURIComponent(revision),origin).href);
+  }
+  if (attachment?.available === false) return res.status(503).send('Stored on ' + attachment.device);
   const file = store.uploadPath(thread.id, req.query.name);
   if (!file) return res.status(404).send('No such file');
   const ext = path.extname(file).toLowerCase();
@@ -1391,6 +1394,7 @@ setInterval(async () => {
   catch (err) { log('Talos: ' + err.message); }
 }, 5000).unref();
 extraction.watchHold(link.mayRunBackground);
+if (!config.fake) scheduleKnowledge({directory:DATA_DIR, extraction, enabled:link.mayRunBackground, log});
 // A message that no turn took up (sent while the work moved between the computers) is
 // answered after all.
 runner.watchLeftOver(link.mayRunBackground);
@@ -1408,20 +1412,19 @@ if (!gtd.legacyFixture()) {
 }
 if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, config });
 if (!config.fake) {
-  let busy = false;
-  const poll = async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      await chronos.discover(config);
-      if (!chronos.enabled() || !link.mayRunBackground() || !brain.brainStatus().ready || brain.brainStatus().writing) return;
-      await chronos.drain(reportRejected);
-      try { await chronos.refresh(); } finally { await collectConflicts(); }
-      await events.syncCalendarThreads();
-    } catch (err) { log('Chronos calendar poll: ' + err.message); }
-    finally { busy = false; }
+  const refreshCalendar = consumer('chronos',path.join(DATA_DIR,'calendar-consumer'),async () => {
+    await chronos.discover(config);
+    if (!chronos.enabled() || !link.mayRunBackground()) return;
+    await chronos.drain(reportRejected);
+    let result;
+    try { result = await chronos.refresh(); } finally { await collectConflicts(); }
+    await events.syncCalendarThreads();
+    return result.refreshedAt || Date.now();
+  });
+  const poll = () => {
+    if (link.mayRunBackground()) refreshCalendar().catch(err => log('Chronos calendar poll: ' + err.message));
   };
-  setInterval(poll, 180000).unref();
+  setInterval(poll, 30000).unref();
   setTimeout(poll, 5000).unref();
 }
 // Threads from before the app named and sorted them by itself get their name, project and

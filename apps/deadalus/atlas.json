@@ -1,6 +1,6 @@
 {
   "atlas": 1,
-  "name": "Deadalus",
+  "name": "Daedalus",
   "about": "Artifact improvement",
   "port": 4750,
   "health": "/api/health",
@@ -8,12 +8,15 @@
   "env": {},
   "linux": {
     "install": [],
-    "start": "node ../../scripts/serve-placeholder.mjs"
+    "start": "node server.mjs"
   },
   "local": {
     "start": [
       "node",
-      "../../scripts/serve-placeholder.mjs"
-    ]
+      "server.mjs"
+    ],
+    "env": {
+      "DAEDALUS_BRAIN": "{brain}"
+    }
   }
 }

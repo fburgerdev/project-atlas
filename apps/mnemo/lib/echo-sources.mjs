@@ -3,11 +3,11 @@ import { collectHermes } from './echo-sources/hermes.mjs';
 import { collectHestia } from './echo-sources/hestia.mjs';
 
 async function chronos(io, out) {
-  const store = await io.json('apps/chronos/entries.json');
+  const store = await io.json('apps/chronos/calendar.json') ?? await io.json('apps/chronos/entries.json');
   if (!store) return;
   const time = e => Date.parse(e.start);
   const rows = [...store.entries].sort((a,b) => time(a) - time(b) || a.id.localeCompare(b.id));
-  const entries = rows.map(e => ['## ' + e.title, e.start + ' – ' + e.end + (e.allDay ? ' (all day, end exclusive)' : ''),
+  const entries = rows.map(e => ['## ' + e.title, e.start ? e.start + ' – ' + e.end : e.when + (e.allDay ? ' (all day, end exclusive)' : ''),
     e.project, e.kind, e.location, e.notes, e.guests?.join(', ')].filter(Boolean).join('\n\n'));
   out.files.push({ path: 'Core/Calendar.md', content: ['# Calendar', ...entries].join('\n\n') + '\n' });
 }

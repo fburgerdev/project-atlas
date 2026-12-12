@@ -1,3 +1,4 @@
+import { consumer, consumers } from '../echo-consumers.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
@@ -23,7 +24,7 @@ const fetchPeer = observedFetch(inspector);
 const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS));
 const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'http://127.0.0.1:' + (env.ATLAS_PORT || 4700);
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
-const echo = echoClient({ get, atlas:atlasUrl, mnemo,
+const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
@@ -34,11 +35,15 @@ async function readCalendar() {
 }
 const dashboard = dashboardService({ dir, trees, service, readCalendar, settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer(service, trees, dashboard, inspector);
+const automatic = consumer('athena', dir, async () => {
+  await dashboard.round();
+  return trees.read('gtd').echo?.cursor;
+});
 let draining = false, timer, activeRound;
 async function round() {
-  activeRound = dashboard.round();
+  activeRound = automatic().catch(error => console.error('Athena schedule:', error.message));
   await activeRound;
-  if (!draining) timer = setTimeout(round, 3 * 60_000).unref();
+  if (!draining) timer = setTimeout(round, 15_000).unref();
 }
 async function drain() {
   if (draining) return;

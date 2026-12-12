@@ -139,6 +139,8 @@ test('import, publication wake, restart, clarification and a concurrent manual e
   const base = 'http://127.0.0.1:'+server.address().port;
   const post = (route,data) => fetch(base+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
   assert.equal((await post('/api/echo/wake',{})).status,200);
+  assert.equal(trees.read('gtd').nodes.find(n=>n.id==='w').state,'waiting');
+  await owner.round();
   const graph = await (await fetch(base+'/api/trees/gtd')).json();
   assert.equal(graph.nodes.find(n=>n.id==='w').state,'resolved');
   assert.equal(graph.echo,undefined);

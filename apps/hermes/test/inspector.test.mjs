@@ -38,6 +38,7 @@ test('all handler and client operations connect their map locations', () => {
   function add(from,to,method,routes) {
     for (const route of routes.split(' ')) inventory.push({from,to,method,route});
   }
+  add('chronos','hermes','GET','/api/hierarchy');
   add('atlas','hermes','GET','/api/health');
   add('operator','hermes','GET','/settings/gmail');
   add('operator','hermes','GET','/api/state /api/code/:id /api/text/:id /api/outlook/status');

@@ -20,7 +20,7 @@ export function watchEchoSources(root, changed, log) {
     observe('apps/mnemo/' + layer, true, name => !name.endsWith('.tmp'));
   }
   for (const [app, names] of Object.entries({
-    athena: [], chronos: ['entries.json'], deadalus: [], hermes: ['items.json', 'messages.json'], hestia: [], odysseus: [],
+    athena: [], chronos: ['entries.json','calendar.json'], deadalus: [], hermes: ['items.json', 'messages.json','contacts.json'], hestia: [], odysseus: [],
   })) {
     observe('apps/' + app, false, name => name === 'echo-publication.json' || names.includes(name));
   }

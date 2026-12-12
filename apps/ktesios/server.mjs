@@ -1,3 +1,4 @@
+import { startFiling } from './filing.mjs';
 import { privateRequest } from '../atlas/client/private-request.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -111,5 +112,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { openStore } = await import('./store.mjs');
   const data = process.env.KTESIOS_DATA || path.join(os.homedir(), '.local', 'share', 'ktesios');
   const store = await openStore(data);
+  startFiling(data,store);
   createServer(store).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
 }

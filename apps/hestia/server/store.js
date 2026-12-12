@@ -10,6 +10,7 @@
 //   threads/<id>/versions/        every earlier state of each artifact
 //   threads/<id>/artifacts.json   which versions exist
 
+import { describe, device, privateRoot } from './attachments.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,7 +30,7 @@ const metaFile = (id) => path.join(threadDir(id), 'thread.json');
 const messagesFile = (id) => path.join(threadDir(id), 'messages.jsonl');
 const artifactIndexFile = (id) => path.join(threadDir(id), 'artifacts.json');
 export const artifactsDir = (id) => path.join(threadDir(id), 'artifacts');
-export const uploadsDir = (id) => path.join(threadDir(id), 'uploads'); // files Florian attached
+export const uploadsDir = (id) => path.join(privateRoot, id); // files Florian attached
 export const workDir = (id) => path.join(threadDir(id), 'work'); // Claude's workbench, never shown
 const versionsDir = (id) => path.join(threadDir(id), 'versions');
 
@@ -270,21 +271,29 @@ export function attachFiles(id, pending) {
     let name;
     try { name = fs.readdirSync(dir)[0]; } catch { continue; }
     if (!name) continue;
-    fs.mkdirSync(uploadsDir(id), { recursive: true });
+    fs.mkdirSync(uploadsDir(id), { recursive: true, mode:0o700 });
     const ext = path.extname(name);
     const stem = name.slice(0, name.length - ext.length);
     let final = name;
-    for (let n = 2; fs.existsSync(path.join(uploadsDir(id), final)); n += 1) final = `${stem} (${n})${ext}`;
+    const used = new Set(readMessages(id).flatMap(m => (m.files || []).map(f => f.name)));
+    for (let n = 2; used.has(final) || uploadPath(id,final); n += 1) final = `${stem} (${n})${ext}`;
     fs.renameSync(path.join(dir, name), path.join(uploadsDir(id), final));
     fs.rmSync(dir, { recursive: true, force: true });
-    out.push({ name: final, size: fs.statSync(path.join(uploadsDir(id), final)).size });
+    out.push(describe(id, final, path.join(uploadsDir(id), final)));
   }
   return out;
 }
 
 export function uploadPath(id, name) {
   const file = path.join(uploadsDir(id), path.basename(String(name)));
-  return fs.existsSync(file) ? file : null;
+  if (fs.existsSync(file)) return file;
+  const legacy = path.join(threadDir(id),'uploads',path.basename(String(name)));
+  return fs.existsSync(legacy) ? legacy : null;
+}
+
+export function attachmentLabel(id,f) {
+  if (f.location) return 'Ktesios ' + f.location.fileId + ' revision ' + f.location.revision;
+  return (f.available !== false && uploadPath(id,f.name)) || 'Stored on ' + (f.device || 'original device');
 }
 
 // Mail attachments Claude downloaded in a thread. They sit on its workbench (work/mail/),
@@ -326,6 +335,7 @@ export function saveMailFile(id, { name, data, mail = {} }, { messageId, part, a
 export function deleteThread(id) {
   if (!threads.has(id)) return false;
   threads.delete(id);
+  fs.rmSync(uploadsDir(id), { recursive:true, force:true });
   fs.rmSync(threadDir(id), { recursive: true, force: true });
   events.emit('thread-deleted', { id });
   return true;
@@ -457,7 +467,13 @@ export function readMessages(id) {
     .filter(Boolean)
     .map((line) => {
       try {
-        return JSON.parse(line);
+        const message = JSON.parse(line);
+        for (const f of message.files || []) {
+          if (!f.id) continue;
+          f.location = threads.get(id)?.filed?.[f.id];
+          f.available = !f.location && f.device === device && fs.existsSync(path.join(uploadsDir(id),f.name));
+        }
+        return message;
       } catch {
         return null;
       }

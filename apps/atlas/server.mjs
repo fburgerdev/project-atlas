@@ -181,7 +181,6 @@ const echo = homeReady ? createEchoJob({
   epoch: () => director.status().epoch,
   publish: () => director.run(() => publishEcho(output => renderDataHomeEcho(home.dir, output,
     () => echoOwnerRequest('hestia', 'api/echo/export')), { cacheDir: echoCache })),
-  wake: revision => echoOwnerRequest('athena', 'api/echo/wake', { revision }),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
@@ -211,7 +210,9 @@ const runner = PROJECT_REPO ? createRunner({
   },
   repo: PROJECT_REPO, names: RUN, brain: BRAIN, log,
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
-  runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {},
+  runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {
+    ATLAS_DEVICE_ID: directorDevice,
+  },
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
   onSelfChanged: () => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE); },
 }) : null;

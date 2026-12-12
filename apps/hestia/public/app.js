@@ -1792,7 +1792,9 @@ function messageEl(threadId, m) {
     return h('article', { class: 'msg msg-you' },
       ...(m.answers || []).map((a) => h('p', { class: 'answer', title: a.line }, h('span', {}, `${a.short || a.line}: `), h('b', {}, a.confirm ? (a.answer === 'no' ? 'No' : 'Yes') : a.answer))),
       m.answers?.length ? (m.typed ? h('div', { class: 'msg-body' }, renderMarkdown(m.typed)) : null) : m.text ? h('div', { class: 'msg-body' }, renderMarkdown(m.text)) : null,
-      m.files?.length ? h('div', { class: 'msg-files' }, m.files.map((f) => h('a', {
+      m.files?.length ? h('div', { class: 'msg-files' }, m.files.map((f) => f.available === false && !f.location
+        ? h('span', { class:'chip', title:f.summary || '' }, f.name + ' · ' + 'Stored on ' + f.device)
+        : h('a', {
         class: 'chip', href: `/api/threads/${threadId}/upload?name=${encodeURIComponent(f.name)}`, target: '_blank', rel: 'noopener', title: `Open ${f.name}`,
       }, h('span', { class: 'chip-name' }, f.name), h('span', { class: 'chip-size' }, fileSize(f.size))))) : null,
       h('time', { class: 'msg-time' }, stamp(m.ts), m.unanswered ? ' · sent and done, no answer' : '', m.steered ? ' · added while Claude worked' : '', m.queuedAt ? ` · queued as Next at ${clock(m.queuedAt)}` : ''),

@@ -159,7 +159,7 @@ export function titleFrom(text) {
 // What Claude gets for a message: its text, and where the attached files are.
 function promptFor(threadId, text, files) {
   if (!files?.length) return text;
-  const lines = files.map((f) => `- ${path.join(store.uploadsDir(threadId), f.name)}`);
+  const lines = files.map((f) => `- ${store.attachmentLabel(threadId, f)}`);
   return `${text || '(no text, only the files)'}\n\n[Florian attached ${files.length === 1 ? 'this file' : 'these files'} to his message. Read ${files.length === 1 ? 'it' : 'them'} with your file-reading tool; images and PDFs can be read too:\n${lines.join('\n')}\n]`;
 }
 
@@ -835,7 +835,7 @@ function threadInstructions(thread) {
 function recap(threadId, newPrompt) {
   const thread = store.getThread(threadId);
   const earlier = store.readMessages(threadId).slice(0, -1);
-  const lines = earlier.map((m) => `### ${m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'Claude'}, ${dateTimeDMY(m.ts)}\n\n${messageText(m)}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => path.join(store.uploadsDir(threadId), f.name)).join(', ')}]` : ''}`);
+  const lines = earlier.map((m) => `### ${m.role === 'user' ? (m.auto ? 'The app' : 'Florian') : 'Claude'}, ${dateTimeDMY(m.ts)}\n\n${messageText(m)}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => store.attachmentLabel(threadId, f)).join(', ')}]` : ''}`);
   // A long conversation keeps its beginning (what the thread is for) and its end (where
   // it stands); only the middle is left out. Until 19-11-2026 everything but the last
   // 60,000 characters was cut, so a long thread that changed computers lost its task.
