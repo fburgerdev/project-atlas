@@ -128,7 +128,7 @@ const HOME_DIR = path.join(DATA, 'data-project-atlas');
 const PROJECT_REPO = process.env.ATLAS_PROJECT_REPO || CONFIG.repo || '';
 const RUN = (process.env.ATLAS_RUN ?? (CONFIG.run || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 const lyraFile = path.join(DATA, 'lyra-peer.json');
-const lyraManaged = Boolean(CONFIG.lyraPeer || directorPeers.length || previouslyPaired ||
+let lyraManaged = Boolean(CONFIG.lyraPeer || directorPeers.length || previouslyPaired ||
   Object.keys(CONFIG.handoverPeers || {}).length || existsSync(lyraFile) || existsSync(path.join(DATA, 'peer-paired')));
 if (CONFIG.lyraPeer) writeFileSync(path.join(DATA, 'peer-paired'), '', { mode: 0o600, flush: true });
 const lyraRuntime = path.join(HOME_DIR, 'apps', 'lyra');
@@ -389,8 +389,10 @@ async function setupPeer(target) {
   if (originalHttpPeers.has(target) && !httpPeers().includes(target))
     throw new Error('Existing peer configuration requires its original credential');
   if (httpPeers().includes(target)) {
-    try { return await discoverPeerRoutes(target); }
+    let verified = false;
+    try { await discoverPeerRoutes(target); verified = true; }
     catch (error) { if (originalHttpPeers.has(target)) throw error; }
+    if (verified) return completePeerSetup(target);
   }
   const remote = (await tailscale(true)).devices.find(d => d.id === target && d.online && !d.self);
   if (!remote?.dns) throw new Error('Peer is offline or missing its Tailscale DNS name');
@@ -407,7 +409,37 @@ async function setupPeer(target) {
   if (setup.device !== target || !isPeerHub(url,remote.dns)) throw new Error('Remote Hub identity disagrees');
   pairing.pair(target,url.href,pairCredential(local.device,contribution,target,setup.contribution),true);
   loadPair(target);
-  return discoverPeerRoutes(target);
+  await discoverPeerRoutes(target);
+  return completePeerSetup(target);
+}
+async function completePeerSetup(target) {
+  const here = await localDevice();
+  checkEnrollment(here);
+  const remote = await requestTransfer(target,'enroll-lyra',{device:target});
+  if (remote.device !== target || !remote.enrolled) throw new Error('Remote Lyra enrollment was not verified');
+  enrollLyra(here);
+  return {device:target,services:peerServices[target]};
+}
+function checkEnrollment(device) {
+  if (!runner || device !== directorDevice)
+    throw new Error('Lyra needs a local checkout and a stable device ID matching this Hub');
+}
+function enrollLyra(device) {
+  checkEnrollment(device);
+  const file = path.join(DATA,'config.json');
+  const config = JSON.parse(readFileSync(file,'utf8'));
+  if (!config.lyraPeer || !(config.director?.device || config.handoverDevice)) {
+    config.lyraPeer ??= {};
+    if (!config.director?.device) config.handoverDevice ??= device;
+    const staged = file+'.'+randomUUID();
+    writeFileSync(staged,JSON.stringify(config,null,2),{flag:'wx',mode:0o600,flush:true});
+    renameSync(staged,file);
+  }
+  CONFIG.lyraPeer = config.lyraPeer;
+  CONFIG.handoverDevice = config.handoverDevice;
+  lyraManaged = true;
+  lyra ??= enrolledLyra();
+  lyraNavigation ??= enrolledNavigation();
 }
 function isPeerHub(url,dns) {
   return url.protocol === 'https:' && url.hostname === dns && url.pathname === '/' &&
@@ -444,7 +476,7 @@ const transferData = createTransferData({
   dataFor: name => homeReady ? home.folderFor(name) : path.join(DATA, 'apps', name),
   withExclusive: home?.withExclusive,
 });
-const lyra = lyraManaged && CONFIG.lyraPeer && runner ? createLyraIntegration({
+const enrolledLyra = () => lyraManaged && CONFIG.lyraPeer && runner ? createLyraIntegration({
   file: lyraFile, device: directorDevice, initialOwner: CONFIG.lyraPeer.initialOwner,
   api: home?.publication, runtime: lyraRuntime, atlasDir: DATA, backup: CONFIG.lyraPeer.credentialsDir,
   recipe: () => import(pathToFileURL(path.join(PROJECT_REPO, 'apps/lyra/server/handover.js')).href),
@@ -458,6 +490,7 @@ const lyra = lyraManaged && CONFIG.lyraPeer && runner ? createLyraIntegration({
   },
   canPublish: () => transfers.permitsRun('lyra') && runner.transfer.inspect('lyra').running,
 }) : null;
+let lyra = enrolledLyra();
 async function verifyLyraRuntime(role) {
   const { lyraReadiness } = await import(pathToFileURL(path.join(PROJECT_REPO, 'apps/lyra/server/readiness.js')).href);
   await lyraReadiness(lyraRuntime, { role });
@@ -589,13 +622,14 @@ async function localLyraHealth() {
   await lyra.verifyLogin();
   return { healthy: await runner.health('lyra') };
 }
-const lyraNavigation = lyra && lyraLoopback({
+const enrolledNavigation = () => lyra && lyraLoopback({
   port: localManifest({ path: 'apps/lyra' })?.port || 4800, log,
   resolve: async () => {
     const state = await lyraRouteState();
     return state.owner !== directorDevice && state.url;
   },
 });
+let lyraNavigation = enrolledNavigation();
 function refreshLyraNavigation() {
   const state = lyra?.status();
   return lyraNavigation?.setEnabled(Boolean(state?.prepared && state.owner !== directorDevice &&
@@ -1512,7 +1546,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(enroll-lyra|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -1523,6 +1557,11 @@ async function handle(req, res) {
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'enroll-lyra') {
+          if (message.device !== await localDevice()) throw new Error('Lyra enrollment target disagrees');
+          enrollLyra(message.device);
+          return send(res,200,{device:message.device,enrolled:true});
+        }
         if (peerRoute[1] === 'routes') {
           if (message.publish && !['athena','lyra'].includes(message.publish)) throw new Error('Unsupported peer service');
           if (!message.publish) return send(res,200,await localRouteReport());
@@ -1851,10 +1890,8 @@ async function startRunner() {
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
-  if (lyraNavigation) {
-    await refreshLyraNavigation();
-    setInterval(refreshLyraNavigation, 1000).unref();
-  }
+  await refreshLyraNavigation();
+  setInterval(refreshLyraNavigation, 1000).unref();
   const here = await localDevice();
   for (const record of Object.values(transfers.records())) {
     if (record.from === here && ['checking', 'stopping', 'publishing', 'sending'].includes(record.phase)) {
@@ -1868,16 +1905,16 @@ async function startRunner() {
     if (lyra?.mayRun() && transfers.permitsRun('lyra'))
       runner.runTimers(name => name === 'lyra').catch(error => log('Lyra timer:', error.message));
   }, 60_000).unref();
-  if (lyra) {
+  {
     let last = Date.now();
     const publish = () => {
-      if (!lyra.mayRun() || !transfers.permitsRun('lyra')) return;
+      if (!lyra?.mayRun() || !transfers.permitsRun('lyra')) return;
       last = Date.now();
       transfers.localWrite('lyra', () => lyra.tick()).catch(error => log('Lyra checkpoint:', error.message));
     };
-    if (lyra.status().pending) publish();
+    if (lyra?.status().pending) publish();
     setInterval(() => {
-      if (lyra.status().pending || Date.now() - last >= 15 * 60_000) publish();
+      if (lyra?.status().pending || Date.now() - last >= 15 * 60_000) publish();
     }, 60_000).unref();
   }
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.

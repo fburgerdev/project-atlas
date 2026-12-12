@@ -30,11 +30,12 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
     await fs.writeFile(path.join(data,'checkout','apps','atlas','server.mjs'),'');
     await fs.writeFile(path.join(data,'config.json'),JSON.stringify({
       handoverDevice:id,...(paired && {director:{device:id,peers:ids.filter(p => p !== id),initialDirector:'laptop'}}),
+      ...(paired && {lyraPeer:{initialOwner:'laptop',credentialsDir:path.join(data,'private-login')}}),
       repo:path.join(data,'checkout')
     }));
     await fs.writeFile(path.join(data,'fixture-serve.json'),JSON.stringify({TCP:{443:{HTTPS:true}},Web:{}}));
   }
-  for (const id of ids) {
+  async function boot(id) {
     const other = ids.find(v => v !== id);
     const child = fork(fileURLToPath(new URL('../server.mjs',import.meta.url)),[],{
       silent:true,windowsHide:true,execArgv:['--import',new URL('./fixtures/setup-transport.mjs',import.meta.url).href],
@@ -45,6 +46,7 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
     children.push(child); child.stdout.resume(); child.stderr.resume();
     await Promise.race([once(child,'message'),once(child,'exit').then(() => { throw Error('Hub exited'); })]);
   }
+  for (const id of ids) await boot(id);
   async function setup(id,target,origin) {
     const base = 'http://127.0.0.1:'+ports[id];
     return fetch(base+'/api/handovers/setup',{method:'POST',headers:{Origin:origin || base,'Content-Type':'application/json'},
@@ -83,4 +85,22 @@ for (const paired of [true,false]) test('Devices setup authenticates both Hubs a
   assert.equal((await repaired.json()).services.atlas,'https://pi.test.ts.net:10000/');
   const config = JSON.parse(await fs.readFile(path.join(dir,'pi','config.json')));
   assert.deepEqual(config.director,paired ? {device:'pi',peers:['laptop'],initialDirector:'laptop'} : undefined);
+  for (const [i,id] of ids.entries()) {
+    const state = () => fetch('http://127.0.0.1:'+ports[id]+'/api/handovers').then(reply => reply.json());
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,id,'config.json'))).lyraPeer,
+      paired ? {initialOwner:'laptop',credentialsDir:path.join(dir,id,'private-login')} : {});
+    assert.equal((await state()).lyra.prepared,false);
+    const stopped = once(children[i],'exit');
+    children[i].kill();
+    await stopped;
+    await boot(id);
+    const restored = await state();
+    assert.equal(restored.lyra.prepared,false);
+    assert.deepEqual(restored.peers.filter(p => ids.includes(p)),[ids[1-i]]);
+    await assert.rejects(fs.stat(path.join(dir,id,'lyra-peer.json')),{code:'ENOENT'});
+  }
+  for (const [source,target] of [['pi','laptop'],['laptop','pi']]) {
+    const reply = await setup(source,target);
+    assert.equal(reply.status,200,await reply.text());
+  }
 });

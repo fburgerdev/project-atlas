@@ -3,6 +3,7 @@ import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installSta
 import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
 import { reposView, loadLeases } from './repos-view.js';
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
+import { backupStatus } from './backup-status.js';
 import { launcherAction, runningSlide, runningStep } from './model.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -55,7 +56,7 @@ async function load(refresh = false) {
   const s = live.sync || {};
   const h = live.home;
   const sync = s.mode === 'home'
-    ? (h?.error ? `<span class="danger-text" title="${esc(h.error)}">data: ${esc(h.error.split(':')[0])}</span>` : `data-project-atlas${h?.lastPush ? ' · saved ' + hm(h.lastPush) : ''}`)
+    ? `<span class="${h?.error ? 'danger-text' : ''}">${esc(backupStatus(h))}</span>`
     : s.mode === 'git'
     ? (s.error ? `<span class="danger-text" title="${esc(s.error)}">data-atlas: not synced</span>` : `data-atlas${s.synced ? ' · synced ' + hm(s.synced) : ''}`)
     : `<span class="danger-text" title="${esc(s.error || '')}">local only</span>`;
