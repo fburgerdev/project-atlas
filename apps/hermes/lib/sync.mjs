@@ -5,8 +5,8 @@
 //
 // Waiting For (Florian, 07-12-2026: "auto update the brain for waiting for rows", both ways):
 // a message that answers an open row, and a mail or message of his that asks for something,
-// become events in `store.data.waiting`. Hestia takes them, changes Waiting For.md in the
-// brain and commits; Hermes never writes the brain.
+// become events in `store.data.waiting`. Athena consumes outgoing requests here and checks
+// incoming evidence through the inbox feed. Hermes never writes the brain.
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';

@@ -8,7 +8,7 @@ I want to tell Atlas something once and have it matter wherever it is useful. If
 
 A supplier sends the document I was waiting for and asks me to review it by Friday. Hermes reads the email. Athena closes the wait and creates the review task with its deadline. I can correct the task afterwards.
 
-When the request is clear and the apps agree, Hestia stays quiet. I can inspect the history to see what changed. If a decision is needed, Hestia brings me a card with enough context to act.
+When the request is clear and the apps agree, Hestia includes the changes in my next digest without interrupting me. I can inspect the history to see what changed. If a decision is needed, Hestia brings me a card with enough context to act.
 
 ### When I take the initiative
 
@@ -29,6 +29,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 [Mnemo](../apps/mnemo/VISION.md) maintains current knowledge and distils useful lessons when I change course. Echo gives me a portable snapshot that another AI can use even if Atlas disappears.
 
 [Athena](../apps/athena/VISION.md) maintains the work I intend to accomplish. I can change the tree through Hestia. Each workspace can define its own workflow.
+
+[Hermes](../apps/hermes/VISION.md) keeps my contacts and conversation history. Hestia summarizes incoming professional messages several times a day. Conversations with friends and family remain available as context and stay out of the digest. Every message Atlas sends requires my click on **Send** in Hestia, then Hermes delivers it.
 
 ## How this guides development
 

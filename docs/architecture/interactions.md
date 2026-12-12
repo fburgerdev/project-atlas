@@ -4,7 +4,7 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 ## An email changes my work
 
-**Intended experience.** A supplier delivers a document and asks for a review by Friday. Hermes supplies the evidence. Athena resolves the matching wait and creates a correctable review task due Friday. A clear request is enough to create the task even without a prior wait. When no decision is needed, the change is visible in history and Hestia stays quiet. A question card is appropriate when a decision is needed.
+**Intended experience.** A supplier delivers a document and asks for a review by Friday. Hermes supplies the evidence. Athena resolves the matching wait and creates a correctable review task due Friday. A clear request is enough to create the task even without a prior wait. When no decision is needed, the change is visible in history and in the professional digest without an interruption. A question card is appropriate when a decision is needed.
 
 **Current behavior.** Consider a supplier sending a document that someone is already waiting for.
 
@@ -18,10 +18,10 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 **Known gaps against the decision of 12 December 2026**
 
 - The [mail assessment](../../apps/athena/lib/evidence.mjs) only evaluates existing waits and returns early without them. The [incoming handler](../../apps/athena/lib/hermes-waiting.mjs) can resolve a wait or ask a question. It has no operation to create the review task.
-- The [Echo instructions](../../apps/athena/lib/echo-client.mjs) require confirmation for new actions. The [tree owner](../../apps/athena/lib/gtd-owner.mjs) converts a contact’s proposed change to a question if it includes anything beyond resolving eligible waits. Updating the instructions alone would leave this restriction in place. The decision covers clear requests for tasks. Separate questions about project creation, sending replies and booking time remain open.
+- The [Echo instructions](../../apps/athena/lib/echo-client.mjs) require confirmation for new actions. The [tree owner](../../apps/athena/lib/gtd-owner.mjs) converts a contact’s proposed change to a question if it includes anything beyond resolving eligible waits. Updating the instructions alone would leave this restriction in place. The decision covers clear requests for tasks. Creating a [project](#maintaining-a-workflow-through-hestia) requires an explicit instruction or agreement. [Sending a reply](#communication-through-hestia) requires a Send click in Hestia. Booking time is a separate decision.
 - The [Athena dashboard](../../apps/athena/lib/dashboard.mjs) summarizes changes between snapshots, such as the number of items added. A count alone cannot show which task to correct.
 
-**Acceptance example for the intended behavior.** Process the supplier’s email twice. Expect one resolved wait, one review task with the Friday deadline and no approval card. Find the change in history, correct the deadline through Hestia and replay the same message. The correction should survive. Repeat with no prior wait and expect the task alone. These checks describe the target for a future implementation.
+**Acceptance example for the intended behavior.** Process the supplier’s email twice. Expect one resolved wait, one review task with the Friday deadline, a digest entry describing both changes and no approval card. Find the change in history, correct the deadline through Hestia and replay the same message. The correction should survive. Repeat with no prior wait and expect the task alone. These checks describe the target for a future implementation.
 
 **Evidence.** [Hermes replay](../../apps/hermes/test/feed.test.mjs), [Athena evidence](../../apps/athena/test/evidence.test.mjs), [Hestia questions during an outage](../../apps/hestia/test/waitingfor.test.mjs) and [answer attribution](../../apps/hestia/test/gtd-cutover.test.mjs) exercise individual steps. The [Echo ingestion test](../../apps/athena/test/echo-ingestion.test.mjs) uses Hestia and WhatsApp records with simulated assessments. A single email containing both delivery and a new request still needs its own end-to-end example.
 
@@ -138,3 +138,42 @@ The [personal workflow](../../apps/athena/workflows/gtd.json) starts projects as
 The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next queued sibling card inside the same case. This uses a rule in the workflow definition. It gives no authority to invent the next step for a GTD project. The shared tree supports both definitions. The current conversation integration and dashboard still select GTD explicitly.
 
 **Verification.** The [clarification test](../../apps/hestia/test/athena-clarification.test.mjs) uses a simulated assessment and Echo delivery with the real Athena question endpoint, Hestia card, answer export and tree transaction. It checks that a tentative idea leaves the tree unchanged and that replaying the answer creates only one Someday item. [Tree tests](../../apps/athena/test/tree.test.mjs) cover project identity, reactivation conditions, revision conflicts and Oater successor isolation. These tests leave the model’s judgment and automatic GTD pause policy unverified.
+
+## Communication through Hestia
+
+**Decided on 12 December 2026.** [Hermes](../../apps/hermes/VISION.md) owns communication channels, contact details and conversation history. [Hestia](../../apps/hestia/VISION.md) is where I handle professional messages. A summary several times a day covers incoming professional communication, including messages that require no action. Conversations with friends and family stay available for context but are excluded from the summary and automatic reply drafting. I read and answer them myself. The distinction depends on the conversation, even within one account or channel.
+
+### From receipt to attention
+
+| Incoming evidence | Intended outcome |
+| --- | --- |
+| A supplier delivers a contract and asks for a review by Friday | Follow the [email interaction](#an-email-changes-my-work). Include the resolved wait and new task in the digest. Interrupt only for a decision. |
+| An important delivery has no matching wait | Hestia prompts me directly. A clear new task can still be recorded by Athena. |
+| A newsletter matters to a current project | Hestia draws my attention to the relevant part even when no reply is needed. |
+| An ordinary professional group update or bank statement | Keep the message available for later use by Mnemo. Account for it in the summary without a separate prompt. |
+| A friend sends a personal message in the same channel | Keep it available for context. Leave it out of the digest, reply queue and any automatic outreach. |
+
+**Current inputs and gaps**
+
+- [Hermes](../../apps/hermes/server.mjs) exposes categorized inbox changes at `GET /api/mail/changes`. [Hestia’s poller](../../apps/hestia/server/handoff.js) selects reply work using `replyNeeded`. It can start a WhatsApp draft and has no explicit personal conversation exclusion. The [day report](../../apps/hestia/server/days.js) does not provide the requested incoming digest.
+- An independent digest reader can replay [published versions](../../apps/hermes/docs/inbox-feed.md). It needs its own checkpoints and message identities. Acknowledging a message, reclassifying it or extending a WhatsApp burst must not count earlier messages twice. [Gmail inbox discovery](../../apps/hermes/lib/gmail.mjs) defaults to unread inbox mail from the last 30 days, up to 300. Mail read elsewhere before sync can therefore escape this feed. Check coverage at the provider as well as at the Hestia reader.
+- [Athena](../../apps/athena/lib/hermes-waiting.mjs) reads exact evidence for incoming messages. It also consumes outgoing requests from `GET /api/mail/waiting` and posts to `/api/mail/waiting/:id/done` after saving. Hestia needs the resulting outcome to report a resolved wait accurately. A missing match and an unavailable Athena service mean different things.
+- The [contact directory](../../apps/hermes/lib/contacts.mjs) joins identities and imports correspondence metadata. The local `GET /api/hierarchy` and source inspector do not provide a complete searchable lifetime conversation for each person. A replayable inbox snapshot is insufficient to reconstruct the original texts. [Mnemo’s Echo export](../../apps/mnemo/lib/echo-sources/hermes.mjs) uses filtered WhatsApp history and Outlook summaries and withholds scoped Gmail. Preserve account grants and protected content when adding context. Channel preferences, relationships that are going quiet and useful introductions belong in Mnemo.
+
+### Sending a message
+
+**Required path.** Hestia shows the outgoing message, sending account, recipients and attachments. Only a click on **Send** in Hestia authorizes that message. Hermes delivers it over the chosen channel and reports the result. A prompt, a draft, a timer, an Athena follow-up or a retry after an uncertain result cannot independently authorize a send. Atlas can continue to broker credentials.
+
+**Current gap.** Hestia’s [send route](../../apps/hestia/server/index.js) at `POST /api/threads/:id/mail/send` calls [Google directly](../../apps/hestia/server/google.js). [WhatsApp](../../apps/hermes/lib/whatsapp.mjs) is receive-only and [Outlook](../../apps/hermes/lib/outlook.mjs) ingests mail. There is no common Hermes delivery operation. The [earlier integration plan](../../apps/hermes/docs/hestia-via-hermes.md) describes a transition.
+
+### Verification
+
+The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet statement remains available to a second reader after acknowledgement and restart while only the request opens a reply thread. See also [feed replay](../../apps/hermes/test/feed.test.mjs), [contact and account boundaries](../../apps/ownership.test.mjs) and [Hestia send tests](../../apps/hestia/test/app.test.mjs).
+
+**Future acceptance checks**
+
+1. Read a work email on the phone before sync. Receive two work messages in a chat burst and a family message on the same service. Replay the batch. The digest covers the email and both work messages once, with no family content or personal draft. A disconnected account must be visible as a coverage gap.
+2. Run the [supplier example](#an-email-changes-my-work) and inspect the digest. A later correction to the deadline should be reflected in the next summary of that task.
+3. Prepare a professional reply. Let the follow-up date pass and restart both apps. Verify no delivery until **Send**. Simulate a lost response after delivery and verify only one message reaches the recipient. Find the sent message under the same contact after clearing the inbox.
+
+**Open questions.** How often should the digest appear, should there also be an on-demand button, and how should Hestia handle a conversation whose personal or professional status is uncertain?

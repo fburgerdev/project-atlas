@@ -1,4 +1,6 @@
-# Hermes: concept
+# Hermes: original concept
+
+This early design predates Outlook, the WhatsApp linked device and Athena’s ownership of waits. Start with the [vision](../VISION.md) and [interaction map](../../../docs/architecture/interactions.md#communication-through-hestia) for current decisions and implementation gaps.
 
 **Abstract.** Hermes is the communication layer of Project Atlas: it reads Florian's inboxes (Gmail first, WhatsApp Business later) on a fixed interval, sorts every message, and shows what it has read. Florian only acknowledges. Hestia takes the mails that need an answer as threads, and the brain update reads Hermes instead of Gmail. He opens Gmail only for settings and setup such as auto-forwarding.
 

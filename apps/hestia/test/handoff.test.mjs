@@ -198,3 +198,30 @@ test('a WhatsApp chat that needs an answer gets one thread with the chat in it',
   const again = await handoff.pollOnce({ now: NOW + 7000, list: async () => [wa], taken: async () => {} });
   assert.deepEqual(again, [], 'one thread per item');
 });
+
+test('reading replies leaves quiet messages available to an independent reader after restart', async () => {
+  const { openStore, acknowledge } = await import('../../hermes/lib/sync.mjs');
+  const dir = path.join(root, 'mixed-inbox');
+  const publisher = openStore(dir);
+  const scope = { account: 'work-inbox' };
+  const mail = { provider: 'gmail', account: scope.account, date: NOW, state: 'new' };
+  publisher.data.items = {
+    statement: { ...mail, id: 'statement', threadId: 'statements', replyNeeded: false },
+    request: { ...mail, id: 'request', threadId: 'review', replyNeeded: true },
+  };
+  publisher.save();
+  const poll = () => handoff.pollFeed({
+    scope, now: NOW, legacy: async () => [publisher.data.items.request],
+    fetchChanges: async since => publisher.changesSince(since),
+  });
+  const opened = await poll();
+  assert.deepEqual(opened.map(id => store.getThread(id).mailThreadId), ['review']);
+  acknowledge(publisher, ['statement']);
+  assert.deepEqual(await poll(), []);
+
+  const history = openStore(dir).changesSince(0).changes;
+  assert.deepEqual(history.map(({ type, item }) => [type, item.messageIds]), [
+    ['added', ['statement']], ['added', ['request']], ['updated', ['statement']],
+  ]);
+  assert.equal(history.at(-1).item.state, 'acknowledged');
+});

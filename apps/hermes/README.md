@@ -1,6 +1,6 @@
 # Hermes
 
-The communication layer of Project Atlas: reads Gmail and WhatsApp (receive only), sorts every message, and shows what it read. Florian only acknowledges. Hestia reads mail and WhatsApp through it, takes what needs an answer as threads, and keeps Waiting For current from what it finds. Concept in [docs/concept.md](docs/concept.md); how Hestia uses it in [docs/hestia-via-hermes.md](docs/hestia-via-hermes.md).
+Hermes collects Gmail, Outlook and WhatsApp messages. Hestia opens reply threads and Athena evaluates evidence for waits. See the [vision](VISION.md), [interaction map](../../docs/architecture/interactions.md#communication-through-hestia) and [inbox feed contract](docs/inbox-feed.md).
 
 Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook settings**. [Microsoft registration and setup](docs/outlook.md).
 
@@ -9,7 +9,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 - Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days, and the mail Florian sent since the last look.
 - **Rules** (`lib/classify.mjs`) catch login codes, and give the AI a first guess. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
 - **Claude Haiku decides** (`lib/ai.mjs`, `claude-haiku-5-5`, medium effort), for every mail but a login code and for every WhatsApp burst (Florian, 07-12-2026: it should actually think, not go by whether a known name appears). It gets the sender's lines from the brain, the projects and areas with their goals, the open Waiting For rows, and what Florian last wrote in the conversation. It gives the category, project, important, reply needed, a one-line reason shown on the item, a summary, a deadline, and which Waiting For rows the message answers. Without a Claude connection, the rules alone sort.
-- **Waiting For** (Florian, 07-12-2026, both ways): a message that answers an open row, and a mail or WhatsApp of his that asks for something (Haiku writes the row in the vault's style, chase date ten days on, marked \*), become events at `/api/mail/waiting`. Hestia changes `Core/Waiting For.md`, commits, and marks them done. Hermes never writes the brain.
+- **Waiting For**. Athena checks incoming evidence against its waits. It also reads outgoing requests from `/api/mail/waiting` and acknowledges them after saving. See the [Athena reader](../athena/lib/hermes-waiting.mjs). Hermes never writes the brain.
 - **The brain** (`lib/brain.mjs`): projects and areas with their `goal:` lines, which Core file mentions a sender's address or domain (or a WhatsApp name), those files' field lines, and the rows of `Waiting For.md`. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`). Never written.
 - **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail and chats for him with the reason Haiku gave, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists the Waiting For changes and what he finished, or what was read elsewhere, for 30 days.
 
@@ -25,7 +25,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 In `HERMES_DATA` (Atlas: the data home, `apps/hermes`):
 
 - `items.json`: per mail or chat burst the sender, subject, category, project, summary, reason and state; the Waiting For events. Never a mail's text (fetched live when opened) and never a login code (masked in the subject, read live when shown).
-- `messages.json`: the WhatsApp messages in full, 30 days. It goes into the data repo too (Florian, 07-12-2026).
+- `messages.json` holds WhatsApp messages in the data repo. The server does not currently call the 30-day cleanup helper in [chats.mjs](lib/chats.mjs).
 
 ## API for Hestia
 
@@ -55,4 +55,4 @@ Installed by Atlas from `atlas.json` (port 4950, `npm ci --omit=dev`, `node serv
 
 Open Hermes on its loopback address to browse sources, expand conversations or select a peer to inspect its API operations. Gmail branches verify the current account and its sync grant on every expansion. Outlook shows stored inbox items. WhatsApp shows retained messages grouped by chat. The inbox and source settings remain available at `/index.html`.
 
-The [catalog and tree adapter](inspector.mjs) connect the [HTTP server](server.mjs) to lib-ui. Hestia reads mail and marks handoffs or waiting events complete. Athena reads changes and resolves evidence. For Gmail, Hermes discovers the account, checks the grant, then forwards the provider request through Atlas. Microsoft device authorization establishes a mailbox session, and periodic Graph delta reads identify messages to fetch. Linked WhatsApp delivers messages for local storage and later sorting. Anthropic classifies activity during synchronization. The bounded exchange journal in the Hermes data directory retains status, timing and allowlisted field shapes.
+The [catalog and tree adapter](inspector.mjs) connect the [HTTP server](server.mjs) to lib-ui. Hestia reads mail and handles replies. Athena reads changes, resolves evidence and acknowledges outgoing requests. For Gmail, Hermes discovers the account, checks the grant, then forwards the provider request through Atlas. Microsoft device authorization establishes a mailbox session, and periodic Graph delta reads identify messages to fetch. Linked WhatsApp delivers messages for local storage and later sorting. Anthropic classifies activity during synchronization. The bounded exchange journal in the Hermes data directory retains status, timing and allowlisted field shapes.

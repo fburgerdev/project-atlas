@@ -12,6 +12,12 @@ Hestia should use my calendar, available time, energy, priorities, ongoing proje
 
 I want to set a thread aside in one click and go straight to the next item. Hestia suggests when it will return. I can see and change that time. When it arrives, the same thread comes back with the conversation and work intact.
 
+## Staying on top of messages
+
+Several times a day I want a short summary of all incoming professional messages, including what Athena already handled. A resolved wait can appear there without interrupting me. Keep conversations with friends and family available for context and out of the summary. I read and answer them myself.
+
+Every outgoing message through Atlas needs my click on **Send** here. [Hermes](../hermes/VISION.md) handles delivery. See [communication through Hestia](../../docs/architecture/interactions.md#communication-through-hestia) for the current gaps.
+
 ## Maintaining my work through conversation
 
 I can tell Hestia to create a project or move it to another area. [Athena](../athena/VISION.md) applies my decision to the tree. When Athena needs clarification, Hestia shows the question in context and returns my answer. Reordering the inbox for today is independent of reordering the tree.
