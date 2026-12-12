@@ -44,7 +44,8 @@ async function load(refresh = false) {
   const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   if (!res.ok && director && !gmailRoute(location.hash)) {
     reg = null;
-    viewBody.innerHTML = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>';
+    viewBody.innerHTML = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>' +
+      (director.peers || []).map(id => `<button data-setup-peer="${esc(id)}">Set up Atlas on ${esc(id)}</button>`).join('');
     return;
   }
   if (!res.ok) throw new Error('state ' + res.status);
@@ -283,6 +284,7 @@ const views = {
       const list = apps.map((a) => installRow(a, a.installs.find((x) => x.device === dev.id), a.name)).join('')
         || '<div class="card-about">No apps yet.</div>';
       const status = dev.missing ? 'not in Tailscale' : dev.online ? 'online' : 'offline';
+      const setup = live.handovers?.setup?.[dev.id];
       return `
         <article class="ui-card card">
           <div class="card-head">
@@ -292,7 +294,11 @@ const views = {
           </div>
           <div class="ui-label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}${reg.deviceSsh?.[dev.id] ? ' · ssh ' + esc(reg.deviceSsh[dev.id]) : ''}</div>
           <div><div class="ui-label">Installed</div><div class="installs">${list}</div></div>
+          ${dev.hub ? `<a href="${esc(dev.hub)}" target="_blank" rel="noopener">Open Atlas Hub</a>` : ''}
+          ${setup ? `<div class="card-about" role="status">${esc(setup.error || setup.hub || 'Peer identity verified')}</div>` : ''}
           <div class="row foot">
+            ${!dev.self && dev.online && (dev.hub || reg.deviceSsh?.[dev.id] || live.director?.peers?.includes(dev.id) || ['linux','windows','macos'].includes(dev.os?.toLowerCase()))
+              ? `<button class="ui-small" data-setup-peer="${esc(dev.id)}">Set up Atlas peer</button>` : ''}
             <button class="ui-small" data-install-device="${esc(dev.id)}">Install an app here</button>
             <button class="ui-quiet ui-small" data-rename-device="${esc(dev.id)}">Edit</button>
           </div>
@@ -1018,6 +1024,13 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
+  if (d.setupPeer) {
+    b.disabled = true;
+    return post('/api/handovers/setup', {target:d.setupPeer})
+      .then(() => toast('Peer identity and routes verified'))
+      .catch(error => toast(error.message,true))
+      .finally(() => { b.disabled = false; load(true).catch(() => {}); });
+  }
   if (d.directorTarget || d.directorRetry !== undefined) {
     b.disabled = true;
     const target = d.directorTarget;

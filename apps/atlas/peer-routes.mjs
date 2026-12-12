@@ -1,0 +1,76 @@
+// Only root HTTPS Serve handlers bound to this Hub's own loopback services
+// are usable across devices. A Funnel endpoint is public and is excluded.
+export function publishedServices(status, dns, services) {
+  const result = Object.create(null);
+  if (!dns || !/^[a-z0-9.-]+\.ts\.net$/i.test(dns)) return result;
+  for (const [authority, web] of Object.entries(status?.Web || {})) {
+    const [host, rawPort] = authority.split(':');
+    const port = Number(rawPort);
+    if (authority !== host + ':' + port || host.toLowerCase() !== dns.toLowerCase() ||
+        !Number.isInteger(port) || port < 1 || port > 65535 ||
+        status.TCP?.[port]?.HTTPS !== true || status.AllowFunnel?.[authority]) continue;
+    if (Object.keys(web?.Handlers || {}).length !== 1) continue;
+    const target = web?.Handlers?.['/']?.Proxy;
+    const match = /^http:\/\/(?:127\.0\.0\.1|localhost):([0-9]+)\/?$/.exec(target);
+    if (!match) continue;
+    for (const [name, localPort] of Object.entries(services)) {
+      if (localPort === Number(match[1])) result[name] = new URL('https://' + authority).href;
+    }
+  }
+  return result;
+}
+
+export async function locateHub(device, candidates, request = fetch) {
+  if (!device.online || device.self || !/^[a-z0-9.-]+\.ts\.net$/i.test(device.dns)) return null;
+  for (const address of new Set([...candidates,'https://'+device.dns+'/','https://'+device.dns+':8443/'])) {
+    try {
+      const url = new URL(address);
+      if (url.protocol !== 'https:' || url.hostname !== device.dns || url.username || url.password ||
+          url.pathname !== '/' || url.search || url.hash) continue;
+      const reply = await request(new URL('/api/hub/identity',url), {
+        redirect:'error',signal:AbortSignal.timeout(2000)
+      });
+      if (!reply.ok || !reply.headers.get('content-type')?.includes('application/json')) {
+        await reply.body?.cancel(); continue;
+      }
+      const reader = reply.body.getReader();
+      let size = 0;
+      const chunks = [];
+      while (size <= 4096) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        size += value.length;
+        chunks.push(value);
+      }
+      if (size > 4096) { await reader.cancel(); continue; }
+      const identity = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (identity.protocol === 'atlas-hub-v1' && identity.device === device.id && identity.dns === device.dns)
+        return url.href;
+    } catch { /* Another service, an older Hub or an offline device. */ }
+  }
+  return null;
+}
+
+export async function publishService(run, dns, name, localPort) {
+  if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 ||
+      !/^[a-z0-9.-]+\.ts\.net$/i.test(dns)) throw new Error('Missing local service port or Tailscale DNS name');
+  async function inspect() {
+    const result = await run('tailscale',['serve','status','--json']);
+    if (!result.ok) throw new Error('Cannot inspect Tailscale Serve on this device');
+    const status = JSON.parse(result.out) ?? {};
+    if (!status || typeof status !== 'object' || Array.isArray(status)) throw new Error('Invalid Tailscale Serve status');
+    return {status,url:publishedServices(status,dns,{[name]:localPort})[name]};
+  }
+  const {status,url} = await inspect();
+  if (url) return url;
+  const used = new Set(Object.keys(status.TCP || {}).map(Number));
+  for (const authority of [...Object.keys(status.Web || {}), ...Object.keys(status.AllowFunnel || {})])
+    used.add(Number(authority.split(':').pop()));
+  const port = [443,8443,10000,...Array.from({length:32},(_,i) => 10001+i)].find(p => !used.has(p));
+  if (!port) throw new Error('No unused Tailscale Serve port available');
+  const result = await run('tailscale',['serve','--bg','--https='+port,'http://127.0.0.1:'+localPort]);
+  if (!result.ok) throw new Error('Cannot publish the private Tailscale Serve route for ' + name);
+  const after = await inspect();
+  if (!after.url) throw new Error('Published service failed Tailscale Serve verification');
+  return after.url;
+}

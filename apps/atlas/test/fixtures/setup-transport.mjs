@@ -1,0 +1,53 @@
+import cp from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {promisify} from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const execute = cp.execFile;
+const {SELF,OTHER,ATLAS_DATA,OTHER_DATA} = process.env;
+const dns = id => id+'.test.ts.net';
+cp.execFile = (bin,args,options,callback) => {
+  if (bin === 'ssh') {
+    if (args.at(-2) !== dns(OTHER) || !args.includes('StrictHostKeyChecking=yes')) throw Error('Unexpected SSH target');
+    return execute(process.execPath,['-'],{...options,env:{...process.env,ATLAS_DATA:OTHER_DATA}},callback);
+  }
+  if (bin === 'tailscale') {
+    let value;
+    if (args[0] === 'status') {
+      const peer = id => ({HostName:id,DNSName:dns(id)+'.',Online:true});
+      value = {BackendState:'Running',Self:peer(SELF),Peer:{other:peer(OTHER)}};
+    } else {
+      const file = path.join(ATLAS_DATA,'fixture-serve.json');
+      value = JSON.parse(fs.readFileSync(file));
+      if (args[1] !== 'status') {
+        const port = Number(args[2].split('=')[1]);
+        if (value.TCP[port]) throw Error('Existing fixture route overwritten');
+        value.TCP[port] = {HTTPS:true};
+        value.Web[dns(SELF)+':'+port] = {Handlers:{'/':{Proxy:args[3]}}};
+        fs.writeFileSync(file,JSON.stringify(value));
+      }
+    }
+    queueMicrotask(() => callback(null,JSON.stringify(value),''));
+    return;
+  }
+  if (process.env.ATLAS_FIXTURE_REAL_GIT && (bin === 'git' || [process.env.ATLAS_AGE,process.env.ATLAS_AGE_KEYGEN].includes(bin)))
+    return execute(bin,args,options,callback);
+  queueMicrotask(() => callback(Error('Fixture command unavailable'),'',''));
+};
+cp.execFile[promisify.custom] = (...args) => new Promise((resolve,reject) => {
+  cp.execFile(...args,(error,stdout,stderr) => error ? reject(error) : resolve({stdout,stderr}));
+});
+syncBuiltinESMExports();
+const request = globalThis.fetch;
+globalThis.fetch = (input,init) => {
+  const url = new URL(input);
+  if (url.hostname === dns(OTHER)) {
+    const status = JSON.parse(fs.readFileSync(path.join(OTHER_DATA,'fixture-serve.json')));
+    const upstream = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers?.['/']?.Proxy;
+    if (!upstream) return Promise.resolve(new Response('Other service',{status:404}));
+    return request(new URL(url.pathname+url.search,upstream),init);
+  }
+  if (!['localhost','127.0.0.1'].includes(url.hostname)) throw Error('External fixture request');
+  return request(input,init);
+};

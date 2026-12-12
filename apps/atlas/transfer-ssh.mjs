@@ -8,7 +8,22 @@ export function sshTransfer(target, id, op, record, execute = execFile) {
   const script = `
     const fs = require('node:fs'), path = require('node:path');
     const {id, op, record} = JSON.parse(Buffer.from('${Buffer.from(payload).toString('base64')}', 'base64'));
-    const dir = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), '.local', 'share'), 'atlas');
+    let dir = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), '.local', 'share'), 'atlas');
+    let repo = process.env.ATLAS_PROJECT_REPO;
+    if (!process.env.ATLAS_DATA && process.platform === 'linux') {
+      const service = require('node:child_process').spawnSync('systemctl',['--user','show','atlas.service','-p','MainPID','--value'],{encoding:'utf8',timeout:3000});
+      const pid = service.stdout?.trim();
+      if (service.status === 0 && /^[1-9][0-9]*$/.test(pid)) {
+        const values = fs.readFileSync('/proc/'+pid+'/environ','utf8').split(String.fromCharCode(0));
+        const env = key => values.find(entry => entry.startsWith(key+'='))?.slice(key.length+1);
+        dir = env('ATLAS_DATA') || dir;
+        repo = env('ATLAS_PROJECT_REPO') || repo;
+      }
+    }
+    if (['bootstrap','identify'].includes(op)) {
+      const cfg = JSON.parse(fs.readFileSync(path.join(dir,'config.json'),'utf8'));
+      record.paths = {data:fs.realpathSync(dir),checkout:fs.realpathSync(repo || cfg.repo)};
+    }
     const {port, token} = JSON.parse(fs.readFileSync(path.join(dir, 'handover-loopback.json')));
     fetch('http://127.0.0.1:' + port + '/api/handovers/peer/' + op, {
       method:'POST', redirect:'error', headers:{'Content-Type':'application/json','X-Atlas-Device':id, Authorization:'Bearer ' + token},

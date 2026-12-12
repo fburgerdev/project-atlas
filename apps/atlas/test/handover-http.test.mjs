@@ -70,21 +70,24 @@ for (const paired of [false, true]) test(paired
     manifest.port = services[id];
     manifest.env = { ...manifest.env, HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
     await fs.writeFile(mf, JSON.stringify(manifest));
+    if (!paired) await fs.writeFile(path.join(dir,'fixture-serve.json'),JSON.stringify({TCP:{443:{HTTPS:true}},Web:{}}));
     await fs.writeFile(path.join(dir, 'registry.json'), JSON.stringify({ apps: [
       { id: 'legacy', name: 'Athena', path: 'apps/athena', requires: ['test-key'], installs: [] }
     ], connections: [], places: [] }));
     await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena'] : [],
       handoverRepo: remote, handoverDevice: id,
       ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a' } } }),
-      handoverPeers: { [peer]: { url: urls[peer], tokenEnv: 'ATLAS_HANDOVER_PAIR', services: { athena: 'http://127.0.0.1:' + services[peer] + '/' } } },
+      handoverPeers: { [peer]: { url: urls[peer], tokenEnv: 'ATLAS_HANDOVER_PAIR', ...(paired && {services: { athena: 'http://127.0.0.1:' + services[peer] + '/' }}) } },
     }));
     const service = paired ? await directorServiceFixture(dir) : {env:{}};
     const childPath = process.platform === 'win32' ? path.dirname(git)
       : [path.join(dir, 'service-bin'), bin].join(path.delimiter);
     boot[id] = async () => {
-      const child = fork(new URL('../server.mjs', import.meta.url), [], { windowsHide: true, silent: true, execArgv: [],
+      const child = fork(new URL('../server.mjs', import.meta.url), [], { windowsHide: true, silent: true,
+        execArgv: paired ? [] : ['--import',new URL('./fixtures/setup-transport.mjs',import.meta.url).href],
         env: { SystemRoot: process.env.SystemRoot || '', ...service.env, PATH: childPath,
           HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
+          ATLAS_FIXTURE_REAL_GIT:'1',SELF:id,OTHER:peer,OTHER_DATA:path.join(root,peer),
           ATLAS_CONNECTIONS_DIR: path.join(dir, 'connections'), ATLAS_AGE: age, ATLAS_AGE_KEYGEN: keygen, ATLAS_AGE_IDENTITY: key } });
       children.push(child); child.stdout.resume(); child.stderr.resume();
       await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas exited at startup'); })]);
@@ -118,6 +121,15 @@ for (const paired of [false, true]) test(paired
   const retry = (await state('a')).records.athena.id;
   assert.equal((await fetch('http://127.0.0.1:' + services.a + '/api/health')).status, 200);
   await provide('b');
+  const occupied = net.createServer().listen(services.b,'127.0.0.1');
+  await once(occupied,'listening');
+  try {
+    const refused = await move({...body,retry});
+    assert.equal(refused.status,409);
+    assert.match((await refused.json()).error,/port is held/);
+    assert.equal((await state('a')).records.athena.phase,'checking');
+    assert.equal((await fetch('http://127.0.0.1:'+services.a+'/api/health')).status,200);
+  } finally { await new Promise(resolve => occupied.close(resolve)); }
   const stable = Object.fromEntries(Object.entries(urls).map(([id, url]) => [id, url + '/api/apps/athena/']));
   const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
   async function checkRoutes() {
@@ -138,7 +150,7 @@ for (const paired of [false, true]) test(paired
   const moved = await move({ ...body, retry });
   assert.equal(moved.status, 200, await moved.text());
   const lookup = await (await fetch(urls.a + '/api/discovery/athena')).json();
-  assert.equal(lookup.url, paired ? stable.a : 'http://127.0.0.1:' + services.b + '/');
+  assert.equal(lookup.url, paired ? stable.a : 'https://b.test.ts.net:8443/');
   if (paired) {
     await checkRoutes();
     assert.equal((await ready(await fetch(stable.b + 'api/trees/gtd'))).nodes[0].title, 'paired fixture');
