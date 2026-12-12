@@ -1,0 +1,28 @@
+# Athena
+
+## What I want from it
+
+Athena keeps an accurate picture of what I intend to accomplish. Most of the time I maintain it by talking to Hestia. Athena knows what work exists, how it fits together and what state it is in. Hestia decides what deserves my attention right now. Picking a different thread for the afternoon should leave the order of my longer-term priorities intact.
+
+## How my personal tree changes
+
+| Situation | Expected behavior |
+| --- | --- |
+| I say “Create project X” in Hestia | Create the project. My explicit instruction is sufficient. I can also tell Hestia to move a project between areas. |
+| A clear request arrives by email | Record the task as described in the [email interaction](../../docs/architecture/interactions.md#an-email-changes-my-work). I can correct it afterwards. |
+| There is clear evidence that I finished a task or achieved the project outcome | Mark the corresponding item complete. Finishing the last listed task alone does not establish that the project succeeded. |
+| A project has no active next action | Pause it. If Athena sees a possible next step, ask me through Hestia before adding it. |
+| Athena thinks a project should be created or moved | Check the context, then ask me through Hestia. A suggestion becomes a change when I agree. |
+| I say “I should learn Spanish at some point” | Ask whether to put it in Someday. Leave the tree unchanged until I answer. |
+
+**Priority order remains an open decision.** My current preference is to keep it under explicit control. Athena can propose a change through Hestia.
+
+## One engine for different workflows
+
+The workspace selects the workflow. Personal GTD can leave the next step undecided. An Oater process can prescribe a sequence of cards and advance to the next existing card when the previous one is complete. Each workflow defines its own hierarchy, order and transition rules. Personal GTD conventions belong in the personal workflow.
+
+## When I open Athena
+
+I want a readable graph of the whole tree. Colour should help me see which work belongs together and where each item sits. I also open Athena to adjust settings, diagnose errors, repair the tree and improve the workflow. Routine work should remain possible through Hestia.
+
+See [how Athena maintains a workflow](../../docs/architecture/interactions.md#maintaining-a-workflow-through-hestia) for current behavior, gaps and verification.

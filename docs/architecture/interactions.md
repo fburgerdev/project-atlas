@@ -108,3 +108,24 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 **Limits today.** The root README lists collections and points to the snapshot commit. The timestamp alone cannot establish that each source was current. Some records are deliberately withheld. For example, [Hermes](../../apps/mnemo/lib/echo-sources/hermes.mjs) excludes scoped Gmail, [Hestia](../../apps/hestia/server/echo.js) excludes unsent drafts and tool transcripts, and device-local attachments may be represented only by metadata. A reader needs to distinguish unavailable material from evidence that something never happened.
 
 **Offline check.** The [continuity test](../../apps/mnemo/test/echo-continuity.test.mjs) publishes a synthetic project to a local repository, clones it and removes the original data and repository. It follows Markdown links from the copy to the active decision, an Athena action, the reusable lesson and the source conversation. The fixture supplies the revised note and an already approved lesson. It verifies portability, leaving automatic extraction and the freshness of a live deployment as separate checks.
+
+## Maintaining a workflow through Hestia
+
+**Intended experience.** Follow the [Athena vision](../../apps/athena/VISION.md). An explicit instruction in Hestia is enough to authorize the corresponding change in Athena. An inference about what I might want can instead lead to a clarification. My personal tree describes commitments. The Hestia queue reflects what needs my attention now.
+
+### From conversation to tree
+
+| Step | Current contract | Implication for changes |
+| --- | --- | --- |
+| Identify a decision | [Hestia](../../apps/hestia/server/echo.js) exports attributed records. [Athena](../../apps/athena/lib/echo-client.mjs) consumes eligible turns and answers from a published Echo diff. | Preserve source identity and distinguish a user instruction from a suggestion by the assistant. Publication latency affects when a conversation changes the tree. |
+| Resolve ambiguity | The [GTD owner](../../apps/athena/lib/gtd-owner.mjs) requests context before persisting a question. [Hestia](../../apps/hestia/server/athena.js) polls `GET /api/waiting/work`. The [card](../../apps/hestia/server/clarifications.js) carries a source and request ID. | A tentative wish can prompt a question about Someday. Repeated polls must show one card. Match the reply to its question and apply it once. |
+| Apply a change | The [tree API](../../apps/athena/lib/http.mjs) serves `GET /api/trees/:workflow` and accepts revisioned commands on the same path. The [tree engine](../../apps/athena/lib/tree.mjs) checks parent types, ordering and transitions. | A stale command receives 409. Reread before deciding whether a change is still needed. The ability to execute a move does not establish that the user authorized it. |
+| Show the result | [Hestia](../../apps/hestia/server/gtd.js) reads GTD project state. The [Athena dashboard](../../apps/athena/lib/dashboard.mjs) serves the GTD tree with calendar information from Chronos. | The [graph](../../apps/athena/public/dashboard.js) uses colour for roots, selection and node roles. Distinguishing membership by branch and displaying other workflows need further work. |
+
+### Workflow rules and gaps
+
+The [personal workflow](../../apps/athena/workflows/gtd.json) starts projects as active and requires a reactivation condition when pausing one. The engine does not currently enforce a pause when the last active next action disappears. [Waking an action](../../apps/athena/lib/gtd-owner.mjs) currently marks the action done as Hestia opens it. Opening a conversation alone is weak evidence that the underlying task is complete. A future pause rule needs to account for work already under way.
+
+The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next queued sibling card inside the same case. This uses a rule in the workflow definition. It gives no authority to invent the next step for a GTD project. The shared tree supports both definitions. The current conversation integration and dashboard still select GTD explicitly.
+
+**Verification.** The [clarification test](../../apps/hestia/test/athena-clarification.test.mjs) uses a simulated assessment and Echo delivery with the real Athena question endpoint, Hestia card, answer export and tree transaction. It checks that a tentative idea leaves the tree unchanged and that replaying the answer creates only one Someday item. [Tree tests](../../apps/athena/test/tree.test.mjs) cover project identity, reactivation conditions, revision conflicts and Oater successor isolation. These tests leave the model’s judgment and automatic GTD pause policy unverified.

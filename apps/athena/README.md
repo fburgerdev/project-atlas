@@ -1,5 +1,7 @@
 # Athena
 
+See the [Athena vision](VISION.md) for the intended automation rules and the [interaction map](../../docs/architecture/interactions.md#maintaining-a-workflow-through-hestia) for current coverage.
+
 Athena owns the ordered GTD and Oater workflow trees. Chronos manages calendar entries.
 The [server](server.mjs) listens on loopback port 4760 by default. The [dashboard](lib/dashboard.mjs)
 at `/` and `/dashboard` displays the canonical Athena GTD tree and rereads it every

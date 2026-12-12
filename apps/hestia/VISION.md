@@ -12,6 +12,10 @@ Hestia should use my calendar, available time, energy, priorities, ongoing proje
 
 I want to set a thread aside in one click and go straight to the next item. Hestia suggests when it will return. I can see and change that time. When it arrives, the same thread comes back with the conversation and work intact.
 
+## Maintaining my work through conversation
+
+I can tell Hestia to create a project or move it to another area. [Athena](../athena/VISION.md) applies my decision to the tree. When Athena needs clarification, Hestia shows the question in context and returns my answer. Reordering the inbox for today is independent of reordering the tree.
+
 ## What a thread means
 
 A thread is a unit of work. It starts with a question or task. It ends when the work is done or when I have decided what to do with the unfinished parts. I can finish one part, defer another and still close the current conversation. Preserve the results in Mnemo and put outstanding commitments in the responsible app.
