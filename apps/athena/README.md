@@ -9,11 +9,38 @@ minute while visible. Refresh joins the scheduled Echo check. Paired owners can 
 and refresh it with their verified Tailscale identity (`ATHENA_OWNER_LOGIN` for a
 manually configured login). Tree command APIs stay local.
 
+## From a Hestia instruction to the tree
+
+A standalone user instruction such as “Create project Pilot” can go directly
+to `POST /api/instructions` as a [saved Hestia turn](../hestia/server/echo.js).
+The [parser](lib/project-request.mjs) deliberately handles a small subset of
+instructions. Questions, quoted examples and complex requests require review.
+A project created without an action starts paused. Athena publishes a question
+with `firstActionFor` through `GET /api/waiting/work`. A Hestia answer of
+`text` adds that exact action to the project. Choosing `keep` leaves it paused.
+
+The same endpoint accepts these answers using their saved Hestia identity.
+Both paths share the [owner](lib/gtd-owner.mjs) with Echo review. Replaying a
+turn returns the current project ID, title, state and revision with
+`replayed: true`. A reused ID with different input or a withdrawn question
+returns HTTP 409. Two distinct instructions can deliberately use the same title.
+The [journey test](../hestia/test/project-journey.test.mjs) goes through Hestia
+and Athena and publishes Echo to a local repository.
+
+[GTD project maintenance](lib/gtd-projects.mjs) runs on owner startup and tree
+writes. When a project has no active next action, Athena marks it paused for
+that reason and continues tracking waits. Adding an active action reactivates
+only projects paused by this rule. Imported and manual conditions survive.
+Existing projects do not generate a backlog of first-action questions.
+The rule is confined to the personal GTD tree.
+
 ## Import and evidence
 
-On the first successful startup Athena records the current published Echo boundary and
-[imports the Mnemo graph](lib/gtd-graph.mjs). Existing Athena nodes keep their identities.
-The import, boundary and initial cursor commit together. Once imported, the dashboard and
+Athena pins the first available Echo boundary before it attempts to
+[import the Mnemo graph](lib/gtd-graph.mjs). A failed import keeps this boundary
+so later messages are still reviewed once Mnemo recovers. A blank workspace
+with a responding Mnemo service and no legacy GTD files starts with an empty
+graph. Incomplete legacy imports require repair. Existing nodes keep their IDs. Once imported, the dashboard and
 workflow clients read the local tree even while peers are offline.
 
 The [owner](lib/gtd-owner.mjs) checks on startup, every three minutes and on dashboard
@@ -48,6 +75,12 @@ Tree edits, evidence, outstanding questions and idempotent action receipts share
 atomically replaced `trees/gtd.json`. A failed model or context read leaves the revision
 available for retry. Records already applied in that revision keep their receipts.
 A manual tree edit during assessment makes Athena reassess against the new state.
+Invalid model tree commands roll back together and leave a question for the
+user instead of blocking subsequent records. Personal and unclassified WhatsApp
+messages may supply evidence of delivery for a wait. They cannot create
+new waits or prompt clarification cards. For professional WhatsApp requests,
+Hermes supplies matching Echo IDs to avoid creating a second wait when the
+other source catches up. See the [two arrival orders](test/chat-review.test.mjs).
 
 ## Local API
 

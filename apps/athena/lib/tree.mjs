@@ -1,3 +1,4 @@
+import { maintainProjects } from './gtd-projects.mjs';
 import { randomUUID } from 'node:crypto';
 import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -43,9 +44,15 @@ export function editTree(nodes, definition, command) {
   }
   function changeState(node, state, condition) {
     const spec = typeOf(node.type);
-    requireValue(spec.transitions[node.state]?.includes(state), 'Invalid state transition');
+    // A project automatically parked for lack of work can still be finished
+    // or given a different, explicit pause condition by the user.
+    const automatic = node.type === 'project' && node.pausedForAction && node.state === 'paused';
+    const allowed = spec.transitions[node.state]?.includes(state) ||
+      (automatic && spec.transitions.active?.includes(state));
+    requireValue(allowed, 'Invalid state transition');
     if (spec.requiresCondition?.includes(state)) node.condition = label(condition, 'Reactivation condition');
     else delete node.condition;
+    delete node.pausedForAction;
     node.state = state;
   }
   if (op === 'add') {
@@ -135,6 +142,7 @@ export function treeStore(directory, definitions = bundled) {
     const { definition, ...snapshot } = read(workflow);
     const result = fn(snapshot, definition);
     if (result === undefined) return;
+    if (workflow === 'gtd') maintainProjects(snapshot, definition);
     snapshot.revision++;
     const file = path.join(directory, workflow + '.json');
     mkdirSync(directory, { recursive: true });

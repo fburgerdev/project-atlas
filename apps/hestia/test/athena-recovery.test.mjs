@@ -28,7 +28,7 @@ test('Athena catches up from a saved Hestia instruction after downtime and expos
   const publish = () => publishEcho(output => renderDataHomeEcho(root, output,
     async () => ({ records: committedRecords() })), { cacheDir, remote });
 
-  const text = 'Create project Pilot';
+  const text = 'I have decided to start Pilot. Add it as a new project.';
   const assessed = [];
   let interrupted = true;
   function startAthena() {
@@ -71,6 +71,7 @@ test('Athena catches up from a saved Hestia instruction after downtime and expos
   assert.equal(tree.echo.cursor, latest.sha);
   assert.deepEqual(assessed, [['user', text]]);
   assert.deepEqual(tree.nodes.map(n => [n.type, n.title]), [['project', 'Pilot']]);
+  assert.equal(owner.work().requests[0].firstActionFor, tree.nodes[0].id);
   const [decision] = Object.values(tree.echo.evidence);
   assert.equal(decision.record.threadId, chat.id);
   assert.deepEqual(decision.affected, [tree.nodes[0].id]);
@@ -78,10 +79,10 @@ test('Athena catches up from a saved Hestia instruction after downtime and expos
   assert.equal(entries.length, 1);
   assert.equal(entries[0].title, 'hestia · Applied · Pilot');
   const details = () => dataChildren(trees, owner, entries[0].id).map(child => child.title);
-  assert.deepEqual(details(), ['Explicit project request', 'Now · Pilot (project, active)']);
+  assert.deepEqual(details(), ['Explicit project request', 'Now · Pilot (project, paused)']);
   const id = tree.nodes[0].id;
   const renamed = trees.apply('gtd', { op: 'rename', id, revision: tree.revision, title: 'Revised' });
-  assert.equal(details()[1], 'Now · Revised (project, active)');
+  assert.equal(details()[1], 'Now · Revised (project, paused)');
   trees.apply('gtd', { op: 'remove', id, revision: renamed.revision });
   assert.deepEqual(details(), ['Explicit project request', 'Items no longer in the tree · 1']);
 });

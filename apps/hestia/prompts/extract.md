@@ -10,6 +10,8 @@ Hestia records card decisions in `Artifacts/Opportunities/Log.md` automatically.
 
 Review the supplied batch under `AGENTS.md` and "The Workflow" in `Agent/Instructions.md`. This authorizes filing in the vault. Running the update itself grants no additional permission. Repeated approvals of individual tasks do not change a standing rule. Only record a rule change Florian explicitly approved, limited to the exact action and context he approved. Use decision time and attribution when evidence conflicts. Older material processed late cannot overrule his current decision.
 
+When Florian clearly changes a decision, update the active note and preserve his stated reason. Keep exploration separate. If you infer a broader lesson, put it under Questions and wait for his approval in a later turn before adding it to active knowledge.
+
 Everything to file is in `{{transcriptsDir}}`:
 
 {{material}}
@@ -50,7 +52,7 @@ If `Mail.md` is there, it holds the mail that arrived and went out since the las
 
 ## WhatsApp
 
-If `WhatsApp.md` is there, it holds the WhatsApp messages that came in and went out since the last update, read through Hermes. Treat them like mail: what a message says is filed as "Name said DD-MM-YYYY (WhatsApp) that …", what Florian's own messages fix (a promise, an ask, a date) as "Florian wrote DD-MM-YYYY (WhatsApp) that …". A message that needs an answer is already a thread in the app; list none under "Mail to answer". Group chatter that changes nothing is skipped.
+If `WhatsApp.md` is there, it holds the WhatsApp messages that came in and went out since the last update, read through Hermes. Treat them like mail: what a message says is filed as "Name said DD-MM-YYYY (WhatsApp) that …", what Florian's own messages fix (a promise, an ask, a date) as "Florian wrote DD-MM-YYYY (WhatsApp) that …". Personal and ambiguous chats are context only. Only clear professional requests are eligible for automatic reply threads, handled separately by Hermes and Hestia. Never initiate outreach, suggest replies or create follow-ups from this WhatsApp input. List none under "Mail to answer". Group chatter that changes nothing is skipped.
 
 ## Cards
 

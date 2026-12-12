@@ -38,6 +38,8 @@ const vault = bare('brain', { 'CLAUDE.md': '# vault\n', 'Claude/Instructions.md'
 // Tests that pass, and leave a file behind as tests do; tests that fail; no tests at all.
 const good = bare('good', { 'package.json': JSON.stringify({ name: 'good', private: true, scripts: { test: 'node -e "require(\'fs\').writeFileSync(\'test-output.txt\', \'x\')"' } }) });
 const bad = bare('bad', { 'package.json': JSON.stringify({ name: 'bad', private: true, scripts: { test: 'node -e "console.log(\'1 failing\'); process.exit(1)"' } }) });
+const locked = bare('locked', { 'README.md': '# locked\n' });
+const paused = bare('paused', { 'README.md': '# paused\n' });
 const plain = bare('plain', { 'README.md': '# plain\n' });
 // One turn in two repos: both go in, in the order it opened them; behind one whose tests
 // fail, the next waits.
@@ -61,7 +63,7 @@ played('ci-good', { conclusion: 'success' });
 played('ci-bad', { conclusion: 'failure', log: '2026-11-19T10:00:00.1234567Z not ok 1 - the thing breaks\n2026-11-19T10:00:00.2234567Z   error: \'boom\'\n2026-11-19T10:00:01.0000000Z # fail 1\n' });
 
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, batchRepos: [], brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: vault, dataRepo: '', repoBase: hub, cards: { auto: false }, limits: { checkMs: 100 }, autoRetry: { mergeFixDelayMs: 50 }, ci: { startMs: 1500, pollMs: 200 } }));
 const log = path.join(dir, 'server.log');
 const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
   env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data, APP_AI_FAKE_GITHUB: '1' },
@@ -87,6 +89,59 @@ test('Atlas publishes exactly the commit accepted by its workflow', async () => 
   played('project-atlas', { conclusion: 'success', sha: candidate });
   await until(async () => /merged the branch/.test(await notes(t.id)), 'Atlas candidate published', 60000);
   assert.equal(git(atlas, 'rev-parse', 'main').trim(), candidate);
+  assert.match(onMain(atlas), /CHANGED-BY-CLAUDE/);
+  const inventory = (await call('GET', '/api/talos/plans')).data;
+  assert.equal(inventory.retired, true);
+  assert.deepEqual(inventory.plans, []);
+});
+
+test('a stopped coding turn saves the branch and only resumed coding publishes it', async () => {
+  const hold = path.join(data, 'hold-paused');
+  fs.writeFileSync(hold, '');
+  const t = (await call('POST', '/api/threads', { text: 'REPO-TEST=paused REPO-HOLD=paused change it' })).data.thread;
+  const repo = 'fburgerdev/paused';
+  const file = 'CHANGED-BY-CLAUDE.md';
+  await until(() => fs.existsSync(path.join(data, 'repos', repo, file)), 'partial edit');
+  assert.equal((await call('POST', '/api/threads/' + t.id + '/stop', {})).data.stopped, true);
+  fs.unlinkSync(hold);
+  const ready = () => until(async () => {
+    const view = await thread(t.id);
+    return view.thread.state === 'ready' && !view.thread.merging && view.thread;
+  }, 'thread idle');
+  const stopped = await ready();
+  assert.ok(stopped.repoDrafts[repo]);
+  assert.match(git(paused, 'ls-tree', '--name-only', stopped.repoBranch), /CHANGED-BY-CLAUDE/);
+  assert.ok(!onMain(paused).includes(file));
+  await call('POST', '/api/threads/' + t.id + '/messages', { text: 'Explain what happened.' });
+  assert.ok((await ready()).repoDrafts[repo]);
+  assert.ok(!onMain(paused).includes(file));
+  await call('POST', '/api/threads/' + t.id + '/messages', { text: 'REPO-TEST=paused finish it' });
+  await until(async () => /merged the branch/.test(await notes(t.id)), 'resumed work merged', 60000);
+  assert.ok(onMain(paused).includes(file));
+  assert.deepEqual((await ready()).repoDrafts, {});
+});
+
+test('a failed save prevents publishing just the earlier commits of the turn', async () => {
+  const repo = 'fburgerdev/locked';
+  const working = path.join(data, 'repos', repo);
+  const hold = path.join(data, 'hold-locked');
+  fs.writeFileSync(hold, '');
+  const t = (await call('POST', '/api/threads', { text: 'REPO-TEST=locked REPO-HOLD=locked implement both parts' })).data.thread;
+  await until(() => fs.existsSync(path.join(working, 'CHANGED-BY-CLAUDE.md')), 'first edit');
+  git(working, 'add', '-A');
+  git(working, 'commit', '-m', 'First part');
+  fs.writeFileSync(path.join(working, 'second.md'), 'Still needed');
+  fs.writeFileSync(path.join(working, '.git', 'index.lock'), 'busy');
+  fs.unlinkSync(hold);
+  const saved = await until(async () => {
+    const { thread: current } = await thread(t.id);
+    return current.state === 'ready' && !current.merging && current;
+  }, 'failed save reported');
+  assert.match(await notes(t.id), /could not save the latest changes/);
+  assert.ok(saved.repoDrafts[repo]);
+  assert.match(git(locked, 'ls-tree', '--name-only', saved.repoBranch), /CHANGED-BY-CLAUDE/);
+  assert.ok(!onMain(locked).includes('CHANGED-BY-CLAUDE'));
+  assert.equal(fs.readFileSync(path.join(working, 'second.md'), 'utf8'), 'Still needed');
 });
 
 test('tests pass: the branch is merged into main by itself, and what testing left behind is not', async () => {

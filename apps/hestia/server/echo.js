@@ -52,6 +52,7 @@ export function committedRecords() {
           .map(turn => redact(turn.text || '')).join('\n').slice(-4000) : '';
         const text = m.text || (m.files || []).map(file => 'Attached file: ' + file.name).join('\n');
         add(m.id, 'turn', author, text, m.ts, {
+          ...((thread.repo || thread.talosPlan || thread.stack) && {codingThread:true}),
           ...(artifacts.length && {artifactThread:true,closed:thread.state === 'done'}),
           ...(m.files?.length && {filingContext,attachments:m.files.filter(f => f.id).map(f => ({
             id:f.id, name:redact(f.name), type:f.type, size:f.size, hash:f.hash, device:f.device,

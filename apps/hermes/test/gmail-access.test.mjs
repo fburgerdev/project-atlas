@@ -63,7 +63,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   store.data.items = {
     legacy: { ...common, id: 'legacy', subject: 'Unattributed' },
     scoped: { ...common, id: 'scoped', subject: 'First mailbox', provider: 'gmail', account, messageId: 'm2' },
-    'wa:w': { ...common, id: 'wa:w', source: 'whatsapp', subject: 'Chat' },
+    'wa:w': { ...common, id: 'wa:w', source: 'whatsapp', subject: 'Chat', replyContext: 'professional' },
     'outlook-m-o': { ...common, id: 'outlook-m-o', provider: 'outlook', source: 'outlook', account: 'work' },
   };
   store.data.waiting = Object.values(store.data.items).map(i => ({ ...i, state: 'open' }));

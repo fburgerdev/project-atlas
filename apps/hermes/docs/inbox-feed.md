@@ -14,6 +14,16 @@ Use the snapshot's `provider` when present. Legacy `source: "mail"` maps to `gma
 
 Hestia polls every three minutes while Hermes mail is enabled on the device running background work. It saves the returned time together with pending replies, then opens up to eight reply threads per round. During its first read it checks the old handoff receipts and existing threads. Later reads use message identity, so a new request in an existing Gmail conversation can surface again. Each poll also reconciles pending work with newer classifications and removals before opening threads.
 
+## Reply eligibility
+
+Hermes classifies the purpose of the latest exchange as `professional`, `personal` or `uncertain` in `replyContext`. Only a clearly professional request can cause a new automatic draft. A personal category overrides any conflicting classification. Urgency, a known contact or an existing project alone do not qualify. Classification can be wrong, so the inspector retains the conversation for manual review.
+
+A WhatsApp burst without this field, including pending work from before the upgrade, stays available as context only. Personal and uncertain messages remain available to Mnemo and can supply evidence for an existing wait. They cannot request a draft or create an outgoing wait. Existing Hestia threads remain intact.
+
+Before opening a WhatsApp reply, Hestia requests `GET /api/text/:id?reply=1`. Hermes returns the current professional burst text with `replyNeeded`, `replyContext`, `conversationId` and `messageIds`, or `{"replyNeeded":false}` if the item no longer qualifies. Hestia compares those identities to the queued version. New arrivals require fresh classification and a phone answer closes the request. The ordinary text view retains full conversation access.
+
+Professional outgoing WhatsApp requests appear on `GET /api/mail/waiting` with `replyContext` and `echoIds`. These IDs identify the individual messages in Mnemo's Echo so Athena can recognise the same wait through either route.
+
 ## Personal Gmail authorization
 
 Hestia sends `Authorization: Bearer <hestia.key>` and `X-Atlas-Account: <id>` to local Hermes, plus `x-hermes-key` when configured. On each Gmail call Hermes supplies its own Atlas credential and delegates Hestia's read. Athena uses its own device-local `athena.key` from the same Atlas key directory on feed and exact-evidence routes. Its header is `X-Atlas-Athena`. Athena's Gmail evidence request also supplies the published `account` query parameter. These calls use the Hermes sync grant. Callers with missing or rejected credentials can still receive WhatsApp and Outlook changes. Keep each credential out of browser and agent requests.

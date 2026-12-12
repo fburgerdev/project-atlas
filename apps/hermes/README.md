@@ -18,6 +18,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 - Press "Link WhatsApp" in the rail, scan the QR code on the phone (Settings, Linked devices). Hermes then listens as a linked device (`lib/whatsapp.mjs`, Baileys) and starts again by itself at every launch. It never sends, never marks chats read and never shows him online.
 - Every message is kept in full (`lib/chats.mjs`, `messages.json`), his own too, also those that arrived while the laptop slept (the last three days).
 - An item is a burst of one chat: what comes in while it is open joins it. Once the chat has been quiet for 30 seconds (a group: 3 minutes, unless it mentions him), Haiku sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
+- Personal, uncertain and older unclassified chats stay available as context. Only an explicitly professional exchange can request a Hestia reply or create a new outgoing wait. See [reply eligibility](docs/inbox-feed.md#reply-eligibility) and the [handoff replay test](../hestia/test/whatsapp-privacy.test.mjs).
 - Acknowledging touches nothing on WhatsApp. The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch; Atlas's guard keeps it out of the data repo). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
 
 ## What it stores
@@ -29,7 +30,7 @@ In `HERMES_DATA` (Atlas: the data home, `apps/hermes`):
 
 ## API for Hestia
 
-All under `/api/mail/`, with `x-hermes-key` when `HERMES_KEY` is set: `since`, `search`, `thread/:id`, `attachment/:id/:part` (Gmail, live), `handoff` and `handoff/:id/taken` (mail and WhatsApp that need an answer; a WhatsApp item carries the chat as text), `whatsapp/since?t=` (for the brain update: one-to-one chats in full, a group only where he wrote or it mattered), `waiting` and `waiting/:id/done`.
+All under `/api/mail/`, with `x-hermes-key` when `HERMES_KEY` is set: `since`, `search`, `thread/:id`, `attachment/:id/:part` (Gmail, live), `handoff` and `handoff/:id/taken` (mail and WhatsApp that need an answer; a WhatsApp item carries the current professional burst as text), `whatsapp/since?t=` (for the brain update: one-to-one chats in full, a group only where he wrote or it mattered), `waiting` and `waiting/:id/done`.
 
 ## Connections
 

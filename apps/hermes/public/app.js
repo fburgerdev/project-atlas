@@ -28,6 +28,8 @@ function row(i, { log = false } = {}) {
   const wants = !log && (i.replyNeeded || i.category === 'reply');
   const chips = [
     i.provider === 'outlook' ? '<span class="chip">Outlook · ' + esc(i.mailbox === 'me' ? 'Primary Inbox' : i.mailbox) + '</span>' : '',
+    i.source === 'whatsapp' && !i.unsorted && i.replyContext !== 'professional'
+      ? '<span class="chip" title="No automatic reply draft in Hestia">' + (i.replyContext === 'personal' ? 'Personal' : 'Unclassified') + ' · context only</span>' : '',
     i.replyNeeded ? (i.handedAt ? '<span class="chip wants" title="Hestia has a thread with a drafted reply">→ Hestia</span>' : '<span class="chip wants">reply needed</span>') : '',
     i.answers?.length ? `<span class="chip wants" title="${esc(i.answers.map((a) => `${a.person}: ${a.waitingOn}`).join(' · '))}">answers Waiting For</span>` : '',
     i.mentionsMe ? '<span class="chip">mentions you</span>' : '',

@@ -65,6 +65,10 @@ rl.on('line', async (line) => {
   note('turn/started', { threadId: tid, turn: { id: 'tu-1' } });
   if (/SLOW/.test(prompt)) await new Promise((r) => { onSteer = r; });
   const said = [];
+  if (prompt === 'interrupted') {
+    note('item/completed', { threadId: tid, item: { type: 'agentMessage', id: 'msg', text: 'STATUS: nothing' } });
+    return note('turn/completed', { threadId: tid, turn: { id: 'tu-1', status: 'interrupted' } });
+  }
   if (prompt === 'inputs') {
     const shell = await ask('item/commandExecution/requestApproval', { threadId: tid, turnId: 'tu-1', itemId: 'cmd', cwd: process.cwd(), command: 'node probe.js', commandActions: [{ type: 'unknown', command: 'node probe.js' }] });
     const call = async (tool, root, path, turnId = 'tu-1') => {
@@ -93,7 +97,8 @@ rl.on('line', async (line) => {
     said.push(id + '=' + a.decision);
     note('item/completed', { threadId: tid, item: { type: 'fileChange', id, changes: [], status: 'completed' } });
   };
-  await change('art', ${JSON.stringify(path.join(artifacts, 'Mail.md'))});
+  if (prompt === 'card-log') await change('log', ${JSON.stringify(path.join(vault, 'Artifacts', 'Opportunities', 'Log.md'))});
+  else await change('art', ${JSON.stringify(path.join(artifacts, 'Mail.md'))});
   await change('vault', ${JSON.stringify(path.join(vault, 'Core', 'Note.md'))});
   const read = await ask('item/commandExecution/requestApproval', { kind: 'command', threadId: tid, turnId: 'tu-1', itemId: 'rd', cwd: ${JSON.stringify(vault)}, command: "/bin/bash -lc 'cat ${outside.replace(/\\/g, '/')}'", commandActions: [{ type: 'read', command: 'cat ${outside.replace(/\\/g, '/')}', name: 'k', path: ${JSON.stringify(outside)} }] });
   said.push('read-outside=' + read.decision);
@@ -143,6 +148,22 @@ test('only active extractions can discover and read saved inputs without shell a
     assert.match(ordinary.input, /No tool/);
     assert.match(ordinary.listing, /No tool/);
   }
+});
+
+test('the app still declines protected card log writes, and only its own filing can cover that refusal', async () => {
+  const run = extra => runThread(params({ mode: 'extract', prompt: 'card-log', protectedPaths: ['Artifacts'], ...extra }), { bin, slug: 'test', ...helpers });
+  assert.match((await run({})).filingError, /Log.md/);
+  const own = await run({ appManagedCardLog: true });
+  assert.match(own.text, /log=decline/);
+  assert.equal(own.filingError, '');
+  const other = await run({ appManagedCardLog: true, protectedPaths: ['Core','Artifacts'] });
+  assert.match(other.filingError, /Note.md/);
+});
+
+test('a provider-interrupted extraction is never a successful nothing-to-file report', async () => {
+  const out = await runThread(params({ mode: 'extract', prompt: 'interrupted' }), { bin, slug: 'test', ...helpers });
+  assert.match(out.finalText, /STATUS: nothing/);
+  assert.equal(out.aborted, true);
 });
 
 test('a Codex extraction can file in the vault and respects protected paths', async () => {

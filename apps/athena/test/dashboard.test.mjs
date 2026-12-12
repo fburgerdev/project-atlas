@@ -49,6 +49,16 @@ test('browser load reads the canonical tree and refresh shares a scheduled check
   assert.equal(fresh.graph.nodes[0].title, 'Graph 3');
   assert.ok(fresh.changes.some(change => change.summary.includes('1 edited')));
   const reopened = await dashboardService(options).read();
+  assert.match(reopened.lastChange.summary, /Updated Graph 3/);
+  assert.equal(reopened.graph.revision,2);
+  const last = fresh.connections.find(c=>c.name==='Echo');
+  assert.equal(last.lastSuccess,last.checkedAt);
+  service.round = async () => { throw Error('offline'); };
+  const failed = await dashboardService(options).refresh();
+  const echo = failed.connections.find(c=>c.name==='Echo');
+  assert.equal(echo.status,'Check failed');
+  assert.equal(echo.lastSuccess,last.checkedAt);
+  assert.deepEqual(failed.lastChange,reopened.lastChange);
   assert.ok(reopened.changes.some(change => change.summary.includes('reconsidered answers')));
   for (const headers of [{ origin: 'https://other.test' }, { origin: 'null' }, { forwarded: 'for=test' },
     { 'x-forwarded-for': 'test' }, { host: 'evil.test' }, { 'sec-fetch-site': 'cross-site' }]) {

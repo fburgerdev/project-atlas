@@ -184,5 +184,15 @@ export function createTransferCoordinator({ file, device, peers, preflight, rese
       if (count) writes.set(app, count); else writes.delete(app);
     }
   }
-  return { move, receive, permitsRun, localWrite, records: () => structuredClone(state.apps) };
+  // A publication can outlive the requesting connection. Keep its transfer
+  // generation stable until the original Director finishes the merge.
+  function withRemoteOwner(app, peer, transfer, fn) {
+    return exclusive(app, async () => {
+      const row = state.apps[app];
+      requireState(row?.phase === 'away' && row.to === peer && row.id === transfer,
+        'Current handover to this peer required');
+      return fn();
+    });
+  }
+  return { move, receive, permitsRun, localWrite, withRemoteOwner, records: () => structuredClone(state.apps) };
 }

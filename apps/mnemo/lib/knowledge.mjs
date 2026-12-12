@@ -8,7 +8,7 @@ export function scheduleKnowledge({directory, extraction, enabled, log}) {
     const status = extraction.extractionStatus();
     const last = status.last;
     if (status.running || status.held) return revision;
-    if (status.waiting || status.notes || status.cards || status.clean || status.mail) extraction.startExtraction();
+    await extraction.requestExtraction();
     return ['updated','nothing'].includes(last?.status) ? last.id : revision;
   });
   const poll = () => {

@@ -26,19 +26,18 @@ const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'htt
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo,
   model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
-// A bootstrap Hub already has the data checkout. It may have no local
-// Mnemo process when Athena needs context for an ambiguous message.
+// A bootstrap Hub may have the Mnemo checkout without the query service.
+// Use one source for the initial import and subsequent context reads.
+let importGraph = () => readGtdGraph(mnemo,fetchPeer);
 if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
-  const {createVault} = await import('../mnemo/lib/vault.mjs');
-  const vault = createVault(env.ATHENA_CONTEXT_VAULT);
-  echo.context = async (_record,query) => {
-    vault.refresh();
-    return vault.search(query,{layers:['Core'],limit:5});
-  };
+  const { localSources } = await import('./lib/local-mnemo.mjs');
+  const local = localSources(env.ATHENA_CONTEXT_VAULT);
+  importGraph = local.importGraph;
+  echo.context = local.context;
 }
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
-const service = gtdOwner({ trees, ...echo, pollHermes, importGraph:() => readGtdGraph(mnemo,fetchPeer) });
+const service = gtdOwner({ trees, ...echo, pollHermes, importGraph });
 async function readCalendar() {
   const base = env.CHRONOS_URL || (await get(atlasUrl, '/api/discovery/chronos')).url;
   return get(base.replace(/\/?$/, '/'), 'api/entries');

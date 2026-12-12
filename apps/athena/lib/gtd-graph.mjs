@@ -21,15 +21,17 @@ function cells(line) {
 }
 
 export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
-  async function get(route, params) {
+  async function get(route, params, optional = false) {
     const url = new URL('/api/' + route, mnemoUrl);
     url.search = new URLSearchParams(params);
     const response = await fetcher(url, { signal: AbortSignal.timeout(15000) });
+    if (optional && response.status === 404) return null;
     if (!response.ok) throw new Error('Mnemo ' + route + ' returned HTTP ' + response.status);
     return response.json();
   }
-  async function note(path) {
-    const data = await get('note', { path });
+  async function note(path, optional = false) {
+    const data = await get('note', { path }, optional);
+    if (optional && data === null) return null;
     if (typeof data?.text !== 'string') throw new Error('Missing Mnemo note text');
     return data.text;
   }
@@ -39,9 +41,16 @@ export async function readGtdGraph(mnemoUrl,fetcher = fetch) {
     return notes.filter(row => row.path.startsWith(prefix + '/') && row.path.endsWith('.md'));
   }
   const [horizons, index, actions, areas, projects] = await Promise.all([
-    note(horizonIndex), note(projectIndex), Promise.all(lists.map(key => note('Core/' + key + '.md'))),
+    note(horizonIndex, true), note(projectIndex, true), Promise.all(lists.map(key => note('Core/' + key + '.md', true))),
     catalog('Core/Areas'), catalog('Core/Projects')
   ]);
+
+  // A new Atlas workspace may never have had Markdown GTD lists. Require a
+  // responding Mnemo and distinguish an empty workspace from a damaged import.
+  const legacyNotes = [horizons, index, ...actions];
+  if (legacyNotes.every(text => text === null) && !areas.length && !projects.length)
+    return {nodes:[], source:'Mnemo'};
+  if (legacyNotes.includes(null)) throw new Error('Incomplete Mnemo GTD import (required note returned HTTP 404)');
 
   const nodes = [];
   let parent = null;

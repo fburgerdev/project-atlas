@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquire, holder, holderName, isVault, jobHolder, release, repoName } from '../server/repos.js';
+import { acquire, holder, holderName, isVault, jobHolder, release, repoName, shipList } from '../server/repos.js';
 import { cleanup, freePort, patience } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,6 +21,17 @@ test('repo names are read the ways Florian writes them', () => {
   assert.equal(repoName('https://github.com/fburgerdev/brain.git'), 'fburgerdev/brain');
   assert.equal(repoName('../../etc'), null);
   assert.equal(repoName('a b'), null);
+});
+
+test('a later repo cannot overtake an interrupted draft, but a manual merge releases it', () => {
+  const app = 'fburgerdev/project-atlas';
+  const vault = 'fburgerdev/brain';
+  const thread = { repo: vault, repoBranch: 'claude/vault', repoShip: [app, vault],
+    repoBranches: { [app]: 'claude/app' }, repoDrafts: { [app]: true } };
+  assert.deepEqual(shipList(thread), []);
+  assert.deepEqual(shipList({ ...thread, repoDrafts: {} }), [app, vault]);
+  // The manual merge cleared the app branch. shipAll drops its empty entry.
+  assert.deepEqual(shipList({ ...thread, repoBranches: {} }), [app, vault]);
 });
 
 test('only the own brain is the vault, not a repo called brain in another org', () => {

@@ -92,7 +92,7 @@ test('import, publication wake, restart, clarification and a concurrent manual e
   const trees = treeStore(dir);
   trees.apply('gtd',{op:'add',revision:0,type:'project',title:'Existing'});
   const wait = {id:'w',title:'Signed offer',type:'waiting-for',state:'waiting',parent:null};
-  const source = {source:'whatsapp',id:'c/m',version:'1',kind:'message',role:'contact',text:'Here is the offer.'};
+  const source = {source:'whatsapp',replyContext:'professional',id:'c/m',version:'1',kind:'message',role:'contact',text:'Here is the offer.'};
   const context = [];
   let seeds = 0, calls = 0, fail = true;
   const options = { trees, boundary:async () => 'base', importGraph:async () => { seeds++; return {nodes:[wait]}; },

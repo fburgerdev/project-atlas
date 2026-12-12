@@ -2,9 +2,58 @@ import { createHash } from 'node:crypto';
 import { CommandError, editTree } from './tree.mjs';
 import { eligible } from './echo-client.mjs';
 import { mergeGtdImport } from './gtd-graph.mjs';
+import { askFirstAction, maintainProjects } from './gtd-projects.mjs';
+import { projectTitle } from './project-request.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const requireInput = (ok, message) => { if (!ok) throw new CommandError(message); };
+const fold = value => String(value || '').trim().toLowerCase().replace(/\s+/g,' ');
+const contact = record => (record.author ?? record.role) === 'contact';
+const privateChat = record => record.source === 'whatsapp' && record.replyContext !== 'professional';
+const turn = record => record?.source === 'hestia' && record.kind === 'turn' && record.author === 'user';
+const standalone = record => turn(record) && !record.codingThread && !record.artifactThread &&
+  !record.confirmation && !record.attachments?.length && typeof record.threadId === 'string' &&
+  /^[\w-]+$/.test(record.threadId) && typeof record.id === 'string' &&
+  /^hestia:[\w-]+:[\w-]+$/.test(record.id) && !record.id.endsWith(':note') &&
+  record.id.startsWith('hestia:'+record.threadId+':');
+const priorFor = (tree, record) => Object.values(tree.echo.evidence).filter(e =>
+  e.source === record.source && e.id === record.id);
+const keep = reason => ({outcome:'keep',reason});
+
+function resolvesWait(nodes, command) {
+  return command?.op === 'transition' && command.state === 'resolved' &&
+    nodes.some(n => n.id === command.id && n.type === 'waiting-for' &&
+      n.state === 'waiting' && !n.details?.trigger && !n.details?.fields?.trigger);
+}
+
+function applyCommands(tree, definition, commands, record, request) {
+  const affected = [];
+  let newProject;
+  for (const raw of commands) {
+    requireInput(raw && typeof raw === 'object', 'Invalid tree command');
+    const command = {...raw};
+    if (request?.rowId) requireInput(commands.length === 1 && command.id === request.rowId &&
+      resolvesWait(tree.nodes, command), 'Answer must address its own wait');
+    if (command.parent === '$project') {
+      requireInput(newProject, 'Missing new project');
+      command.parent = newProject;
+    }
+    if (command.op === 'add' && command.type === 'waiting-for' && command.person && command.waitingOn &&
+      tree.nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting' &&
+        fold(n.details?.person) === fold(command.person) && fold(n.details?.waitingOn) === fold(command.waitingOn))) continue;
+    const id = editTree(tree.nodes, definition, command);
+    affected.push(id);
+    if (command.op === 'add' && command.type === 'project') {
+      newProject = id;
+      askFirstAction(tree, id, record);
+    }
+    if (command.op === 'add' && command.type === 'waiting-for') {
+      const { person, waitingOn, chaseBy, trigger } = command;
+      tree.nodes.find(n => n.id === id).details = { person, waitingOn, chaseBy, trigger };
+    }
+  }
+  return affected;
+}
 
 // Boundaries, evidence, questions and commands share the tree's atomic replacement.
 // The revision is checked again after every asynchronous model call.
@@ -12,18 +61,118 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   const read = () => trees.read('gtd');
   let initializing, running;
   async function initialize() {
-    if (read().echo) return;
-    const cursor = await boundary();
+    const current = read();
+    if (current.echo) {
+      trees.transaction('gtd', (tree, definition) => maintainProjects(tree, definition) ? {} : undefined);
+      return;
+    }
+    const cursor = current.importBoundary ?? await boundary();
     if (typeof cursor !== 'string' || !cursor) throw Error('Missing published Echo boundary');
+    // Keep the first known boundary if Mnemo is unavailable during cold start.
+    // Later instructions must still be reviewed when the import eventually runs.
+    if (!current.importBoundary) trees.transaction('gtd', tree => {
+      tree.importBoundary = cursor;
+      return {};
+    });
     const { nodes } = await importGraph(cursor);
     trees.transaction('gtd', (tree, definition) => {
       if (tree.echo) return;
       tree.nodes = mergeGtdImport(tree.nodes, nodes, definition);
       tree.echo = { boundary: cursor, cursor, evidence: {}, requests: {}, actions: {} };
+      delete tree.importBoundary;
       return {};
     });
   }
-  const ready = () => initializing ??= initialize().finally(() => { initializing = undefined; });
+  const ready = () => initializing ??= initialize().catch(error => { initializing = undefined; throw error; });
+
+  // One saved turn authorizes one creation. Compare the same identity in both
+  // directions, including after Hestia lost a response or the project was removed.
+  function createProject(record, title, cursor) {
+    const key = digest([record.source, record.id, record.version]);
+    const decision = trees.transaction('gtd', (tree, definition) => {
+      if (priorFor(tree, record).length) return;
+      const id = editTree(tree.nodes, definition, { op:'add', type:'project', title });
+      askFirstAction(tree, id, record);
+      tree.echo.evidence[key] = { source:record.source, id:record.id, version:record.version, cursor,
+        outcome:'apply', reason:'Explicit project request', affected:[id], record };
+      return {id};
+    });
+    const current = read();
+    const previous = priorFor(current, record).at(-1);
+    const node = current.nodes.find(n => n.type === 'project' && previous?.affected?.includes(n.id));
+    if (!node || previous.record?.text !== record.text) throw new CommandError('Instruction has already been processed', 409);
+    return {id:node.id, title:node.title, state:node.state, revision:current.revision, replayed:!decision};
+  }
+
+  async function instruct(input) {
+    requireInput(input?.source === 'hestia' && Number.isSafeInteger(input.ts) &&
+      eligible({...input,version:'direct'}), 'Expected a saved Hestia user turn');
+    const {id, threadId, source, kind, author, text, ts} = input;
+    const record = {id, threadId, source, kind, author, text, ts, version:'direct'};
+    if (kind === 'clarification-answer') {
+      const { choice, clarificationId, clarificationSource } = input;
+      requireInput(typeof threadId === 'string' && /^[\w-]+$/.test(threadId) &&
+        id === 'hestia:'+threadId+':answer' && ['text','keep'].includes(choice), 'Invalid first action answer');
+      Object.assign(record, { choice, clarificationId, clarificationSource });
+      await ready();
+      const before = read();
+      const replayed = priorFor(before, record).length > 0;
+      if (!replayed) {
+        if (!before.echo.requests[clarificationId]?.firstActionFor)
+          throw new CommandError('This first action request is no longer pending',409);
+        await consume(record, null);
+      }
+      const current = read();
+      const decision = priorFor(current, record).at(-1);
+      const project = current.nodes.find(n => n.id === decision?.firstActionFor && n.type === 'project');
+      if (!project || decision.record?.text !== text || decision.record?.choice !== choice ||
+          decision.record?.clarificationId !== clarificationId || decision.outcome === 'clarify')
+        throw new CommandError('First action answer has changed or expired',409);
+      return {id:project.id, title:project.title, state:project.state, revision:current.revision, replayed};
+    }
+    const title = projectTitle(input.text);
+    requireInput(standalone(input) && title, 'Expected a standalone project instruction');
+    await ready();
+    return createProject(record, title, null);
+  }
+
+  async function decide(data) {
+    const {record, nodes, request} = data;
+    const restricted = privateChat(record);
+    if (record.codingThread && projectTitle(record.text)) return keep('Coding thread instruction');
+    if (restricted && (!contact(record) || !nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting')))
+      return keep('No matching wait to check');
+    if (request?.firstActionFor) {
+      if (record.choice === 'keep') return keep('Leave project paused');
+      requireInput(record.choice === 'text', 'Expected the first action or a decision to leave paused');
+      return {outcome:'apply', reason:'First action supplied in Hestia',
+        commands:[{op:'add', type:'next-action', title:record.text, parent:request.firstActionFor}]};
+    }
+    let decision = await assess(data);
+    if (restricted) {
+      if (decision?.outcome !== 'apply' || !Array.isArray(decision.commands) ||
+          !decision.commands.every(command => resolvesWait(nodes,command)))
+        return keep('Only confirmed delivery may affect a wait in this conversation');
+    }
+    if (decision?.outcome === 'context' || decision?.outcome === 'clarify') {
+      const query = decision.query || record.project || record.subject || record.text?.slice(0,120) || record.id;
+      decision = await assess({ ...data, context: await context(record, query) });
+    }
+    requireInput(['apply','clarify','keep'].includes(decision?.outcome) &&
+      typeof decision.reason === 'string' && decision.reason.trim(), 'Invalid GTD evidence decision');
+    if (decision.outcome === 'apply') {
+      requireInput(Array.isArray(decision.commands) && decision.commands.length, 'Invalid GTD commands');
+      if (contact(record) && !decision.commands.every(command => resolvesWait(nodes,command))) {
+        return {outcome:'clarify',question:'Should I update your tree for this message from ' +
+          (record.sender || record.title || 'a contact') + '? ' + record.text.slice(0,240),
+          reason:'The proposed change needs your confirmation.'};
+      }
+    }
+    if (decision.outcome === 'clarify') requireInput(typeof decision.question === 'string' &&
+      decision.question.trim(), 'Missing GTD question');
+    return decision;
+  }
+
   async function consume(record, cursor) {
     const key = digest([record.source, record.id, record.version]);
     while (true) {
@@ -33,59 +182,51 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       const request = answerId && snapshot.echo.requests[answerId];
       if (answerId && !request) return;
       if (request?.rowId && !snapshot.nodes.some(n => n.id === request.rowId && n.state === 'waiting')) return;
+      const prior = priorFor(snapshot, record);
+      if (turn(record) && prior.at(-1)?.record?.text === record.text) return;
+      if (record.source === 'whatsapp' && !contact(record)) {
+        const handled = Object.values(snapshot.echo.evidence).some(e =>
+          e.source === 'whatsapp' && e.record?.echoIds?.includes(record.id) && ['added','exists','clarify'].includes(e.result));
+        if (handled || prior.some(e => e.addedWait)) return;
+      }
+      const title = standalone(record) && !prior.length && !record.replyTo && projectTitle(record.text);
+      if (title) return createProject(record, title, cursor);
       const data = { record, nodes: snapshot.nodes.map(({details,...node}) =>
         ({...node, ...(details && {details:details.text !== undefined ? {path:details.path} : details})})), instructions: snapshot.definition.instructions,
-        types: snapshot.definition.types, request, prior: Object.values(snapshot.echo.evidence).filter(e =>
-          e.source === record.source && e.id === record.id) };
-      let decision = await assess(data);
-      if (decision?.outcome === 'context' || decision?.outcome === 'clarify') {
-        const query = decision.query || record.project || record.subject || record.text?.slice(0,120) || record.id;
-        decision = await assess({ ...data, context: await context(record, query) });
-      }
-      if (!['apply','clarify','keep'].includes(decision?.outcome) || !decision.reason?.trim())
-        throw Error('Invalid GTD evidence decision');
-      const commands = decision.commands || [];
-      if (!Array.isArray(commands) || (decision.outcome === 'apply' && !commands.length))
-        throw Error('Invalid GTD commands');
-      // A contact can supply evidence of delivery, but cannot authorize
-      // arbitrary edits to Florian's tree. Ask him about any proposed work.
-      if ((record.author ?? record.role) === 'contact' && decision.outcome === 'apply' &&
-          commands.some(command => command.op !== 'transition' || command.state !== 'resolved' ||
-            !snapshot.nodes.some(n => n.id === command.id && n.type === 'waiting-for' &&
-              n.state === 'waiting' && !n.details?.trigger && !n.details?.fields?.trigger))) {
-        decision = {outcome:'clarify',question:'Should I update your tree for this message from ' +
-          (record.sender || record.title || 'a contact') + '? ' + record.text.slice(0,240),
-          reason:'The proposed change needs your confirmation.'};
-      }
-      if (request?.rowId && decision.outcome === 'apply' && (commands.length !== 1 ||
-          commands[0].op !== 'transition' || commands[0].id !== request.rowId || commands[0].state !== 'resolved'))
-        throw Error('Waiting answer must address its own row');
-      if (decision.outcome === 'clarify' && !decision.question?.trim()) throw Error('Missing GTD question');
-      if (trees.transaction('gtd', (tree, definition) => {
+        types: snapshot.definition.types, request, prior };
+      const save = decision => trees.transaction('gtd', (tree, definition) => {
         if (tree.revision !== snapshot.revision) return;
-        const affected = [];
         for (const [id, q] of Object.entries(tree.echo.requests)) {
-          if (id === answerId || (q.source === record.source && q.sourceId === record.id)) delete tree.echo.requests[id];
+          if (id === answerId || (q.source === record.source && q.sourceId === record.id && !q.firstActionFor)) delete tree.echo.requests[id];
         }
-        if (decision.outcome === 'apply') {
-          for (const command of commands) {
-            const type = command.op === 'add' ? command.type : tree.nodes.find(n => n.id === command.id)?.type;
-            if (type === 'calendar') throw Error('Calendar changes belong to Chronos');
-            const id = editTree(tree.nodes, definition, command);
-            affected.push(id);
-            if (command.op === 'add' && command.type === 'waiting-for') {
-              const { person, waitingOn, chaseBy, trigger } = command;
-              tree.nodes.find(n => n.id === id).details = { person, waitingOn, chaseBy, trigger };
-            }
-          }
-        }
+        const commands = Array.isArray(decision.commands) ? decision.commands : [];
+        const affected = decision.outcome === 'apply' ? applyCommands(tree,definition,commands,record,request) : [];
         if (decision.outcome === 'clarify') tree.echo.requests[key] = { id:key, question:decision.question,
           reason:decision.reason, source:record.source, sourceId:record.id, commands, record,
+          ...(request?.firstActionFor && {firstActionFor:request.firstActionFor}),
           ...(request?.rowId && {rowId:request.rowId}) };
+        const addedWait = commands.some(c => c?.op === 'add' && c.type === 'waiting-for') &&
+          affected.some(id => tree.nodes.some(n => n.id === id && n.type === 'waiting-for' && n.state === 'waiting'));
+        // Personal conversations stay available in Hermes. No raw private
+        // text needs to be duplicated in the operational GTD ledger.
+        const evidence = privateChat(record)
+          ? {id:record.id, source:record.source, author:record.author, ts:record.ts}
+          : record;
         tree.echo.evidence[key] = { source:record.source, id:record.id, version:record.version, cursor,
-          outcome:decision.outcome, reason:decision.reason, affected, record };
+          ...(request?.firstActionFor && {firstActionFor:request.firstActionFor}),
+          ...(addedWait && {addedWait}), outcome:decision.outcome, reason:decision.reason, affected, record:evidence };
         return {};
-      })) return;
+      });
+      try {
+        if (save(await decide(data))) return;
+      } catch (error) {
+        // Invalid model commands cannot hold every later instruction hostage.
+        // A failed transaction made no writes. Connection failures still retry.
+        if (!(error instanceof CommandError)) throw error;
+        if (save(privateChat(record) ? keep('No verified change') : {
+          outcome:'clarify', reason:'Athena could not safely apply the proposed change.',
+          question:'What should change in Athena for “' + record.text.slice(0,160) + '”?' })) return;
+      }
     }
   }
   async function reconcile() {
@@ -162,7 +303,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   function work() {
     const tree = read();
     return {requests:Object.values(tree.echo.requests).filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
-      .map(({id,question,reason})=>({id,question,reason})),resolutions:[]};
+      .map(({id,question,reason,firstActionFor})=>({id,question,reason,...(firstActionFor && {firstActionFor})})),resolutions:[]};
   }
   function evidenceChildren(parent) {
     const tree = read();
@@ -187,5 +328,5 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (affected.size) children.push({id:parent+'/missing',title:'Items no longer in the tree · '+affected.size,hasChildren:false});
     return children;
   }
-  return { ready, round, actions, act, work, evidenceChildren };
+  return { ready, round, actions, act, work, instruct, evidenceChildren };
 }

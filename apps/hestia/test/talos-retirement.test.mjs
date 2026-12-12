@@ -86,6 +86,8 @@ test('retired builds stay frozen across restart while the source exports and rev
       const view = await thread(source.id);
       return view.thread.state === 'ready' && view.artifacts[0]?.versions.length === version && view;
     }, 'Hestia saves the Markdown revision');
+    assert.ok(!current.thread.repoBranch, 'planning uses a read-only checkout');
+    assert.deepEqual(current.thread.repoShip || [], []);
     assert.deepEqual(current.artifacts.map(a => a.name), ['clock-plan.md']);
     assert.ok(current.messages.some(m => m.parts?.some(p => p.type === 'artifact' && p.name === 'clock-plan.md' && p.v === version)));
     const artifact = await fetch(base + '/api/threads/' + source.id + '/artifact?name=clock-plan.md&v=' + version);
@@ -155,7 +157,7 @@ test('retired builds stay frozen across restart while the source exports and rev
   assert.equal(await fs.readFile(path.join(worktree, 'in-progress.txt'), 'utf8'), 'Keep this file');
 });
 
-test('Claude and Codex both expose read-only inspection without Talos submission tools', async () => {
+test('Claude and Codex both expose read-only inspection and direct work without Talos submission tools', async () => {
   const { buildAppServer } = await import('../server/apptools.js');
   const { toSdkServers } = await import('../server/providers/claude.js');
   const { toDynamicTools } = await import('../server/providers/codexthread.js');
@@ -164,6 +166,7 @@ test('Claude and Codex both expose read-only inspection without Talos submission
   const codex = toDynamicTools({ app });
   for (const names of [Object.keys(claude.app.instance._registeredTools), codex.specs[0].tools.map(tool => tool.name)]) {
     assert.ok(names.includes('inspect_build_repo'));
+    assert.ok(names.includes('open_repo'));
     for (const name of ['implement_markdown', 'propose_plan', 'queue_build', 'finish_plan', 'build_progress']) {
       assert.ok(!names.includes(name), name);
     }

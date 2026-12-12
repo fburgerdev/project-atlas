@@ -52,6 +52,7 @@ import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraPart
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
 import { sealGoogle, acceptGoogle } from './hestia-google.mjs';
+import { VAULT_LIMIT, acceptVault, exportVault } from './vault-transfer.mjs';
 import { inspectLegacyService } from './legacy-service.mjs';
 import { assertPortFree, localUnitFile } from './transfer-lifecycle.mjs';
 import { privateRequest } from './client/private-request.mjs';
@@ -910,7 +911,7 @@ async function requestTransfer(id, op, record) {
     body: JSON.stringify(record),
   });
   const body = await result.json();
-  if (!result.ok) throw new Error(body.error || 'Peer rejected transfer');
+  if (!result.ok) throw Object.assign(new Error(body.error || 'Peer rejected transfer'),{peerStatus:result.status});
   return body;
 }
 
@@ -1708,9 +1709,15 @@ async function versionIcon(body) {
 }
 
 async function readBody(req, limit = 2 << 20) {
-  let s = '';
-  for await (const chunk of req) { s += chunk; if (s.length > limit) throw new Error('too large'); }
-  return s;
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > limit) throw new Error('too large');
+    chunks.push(chunk);
+  }
+  // A UTF-8 character may straddle chunks. Commit hashes depend on the exact bytes.
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function connRoute(id, action, req, res) {
@@ -2002,8 +2009,38 @@ async function control(req,res) {
       if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
       return send(res,200,state);
     }
-    // Standby services have no Director authority. Permit just the private
-    // Echo client operations while an app from this publisher runs here.
+    if (p === '/api/data/merge' && req.method === 'POST') {
+      if (!privateRequest(req) || ['origin','referer','sec-fetch-site','sec-fetch-dest','cookie'].some(key => req.headers[key] !== undefined) ||
+          !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+        return send(res,403,{error:'Private JSON vault client required'});
+      const peer = CONFIG.bootstrapStandby;
+      if (peer && !directorPeers.length) {
+        const row = transfers.records().hestia;
+        if (instance || !autoPaired(peer) || row?.phase !== 'here' || row.from !== peer || !ownsRunningApp('hestia'))
+          return send(res,403,{error:'A running Hestia handed over by the data Director is required'});
+        const input = JSON.parse(await readBody(req,8192));
+        return await transfers.localWrite('hestia',async () => {
+          const status = await run('tailscale',['status','--json']);
+          if (!status.ok || !sameAccountLogin(JSON.parse(status.out),peer))
+            return send(res,403,{error:'Reconnect both personal devices to the same Tailscale account'});
+          const packet = await exportVault(runnerDataDir('hestia'),input);
+          if (transfers.records().hestia?.id !== row.id || !ownsRunningApp('hestia'))
+            return send(res,409,{error:'Hestia ownership changed. Refresh the vault before retrying.'});
+          try {
+            const result = await requestTransfer(peer,'vault-merge',{transfer:row.id,packet});
+            if (result?.ok !== true) throw Error('Missing receipt');
+            return send(res,200,result);
+          } catch (error) {
+            if (error.peerStatus && error.peerStatus < 500) throw error;
+            // Hestia treats "no data home" as a transient outage and retains
+            // the commit until origin/main confirms it, even on a lost reply.
+            return send(res,400,{error:'No data home reachable. Reconnect the original Atlas Director. Hestia will retry.'});
+          }
+        });
+      }
+    }
+    // Standby services have no Director authority. Permit private Echo
+    // client operations while an app from this publisher runs here.
     if (CONFIG.bootstrapStandby && !directorPeers.length && autoPaired(CONFIG.bootstrapStandby) &&
         ((req.method === 'GET' && ['/api/echo/revision','/api/echo/diff'].includes(p)) ||
          (req.method === 'POST' && p === '/api/echo/dirty'))) {
@@ -2184,7 +2221,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(hestia-google|echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(vault-merge|hestia-google|echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -2198,6 +2235,26 @@ async function handle(req, res) {
           const login = req.headers['tailscale-user-login'];
           const origin = app === 'chronos' ? (transferredEnv.get(app)?.CHRONOS_PUBLIC_ORIGIN || process.env.CHRONOS_PUBLIC_ORIGIN) : null;
           return forwardToWorker(req,res,{port,login,origin});
+        }
+        if (peerRoute[1] === 'vault-merge') {
+          if (instance || sshLocal || directorPeers.length || !autoPaired(id) || !active() || !homeReady)
+            return send(res,403,{error:'A paired original Atlas Director with a ready data home is required'});
+          const status = await run('tailscale',['status','--json']);
+          const login = status.ok && sameAccountLogin(JSON.parse(status.out),id);
+          if (!login || login !== req.headers['tailscale-user-login'])
+            return send(res,403,{error:'Matching personal devices required'});
+          const {transfer,packet} = JSON.parse(await readBody(req,VAULT_LIMIT));
+          return await transfers.withRemoteOwner('hestia',id,transfer,() => director.run(async () => {
+            let sha;
+            try { sha = await acceptVault(home,packet); }
+            catch (error) {
+              const reason = error.message.startsWith('Hestia vault:') ? error.message :
+                'The Director cannot merge this vault update. Check the original device’s data home and resolve conflicts before retrying.';
+              return send(res,409,{error:reason});
+            }
+            if (sha) echo?.changed();
+            return send(res,200,{ok:true,sha,same:!sha});
+          }));
         }
         const message = JSON.parse(await readBody(req));
         if (peerRoute[1] === 'hestia-google') {

@@ -122,7 +122,8 @@ test('the brain update commits once, pushes, and leaves protected paths alone', 
   assert.equal(log[0], 'thinking: stand-in brain update from the app');
   assert.match(log[1], /^Co-Authored-By: /);
   assert.match(log[2], /^Claude-Session: /);
-  assert.equal(log.length, 3, 'one commit, two attribution lines');
+  assert.match(log[3], /^Hestia-Batch: [0-9a-f-]{36}$/);
+  assert.equal(log.length, 4, 'one commit, two attribution lines and one recovery marker');
   assert.equal(git(remote, 'show', 'main:Scratchpad.md'), 'private scratch\n');
   assert.equal(git(remote, 'show', 'main:.obsidian/workspace.json'), '{}\n');
   assert.equal(git(remote, 'show', 'main:For Claude/processed/old.md'), 'old\n');

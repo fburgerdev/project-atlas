@@ -112,7 +112,7 @@ export async function inboxChanges(since, scope) {
   if (batch.gmailRead?.allowed !== true || batch.gmailRead.account !== scope.account) throw new Error('Hermes withheld Gmail');
   return { ...batch, fetchedAt: batch.gmailFetchedAt };
 }
-export const itemText = id => get('/api/text/' + encodeURIComponent(id));
+export const itemText = id => get('/api/text/' + encodeURIComponent(id) + '?reply=1');
 export async function outlookMessage(item, messageId) {
   const { conversationId, mailbox, account } = item;
   if (!messageId || !conversationId || !mailbox) throw new Error('Outlook message identity is incomplete');

@@ -19,8 +19,8 @@ import { followEcho } from '../echo-consumers.mjs';
 import { directory, collectGmailHistory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
-import { openChats, addMessage, conversationText, exactMessage, since as chatsSince } from './lib/chats.mjs';
-import { extractCode, CATEGORIES } from './lib/classify.mjs';
+import { openChats, addMessage, burstText, conversationText, exactMessage, since as chatsSince } from './lib/chats.mjs';
+import { allowsReply, extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import { createWhatsApp } from './lib/whatsapp.mjs';
 import * as mail from './lib/mailread.mjs';
@@ -362,8 +362,14 @@ export const server = http.createServer(async (req, res) => {
     }
     m = /^\/api\/text\/(wa:[\w-]+)$/.exec(decodeURIComponent(p));
     if (m) {
-      if (serviceRequest && KEY && req.headers['x-hermes-key'] !== KEY) throw denied();
+      const forReply = url.searchParams.get('reply') === '1';
+      if ((serviceRequest || forReply) && KEY && req.headers['x-hermes-key'] !== KEY) throw denied();
       const it = store.data.items[m[1]];
+      if (forReply) {
+        if (!it?.replyNeeded || !allowsReply(it)) return send(res, 200, { replyNeeded: false });
+        return send(res, 200, { replyNeeded: true, replyContext: it.replyContext, conversationId: it.chat,
+          messageIds: it.messages, text: burstText(chats, it) });
+      }
       if (!it) return send(res, 404, { error: 'gone' });
       const text = it.chat ? conversationText(chats, it.chat, { mark: it.messages, until: it.date }) : '';
       return send(res, 200, { from: it.fromName, to: '', subject: it.subject, text: text || it.summary, files: [] });

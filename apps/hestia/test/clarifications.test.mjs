@@ -46,3 +46,35 @@ test('the rendered controls submit both choices and custom text', async () => {
   await click('Submit answer');
   assert.deepEqual(submissions, [{ choice: 'fulfilled' }, { choice: 'keep' }, { choice: 'text', text: 'On Monday' }]);
 });
+
+test('first action cards accept an action or a pause, never completion of a wait', async () => {
+  const card = { ...request, id: 'action', firstActionFor: 'project', question: 'What is the first action?' };
+  reconcile('athena', [card]);
+  const thread = store.listThreads().find(t => t.card?.id === 'action');
+  assert.throws(() => answer(thread, { choice: 'fulfilled' }), /Choose an answer/);
+  const buttons = [];
+  const h = (tag, attrs, ...children) => {
+    if (tag === 'button') buttons.push({label:children[0],click:attrs.onclick});
+    return { tag, ...attrs, children, value: '' };
+  };
+  clarificationCard(h, thread.card, input => answer(thread, input), assert.fail);
+  assert.deepEqual(buttons.map(b => b.label), ['Leave paused','Set first action']);
+  await buttons[0].click();
+  assert.equal(answers('athena').find(a => a.id === card.id).choice, 'keep');
+});
+
+test('a late poll cannot withdraw a newly confirmed project question', async t => {
+  const { refreshQuestions } = await import('../server/athena.js');
+  const config = {athena:{url:'http://athena.test'}};
+  const {promise,resolve} = Promise.withResolvers();
+  let first = true;
+  t.mock.method(globalThis,'fetch',async () => {
+    if (first) { first=false; await promise; return Response.json({requests:[]}); }
+    return Response.json({requests:[{...request,id:'recent',firstActionFor:'new'}]});
+  });
+  const slow = refreshQuestions(config);
+  await refreshQuestions(config);
+  resolve();
+  await slow;
+  assert.ok(store.listThreads().find(t=>t.card?.id==='recent'));
+});

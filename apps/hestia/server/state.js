@@ -308,6 +308,7 @@ export function setState(patch) {
     /^[\w-]{1,256}$/.test(id) && Number.isFinite(ts)));
   if (Number.isFinite(patch.mailLevel)) next.mailLevel = patch.mailLevel;
   if (Number.isFinite(patch.waLevel)) next.waLevel = patch.waLevel;
+  if (patch.echoKnowledge) next.echoKnowledge = patch.echoKnowledge;
   if (Number.isFinite(patch.handoffSince)) next.handoffSince = patch.handoffSince; // handoff.js: Hermes's hand-off took mail from here on
   if (Number.isFinite(patch.cardsLevel)) next.cardsLevel = patch.cardsLevel;
   // A brain update held by the usage limit: { until, type, only } (extract.js), or null.

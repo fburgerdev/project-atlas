@@ -1315,9 +1315,23 @@ registerEchoExport(app, isLocal);
 if (!config.fake) observeSaves(config);
 
 app.get('/api/clarifications/answers', (req, res) => res.json({ answers: clarifications.answers(req.query.source) }));
-app.post('/api/threads/:id/clarification', (req, res) => {
-  try { res.json({ thread: clarifications.answer(store.getThread(req.params.id), req.body) }); }
-  catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+app.post('/api/threads/:id/clarification', async (req, res) => {
+  let thread;
+  try { thread = clarifications.answer(store.getThread(req.params.id), req.body); }
+  catch (err) { return res.status(err.status || 500).json({ error: err.message }); }
+  if (thread.card.source !== 'athena' || !thread.card.firstActionFor) return res.json({ thread });
+  // Persist the user's answer before contacting the owner. Its Echo export
+  // carries the same identity if either side restarts before acknowledgement.
+  try {
+    await secrets.ensureExportRedaction();
+    const { text, choice } = thread.card.answer;
+    const project = await gtd.setFirstAction(thread, secrets.redact(text || choice));
+    res.json({ thread, project });
+  } catch (error) {
+    res.json({ thread, notice: error.status === 409
+      ? 'Saved your answer, but the project has changed. Check its current state in Athena.'
+      : 'Answer saved. Athena hasn’t confirmed the change. It can pick up the answer through Echo.' });
+  }
 });
 app.post('/api/threads/:id/card', (req, res) => {
   const thread = need(req, res);
@@ -1339,9 +1353,9 @@ app.post('/api/cards/make', (req, res) => {
 });
 
 // ---------- the brain ----------
-app.post('/api/brain/extract', (req, res) => {
+app.post('/api/brain/extract', async (req, res) => {
   const provider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : undefined;
-  res.json(extraction.startExtraction({ only: req.body.only === 'mail' ? 'mail' : '', provider }));
+  res.json(await extraction.requestExtraction({ only: req.body.only === 'mail' ? 'mail' : '', provider }));
 });
 
 // The night prune. The Pi's timer starts it with a POST from the Pi itself.

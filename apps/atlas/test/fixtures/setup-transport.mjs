@@ -93,8 +93,18 @@ globalThis.fetch = (input,init) => {
     const handlers = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers || {};
     const mount = Object.keys(handlers).filter(key => url.pathname.startsWith(key)).sort((a,b) => b.length-a.length)[0];
     if (!mount) return Promise.resolve(new Response('Other service',{status:404}));
-    return request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,'')+url.search,handlers[mount].Proxy),{...init,
-      headers:{...init?.headers,'tailscale-user-login':'owner@example.test'}});
+    const vault = url.pathname.endsWith('/peer/vault-merge');
+    const mismatch = vault && fs.existsSync(path.join(ATLAS_DATA,'fixture-other-user'));
+    const result = request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,'')+url.search,handlers[mount].Proxy),{...init,
+      headers:{...init?.headers,'tailscale-user-login':mismatch ? 'other@example.test' : 'owner@example.test'}});
+    const lost = path.join(ATLAS_DATA,'fixture-lose-vault-reply');
+    if (vault && fs.existsSync(lost)) return result.then(async response => {
+      if (!response.ok) return response;
+      await response.text();
+      fs.unlinkSync(lost);
+      throw Error('Fixture lost the publication reply');
+    });
+    return result;
   }
   if (!['localhost','127.0.0.1'].includes(url.hostname)) throw Error('External fixture request');
   return request(input,init);

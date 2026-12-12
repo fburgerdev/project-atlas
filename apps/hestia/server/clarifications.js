@@ -5,10 +5,10 @@ const failure = (status, message) => Object.assign(new Error(message), { status 
 
 export function reconcile(source, requests) {
   const wanted = new Map();
-  for (const { id, question, person, waitingOn, reason } of requests) {
+  for (const { id, question, person, waitingOn, reason, firstActionFor } of requests) {
     if (typeof id !== 'string' || !id || typeof question !== 'string' || !question.trim()) throw new Error('Invalid clarification request');
-    if ([person, waitingOn, reason].some(value => value != null && typeof value !== 'string')) throw new Error('Invalid clarification context');
-    const card = { type: 'clarification', source, id, question, person, waitingOn, reason };
+    if ([person, waitingOn, reason, firstActionFor].some(value => value != null && typeof value !== 'string')) throw new Error('Invalid clarification context');
+    const card = { type: 'clarification', source, id, question, person, waitingOn, reason, firstActionFor };
     if (wanted.has(id) && JSON.stringify(wanted.get(id)) !== JSON.stringify(card)) throw new Error('Conflicting clarification requests');
     wanted.set(id, card);
   }
@@ -33,7 +33,7 @@ export function answer(thread, input) {
   if (thread?.card?.type !== 'clarification') throw failure(404, 'This question has been withdrawn.');
   const { choice } = input || {};
   const text = typeof input?.text === 'string' ? input.text.trim() : '';
-  if (!['fulfilled', 'keep', 'text'].includes(choice) || (choice === 'text' && !text)) throw failure(400, 'Choose an answer or write one.');
+  if ((thread.card.firstActionFor && choice === 'fulfilled') || !['fulfilled', 'keep', 'text'].includes(choice) || (choice === 'text' && !text)) throw failure(400, 'Choose an answer or write one.');
   const result = { id: thread.card.id, choice, ...(choice === 'text' && { text }) };
   if (thread.card.answer) {
     if (JSON.stringify(thread.card.answer) === JSON.stringify(result)) return thread;

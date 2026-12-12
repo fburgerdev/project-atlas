@@ -18,8 +18,12 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
   const root = new URL('../public/',import.meta.url);
   const nodes = [{id:'area',parent:null,type:'area',title:'Advocacy'}];
   for (let i=0;i<1200;i++) nodes.push({id:'p'+i,parent:'area',type:'project',title:'Project '+i,state:'active'});
+  nodes[1].state='paused';
+  nodes.push({id:'complete',type:'action',title:'Finished',state:'done',parent:'p1'},
+    {id:'meeting',type:'calendar',title:'Lunch'});
   const data = {graph:{nodes,source:'Fixture'},instructions:{app:'App instructions',workflow:'Workflow instructions'},
-    changes:[{at:'2026-12-09',summary:'Imported'}],connections:[{name:'Mnemo',status:'Connected'}],
+    changes:[{at:'2026-12-09',summary:'Imported'}],lastChange:{at:'2026-12-09',summary:'Updated Project 1'},
+    connections:[{name:'Mnemo',status:'Connected'},{name:'Echo',status:'Check failed',lastSuccess:'2026-12-09'}],
     settingsUrl:'http://localhost:3000/settings',errors:[]};
   const exercise = async () => {
     const wait = async check => {
@@ -31,6 +35,14 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
     try {
       await wait(()=>get('source').textContent==='Fixture');
       check(points.size===1201 && links.length===1200,'entire hierarchy');
+      check(get('checks').textContent.includes('Last success') && get('sync').dataset.error==='true','failed with previous success');
+      check(get('latest').textContent.includes('Updated Project 1'),'named last change');
+      const scope = value => {get('scope').value=value; get('scope').dispatchEvent(new Event('change'));};
+      scope('paused');
+      check(index.size===2 && index.has('area') && index.has('p0'),'paused with parent');
+      scope('all');
+      check(index.size===1203 && index.has('meeting') && index.has('complete'),'everything');
+      scope('current');
       get('fit').click();
       const before=x;
       get('viewport').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));

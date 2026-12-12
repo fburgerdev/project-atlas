@@ -127,3 +127,11 @@ test('cutover follows horizon and project order and upgrades matching nodes and 
   assert.ok(!readFileSync(path.join(dir,'dashboard-history.json'),'utf8').includes('chronos/date'));
   assert.ok(trees.read('gtd').nodes.every(n => n.type !== 'calendar'));
 });
+
+test('a responsive, empty Mnemo starts without legacy GTD files, a partial vault stays recoverable', async t => {
+  const { url, notes } = await fixture(t);
+  notes.clear();
+  assert.deepEqual((await readGtdGraph(url)).nodes, []);
+  notes.set('Core/Projects/Pilot.md','An existing project');
+  await assert.rejects(readGtdGraph(url), /Incomplete Mnemo GTD import/);
+});

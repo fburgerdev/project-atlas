@@ -121,6 +121,12 @@ test('owner export yields stable attributed additions, edits and deletions betwe
   const edited = { ...user, text: '[[edited]]' };
   const second = await publish([answer, edited]);
   assert.equal((await publish([edited, answer])).same, true);
+  const knowledge = await echoDiff(cacheDir,{from:first.sha,to:second.sha,audience:'mnemo'});
+  assert.deepEqual(knowledge.changes,[{op:'add',record:answer}]);
+  // Neither editing an unrelated conversation nor renaming the answer's
+  // thread changes the evidence that Mnemo uses.
+  const renamed = await publish([{...answer,title:'Renamed'},{...user,text:'ordinary turn'}]);
+  assert.deepEqual((await echoDiff(cacheDir,{from:second.sha,to:renamed.sha,audience:'mnemo'})).changes,[]);
   const changes = [];
   let cursor = 0;
   do {

@@ -90,8 +90,10 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         return json(200,{definition,nodes,revision});
       }
       const action = pathname.match(/^\/api\/next-actions\/(wake|defer)$/);
-      if (req.method === 'POST' && (tree || action || pathname === '/api/waiting/applied')) {
+      const instruction = pathname === '/api/instructions';
+      if (req.method === 'POST' && (tree || action || instruction || pathname === '/api/waiting/applied')) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { error: 'JSON required' });
+        req.setEncoding('utf8');
         let body = '';
         for await (const chunk of req) {
           body += chunk;
@@ -100,6 +102,7 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
         payload.request = receipt;
+        if (instruction) return json(200, await service.instruct(receipt));
         if (action) {
           await service.ready();
           return json(200,service.act(action[1],receipt));

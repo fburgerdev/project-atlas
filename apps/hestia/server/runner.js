@@ -1,4 +1,5 @@
-import { ownership, protectedTreePaths, context as gtdContext } from './gtd.js';
+import { projectTitle } from '../../athena/lib/project-request.mjs';
+import { ownership, protectedTreePaths, context as gtdContext, createProject, legacyFixture } from './gtd.js';
 // Moves threads through their states.
 //
 //   ready    Claude has finished; the thread waits in the inbox for Florian
@@ -986,12 +987,18 @@ async function runTurn(threadId, prompt) {
     return `Started the thread "${copy.title}". It works by itself from here, and Florian finds it in his inbox when it is ready. Do not do that task in this thread.`;
   };
 
+  // The retired builder's list of batch repositories must never intercept
+  // ordinary direct work. Planning uses inspect_build_repo independently.
+  const usesLegacyQueue = (t, repo) => legacyTalosEnabled() && t.kind === 'chat' && !t.stack && !t.stackOf &&
+    (t.talosDraft || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(repo?.toLowerCase()));
+
   // A stack (stack.js): the lead cuts the work into subthreads. Not for a subthread itself,
   // nor for a brain update's thread.
   const stackTools = stack.isPart(thread) || thread.filesItself || thread.kind==='batch-builder' ? undefined : {
     task: async (args) => {
       if (thread.talosPlan && repos.repoName(args.repo || thread.repo)?.toLowerCase() !== thread.repo.toLowerCase()) throw Error('Workers must use the assigned repository.');
-      if (thread.kind === 'chat' && !thread.stack && ((legacyTalosEnabled() && thread.talosDraft) || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(repos.repoName(args.repo || thread.repo)?.toLowerCase()))) throw Error('Write the implementation plan in Hestia and hand it off to Codex.');
+      if (usesLegacyQueue(thread, repos.repoName(args.repo || thread.repo)))
+        throw Error('Submit approved work to Talos before assigning workers.');
       const t = await stack.addTask(threadId, args);
       return `Started the subthread "${t.title}" (${t.taskState === 'running' ? 'at work now' : 'waits for a free place: at most three run at once'}). Its branch goes into the stack's branch ${t.stackBase}. ${stack.busyLine(threadId)}.`;
     },
@@ -1046,6 +1053,7 @@ async function runTurn(threadId, prompt) {
   };
   // A wait for a repo longer than this parks the turn instead (repos.js, "the lock").
   const waitMs = Number(config.repoWaitMs ?? 3 * 60_000);
+  const openedRepos = new Set();
   const repoTools = {
     inspect: async ({repo,file})=>{
       const full=repos.repoName(repo || store.getThread(threadId)?.repo);
@@ -1078,15 +1086,13 @@ async function runTurn(threadId, prompt) {
       const full = repos.repoName(input || store.getThread(threadId)?.repo);
       if (!full) throw new Error(input ? `"${input}" is not a repo name. Give it as owner/name or just the name.` : 'Name the repo to open.');
       const before = store.getThread(threadId);
-      if(((legacyTalosEnabled() && before.talosDraft) || (config.batchRepos ?? ['fburgerdev/project-atlas']).includes(full.toLowerCase())) && before.kind==='chat' && !before.stack && !before.stackOf && !repos.branchIn(before,full)){
-        throw Error(legacyTalosEnabled()
-          ? 'Use inspect_build_repo to read current files and queue_build to submit approved work.'
-          : 'Use inspect_build_repo to read current files and write a Markdown plan for Codex.');
+      if (usesLegacyQueue(before, full) && !repos.branchIn(before, full)) {
+        throw Error('Use inspect_build_repo to read current files and queue_build to submit approved work.');
       }
       assertExecution(before);
       if (planId(before) && full.toLowerCase() !== before.repo.toLowerCase()) throw Error('Use the assigned plan repository.');
       if (before.repo && repos.holds(before.repo, threadId) && before.repo.toLowerCase() !== full.toLowerCase()) {
-        await repos.saveWork(threadId);
+        if (await repos.saveWork(threadId) === false) throw Error(`Save the pending edits in ${before.repo} before switching repositories.`);
         await repos.autoPush(threadId);
         repos.release(before.repo, threadId);
       }
@@ -1122,8 +1128,10 @@ async function runTurn(threadId, prompt) {
       try {
         const { dir, branch, base } = await repos.openFor(threadId, full, { exclusive: alone });
         store.updateThread(threadId, { repoSet: true });
-        // Merged at the end of the turn even if the turn goes on to another repo (ship.js).
-        repos.addShip(threadId, full);
+        // A stopped turn still backs up its branch. Keep it out of automatic
+        // publication until a coding turn finishes in this repository.
+        openedRepos.add(full);
+        repos.addShip(threadId, full, { draft: true });
         if (alone && exclusive && repos.isParallel(full)) store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[Claude took ${full} alone (the exclusive lock) on ${dateTimeDMY(Date.now())}; other threads wait until this turn ends.]` });
         return { dir, branch, base, full, parallel: repos.isParallel(full), exclusive: alone, shared: repos.repoSettings(full).shared, viaAtlas: repos.isVaultOnAtlas(full) };
       } catch (err) {
@@ -1151,6 +1159,39 @@ async function runTurn(threadId, prompt) {
   let filing = null;
   const turnStart = Date.now();
   try {
+    // A standalone instruction needs neither an agent session nor a Git pull.
+    // Only the original saved turn can take this path, never a synthetic prompt.
+    if (thread.kind === 'chat' && !thread.repo && !thread.filesItself && !thread.stack &&
+        !thread.talosPlan && !legacyFixture() && projectTitle(prompt)) {
+      const user = store.readMessages(threadId).at(-1);
+      if (user?.role === 'user' && !user.auto && !user.event && !user.files?.length &&
+          !user.answers?.length && user.text === prompt) {
+        activity('Checking with Athena');
+        let text;
+        try {
+          await secrets.ensureExportRedaction();
+          if (secrets.redact(prompt) !== prompt) throw new Error('Redacted instruction');
+          const result = await createProject(threadId, user);
+          text = 'Athena ' + (result.replayed ? 'already recorded' : 'created') + ' “' + result.title + '”. ' +
+            (result.state === 'paused' ? 'The project is paused until it has a next action.' : 'Current state: ' + result.state + '.');
+        } catch (error) {
+          text = error.status === 409
+            ? 'Athena found a conflict with this instruction. Check the current project before trying again.'
+            : 'I couldn’t confirm the update in Athena. Your request is saved here. Athena can review it through Echo when it reconnects.';
+        }
+        run.gaveBack = true;
+        const latest = store.getThread(threadId);
+        if (!latest) return;
+        store.appendMessage(threadId, { role: 'assistant', parts: [{ type: 'text', text }], durationMs: Date.now() - turnStart });
+        const pending = [...(latest.pending || []), ...takeQueued(threadId)];
+        followUp = pending.join('\n\n');
+        const close = !followUp && latest.doneAfter;
+        store.updateThread(threadId, { state: followUp ? 'working' : close ? 'done' : 'ready', pending: [],
+          doneAfter: false, ...(close ? { doneAt: Date.now() } : { queuedAt: Date.now() }),
+          gist: text, turnEndedAt: Date.now(), activity: '', runningTier: null, nextTier: '', sessionId: null });
+        return;
+      }
+    }
     activity('Getting the vault up to date');
     await brain.refresh();
     await secrets.refreshSecrets();
@@ -1327,7 +1368,7 @@ async function runTurn(threadId, prompt) {
     // The repo is saved and given back before the thread shows as ready, so nothing
     // Florian does next (another repo, merging) meets a turn still holding it.
     // The branch goes to GitHub by itself, so the work is not on this computer only.
-    await repos.saveWork(threadId).catch(() => {});
+    const savedWork = await repos.saveWork(threadId).catch(() => false);
     // A subthread's changes outside the files its brief gave it, for its lead (stack.js).
     if (thread.kind === stack.TASK) await stack.checkScope(threadId).catch(() => {});
     await repos.autoPush(threadId).catch(() => {});
@@ -1386,7 +1427,8 @@ async function runTurn(threadId, prompt) {
       hold(threadId, limited, { prompt: again?.prompt || prompt, tier: tier.name, tries: again?.tries || 0 });
       return;
     }
-    // Tested and merged into main by itself, in the background (ship.js).
+    // A planning or discussion turn must not publish interrupted work.
+    if (savedWork !== false && clean && !abort.signal.aborted && !plan?.stop) repos.finishWork(threadId, openedRepos);
     ship.afterTurn(threadId).catch(() => {});
     const fresh = store.getThread(threadId);
     // Deleted while Claude was working: nothing is left to update.

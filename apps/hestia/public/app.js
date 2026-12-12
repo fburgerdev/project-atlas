@@ -1479,15 +1479,16 @@ function renderBrain() {
     rows.push(h('p', { class: 'brain-sub' }, b.step || 'Starting'));
   } else {
     const bits = [];
+    if (b.pendingBatch) bits.push('unfinished update');
     if (b.waiting) bits.push(`${b.waiting} ${b.waiting === 1 ? 'thread' : 'threads'}`);
     if (b.notes) bits.push('your notes');
     if (b.cards) bits.push(`${b.cards} ${b.cards === 1 ? 'card' : 'cards'}`);
-    rows.push(h('p', { class: 'brain-line' }, bits.length ? `Not in the brain yet: ${bits.join(', ')}` : 'Nothing new to file in the brain'));
+    rows.push(h('p', { class: 'brain-line' }, bits.length ? `Not in the brain yet: ${bits.join(', ')}` : b.echoEnabled ? 'No new local items. Update to check Echo.' : 'Nothing new to file in the brain'));
     // Counted here, from the threads the page has, so it is current the moment they are archived.
     const clean = done().filter((t) => !isUnfiled(t)).length;
     if (clean) rows.push(h('p', { class: 'brain-sub' }, `${clean} closed ${clean === 1 ? 'thread is' : 'threads are'} already in the brain and leave Done with the next update.`));
     rows.push(h('div', { class: 'brain-btns' },
-      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean, title: 'Files what is new in the threads, the cards you decided and new mail, and clears Done of what is already in the brain (Alt U)', onclick: () => updateBrain() },
+      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean && !b.echoEnabled, title: 'Review new threads, card decisions, mail and connected Echo changes (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
     ));
     // No "Update Gmail" any more (Florian, 07-12-2026): Hermes hands over mail that needs an
@@ -1495,8 +1496,14 @@ function renderBrain() {
     if (b.mail) rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
+  if (b.echoEnabled && !b.running && b.echoPending)
+    rows.push(h('p', { class: 'brain-sub' }, 'More Echo changes remain for the next update.'));
   // Pressed while the app was locked for an update or a handover: it runs once that is through.
-  if (b.held?.gate && !b.running) rows.push(h('p', { class: 'brain-sub is-gated' }, b.held.gate === 'handover' ? `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued for the handover: runs once the Pi has taken over` : `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} queued for the update: runs once the app has restarted`));
+  if (b.held?.gate && !b.running) {
+    const when = b.held.gate === 'handover' ? 'after handover to the destination device' :
+      b.held.gate === 'hold' ? 'when Atlas releases the hold' : 'when the app restarts';
+    rows.push(h('p', { class: 'brain-sub is-gated' }, `${b.held.only === 'mail' ? 'Gmail update' : 'Brain update'} will run ${when}.`));
+  }
   if (b.last && !b.running) {
     const last = b.last;
     const what = last.mailOnly ? 'Gmail update' : 'update';
@@ -1506,6 +1513,8 @@ function renderBrain() {
     else if (last.status === 'failed') text = `Last ${what} failed, ${stamp(last.finishedAt)}`;
     else if (last.status === 'nothing') text = `Last ${what} ${stamp(last.finishedAt)}: nothing to file`;
     else text = `Last ${what} ${stamp(last.finishedAt)}: ${count} ${count === 1 ? 'file' : 'files'}${last.pushed ? '' : ', not pushed yet'}`;
+    if (last.echoDeferred) text += ' · Echo unavailable during that update';
+    else if (last.echoCount) text += ' · ' + last.echoCount + (last.echoCount === 1 ? ' Echo record' : ' Echo records');
     rows.push(h('button', { class: `link brain-last${last.status === 'failed' || !last.pushed ? ' is-error' : ''}`, type: 'button', onclick: () => openPanel({ kind: 'run', run: last }) }, text));
   }
   els.brain.replaceChildren(...rows);
@@ -2509,9 +2518,11 @@ async function renderCard(t) {
   if (t.card?.type === 'clarification') {
     S.cardDecide = null;
     els.messages.replaceChildren(clarificationCard(h, t.card, async input => {
-      const { thread } = await api('POST', `/api/threads/${t.id}/clarification`, { ...input, revision: t.clarificationRevision || 0 });
+      const { thread, project, notice } = await api('POST', `/api/threads/${t.id}/clarification`, { ...input, revision: t.clarificationRevision || 0 });
       S.threads.set(thread.id, thread);
       if (S.current === thread.id) advance(thread.id);
+      if (notice) toast(notice);
+      else if (project) toast(project.title + ' · ' + project.state);
     }, toast));
     return;
   }

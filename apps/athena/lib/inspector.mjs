@@ -4,6 +4,7 @@ const routes = [
   ['refresh','client','POST','/api/dashboard/refresh','Refresh GTD and evidence','Refresh joins the scheduled Echo reconciliation before reading the tree.'],
   ['work','hestia','GET','/api/waiting/work','Collect waiting work','Hestia presents pending questions.'],
   ['receipt','hestia','POST','/api/waiting/applied','Acknowledge a legacy waiting decision','Legacy waiting services accept matching receipts. The GTD owner returns a conflict.'],
+  ['instruction','hestia','POST','/api/instructions','Apply project instruction','Check the saved Hestia turn against prior decisions before creating a project.'],
   ['actions','hestia','GET','/api/next-actions','List sleeping actions','Return available next actions.'],
   ['wake-action','hestia','POST','/api/next-actions/wake','Wake an action','Consume a sleeping action.'],
   ['defer-action','hestia','POST','/api/next-actions/defer','Defer a thread','Place a confirmed next action into the tree.'],
@@ -39,7 +40,7 @@ export const catalog = {
   ],
 };
 for (const op of catalog.operations) {
-  op.inputs = {command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
+  op.inputs = {instruction:'Attributed Hestia turn and stable message identity',command:'Workflow name, JSON command and revision',tree:'Workflow name',changes:'from, to and optional page cursor',note:'Note path or link',search:'q, in and limit',list:'Folder prefix',assess:'Evidence and GTD tree context'}[op.id] || 'No parameters.';
   op.access = op.id === 'health' ? 'Service health endpoint.' : op.to === 'athena' ?
     (op.id === 'refresh' || op.id === 'dashboard' ? 'Local dashboard client, same-origin browser requests allowed.' : 'Local service client without Origin or forwarding headers.') :
     ({codex:'Configured local Codex CLI.',chronos:'Read-only Chronos calendar endpoint.',hermes:'Hermes service credentials and the applicable source grant.',mnemo:'Read-only Mnemo service.',atlas:'Atlas discovery endpoint.',hestia:'Configured Hestia host.'}[op.to]);

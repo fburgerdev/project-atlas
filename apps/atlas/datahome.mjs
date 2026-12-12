@@ -39,7 +39,7 @@ export const IGNORE = [
   '',
 ].join('\n');
 
-function git(cwd, args, { timeout = 120000, input, env = process.env, binary = false } = {}) {
+export function git(cwd, args, { timeout = 120000, input, env = process.env, binary = false } = {}) {
   return new Promise((resolve) => {
     const child = execFile('git', args, { cwd, timeout, env, encoding: binary ? 'buffer' : 'utf8', windowsHide: true, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
       resolve({ ok: !err, out: binary ? stdout : (stdout || '').trim(), err: String(stderr || '').trim() || String(err?.message || '') }));

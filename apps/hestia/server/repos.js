@@ -829,12 +829,23 @@ export const isCurrent = (thread, full) => Boolean(thread?.repo && full && key(t
 export function shipList(thread) {
   const list = [...(thread?.repoShip || [])];
   if (thread?.repo && !list.some((r) => key(r) === key(thread.repo))) list.push(thread.repo);
-  return list;
+  const draft = list.findIndex(full => thread?.repoDrafts?.[key(full)] && branchIn(thread, full));
+  return draft < 0 ? list : list.slice(0, draft);
 }
-export function addShip(threadId, full) {
-  const list = store.getThread(threadId)?.repoShip || [];
-  if (list.some((r) => key(r) === key(full))) return;
-  store.updateThread(threadId, { repoShip: [...list, full] });
+export function addShip(threadId, full, { draft = false } = {}) {
+  const thread = store.getThread(threadId);
+  const list = thread?.repoShip || [];
+  const repoShip = list.some(r => key(r) === key(full)) ? list : [...list, full];
+  store.updateThread(threadId, { repoShip, ...(draft && { repoDrafts: { ...thread?.repoDrafts, [key(full)]: true } }) });
+}
+
+// Persist draft status when the work starts. A stop, provider error or restart
+// cannot silently turn a partial commit into a merge on the next chat message.
+export function finishWork(threadId, opened) {
+  if (!opened.size) return;
+  const repoDrafts = { ...store.getThread(threadId)?.repoDrafts };
+  for (const full of opened) delete repoDrafts[key(full)];
+  store.updateThread(threadId, { repoDrafts });
 }
 export function dropShip(threadId, full) {
   const list = store.getThread(threadId)?.repoShip || [];
@@ -1089,11 +1100,17 @@ export async function saveWork(threadId) {
   const { repo: full, repoBranch: branch, title } = thread || {};
   if (!full || !holds(full, threadId)) return;
   const dir = dirFor(threadId, full);
-  await serial(full, async () => {
-    if (await currentBranch(dir) !== branch) return;
+  const saved = await serial(full, async () => {
+    if (await currentBranch(dir) !== branch) throw Error('The active branch changed before saving.');
     await atlas.assertLease(full, threadId);
     if (await commitLeftovers(dir, `Work in progress: ${title}`)) log(`repos: committed leftovers of "${title}" in ${full}`);
-  }).catch((err) => log(`repos: could not save work in ${full}: ${err.message}`));
+    return true;
+  }).catch(err => {
+    log(`repos: could not save work in ${full}: ${err.message}`);
+    store.appendMessage(threadId, { role: 'user', event: true, auto: true,
+      text: `[The app could not save the latest changes to ${branch} of ${full}. Check the working copy on this device. Automatic publication is paused until a coding turn saves the work.]` });
+    return false;
+  });
   const found = await breaches(threadId).catch((err) => { log(`repos: could not check the shared folders of ${full}: ${err.message}`); return []; });
   if (found.length) {
     const text = found.join('; ');
@@ -1101,6 +1118,7 @@ export async function saveWork(threadId) {
     store.appendMessage(threadId, { role: 'user', event: true, auto: true, text: `[The app found that this turn broke the rules of ${full}'s shared folders: ${text}. It does not merge this branch into main until Florian has written in this thread.]` });
     log(`repos: "${title}" broke the shared folders of ${full}: ${text}`);
   }
+  return saved;
 }
 
 // At the end of a turn, after saveWork: the thread's branch goes to GitHub by itself.
@@ -1536,6 +1554,10 @@ async function renameGranted(from, name, k, check) {
     if (t.repo && key(t.repo) === k) patch.repo = to;
     if (t.repoBranches?.[k]) { const { [k]: branch, ...rest } = t.repoBranches; patch.repoBranches = { ...rest, [key(to)]: branch }; }
     if (t.repoShip?.some((r) => key(r) === k)) patch.repoShip = t.repoShip.map((r) => (key(r) === k ? to : r));
+    if (t.repoDrafts?.[k]) {
+      const { [k]: draft, ...rest } = t.repoDrafts;
+      patch.repoDrafts = { ...rest, [key(to)]: draft };
+    }
     if (Object.keys(patch).length) store.updateThread(t.id, patch);
   }
   // The brain and the app's data are repos too. GitHub forwards the old address, but the

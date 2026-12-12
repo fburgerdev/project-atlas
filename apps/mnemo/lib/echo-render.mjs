@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fold, threadHeader } from './vault.mjs';
 import { inspect } from '../../atlas/guard.mjs';
+import { ownerContext } from './knowledge-echo.mjs';
 
 const p = path.posix;
 const layers = new Map([
@@ -155,7 +156,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
   }
   // A small ordered index lets Athena consume human changes in event
   // order across pages without scanning every note and assistant reply.
-  const evidence = [];
+  const evidence = [], knowledge = [];
   function attributed(row) {
     const content = JSON.stringify(row) + '\n';
     if (Buffer.byteLength(content) > (2 << 20)) throw new Error('Record exceeds Echo page limit');
@@ -164,17 +165,30 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (['user','contact'].includes(row.author) && !row.automated && !row.generated) {
       // Renaming a thread or adding a file receipt does not change what
       // the person said. A changed answer or message is new evidence.
-      const hash = createHash('sha256').update(JSON.stringify([row.text,row.author,row.confirmation,
-        row.clarificationId,row.choice,row.question])).digest('hex');
-      evidence.push({id,hash,ts:row.ts || 0});
+      const inputs = [row.text,row.author,row.confirmation,row.clarificationId,row.choice,row.question];
+      // The message can reach Echo before its burst settles. Only a positive
+      // work classification changes eligibility. Keep legacy hashes stable.
+      if (row.source === 'whatsapp' && row.replyContext === 'professional') inputs.push(row.replyContext);
+      const hash = createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
+      const entry = {id,hash,ts:row.ts || 0};
+      evidence.push(entry);
+      if (row.source === 'hestia' && row.kind === 'clarification-answer' && row.author === 'user')
+        knowledge.push(entry);
+    } else if (row.source === 'athena' || row.source === 'chronos') {
+      knowledge.push({id,hash:createHash('sha256').update(content).digest('hex'),ts:0});
     }
   }
   for (const raw of projection.chatRecords ?? []) {
     if (raw?.source !== 'whatsapp' || raw.kind !== 'message' || !['user','contact'].includes(raw.author) ||
         typeof raw.text !== 'string' || !/^whatsapp:[a-f0-9]{20}$/.test(raw.id) || !Number.isFinite(raw.ts))
       throw Error('Invalid attributed Hermes message');
-    const {source,kind,id,author,text,ts,conversationId,title,sender,group} = raw;
-    attributed({source,kind,id,author,text,ts,conversationId,title,sender,group});
+    const {source,kind,id,author,text,ts,conversationId,title,sender,group,replyContext} = raw;
+    attributed({source,kind,id,author,text,ts,conversationId,title,sender,group,replyContext});
+  }
+  // These are machine-owned snapshots. They never enter Athena's human evidence index.
+  for (const raw of projection.ownerRecords ?? []) {
+    const row = ownerContext(raw);
+    if (row) attributed(row);
   }
   for (const raw of projection.records ?? []) {
     if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact'].includes(raw.kind) ||
@@ -190,7 +204,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       ['id','name','type','size','hash','device','summary','summaryStatus','fileId','revision']
         .filter(k => typeof file[k] === 'string' || (k === 'size' && Number.isSafeInteger(file[k]))).map(k => [k,file[k]])));
     if (Number.isFinite(raw.ts)) row.ts = raw.ts;
-    for (const flag of ['automated', 'generated', 'artifactThread', 'closed']) if (raw[flag] === true) row[flag] = true;
+    for (const flag of ['automated', 'generated', 'artifactThread', 'codingThread', 'closed']) if (raw[flag] === true) row[flag] = true;
     if (raw.replyTo?.author === 'assistant' && typeof raw.replyTo.text === 'string')
       row.replyTo = { id: raw.replyTo.id, author: 'assistant', text: raw.replyTo.text };
     if (raw.confirmation) {
@@ -199,8 +213,10 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     }
     attributed(row);
   }
-  evidence.sort((a,b) => a.ts - b.ts || compare(a.id,b.id));
-  record('Echo/athena.json',{content:JSON.stringify(evidence) + '\n'});
+  for (const [app, entries] of [['athena',evidence],['mnemo',knowledge]]) {
+    entries.sort((a,b) => a.ts - b.ts || compare(a.id,b.id));
+    record('Echo/' + app + '.json',{content:JSON.stringify(entries) + '\n'});
+  }
   const folders = renderNodes(projection.nodes ?? [], put, directory);
   function workPath(rel) {
     const match = /^((?:Archive\/)?Work\/[^/]+)(\/.*)?$/.exec(rel);

@@ -19,7 +19,7 @@ const contracts = new Map([
   // its portable conversation records and text artifacts are in scope.
   ['hestia', { lifecycle:'hestia-ipc-v1', dataEnv:'APP_AI_DATA', entry:'server/index.js',
     privateProfile:true, browserSocket:'/walk/ws', maxBytes:128 << 20,
-    files:/^((?:state|hermes-inbox(?:-other|-gmail-[a-f0-9]+)?|repairs|someday-labels)\.json|(?:plan|usage)\.jsonl|scratchpad\.md|athena-waiting-active|chronos-origin|threads\/[^/]+\/(?:(?:thread|artifacts)\.json|messages\.jsonl|(?:artifacts|versions)\/[^/]+\.(?:md|html|svg|txt|rtf|json))|(?:cards|drafts|reports|queue|talos|codekit-data)\/[^/]+\.(?:jsonl?|md)|(?:extractions|project-files)\/[^/]+\/[^/]+\.(?:json|md|html|svg|txt))$/,
+    files:/^((?:state|hermes-inbox(?:-other|-gmail-[a-f0-9]+)?|repairs|someday-labels)\.json|(?:plan|usage)\.jsonl|(?:scratchpad|notes-for-claude)\.md|athena-waiting-active|chronos-origin|threads\/[^/]+\/(?:(?:thread|artifacts)\.json|messages\.jsonl|(?:artifacts|versions)\/[^/]+\.(?:md|html|svg|txt|rtf|json))|(?:cards|drafts|reports|queue|talos|codekit-data)\/[^/]+\.(?:jsonl?|md)|(?:extractions|project-files)\/[^/]+\/[^/]+\.(?:json|md|html|svg|txt))$/,
     directories:/^(threads(?:\/[^/]+(?:\/(artifacts|versions))?)?|cards|drafts|reports|queue|talos|codekit-data|(?:extractions|project-files)(?:\/[^/]+)?)$/,
     note:'Move idle conversations and text artifacts. Same-account pairs can fill in a missing Google connection. ChatGPT sign-in, uploads and working copies stay local.' }],
   ['hermes', { dataEnv:'HERMES_DATA',

@@ -155,12 +155,18 @@ test('Hestia transfers conversations without moving credentials or overwriting u
   await fs.writeFile(path.join(dir(a),thread,'messages.jsonl'),'{"text":"🔎"}\n'.repeat(10000));
   await fs.writeFile(path.join(dir(a),thread,'uploads','private.md'),'private');
   await fs.writeFile(path.join(dir(a),'google-token.json'),'private');
+  await fs.writeFile(path.join(dir(a),'notes-for-claude.md'),'Note awaiting review');
+  const batch = path.join('extractions','pending','transcripts');
+  await fs.mkdir(path.join(dir(a),batch),{recursive:true});
+  await fs.writeFile(path.join(dir(a),batch,'batch.json'),'private');
+  await fs.writeFile(path.join(dir(a),batch,'Notes for Claude.md'),'private');
   const first = await a.publish('hestia',(await a.preflight('hestia')).revision);
   await b.preflight('hestia',{role:'target'});
   await b.receive('hestia',first.revision);
   assert.equal(await fs.readFile(path.join(dir(b),thread,'messages.jsonl'),'utf8'),'{"text":"🔎"}\n'.repeat(10000));
   assert.equal(await fs.readFile(path.join(dir(b),'config.json'),'utf8'),'target');
-  for (const file of ['google-token.json',path.join(thread,'uploads','private.md')])
+  assert.equal(await fs.readFile(path.join(dir(b),'notes-for-claude.md'),'utf8'),'Note awaiting review');
+  for (const file of ['google-token.json',path.join(thread,'uploads','private.md'),batch])
     await assert.rejects(fs.access(path.join(dir(b),file)),{code:'ENOENT'});
   await fs.writeFile(path.join(dir(a),thread,'thread.json'),'{}');
   await assert.rejects(a.preflight('hestia',{role:'target'}),/local changes/);

@@ -70,6 +70,9 @@ const color = (key, fallback) => palette.getPropertyValue('--'+key).trim() || fa
 const colors = {line:color('faint','#646780'),text:color('moon','#c9cde0'),hub:color('amber','#f5b75c'),branch:color('sea','#2fbfb0')};
 
 function updateTrail() {
+  const item = index.get(selected);
+  $('selection').textContent = item ? [item.title, kind(item), item.condition].filter(Boolean).join(' · ') :
+    index.size + ' items in this view';
   const trail = $('trail');
   trail.replaceChildren(button('GTD brain', () => choose(null)));
   for (const n of pathTo(selected)) trail.append('›', button(n.title, () => choose(n.id)));
@@ -255,16 +258,42 @@ function rows(id, values, empty) {
     return li;
   }));
 }
+let snapshot;
+const timestamp = value => new Date(value).toLocaleString(undefined, {dateStyle:'short',timeStyle:'short'});
 function render(data) {
+  snapshot = data;
+  const checks = data.connections.filter(c => c.name === 'Echo' || c.name === 'Hermes');
+  $('sync').hidden = !checks.length && !data.lastChange;
+  $('sync').dataset.error = String(checks.some(c => c.status === 'Check failed'));
+  $('checks').replaceChildren(...checks.map(c => {
+    const row = document.createElement('span');
+    const checked = c.checkedAt ? timestamp(c.checkedAt) : '';
+    const status = c.status === 'Last check succeeded' ? 'Checked' : c.status;
+    const previous = c.lastSuccess && c.lastSuccess !== c.checkedAt ? 'Last success ' + timestamp(c.lastSuccess) : '';
+    row.textContent = [c.name, status, checked, previous, c.minutes === 0 && 'Manual only', c.help].filter(Boolean).join(' · ');
+    return row;
+  }));
+  const change = data.lastChange;
+  $('latest').textContent = [data.graph.reviewing && 'Echo review unfinished',
+    change && 'Tree change seen ' + timestamp(change.at) + ' · ' + change.summary].filter(Boolean).join(' · ');
+
   index.clear(); children.clear();
-  for (const n of data.graph.nodes) index.set(n.id,n);
+  const scope = $('scope').value;
+  const all = new Map(data.graph.nodes.map(n => [n.id,n]));
+  for (const n of all.values()) {
+    if (scope === 'current' && (n.type === 'calendar' || n.archived || ['done','resolved','someday'].includes(n.state))) continue;
+    if (scope === 'paused' && (n.type !== 'project' || n.state !== 'paused' || n.archived)) continue;
+    // Keep parent context even if the parent itself would be filtered out.
+    for (let item = n; item && !index.has(item.id); item = all.get(item.parent)) index.set(item.id,item);
+  }
   for (const n of index.values()) {
     const parent = index.has(n.parent) ? n.parent : null;
     if (!children.has(parent)) children.set(parent,[]);
     children.get(parent).push(n);
   }
   if (!index.has(selected)) selected=null;
-  $('source').textContent = data.graph.source;
+  $('source').textContent = data.graph.source + (Number.isInteger(data.graph.revision) ? ' · revision ' + data.graph.revision : '');
+  updateTrail();
   $('app').textContent = data.instructions.app;
   $('workflow').textContent = data.instructions.workflow;
   rows('changes',data.changes.map(c => c.at+' · '+c.summary),'No changes recorded.');
@@ -280,6 +309,11 @@ function render(data) {
   }
   matchPage=0; search(); layout(); if(autoFit)fitCamera();paint();
 }
+$('scope').onchange = () => {
+  if (!snapshot) return;
+  autoFit = true;
+  render(snapshot);
+};
 async function load(refresh, background = false) {
   const control = $('refresh'), status = $('status');
   if (control.disabled || (background && document.hidden)) return;
@@ -293,14 +327,14 @@ async function load(refresh, background = false) {
       {method:'POST',headers:{'Content-Type':'application/json'},body:'{}',mode:'same-origin'} : {mode:'same-origin'});
     if (!res.ok) throw new Error('Request failed ('+res.status+').');
     const data = await res.json();
-    if (background && data.errors.length && !data.graph.nodes.length && index.size) {
+    if (background && data.errors.length && !data.graph.nodes.length && snapshot?.graph.nodes.length) {
       status.dataset.error = 'true';
       status.textContent = data.errors.join(' · ');
       return;
     }
     render(data);
     status.dataset.error = String(!!data.errors.length);
-    status.textContent = data.errors.join(' · ') || (refresh ? 'Refreshed.' : index.size ? '' : 'The hierarchy is empty.');
+    status.textContent = data.errors.join(' · ') || (refresh ? 'Refreshed.' : data.graph.nodes.length ? '' : 'The hierarchy is empty.');
   } catch (error) {
     status.dataset.error = 'true';
     status.textContent = (refresh ? 'Refresh failed. ' : 'Could not load hierarchy. ')+error.message;

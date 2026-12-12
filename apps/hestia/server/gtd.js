@@ -1,4 +1,4 @@
-import { baseUrl } from './athena.js';
+import { baseUrl, refreshQuestions } from './athena.js';
 
 let config = {};
 let current = { revision: 0, nodes: [] };
@@ -48,4 +48,31 @@ export function context(project) {
     return { ...n, details };
   });
   return 'Athena GTD context (revision ' + snapshot().revision + '): ' + JSON.stringify(compact);
+}
+
+// Use the very same source identity as Echo. A timeout is ambiguous: the tree
+// may already have changed. Leave recovery to the owner's evidence review.
+export function createProject(threadId, message) {
+  return instruct({
+    source: 'hestia', kind: 'turn', author: 'user', threadId,
+    id: 'hestia:' + threadId + ':' + message.id, text: message.text, ts: message.ts,
+  });
+}
+
+export function setFirstAction(thread, text) {
+  return instruct({
+    source: 'hestia', kind: 'clarification-answer', author: 'user', threadId: thread.id,
+    id: 'hestia:' + thread.id + ':answer', ts: thread.doneAt, text,
+    clarificationId: thread.card.id, clarificationSource: 'athena', choice: thread.card.answer.choice,
+  });
+}
+
+async function instruct(record) {
+  const receipt = await request('api/instructions', record);
+  if (!receipt?.id || !receipt.title || !receipt.state || !Number.isInteger(receipt.revision))
+    throw new Error('Unconfirmed Athena project');
+  // A failed follow-up read must not turn a committed write into an apparent failure.
+  void refresh().catch(() => {});
+  void refreshQuestions(config).catch(() => {});
+  return receipt;
 }

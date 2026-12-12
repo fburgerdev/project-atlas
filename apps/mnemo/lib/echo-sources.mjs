@@ -6,6 +6,12 @@ import { collectHestia } from './echo-sources/hestia.mjs';
 async function chronos(io, out) {
   const store = await io.json('apps/chronos/calendar.json') ?? await io.json('apps/chronos/entries.json');
   if (!store) return;
+  for (const entry of store.entries) {
+    if (!entry.id || !entry.title) continue;
+    const id = 'chronos:' + createHash('sha256').update(String(entry.id)).digest('hex');
+    out.ownerRecords.push({ source:'chronos', kind:'calendar-entry', id, author:'system',
+      title:entry.title, start:entry.start || entry.when, end:entry.end, eventKind:entry.kind });
+  }
   const time = e => Date.parse(e.start);
   const rows = [...store.entries].sort((a,b) => time(a) - time(b) || a.id.localeCompare(b.id));
   const entries = rows.map(e => ['## ' + e.title, e.start ? e.start + ' – ' + e.end : e.when + (e.allDay ? ' (all day, end exclusive)' : ''),
@@ -42,7 +48,11 @@ async function athena(io, out) {
     const containers = new Set(Object.values(definition.types).flatMap(type => type.parents));
     for (const n of tree?.nodes || []) {
       if (!Object.hasOwn(definition.types, n.type)) throw new Error('Unknown Athena node type in ' + filename);
-      out.nodes.push({ id: workflow + ':' + n.id, parentId: n.parent ? workflow + ':' + n.parent : null,
+      const id = workflow + ':' + n.id;
+      const parentId = n.parent ? workflow + ':' + n.parent : null;
+      out.ownerRecords.push({ source:'athena', kind:'workflow-node', author:'system', id:'athena:' + id,
+        parentId:parentId && 'athena:' + parentId, title:n.title, type:n.type, state:n.state, archived:n.archived });
+      out.nodes.push({ id, parentId,
         title: n.title, terminal: !containers.has(n.type), archived: n.archived === true,
         content: ['# ' + n.title, n.type, n.state, n.condition].filter(Boolean).join('\n\n') + '\n' });
     }
@@ -108,7 +118,7 @@ async function published(io, out) {
 
 // dataRoot is the checkout containing apps/ and devices/. Read fresh on every call.
 export async function collectEchoSources({ dataRoot, liveChats }) {
-  const out = { files: [], nodes: [], people: [], messages: [], chatRecords: [] };
+  const out = { files: [], nodes: [], people: [], messages: [], chatRecords: [], ownerRecords: [] };
   if (!dataRoot) return out;
   const io = reader(dataRoot);
   await collectHermes(io, out, liveChats);

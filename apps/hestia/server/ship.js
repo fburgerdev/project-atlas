@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { log } from './config.js';
-import { git } from './git.js';
+import { git, gitOk } from './git.js';
 import * as repos from './repos.js';
 import * as store from './store.js';
 import { dateTimeDMY } from './util.js';
@@ -332,11 +332,20 @@ async function shipOne(threadId, full, { repair, note, approved }) {
   if (!branch) return { done: true };
   let failed = null;
   try {
-    // Is there anything main does not have?
-    const dir = repos.dirOf(full);
-    // A repo the thread left in the same turn: its main as the repo has it.
-    const main = thread.stackBase || (current ? (thread.repoMain || 'main') : ((await repos.ensure(full).catch(() => null))?.base || 'main'));
-    const ahead = Number((await git(dir, ['rev-list', '--count', `origin/${main}..${branch}`]).catch(() => '0')).trim());
+    // A handover can bring the thread metadata before this device has a
+    // checkout. Check the pushed branch too. A missing ref proves nothing
+    // about whether the work reached main.
+    const { dir, base } = await repos.ensure(full);
+    const main = thread.stackBase || (current && thread.repoMain) || base;
+    let source = `refs/heads/${branch}`;
+    if (!await gitOk(dir, ['show-ref', '--verify', '--quiet', source])) {
+      source = `refs/remotes/origin/${branch}`;
+      if (!await gitOk(dir, ['show-ref', '--verify', '--quiet', source])) {
+        note(`The app could not find ${branch} of ${full} here or on origin. Check the previous device for unpushed work before retrying. Publication is still pending.`);
+        return {};
+      }
+    }
+    const ahead = Number((await git(dir, ['rev-list', '--count', `refs/remotes/origin/${main}..${source}`])).trim());
     if (!ahead) {
       if (thread.talosPlan) store.updateThread(threadId, { talosStop: 'No unmerged branch commit found. Verify target ancestry and the last tested candidate.' });
       return { done: true };
@@ -356,7 +365,6 @@ async function shipOne(threadId, full, { repair, note, approved }) {
     // The repo for this thread, so no other turn changes it while it is tested: alone in a
     // repo of one thread at a time; shared in a parallel one, where the merges go one at a
     // time instead (repos.withMergeLock) and the branch is brought up to date with main first.
-    await repos.ensure(full);
     const parallel = repos.isParallel(full);
     // A new turn of this thread holds the repo already (a follow-up started meanwhile): the
     // lock is the turn's, under the same name, so this neither takes nor gives it back. That

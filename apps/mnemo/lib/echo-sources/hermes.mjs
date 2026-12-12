@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extractCode } from '../../../hermes/lib/classify.mjs';
+import { whatsAppEchoId } from '../../../hermes/lib/chats.mjs';
 import { date } from './io.mjs';
 
 const key = s => createHash('sha256').update(s).digest('hex').slice(0, 20);
@@ -54,8 +55,9 @@ export function publishedChats(chats) {
   for (const m of Object.values(chats?.messages || {})) {
     if (!m?.id || !m.chat || typeof m.text !== 'string' || !m.text.trim() ||
         m.category === 'code' || m.automated || m.generated || m.deleted || extractCode('',m.text)) continue;
-    const {id,chat,chatName,from,fromMe,group,date,text} = m;
-    messages[key(chat + '/' + id)] = {id,chat,chatName,from,fromMe,group,date,text};
+    const {id,chat,chatName,from,fromMe,group,date,text,replyContext} = m;
+    messages[key(chat + '/' + id)] = {id,chat,chatName,from,fromMe,group,date,text,
+      ...(['professional','personal','uncertain'].includes(replyContext) && {replyContext})};
   }
   return { messages, names:chats?.names || {} };
 }
@@ -91,8 +93,8 @@ export async function collectHermes(io, out, liveChats) {
     const name = m.chatName || chats.names?.[m.chat] || (!m.fromMe && m.from) || m.chat.split('@')[0];
     const sender = m.fromMe ? 'Florian' : m.from;
     if (typeof m.fromMe === 'boolean' && Number.isFinite(m.date)) {
-      out.chatRecords.push({source:'whatsapp',kind:'message',id:'whatsapp:' + key(m.chat + '/' + m.id),
-        author:m.fromMe ? 'user' : 'contact', text:m.text, ts:m.date,
+      out.chatRecords.push({source:'whatsapp',kind:'message',id:whatsAppEchoId(m),
+        author:m.fromMe ? 'user' : 'contact', text:m.text, ts:m.date, replyContext:m.replyContext,
         conversationId:key(m.chat), title:name, sender:sender || name, group:!!m.group});
     }
     record({ channel: 'WhatsApp', id: m.chat + '/' + m.id, title: name, identity: m.chat, name, group: m.group,

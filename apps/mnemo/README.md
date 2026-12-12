@@ -16,6 +16,25 @@ for the current division of work and the gaps.
   seconds after the last scan, and only changed files are read again.
 - History reads git with `--no-optional-locks`, so not even the vault's index is touched.
 
+## Knowledge review
+
+Hestia’s **Update Brain** button and the scheduled review use the same filing process.
+The active Hestia checks hourly by default. Set `MNEMO_INTERVAL_MINUTES` to change the
+interval or use `0` for manual review only.
+
+The [Echo reader](lib/knowledge-echo.mjs) starts at the first published revision it sees.
+Later reviews can run solely because an Athena node, a Chronos entry or a Hestia
+clarification answer changed. The reader takes titles, status, timing and explicit
+answers as context. It skips calendar guests, event notes, generated knowledge and
+deletions. Ordinary threads and connected inboxes keep their own progress markers.
+
+Each update checks up to 32 changes. Hestia shows when more remain. A failed filing
+keeps its input for retry, and the next page uses the same revision even when a newer
+publication arrives. If Atlas is unavailable, local work can still file. The next
+review checks Echo from the last successful point. The
+[integration test](../hestia/test/mnemo-echo.test.mjs) exercises both paths with
+temporary Git repositories and a simulated provider.
+
 ## API (GET only)
 
 | Route | What |

@@ -86,3 +86,18 @@ export function parseFrom(from) {
 
 // Greyed out: a category that is grey by default, unless the AI found it important.
 export const isGrey = (item) => !item.important && !item.replyNeeded && CATEGORIES[item.category]?.grey === true;
+
+// A question may deserve a reply from its recipient without being work for
+// Hestia. Never infer permission from a contact, project, urgency or mention.
+export function replyContextFor(result) {
+  if (result?.category === 'personal' || result?.replyContext === 'personal') return 'personal';
+  return result?.replyContext === 'professional' ? 'professional' : 'uncertain';
+}
+
+export function allowsReply(item) {
+  if (item.unsorted || item.state === 'answered' || item.category === 'personal') return false;
+  // Old WhatsApp items used the channel as their category and discarded the
+  // classifier's personal decision. They cannot safely authorize a draft.
+  if (item.source === 'whatsapp') return item.state === 'new' && item.replyContext === 'professional';
+  return item.replyContext === undefined || item.replyContext === 'professional';
+}

@@ -38,7 +38,7 @@ test('sync sorts new mail, never stores a code, and notices mail read elsewhere'
   const ai = async (input) => {
     calls.push(input);
     if (input.subject === 'Sale') return { category: 'newsletter', project: '', important: false, replyNeeded: false, summary: 'A sale', deadline: '' };
-    return { category: 'project', project: 'Mensa Pilot', important: true, replyNeeded: true, summary: 'Wants a call next week', deadline: '' };
+    return { category: 'project', replyContext: 'professional', project: 'Mensa Pilot', important: true, replyNeeded: true, summary: 'Wants a call next week', deadline: '' };
   };
   const r = await syncOnce(store, { gmail: fakeGmail(['a', 'b', 'c']), ai, brain, now: NOW });
   assert.equal(r.added, 3);
@@ -78,7 +78,7 @@ test('a sent mail that asks for something becomes a Waiting For event, once', as
   const gmail = { ...fakeGmail([]), sentIds: async () => ['s1'], getMessage: async (id) => (id === 's1' ? sent : mails[id]), stripQuoted: (t) => t.split('\n\nAm ')[0] };
   const brain = buildIndex({ projects: ['NRW Taste Testing'], files: { 'Olaf Kroll (ARGE)': 'olaf@stw-nrw.de' }, waitingFor: '# Waiting on a person\n\n## KStW\n\n| Person | Waiting on | Chase by |\n|---|---|---|\n' });
   const seen = [];
-  const asks = async (input) => { seen.push(input); return { asks: true, alreadyListed: 0, person: '[[Olaf Kroll (ARGE)]]', waitingOn: 'Reply to the 06-12-2026 mail: a coffee in Cologne', section: 'KStW' }; };
+  const asks = async (input) => { seen.push(input); return { asks: true, replyContext: 'professional', alreadyListed: 0, person: '[[Olaf Kroll (ARGE)]]', waitingOn: 'Reply to the 06-12-2026 mail: a coffee in Cologne', section: 'KStW' }; };
   await syncOnce(store, { gmail, ai: null, asks, brain, now: NOW });
   assert.equal(seen.length, 1);
   assert.doesNotMatch(seen[0].text, /alt/, 'the quoted part is not his');

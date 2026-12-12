@@ -11,9 +11,9 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { inboxFeed } from './feed.mjs';
-import { rulesFor, parseFrom, isGrey } from './classify.mjs';
+import { rulesFor, parseFrom, isGrey, replyContextFor, allowsReply } from './classify.mjs';
 import { whoIs, whoIsNamed, notesAbout } from './brain.mjs';
-import { conversationText, dueForSorting, dueAsks, doneAsks } from './chats.mjs';
+import { burstText, conversationText, dueForSorting, dueAsks, doneAsks, whatsAppEchoId } from './chats.mjs';
 
 const KEEP_DAYS = 30;
 const CHASE_DAYS = 10; // Florian, 12-11-2026: ten days, not seven
@@ -65,14 +65,14 @@ function answered(store, brain, item, numbers, now) {
   if (out.length) item.answers = [...(item.answers || []), ...out];
 }
 
-function asked(store, { ref, source, provider, account, date, out, now }) {
-  if (!out?.asks || out.alreadyListed || !out.section || !out.person || !out.waitingOn) return false;
+function asked(store, { ref, source, provider, account, date, out, now, echoIds }) {
+  if (out?.asks !== true || replyContextFor(out) !== 'professional' || out.alreadyListed || !out.section || !out.person || !out.waitingOn) return false;
   const id = `ask-${ref}`.replace(/[^\w-]/g, '_');
   if ((store.data.waiting ||= []).some((e) => e.id === id)) return false;
   store.data.waiting.push({
     id, kind: 'asked', state: 'open', at: now,
     section: out.section, person: out.person, waitingOn: out.waitingOn, chaseBy: `${dmy(date + CHASE_DAYS * 864e5)}\\*`,
-    source, provider, account, ref, date,
+    source, provider, account, ref, date, replyContext: out.replyContext, ...(echoIds && { echoIds }),
   });
   return true;
 }
@@ -119,7 +119,8 @@ export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.n
         if (!(rules.category === 'invite' && m.hasCalendar)) item.category = out.category;
         if (out.project && item.category !== 'newsletter') item.project = out.project;
         item.important = out.important;
-        item.replyNeeded = out.replyNeeded;
+        item.replyContext = replyContextFor(out);
+        item.replyNeeded = item.replyContext === 'professional' && out.replyNeeded === true;
         item.summary = out.summary || item.summary;
         item.reason = out.reason || '';
         item.deadline = out.deadline || '';
@@ -200,24 +201,34 @@ async function scanSentMail(store, { gmail, asks, brain, account }, now, log) {
 export async function sortChats(store, chats, { ai, asks, brain, now = Date.now() }, log = () => {}) {
   let sorted = 0;
   for (const item of dueForSorting(store, now)) {
-    const msgs = (item.messages || []).map((id) => chats.data.messages[id]).filter(Boolean);
+    const ids = (item.messages || []).slice(item.burstStart || 0);
+    const msgs = ids.map((id) => chats.data.messages[id]).filter(Boolean);
     const first = Math.min(...msgs.map((m) => m.date), item.date);
     const own = Object.values(chats.data.messages).filter((m) => m.chat === item.chat && m.fromMe && m.date < first).sort((a, b) => a.date - b.date);
     const senders = [...new Set(msgs.map((m) => m.from))];
     const knownAs = [...new Set((item.group ? senders : [item.fromName]).flatMap((n) => whoIsNamed(brain, n)))];
     item.knownAs = knownAs;
-    if (ai) {
+    item.replyNeeded = false;
+    item.replyContext = 'uncertain';
+    const burst = burstText(chats, item);
+    // Partial text cannot establish that the whole request is professional.
+    if (ai && burst && burst.length <= 8000) {
       try {
+        const before = conversationText(chats, item.chat, { until: first - 1 });
         const out = await ai({
           channel: 'whatsapp', group: item.group, from: item.group ? `${senders.join(', ')} in the group "${item.subject}"` : item.fromName,
-          text: conversationText(chats, item.chat, { mark: item.messages, until: item.date }),
+          text: `${before}\n\n${burst}`,
           notes: notesAbout(brain, knownAs), wroteBefore: own.length > 0, lastSent: own.at(-1)?.text || '',
           mentionsMe: item.mentionsMe, ...brainInput(brain),
         });
+        // The socket stays live while classification runs. New arrivals or
+        // an answer from the phone invalidate the decision in flight.
+        if (item.state !== 'new' || item.messages.at(-1) !== ids.at(-1)) continue;
         if (out) {
           item.project = out.project || '';
           item.important = out.important || item.mentionsMe;
-          item.replyNeeded = out.replyNeeded;
+          item.replyContext = replyContextFor(out);
+          item.replyNeeded = item.replyContext === 'professional' && out.replyNeeded === true;
           item.summary = out.summary || item.summary;
           item.reason = out.reason || '';
           item.deadline = out.deadline || '';
@@ -226,6 +237,7 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
         }
       } catch (e) { log('ai (whatsapp): ' + e.message); continue; }
     }
+    for (const msg of msgs) msg.replyContext = item.replyContext;
     item.unsorted = false;
     item.grey = isGrey(item);
     sorted++;
@@ -233,21 +245,27 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
   // What he wrote, once he has stopped writing: does it ask for something?
   for (const { chat, ids } of dueAsks(chats, now)) {
     const mine = ids.map((id) => chats.data.messages[id]).filter(Boolean);
-    if (asks && mine.length) {
+    const sent = mine.map(m => m.text).join('\n');
+    if (asks && mine.length && sent.length <= 6000) {
       try {
         const before = conversationText(chats, chat, { until: mine[0].date - 1, limit: 15 });
         const name = chats.data.names[chat] || chat.split('@')[0];
         const out = await asks({
           channel: 'whatsapp', to: mine[0].group ? `the group "${name}"` : name, date: dmy(mine[0].date),
-          text: `${before ? `The chat before:\n${before}\n\n` : ''}What Florian sent now:\n${mine.map((m) => m.text).join('\n')}`,
+          text: `${before ? `The chat before:\n${before}\n\n` : ''}What Florian sent now:\n${sent}`,
           sections: brain.sections || [], notesList: whoIsNamed(brain, name), ...brainInput(brain),
         });
-        if (asked(store, { ref: `wa:${mine.at(-1).id}`, source: 'whatsapp', date: mine.at(-1).date, out, now })) log(`waiting for: his WhatsApp to ${name} asks ${out.person}`);
+        for (const msg of mine) msg.replyContext = replyContextFor(out);
+        if (asked(store, { ref: `wa:${mine.at(-1).id}`, source: 'whatsapp', date: mine.at(-1).date, out, now,
+          echoIds: mine.map(whatsAppEchoId) })) {
+          store.save();
+          log(`waiting for: his WhatsApp to ${name} asks ${out.person}`);
+        }
       } catch (e) { log('asks (whatsapp): ' + e.message); continue; }
     }
     doneAsks(chats, ids);
   }
-  if (sorted) store.save();
+  if (sorted) { chats.save(); store.save(); }
   return sorted;
 }
 
@@ -270,7 +288,8 @@ export function acknowledge(store, ids, now = Date.now()) {
 
 // What the view shows: open items first, codes on top, greyed ones last; and the read log.
 export function view(store, visible = () => true) {
-  const all = Object.values(store.data.items).filter(visible);
+  const all = Object.values(store.data.items).filter(visible)
+    .map(item => item.replyNeeded && !allowsReply(item) ? { ...item, replyNeeded:false } : item);
   const rank = (i) => (i.category === 'code' ? 0 : i.grey ? 2 : 1);
   const open = all.filter((i) => i.state === 'new').sort((a, b) => rank(a) - rank(b) || b.date - a.date);
   const log = all.filter((i) => i.state !== 'new').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 200);
@@ -284,10 +303,10 @@ export function view(store, visible = () => true) {
 // carries the chat as text, since Hestia cannot read WhatsApp itself.
 export function handoffList(store, chats = null, visible = () => true) {
   return Object.values(store.data.items)
-    .filter((i) => visible(i) && i.provider !== 'outlook' && i.replyNeeded && !i.handedAt && i.state !== 'answered')
+    .filter((i) => visible(i) && i.provider !== 'outlook' && i.replyNeeded && !i.handedAt && allowsReply(i))
     .sort((a, b) => a.date - b.date)
-    .map(({ id, provider, account, source, threadId, chat, group, messages, fromName, fromEmail, subject, date, project, summary, deadline, important }) => (source === 'whatsapp'
-      ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, text: chats ? conversationText(chats, chat, { mark: messages, until: date }) : '' }
+    .map(({ id, provider, account, source, threadId, chat, group, fromName, fromEmail, subject, date, project, summary, deadline, important, replyContext, state }) => (source === 'whatsapp'
+      ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, replyContext, state, text: chats ? burstText(chats, store.data.items[id]) : '' }
       : { id, provider, account, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
 }
 
@@ -299,7 +318,9 @@ export function markHanded(store, id, { thread = '' } = {}, now = Date.now()) {
 }
 
 // Waiting For events for Hestia: the open ones, oldest first.
-export const waitingOpen = (store) => (store.data.waiting || []).filter((e) => e.state === 'open').sort((a, b) => a.at - b.at);
+export const waitingOpen = (store) => (store.data.waiting || [])
+  .filter(e => e.state === 'open' && (e.kind !== 'asked' || e.source !== 'whatsapp' || e.replyContext === 'professional'))
+  .sort((a, b) => a.at - b.at);
 
 // Hestia filed it (result: 'removed', 'added', 'gone', 'exists' …).
 export function waitingDone(store, id, result = 'done', now = Date.now()) {

@@ -22,3 +22,27 @@ test('the AI answer is checked: unknown project and rows are dropped', async () 
   assert.equal(asks.alreadyListed, 0);
   assert.equal(asks.person, 'A / B', 'no table breaks');
 });
+
+test('professional context is independent of importance or a request for an answer', async () => {
+  for (const [category, replyContext, expect] of [
+    ['personal', 'professional', 'personal'],
+    ['reply', 'personal', 'personal'],
+    ['project', 'uncertain', 'uncertain'],
+    ['project', undefined, 'uncertain'],
+    ['project', 'professional', 'professional'],
+  ]) {
+    const create = async req => {
+      assert.ok(req.output_config.format.schema.required.includes('replyContext'));
+      assert.match(req.messages[0].content, /latest message/);
+      return {content: [{ type: 'text', text: JSON.stringify({
+        category, replyContext, important: true, replyNeeded: true, asks: true,
+      }) }]};
+    };
+    const input = { channel: 'whatsapp', text: 'older history '.repeat(700) + 'latest message' };
+    const item = await aiSort(input, { create });
+    assert.equal(item.replyContext, expect);
+    assert.equal(item.replyNeeded, expect === 'professional');
+    assert.equal(item.important, true);
+    assert.equal((await aiAsks(input, { create })).asks, expect === 'professional');
+  }
+});

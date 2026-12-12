@@ -25,6 +25,7 @@ import { buildPolicy, killRefusal } from '../policy.js';
 import { describeTool } from '../activity.js';
 import { buildAppServer } from '../apptools.js';
 import { isToolServer } from '../mcptools.js';
+import { opportunityLog } from '../opportunitylog.js';
 import { extractFiles } from './extractfiles.js';
 import { workbenchTool } from './workbench.js';
 
@@ -201,6 +202,12 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
   let context = 0;
   let lastAt = Date.now();
   let ended = false;
+  let interrupted = false;
+  // Hestia writes the batch's card rows after validating the filing. A refused
+  // request to do that exact job is harmless if the model otherwise succeeds.
+  const managedLog = mode === 'extract' && params.appManagedCardLog && path.resolve(cwd, opportunityLog);
+  const cardLogEdit = change => managedLog && ['add', 'update'].includes(change.kind?.type)
+    && !change.kind.move_path && !change.kind.movePath && path.resolve(cwd, change.path) === managedLog;
   let finish;
   const done = new Promise((r) => { finish = r; });
   const end = (why) => { if (ended) return; ended = true; if (why && !error) error = why; finish(); };
@@ -252,6 +259,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
         const changes = item.changes?.length ? item.changes : before.changes || [];
         for (const change of changes) {
           const file = path.resolve(cwd, change.path);
+          if (cardLogEdit(change) && refused.has(item.id)) continue;
           if (item.status === 'completed' && !refused.has(item.id)) failedEdits.delete(file);
           else failedEdits.set(file, refused.get(item.id) || `Edit ${item.status || 'failed'}`);
         }
@@ -286,6 +294,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
       if (!p.willRetry) { error = p.error?.message || 'Codex reported an error.'; errorInfo = p.error?.codexErrorInfo || errorInfo; }
     } else if (method === 'turn/completed') {
       if (p.turn?.id && turnId && p.turn.id !== turnId) return;
+      if (p.turn?.status === 'interrupted') interrupted = true;
       if (p.turn?.status === 'failed') { error = p.turn.error?.message || error || 'The turn failed.'; errorInfo = p.turn.error?.codexErrorInfo || errorInfo; }
       end();
     }
@@ -316,6 +325,9 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     const answer = await decide({ method, params: p, policy, items });
     if (answer) {
       if (answer.decision === 'decline' && answer.why) {
+        if (managedLog && items.get(p.itemId)?.changes?.some(cardLogEdit)) {
+          answer.why += ' Hestia writes the card log itself. Continue other required filing without editing that log.';
+        }
         refused.set(p.itemId, answer.why);
         // Codex tells the model only that it was declined; the reason goes in beside it.
         if (turnId && sessionId) setTimeout(() => conn.request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input: [{ type: 'text', text: `[The app declined that: ${answer.why}]`, text_elements: [] }] }).catch(() => {}), 0);
@@ -343,7 +355,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     if (turnId && sessionId) conn.request('turn/interrupt', { threadId: sessionId, turnId }).catch(() => {});
     setTimeout(() => end(''), 3000).unref?.();
   };
-  const aborted = () => Boolean(signal?.aborted);
+  const aborted = () => interrupted || Boolean(signal?.aborted);
   if (signal) signal.addEventListener('abort', interrupt, { once: true });
 
   const watchdog = setInterval(() => {

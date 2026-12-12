@@ -31,9 +31,14 @@ export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50, aud
     await git('merge-base', '--is-ancestor', to, head);
     if (from) await git('merge-base', '--is-ancestor', from, to);
   } catch { throw bad('Echo revision outside published history', 409); }
-  if (audience === 'athena' && await git('ls-tree',to,'--','Echo/athena.json')) {
-    const index = async rev => JSON.parse(await git('cat-file','blob',rev + ':Echo/athena.json'));
-    const previous = from && await git('ls-tree',from,'--','Echo/athena.json');
+  const indexPath = ['athena','mnemo'].includes(audience) && 'Echo/' + audience + '.json';
+  const indexed = indexPath && await git('ls-tree',to,'--',indexPath);
+  // During a rolling upgrade the publisher may still serve an old snapshot.
+  // Never send the full transcript diff to Mnemo to fill in a missing index.
+  if (audience === 'mnemo' && !indexed) return {from:from || null,to,changes:[],nextCursor:null};
+  if (indexed) {
+    const index = async rev => JSON.parse(await git('cat-file','blob',rev + ':' + indexPath));
+    const previous = from && await git('ls-tree',from,'--',indexPath);
     const before = new Map(previous ? (await index(from)).map(row => [row.id,row.hash]) : []);
     // The first attributed export includes the entire retained history.
     // Preserve the existing import boundary instead of actioning old chats.
@@ -58,7 +63,7 @@ export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50, aud
   let i = cursor, bytes = 0;
   for (; 2 * i + 1 < lines.length && changes.length < limit; i++) {
     const [status, path] = lines.slice(i * 2, i * 2 + 2);
-    if (path === 'Echo/athena.json') continue;
+    if (path === 'Echo/athena.json' || path === 'Echo/mnemo.json') continue;
     const change = { op: { A: 'add', D: 'delete', M: 'edit' }[status] || 'edit' };
     if (path.startsWith(records)) {
       const raw = await git('cat-file', 'blob', (status === 'D' ? from : to) + ':' + path);

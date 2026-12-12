@@ -11,11 +11,17 @@
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 const KEEP_DAYS = 30;
 const SETTLE_ONE_MS = 30_000; // a one-to-one chat is sorted once it has been quiet this long
 const SETTLE_GROUP_MS = 3 * 60_000; // a group waits longer, so a burst costs one call
 const ASK_SETTLE_MS = 2 * 60_000; // his own messages, before asking whether they ask for something
+
+// Athena receives the same sent request through both Echo and /api/mail/waiting.
+export function whatsAppEchoId({ chat, id }) {
+  return 'whatsapp:' + createHash('sha256').update(chat + '/' + id).digest('hex').slice(0, 20);
+}
 
 export function openChats(dir) {
   mkdirSync(dir, { recursive: true });
@@ -56,11 +62,21 @@ export function addMessage(store, chats, rec, now = Date.now()) {
     return 'own';
   }
   if (open) {
+    // Work and personal topics can share the same chat. Keep its full history
+    // but classify only the arrivals since the previous sorted burst.
+    if (!open.unsorted) {
+      open.burstStart = open.messages?.length || 0;
+      open.project = open.reason = open.deadline = '';
+      open.mentionsMe = open.important = false;
+      open.sortedBy = 'rules';
+    }
     (open.messages ||= []).push(rec.id); // items from before 07-12-2026 have no list
     open.date = Math.max(open.date, rec.date);
     open.unsorted = true;
+    open.replyNeeded = false;
+    open.replyContext = 'uncertain';
     open.mentionsMe = open.mentionsMe || Boolean(rec.mentionsMe);
-    if (!open.sortedBy || open.sortedBy === 'rules') open.summary = rec.text.slice(0, 140);
+    open.summary = rec.text.slice(0, 140);
     chats.save(); store.save();
     return 'joined';
   }
@@ -79,6 +95,7 @@ export function addMessage(store, chats, rec, now = Date.now()) {
     knownAs: [],
     important: false,
     replyNeeded: false,
+    replyContext: 'uncertain',
     mentionsMe: Boolean(rec.mentionsMe),
     summary: rec.text.slice(0, 140),
     reason: '',
@@ -100,6 +117,14 @@ const fmt = (ms) => {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}. ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+
+// Automatic drafts get just the classified burst. The full conversation
+// remains available in the manual viewer and to knowledge review.
+export function burstText(chats, item) {
+  const messages = (item.messages || []).slice(item.burstStart || 0).map(id => chats.data.messages[id]);
+  if (!messages.every(m => m && m.chat === item.chat && !m.fromMe)) return '';
+  return messages.sort((a,b) => a.date - b.date).map(m => `${fmt(m.date)} ${m.from} (new): ${m.text}`).join('\n');
+}
 
 // The chat as text, for the AI and the view: the last `limit` messages up to the item's last
 // one, his own marked "Florian", the item's new ones marked "(new)".

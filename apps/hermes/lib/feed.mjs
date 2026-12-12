@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const fields = ['fromName', 'fromEmail', 'subject', 'date', 'category', 'summary', 'reason', 'project',
-  'deadline', 'important', 'replyNeeded', 'state', 'sortedBy', 'unsorted', 'mentionsMe', 'group', 'files',
+  'deadline', 'important', 'replyNeeded', 'replyContext', 'state', 'sortedBy', 'unsorted', 'mentionsMe', 'group', 'files',
   'grey', 'knownAs', 'answers', 'attachments'];
 
 function snapshot(item) {

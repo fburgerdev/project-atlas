@@ -14,7 +14,7 @@
 // that level. Its "Update Gmail" button was removed 07-12-2026, since Hermes hands over
 // mail that needs an answer by itself; the path stays for runs already queued.
 //
-// It runs only when he asks, it is the only thing in the app that files facts into the
+// It runs on request or on the knowledge review schedule. It files facts into the
 // vault, and only one can run at a time. It ends in one commit and a push. (A thread can
 // change the vault's structure and rules, through the vault's repo like any other repo;
 // the two never write at once, see runExtraction.)
@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgent } from './agent.js';
+import { committedBatch, makeReceipt, marker } from './filingreceipt.js';
 import * as chronos from './chronos.js';
 import * as brain from './brain.js';
 import * as google from './google.js';
@@ -44,6 +45,7 @@ import { logToolRead } from './reads.js';
 import { readCardLog } from './cards.js';
 import { appendOutcomes, opportunityLog } from './opportunitylog.js';
 import { saveNow } from './datasync.js';
+import { knowledgeMaterial, readKnowledgeChanges } from '../../mnemo/lib/knowledge-echo.mjs';
 import { getState, readPad, setState, writePad } from './state.js';
 import { ownership, protectedTreePaths } from './gtd.js';
 import * as nextActions from './nextactions.js';
@@ -63,9 +65,11 @@ export function initExtraction(cfg) {
   // "Retry" in an update's thread: Claude asks for the update to run again, in that thread.
   runner.onRerunBrain((threadId) => {
     const t = store.getThread(threadId);
-    const out = startExtraction({ only: t?.brainOnly === 'mail' ? 'mail' : '', threadId });
-    if (!out.started) store.appendMessage(threadId, { role: 'assistant', parts: [{ type: 'text', text: out.reason }] });
-    return out;
+    return requestExtraction({ only: t?.brainOnly === 'mail' ? 'mail' : '', threadId }).then(out => {
+      if (!out.started && store.getThread(threadId))
+        store.appendMessage(threadId, { role: 'assistant', parts: [{ type: 'text', text: out.reason }] });
+      return out;
+    }).catch(err => log(`brain update could not run again: ${err.stack || err.message}`));
   });
 }
 
@@ -81,12 +85,12 @@ export const liveParts = (threadId) => (current?.threadId && current.threadId ==
 let holdTimer = null;
 export function watchHold(mayRun = () => true) {
   clearInterval(holdTimer);
-  holdTimer = setInterval(() => {
+  holdTimer = setInterval(async () => {
     try {
       const held = getState().brainHeld;
-      if (!held || current || Date.now() < held.until || !mayRun() || gate.isLocked()) return;
+      if (!held || current || Date.now() < held.until || !mayRun() || gate.isLocked() || !brain.brainStatus().ready) return;
       setState({ brainHeld: null });
-      const out = startExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider });
+      const out = await requestExtraction({ only: held.only === 'mail' ? 'mail' : '', threadId: held.threadId || '', provider: held.provider });
       log(`brain update: ${held.gate ? 'the lock is over' : `the ${limitLabel(held.type)} lifted`}, ${out.started ? 'running again' : `not run again (${out.reason})`}`);
     } catch (err) { log(`held brain update: ${err.stack || err.message}`); }
   }, config.limits?.checkMs || 20_000);
@@ -142,6 +146,12 @@ export function lastRuns(limit = 15) {
     .filter(Boolean);
 }
 
+// Never guess another workspace's default port for a standalone Hestia.
+function echoAddress() {
+  const url = process.env.ATLAS_URL || config?.atlas?.url || config?.atlasUrl;
+  return url === 'off' || config?.atlas === false ? undefined : url;
+}
+
 export function extractionStatus() {
   const state = getState();
   return {
@@ -154,6 +164,9 @@ export function extractionStatus() {
     clean: filedDone().length, // closed threads already in the brain, archived by the next update
     notes: Boolean((readPad('notes') || '').trim()),
     cards: readCardLog().filter((e) => e.ts > state.cardsLevel && e.type !== 'prep').length,
+    pendingBatch: store.listThreads().some(t => Boolean(t.brainBatch)),
+    echoEnabled: Boolean(echoAddress()),
+    echoPending: Boolean(state.echoKnowledge?.cursor),
     mail: google.mailConnected(),
     mailLevel: google.mailViaHermes() ? Math.max(0, ...Object.values(state.gmailLevels || {})) : state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
@@ -383,6 +396,7 @@ function threadFor(threadId, mailOnly, pressedAt) {
 // One short sentence on what went in (Florian, 23-11-2026: "dont put a report though, or
 // only one sentence, super short. mainly the questions").
 export function leadLine(record) {
+  if (record.status === 'failed' && record.checkCommit) return `The update stopped while saving. Retry to check the vault commit before repeating any filing. ${record.error}`;
   if (record.status === 'failed') return `The ${record.mailOnly ? 'Gmail update' : 'update'} stopped and filed nothing: ${record.error}`;
   if (record.status === 'held') return record.error;
   const said = String(record.written || '').replace(/^[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
@@ -400,10 +414,12 @@ function finishThread(threadId, record, parts) {
   const problems = [];
   if (record.mailError && record.status !== 'failed') problems.push(`Mail could not be read, so it waits for the next update: ${record.mailError}`);
   if (record.pushed === false) problems.push(`Committed, but the push failed (${record.pushError}); the app pushes it the next time it reaches GitHub.`);
+  if (record.recoveredQuestions) problems.push('The saved update had questions. Review the committed changes before continuing.');
   if (record.exportError) problems.push(`The threads could not be written into \`Threads/\`: ${record.exportError}`);
   if (record.redacted?.length) problems.push(`A secret value was in ${record.redacted.join(', ')}; it went in as its placeholder.`);
   const text = [
     leadLine(record),
+    record.rebuilt ? 'The original transcripts were unavailable here. Hestia collected the remaining unfiled sources again.' : '',
     record.questions ? block('move', 'Questions', record.questions) : '',
     problems.length ? block('found', 'Problems', problems.map((p) => `- ${p}`).join('\n')) : '',
     record.status === 'failed' ? 'Say "retry" to run it again, or ask me to look into it.' : '',
@@ -426,36 +442,78 @@ function finishThread(threadId, record, parts) {
   runner.runPending(threadId);
 }
 
-export function startExtraction({ only = '', threadId = '', provider } = {}) {
+// The local transcript and mailbox levels remain independently usable when
+// the optional publisher is unreachable. The cursor moves after filing.
+async function echoReview(state) {
+  try {
+    return await readKnowledgeChanges(echoAddress(), state.echoKnowledge);
+  } catch (error) {
+    log('Mnemo knowledge: Echo review deferred (' + error.message + ')');
+    return { deferred:true };
+  }
+}
+
+// When there is no local material, check Echo before opening a run thread or
+// taking the vault lock. Local work captures its inputs immediately as before.
+export async function requestExtraction(options = {}) {
+  const status = extractionStatus();
+  if (options.only === 'mail' || status.running || status.waiting || status.notes || status.cards ||
+      status.mail || !status.brain.ready || gate.isLocked() || status.pendingBatch)
+    return startExtraction(options);
+  const state = getState();
+  const review = await echoReview(state);
+  if (current || state.echoKnowledge !== getState().echoKnowledge)
+    return { started:false, reason:'Another brain update already checked these inputs.', threadId:current?.threadId };
+  if (review?.next && !review.records.length && !gate.isLocked() &&
+      JSON.stringify(review.next) !== JSON.stringify(state.echoKnowledge)) {
+    setState({ echoKnowledge:review.next });
+    store.events.emit('brain', extractionStatus());
+  }
+  return startExtraction({ ...options, review });
+}
+
+export function startExtraction({ only = '', threadId = '', provider, review } = {}) {
   if (current) return { started: false, reason: 'A brain update is already running.', threadId: current.threadId };
   const pending = store.listThreads().find(t => t.brainBatch);
   let batch;
   if (pending) {
+    if (!/^[0-9TZ-]+$/.test(pending.brainBatch)) {
+      return { started: false, threadId: pending.id, reason: 'The saved filing batch ID is invalid.' };
+    }
     try {
       batch = JSON.parse(fs.readFileSync(path.join(EXTRACTIONS_DIR, pending.brainBatch, 'transcripts', 'batch.json'), 'utf8'));
-    } catch {
-      return { started: false, threadId: pending.id, reason: 'Retry the saved filing batch on the computer that collected its transcripts.' };
+      if (batch?.id !== pending.brainBatch || !Array.isArray(batch.changed) || !Array.isArray(batch.material)) throw Error('Invalid batch manifest');
+    } catch (error) {
+      // Only the source device keeps raw transcripts. Handover carries the
+      // original user records and checkpoints, enough to collect again.
+      if (error.code !== 'ENOENT') return { started: false, threadId: pending.id, reason: 'Cannot read the saved filing batch: ' + error.message };
     }
     threadId = pending.id;
     only = pending.brainOnly;
   }
   const previous = threadId && store.getThread(threadId);
-  provider = provider || pending?.brainProvider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
+  // A retry starts a fresh model turn over the saved inputs. Respect an
+  // explicit provider switch in the thread if the previous one is unavailable.
+  const preferred = getState().quickByProvider && previous?.preferredProvider;
+  provider = provider || preferred || pending?.brainProvider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';
-  if (!batch && mailOnly && !status.mail) return { started: false, reason: 'Gmail is not connected. Connect it in the settings.' };
+  if (!pending && mailOnly && !status.mail) return { started: false, reason: 'Gmail is not connected. Connect it in the settings.' };
   // Locked for an update or a handover (gate.js): it runs once that is through, on the
   // computer that works then (watchHold).
   if (gate.isLocked()) {
     const why = gate.reason() === 'handover' ? 'handover' : gate.reason() === 'hold' ? 'hold' : 'update';
     setState({ brainHeld: { until: 0, type: '', only: mailOnly ? 'mail' : '', gate: why, threadId, provider } });
     store.events.emit('brain', extractionStatus());
-    return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the Pi has taken over' : why === 'hold' ? 'Atlas lets the app go' : 'the app has restarted'}.` };
+    return { started: false, queued: true, reason: `Queued for the ${why}: the ${mailOnly ? 'Gmail update' : 'brain update'} runs once ${why === 'handover' ? 'the destination has taken over' : why === 'hold' ? 'Atlas lets the app go' : 'the app has restarted'}.` };
   }
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();
-  if (!batch && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail) {
+  if (!pending && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail && !review?.records?.length) {
+    if (review?.deferred) return { started:false, cleared, reason:'No local changes. Echo is unavailable. The next update will check again.' };
+    if (review?.baseline) return { started:false, cleared, reason:'Echo connected. Future updates will review changes from this point.' };
+    if (review?.next?.cursor) return { started:false, cleared, reason:'More Echo changes remain for the next update.' };
     return { started: false, cleared, reason: cleared
       ? `Nothing new to file. Archived ${cleared} closed ${cleared === 1 ? 'thread' : 'threads'} already in the brain.`
       : 'Nothing new to file: everything is already in the brain.' };
@@ -472,7 +530,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
   }));
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
   store.updateThread(ownThread, { brainProvider: provider });
-  current = { id, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
+  current = { id, review, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
   runExtraction(id, changed, pressedAt, mailOnly, provider, batch)
     .catch((err) => {
       if (err.limit) {
@@ -486,7 +544,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
       }
       // Shown in the update's own thread, where he can have it run again or looked into.
       log(`brain update failed: ${err.stack || err.message}`);
-      return { id, startedAt: pressedAt, finishedAt: Date.now(), status: 'failed', error: err.message, threads: current.threads, mailOnly };
+      return { id, startedAt: pressedAt, finishedAt: Date.now(), status: 'failed', error: err.message, checkCommit: Boolean(store.getThread(ownThread)?.brainReceipt), threads: current.threads, mailOnly };
     })
     .then(async (record) => {
       // Whatever fails while tidying up, the update must not stay "running" for good: that
@@ -599,7 +657,7 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
         waRead = true;
         if (chats.length) {
           writeWhatsApp(dir, chats, since);
-          material.push('- `WhatsApp.md` (read through Hermes, which already hands every message that needs an answer to the app)');
+          material.push('- `WhatsApp.md` (context only for personal and ambiguous chats. Hermes and Hestia handle professional replies separately. Do not propose replies or follow-ups here)');
         }
         log(`brain update: ${chats.length} WhatsApp chat(s) since ${new Date(since).toISOString()}`);
       } catch (err) {
@@ -607,7 +665,15 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
       }
     }
 
+    const review = mailOnly ? undefined : current.review ?? await echoReview(state);
+    const echoCount = review?.records?.length || 0;
+    if (echoCount) {
+      fs.writeFileSync(path.join(dir, 'Echo context.json'), JSON.stringify(review.records, null, 2), { mode:0o600 });
+      material.push(knowledgeMaterial);
+    }
+
     return { id, pressedAt, material, notes, cardCount: cards.length, mailCount: mailThreads.length,
+      echoKnowledge:review?.next, echoCount, echoDeferred:review?.deferred,
       decisions: cards.map(({key,type,channel,to,project,title,thread,ts,outcome,reason}) =>
         ({key,type,channel,to,project,title,thread,ts,outcome,reason})),
       mailError, mailRead, mailAccount, waRead,
@@ -615,38 +681,58 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
 }
 
 async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background, batch) {
-    batch ??= await collectBatch(id, changed, pressedAt, mailOnly, dir, state);
+    const owner = store.getThread(current.threadId);
+    const recovered = await committedBatch(brain.vaultRoot(), config.brainBranch, owner, readPad('notes') || '');
+    const rebuilt = !recovered && !batch && Boolean(owner?.brainBatch);
+    if (recovered) {
+      batch = recovered;
+      changed = recovered.changed;
+      pressedAt = recovered.pressedAt;
+    } else if (!batch) {
+      if (mailOnly && !google.mailConnected()) throw Error('Gmail is not connected on this device. The mail update is still pending.');
+      batch = await collectBatch(id, changed, pressedAt, mailOnly, dir, state);
+      if (rebuilt) batch.sourceBatch = owner.brainSourceBatch || owner.brainBatch;
+    }
     const { material, notes, cardCount, mailCount, mailError, mailRead, mailAccount, waRead } = batch;
     if (mailOnly && mailError) throw new Error(`Gmail could not be read: ${mailError}`);
-    if (!store.getThread(current.threadId)?.brainBatch) {
+    if (!recovered && (rebuilt || !owner?.brainBatch)) {
       fs.writeFileSync(path.join(dir, 'batch.json'), JSON.stringify(batch));
-      store.updateThread(current.threadId, { brainBatch: batch.id });
+      store.updateThread(current.threadId, { brainBatch: batch.id, brainSourceBatch: batch.sourceBatch || batch.id, brainReceipt: null });
     }
     const finishLevels = () => {
       for (const c of changed) {
         const thread = store.getThread(c.thread.id);
         if (!thread) continue;
-        const patch = { extractedCount: c.count, extractedAt: pressedAt };
+        const patch = { extractedCount: Math.max(c.count, thread.extractedCount || 0), extractedAt: Math.max(pressedAt, thread.extractedAt || 0) };
         // Closed, and nothing said in it since the press: it is entirely in the brain now.
         if (thread.state === 'done' && thread.messageCount <= c.count) patch.archived = true;
         store.updateThread(c.thread.id, patch);
       }
       nextActions.afterUpdate(changed);
-      const levels = mailOnly ? {} : { cardsLevel: pressedAt };
-      if (mailRead && mailAccount) levels.gmailLevels = { ...state.gmailLevels, [mailAccount]: pressedAt };
-      else if (mailRead) levels.mailLevel = pressedAt;
-      if (waRead) levels.waLevel = pressedAt;
+      const levels = mailOnly ? {} : { cardsLevel: Math.max(state.cardsLevel || 0, pressedAt) };
+      if (mailRead && mailAccount) levels.gmailLevels = { ...state.gmailLevels, [mailAccount]: Math.max(state.gmailLevels?.[mailAccount] || 0, pressedAt) };
+      else if (mailRead) levels.mailLevel = Math.max(state.mailLevel || 0, pressedAt);
+      if (waRead) levels.waLevel = Math.max(state.waLevel || 0, pressedAt);
+      if (batch.echoKnowledge) levels.echoKnowledge = batch.echoKnowledge;
       setState(levels);
       // The notes pad is emptied of what was filed; anything typed since stays.
       if (notes.trim()) {
         const now = readPad('notes') || '';
         writePad('notes', now.startsWith(notes) ? now.slice(notes.length).replace(/^\s+/, '') : now);
       }
-      store.updateThread(current.threadId, { brainBatch: null });
+      store.updateThread(current.threadId, { brainBatch: null, brainSourceBatch: null, brainReceipt: null });
     };
 
-    const base = { id, mailOnly, startedAt: pressedAt, threads: changed.map((c) => c.thread.title), mailCount, mailError, notes: Boolean(notes.trim()), cardCount };
+    const base = { id, mailOnly, rebuilt, startedAt: pressedAt, echoCount:batch.echoCount, echoDeferred:batch.echoDeferred, threads: changed.map(c => c.thread.title ?? store.getThread(c.thread.id)?.title ?? c.thread.id), mailCount, mailError, notes: Boolean(notes.trim()), cardCount };
 
+    if (recovered) {
+      finishLevels();
+      const { commit, pushed, filingCount, hasQuestions } = recovered;
+      return { ...base, status: filingCount ? 'updated' : 'nothing', recoveredQuestions: hasQuestions,
+        finishedAt: Date.now(), commit, pushed, filingCount, changes: [], replyThreads: [],
+        written: 'Recovered the previous vault commit without repeating the update.',
+        pushError: pushed ? '' : 'awaiting publication of the recovered vault commit' };
+    }
     if (!material.length) {
       finishLevels();
       return { ...base, finishedAt: Date.now(), status: 'nothing', written: '', changes: [], filingCount: 0, pushed: true, replyThreads: [] };
@@ -654,8 +740,9 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
 
     const decisions = batchDecisions(batch,dir,state.cardsLevel);
     setStep('Reading what is new');
-    const calendar = chronos.enabled() ? await google.buildGoogleServer({ calendarOnly: true,
-      calendarContext: { filing: true, source: 'Hestia brain update ' + batch.id } }) : null;
+    const echoOnly = batch.echoCount && material.length === 1;
+    const calendar = !echoOnly && chronos.enabled() ? await google.buildGoogleServer({ calendarOnly: true,
+      calendarContext: { filing: true, source: 'Hestia brain update ' + (batch.sourceBatch || batch.id) } }) : null;
     const ask = (prompt, resume, provider) => runAgent({
       prompt,
       background,
@@ -666,6 +753,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       model: state.model,
       effort: state.effort,
       mode: 'extract',
+      appManagedCardLog: decisions.length > 0,
       ...(calendar && { mcpServers: { google: calendar } }),
       artifactsDir: null,
       readDirs: [dir],
@@ -726,6 +814,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
     setStep('Committing and pushing');
     const subject = report.subject || `thinking: the app, ${dateDMY()}`;
     let filed;
+    const receipt = makeReceipt(batch, report.questions);
     const committed = await brain.commitAndPush({
       holderId: repos.jobHolder('brain update'),
       verifyChanges: (changes, restored) => {
@@ -734,16 +823,17 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
         if (logged && !logEntry) throw Error('Card decisions were not staged for the vault commit.');
         filed = filingOutcome(report, logged ? changes.filter(c => c !== logEntry) : changes);
         if (logged) filed.push(logEntry);
+        if (changes.length) store.updateThread(current.threadId, { brainReceipt: { ...receipt, filingCount: filed.length } });
       },
       subject,
-      body: result.provider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}`,
+      body: (result.provider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}\n`) + marker(receipt),
     });
     finishLevels();
 
     // Mail that needs an answer: one thread each, with Claude already drafting the reply.
     // Through Hermes, Hermes hands these over itself within minutes (handoff.js).
     const replyThreads = [];
-    for (const m of google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
+    for (const m of echoOnly || google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
       replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why }).id);
     }
 

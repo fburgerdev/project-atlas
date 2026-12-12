@@ -21,32 +21,44 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     state = saved;
   }
   catch (error) { if (error.code !== 'ENOENT') historyError = 'Cannot read dashboard history'; }
-  function record(summary, graph = state.graph) {
+  function persist(next) {
     if (historyError) return;
-    const changes = [{ at: new Date().toISOString(), summary }, ...state.changes].slice(0, 40);
     try {
-      writeFileSync(file + '.tmp', JSON.stringify({ changes, graph }), { mode: 0o600 });
+      writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
       renameSync(file + '.tmp', file);
-      state = { changes, graph };
+      state = next;
       saveError = undefined;
     } catch { saveError = 'Cannot save dashboard history'; }
   }
+  function record(summary, graph = state.graph) {
+    const entry = { at: new Date().toISOString(), summary };
+    const changes = [entry, ...state.changes].slice(0, 40);
+    persist({ ...state, changes, graph, ...(state.graph && graph !== state.graph && {lastChange:entry}) });
+  }
   const graphRead = shared(async () => {
     await service.ready();
-    const graph = {source:'Athena', nodes:trees.read('gtd').nodes};
+    const { nodes, revision, echo } = trees.read('gtd');
+    const graph = {source:'Athena', nodes, revision, reviewing:!!echo?.pending};
     const previous = state.graph;
     if (!previous) record('Loaded ' + graph.nodes.length + ' GTD items from Athena', graph.nodes);
     else if (JSON.stringify(previous) !== JSON.stringify(graph.nodes)) {
-      const before = new Map(previous.map(node => [node.id, JSON.stringify(node)]));
+      const before = new Map(previous.map(node => [node.id, node]));
+      const examples = [];
       let added = 0, edited = 0;
       for (const node of graph.nodes) {
-        if (!before.has(node.id)) added++;
-        else if (before.get(node.id) !== JSON.stringify(node)) edited++;
+        const old = before.get(node.id);
+        if (!old) {
+          added++;
+          examples.push('Added ' + node.title);
+        } else if (JSON.stringify(old) !== JSON.stringify(node)) {
+          edited++;
+          examples.push(old.state !== node.state ? node.title + ' → ' + node.state : 'Updated ' + node.title);
+        }
         before.delete(node.id);
       }
-      record(added || edited || before.size
-        ? `GTD changed: ${added} added, ${edited} edited, ${before.size} removed`
-        : 'GTD item order changed', graph.nodes);
+      for (const old of before.values()) examples.push('Removed ' + old.title);
+      const counts = [added && added+' added', edited && edited+' edited', before.size && before.size+' removed'].filter(Boolean);
+      record(examples.length ? counts.join(', ') + ' · ' + examples.slice(0,3).join(' · ') : 'GTD item order changed', graph.nodes);
     }
     return graph;
   });
@@ -63,7 +75,14 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
         /echo\/(revision|diff)/i.test(error.message) ? 'Check the Echo publisher in Atlas.' : '';
       checks = error.checks || [{name:'Echo',status:'Check failed'}];
       roundErrors = checks.filter(check=>check.status==='Check failed').map(check=>check.name+' check failed');
-    } finally { checkedAt = new Date().toISOString(); }
+    } finally {
+      checkedAt = new Date().toISOString();
+      const lastSuccess = { ...state.lastSuccess };
+      for (const check of checks) {
+        if (check.status === 'Last check succeeded') lastSuccess[check.name] = checkedAt;
+      }
+      persist({ ...state, lastSuccess });
+    }
     return checks;
   });
   async function snapshot(refresh = false) {
@@ -73,8 +92,10 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
       errors.push('Could not read the current GTD graph from Athena');
       return { source:'Athena', nodes:[] };
     });
-    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks.map(check => check.name === 'Echo'
-      ? {...check,checkedAt,minutes:echoMinutes,help} : check)];
+    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks.map(check => ({
+      ...check, checkedAt, lastSuccess:state.lastSuccess?.[check.name], minutes:echoMinutes,
+      ...(check.name === 'Echo' && {help}),
+    }))];
     if (readCalendar) {
       try {
         const { entries } = await readCalendar();
@@ -103,7 +124,7 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     } catch { errors.push('Cannot read GTD workflow instructions'); }
     if (historyError) errors.push(historyError);
     if (saveError) errors.push(saveError);
-    return { graph, instructions, connections, settingsUrl, changes: state.changes, errors };
+    return { graph, instructions, connections, settingsUrl, changes: state.changes, lastChange:state.lastChange, errors };
   }
   return { read: () => snapshot(), refresh: shared(() => snapshot(true)), round };
 }

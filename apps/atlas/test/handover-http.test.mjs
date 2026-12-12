@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
@@ -123,7 +123,7 @@ for (const paired of [false, true]) test(paired
       await fs.writeFile(file,JSON.stringify({...JSON.parse(await fs.readFile(file)),port:files[id]}));
     }
     if (hestia) {
-      for (const rel of ['apps/talos','apps/mnemo/lib'])
+      for (const rel of ['apps/talos'])
         await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true});
       const folder = path.join(repo,'apps/hestia');
       const file = path.join(folder,'atlas.json');
@@ -143,7 +143,7 @@ for (const paired of [false, true]) test(paired
     const fresh = !paired && id === 'b';
     const entry = fresh ? path.join(repo,'apps','atlas','server.mjs') : fileURLToPath(new URL('../server.mjs',import.meta.url));
     if (fresh) {
-      for (const rel of ['apps/atlas','apps/mnemo/lib'])
+      for (const rel of ['apps/atlas'])
         await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true,filter:f => !['test','node_modules'].includes(path.basename(f))});
       run('init','-b','main',repo);
       run('-C',repo,'add','.');
@@ -462,6 +462,9 @@ for (const paired of [false, true]) test(paired
     await ready(await move({app:'ktesios',bringBack:moved.id}));
   }
   if (hestia) {
+    const vault = path.join(root,'b','apps','hestia','mnemo');
+    const publish = {from:vault,ref:'main'};
+    assert.equal((await post(urls.b,'/api/data/merge',publish)).status,403);
     await fs.mkdir(profile,{recursive:true});
     await fs.writeFile(path.join(profile,'config.json'),JSON.stringify({dataRepo:'',port:inbox.a,
       google:{clientId:'fixture-id',clientSecret:'fixture-client'}}));
@@ -498,6 +501,30 @@ for (const paired of [false, true]) test(paired
     assert.ok(!JSON.stringify(connected).includes('fixture-refresh'));
     assert.equal((await post(route,'api/providers/codex/login',{}, {Origin:new URL(route).origin})).status,403);
     assert.equal((await post(route,'api/atlas-handover',{}, {Origin:new URL(route).origin})).status,403);
+    // The Hub has no general data authority. Its local Hestia can still
+    // publish a sparse vault commit through the original Director.
+    for (let i=0;i<100 && !await fs.stat(path.join(vault,'.git/index')).catch(()=>null);i++) await delay(50);
+    await fs.stat(path.join(vault,'.git/index'));
+    const note = 'apps/mnemo/Threads/2026-12-13 Prüfung.md';
+    await fs.mkdir(path.dirname(path.join(vault,note)),{recursive:true});
+    const content = 'Thread: fixture\n' + 'grün 🌱\n'.repeat(10000);
+    await fs.writeFile(path.join(vault,note),content);
+    run('-C',vault,'add','--sparse',note);
+    run('-C',vault,'-c','user.name=Hestia','-c','user.email=hestia@example.test','commit','-m','Fixture update');
+    const commit = String(run('-C',vault,'rev-parse','HEAD')).trim();
+    assert.equal((await post(urls.b,'/api/data/merge',publish,{Origin:urls.b})).status,403);
+    assert.equal((await post(urls.b,'/api/data/merge',{from:profile,ref:'main'})).status,409);
+    const wrongIdentity = path.join(root,'b','fixture-other-user');
+    await fs.writeFile(wrongIdentity,'');
+    assert.match((await (await post(urls.b,'/api/data/merge',publish)).json()).error,/Matching personal devices/);
+    await fs.unlink(wrongIdentity);
+    await fs.writeFile(path.join(root,'b','fixture-lose-vault-reply'),'');
+    const lost = await post(urls.b,'/api/data/merge',publish);
+    assert.equal(lost.status,400);
+    assert.match((await lost.json()).error,/no data home/i);
+    run('-C',homeRepo,'merge-base','--is-ancestor',commit,'main');
+    assert.equal(String(run('-C',homeRepo,'show','main:'+note)),content);
+    assert.equal((await ready(await post(urls.b,'/api/data/merge',publish))).same,true);
     if (fakeLogin) {
       const challenge = await ready(await post(route,'api/providers/codex/login',{},
         {Origin:new URL(route).origin,'sec-fetch-site':'same-origin'}));
@@ -523,6 +550,7 @@ for (const paired of [false, true]) test(paired
     children.push(duplicate);
     assert.equal((await once(duplicate,'exit'))[0],0);
     await ready(await move({app:'hestia',bringBack:moved.id}));
+    assert.equal((await post(urls.b,'/api/data/merge',publish)).status,403);
     await ended;
     assert.ok((await ready(await fetch(local+'/api/health'))).ok);
     assert.equal(route,local+'/');

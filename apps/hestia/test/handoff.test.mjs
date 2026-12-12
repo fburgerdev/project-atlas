@@ -43,7 +43,7 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
       outlook: async () => ({ mailbox: 'account-scoped-mailbox', conversationId: 'outlook-c-inbox', messageId: 'outlook', text: 'Original Outlook question' }),
     }));
     if (request.pathname.startsWith('/api/text/')) return detailAvailable
-      ? Response.json({ text: 'chat context' }) : Response.json({}, { status: 503 });
+      ? Response.json({ text: 'chat context', replyContext: 'professional', replyNeeded: true, conversationId: 'test-chat', messageIds: ['new'] }) : Response.json({}, { status: 503 });
     assert.equal(request.pathname, '/api/mail/changes');
     const time = Number(request.searchParams.get('since'));
     times.push(time);
@@ -66,7 +66,7 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   assert.ok(mixed.some(t => t.mailThreadId === 'one-conversation'));
   assert.deepEqual(times, [0, firstTime]);
   publisher.data.items.msg0.state = 'read-elsewhere';
-  publisher.data.items['wa:new'] = { id: 'wa:new', chat: 'test-chat', source: 'whatsapp', date: now, replyNeeded: true, state: 'new' };
+  publisher.data.items['wa:new'] = { id: 'wa:new', chat: 'test-chat', source: 'whatsapp', replyContext: 'professional', date: now, replyNeeded: true, state: 'new' };
   publisher.save();
   await assert.rejects(handoff.pollFeed(), /503/);
   const saved = publisher.changesSince(0).fetchedAt;
@@ -183,7 +183,7 @@ test('a mail thread the brain update already opened a reply for is not opened tw
 
 test('a WhatsApp chat that needs an answer gets one thread with the chat in it', async () => {
   const taken = [];
-  const wa = { id: 'wa:m1', source: 'whatsapp', chat: 'jivan@s.whatsapp.net', group: false, fromName: 'Jivan', subject: 'WhatsApp', date: NOW + 5000, summary: 'asks when the first meetup is', project: 'Veganuary 2027', text: '07.12. 12:00 Jivan (new): Wann ist das erste Meetup?' };
+  const wa = { id: 'wa:m1', source: 'whatsapp', replyContext: 'professional', state: 'new', chat: 'jivan@s.whatsapp.net', group: false, fromName: 'Jivan', subject: 'WhatsApp', date: NOW + 5000, summary: 'asks when the first meetup is', project: 'Veganuary 2027', text: '07.12. 12:00 Jivan (new): Wann ist das erste Meetup?' };
   const opened = await handoff.pollOnce({ now: NOW + 6000, list: async () => [wa], taken: async (id, thread) => { taken.push([id, thread]); } });
   assert.equal(opened.length, 1);
   const t = store.getThread(opened[0]);

@@ -1,5 +1,7 @@
 export function clarificationCard(h, card, submit, report) {
-  const field = h('textarea', { class: 'card-text', rows: 2, placeholder: 'Write your own answer', 'aria-label': 'Your answer' });
+  const project = Boolean(card.firstActionFor);
+  const keep = project ? 'Leave paused' : 'Keep waiting';
+  const field = h('textarea', { class: 'card-text', rows: 2, placeholder: project ? 'Write the first action' : 'Write your own answer', 'aria-label': 'Your answer' });
   let busy = false;
   const choose = async choice => {
     if (busy) return;
@@ -15,7 +17,7 @@ export function clarificationCard(h, card, submit, report) {
     h('h2', {}, card.question),
     h('p', { class: 'card-to' }, [card.person, card.waitingOn].filter(Boolean).join(' · ')),
     h('p', { class: 'card-why' }, card.reason || ''),
-    ...(card.answer ? [h('p', {}, card.answer.text || (card.answer.choice === 'keep' ? 'Keep waiting' : 'Fulfilled'))] :
-      [h('div', { class: 'card-actions' }, button('Mark fulfilled', 'fulfilled'), button('Keep waiting', 'keep')),
-        field, button('Submit answer', 'text')]));
+    ...(card.answer ? [h('p', {}, card.answer.text || (card.answer.choice === 'keep' ? keep : 'Fulfilled'))] :
+      [h('div', { class: 'card-actions' }, ...(project ? [] : [button('Mark fulfilled', 'fulfilled')]), button(keep, 'keep')),
+        field, button(project ? 'Set first action' : 'Submit answer', 'text')]));
 }

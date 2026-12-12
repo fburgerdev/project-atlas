@@ -29,7 +29,7 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
   const options = {cacheDir,remote};
   const base = await publishEcho(dir => fs.writeFile(path.join(dir,'README.md'),'Legacy'),options);
   let now = Date.now()+10000;
-  const chat = {chat:'robin',from:'Robin',fromMe:false,date:now+2,id:'in',text:'Here is the signed offer'};
+  const chat = {chat:'robin',replyContext:'professional',from:'Robin',fromMe:false,date:now+2,id:'in',text:'Here is the signed offer'};
   const messages = {in:chat,old:{...chat,id:'old',date:100},otp:{...chat,id:'otp',text:'Login code 123456'},
     out:{...chat,fromMe:true,id:'out',date:now+1,text:'Please send me the signed offer'}};
   await put('hermes/messages.json',{messages});

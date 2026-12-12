@@ -150,28 +150,32 @@ cuts the work into tasks, and each task is built by a subthread of its own.
 
 ## Project Atlas plans
 
-For a new Atlas feature, ask for a Markdown plan and copy its latest revision into a Codex session. Follow the [development workflow](../../../docs/architecture/development.md). The old **Build** queue is retired. A copied plan does not submit a branch to Hestia or schedule a merge.
+Ask Hestia for a plan to review or copy into Codex. Hestia reads the default branch and revises
+one Markdown artifact in the conversation. Planning does not create a working branch or schedule
+a merge. The old **Build** queue is retired. See the [development workflow](../../../docs/architecture/development.md).
+
+To implement a change directly in Hestia, explicitly ask it to make the change here. Project Atlas
+uses the same thread branches as other repositories. There is no separate builder to dispatch.
 
 ## Into main by itself
 
 The following applies to direct repository work inside Hestia. A separate Codex session handles its own tests and publication.
 
-When a turn that changed a repo ends, the app, in the background:
+Hestia tries to save and push the thread branch even after a stop or provider error. Automatic
+publication waits until a successful coding turn reopens that repo and finishes the work. Asking
+a question about the interruption leaves the draft alone.
 
-1. takes the repo, so no other thread changes it meanwhile;
-2. runs the repo's tests on the branch, if it has any (`npm test` in `package.json`, after
-   `npm ci`); what the tests leave behind is thrown away, not merged. A repo with a workflow
-   in `.github/workflows` (app-ai has `test.yml`) is tested by GitHub Actions instead: the
-   app waits for GitHub's result for the pushed branch, without holding the repo, so the
-   laptop and the Pi do no test work. If no run has started after four minutes, or GitHub
-   cannot be asked, the tests run here as before (`"ci"` in `config.json`);
-3. if they pass, or there are none, merges the branch into main, pushes main and deletes the
-   branch;
-4. notes in the thread what it did. If the tests failed, the note has the end of their output,
-   and the branch stays on GitHub; if main has moved on in a way that clashes, it says so.
+After a successful coding turn the app works in the background.
 
-For Project Atlas with GitHub CI enabled, Hestia brings the latest target into the thread branch
-and waits for the `tests.yml` workflow on that commit. It advances the target to the tested
+1. Hestia checks the branch against the target. Where possible it waits for GitHub Actions
+   without locking the repo. Other repositories can fall back to local tests if GitHub is
+   unreachable or no run starts within four minutes (see `"ci"` in `config.json`).
+2. It takes the repo lock for local checks and merging. It discards files left by local tests.
+3. If checks pass or the repo has no tests, it merges the branch, pushes main and deletes the branch.
+4. It records the result in the thread, including test failures and conflicts.
+
+For Project Atlas with GitHub CI and parallel work enabled, Hestia brings the latest target into
+the thread branch and waits for the `tests.yml` workflow on that commit. It advances the target to the tested
 commit and deletes the source branch in one push, conditional on both remote tips. An interrupted
 check or a target that moved queues another merge attempt under the existing retry limits.
 
