@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const assetNames = new Map([
+  ['view-switch.js', 'text/javascript'], ['view-switch.css', 'text/css'],
   ['inspector.js', 'text/javascript'], ['inspector.css', 'text/css'],
   ['vendor/mermaid.min.js', 'text/javascript'], ['tokens.css', 'text/css'],
 ]);

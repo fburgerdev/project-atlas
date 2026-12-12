@@ -1,3 +1,5 @@
+import './view-switch.js';
+
 const el = (tag, text) => {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
