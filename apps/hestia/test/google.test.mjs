@@ -222,3 +222,27 @@ test('automated mail is told from the headers', () => {
   assert.equal(google.isAutomated(h({ From: 'Anja <anja@uk-koeln.de>' })), false);
   assert.equal(google.isAutomated(h({ From: 'noreply@x.org' }), ['SENT']), false);
 });
+
+test('a late Atlas sign-in refreshes without changing local settings and Disconnect removes it', async () => {
+  google.disconnect();
+  google.initGoogle({google:{clientId:'',clientSecret:''}});
+  assert.equal(google.googleStatus().connected,false);
+  const file = path.join(data,'google-token.json');
+  fs.writeFileSync(file,JSON.stringify({atlasClient:{clientId:'id',clientSecret:'fixture'},refresh_token:'grant'}));
+  assert.equal(google.googleStatus().connected,true);
+  let refreshes = 0;
+  google.setHttp(async (url,options) => {
+    const refresh = new URL(url).hostname === 'oauth2.googleapis.com';
+    if (refresh) {
+      assert.equal(options.body.get('client_secret'),'fixture');
+      assert.equal(options.body.get('refresh_token'),'grant');
+      refreshes++;
+    }
+    return {ok:true,json:async()=>refresh ? {access_token:'fresh',expires_in:3600} : {messages:[]}};
+  });
+  await google.gmailSearch({query:'fixture'});
+  assert.equal(refreshes,1);
+  assert.equal(JSON.parse(fs.readFileSync(file)).atlasClient.clientId,'id');
+  google.disconnect();
+  assert.equal(google.googleStatus().configured,false);
+});

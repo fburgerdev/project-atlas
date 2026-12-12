@@ -30,7 +30,6 @@ import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, envFor, localAppManifest, resolveBrain, RESTART_CODE } from './runner.mjs';
-import { lyraLoopback } from './lyra-loopback.mjs';
 import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets, findIdentity } from './secrets.mjs';
 import { appRuntimeFolder } from './app-runtime.mjs';
@@ -52,6 +51,7 @@ import { createLyraIntegration } from './lyra-integration.mjs';
 import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraParticipation } from './lyra-adoption.mjs';
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
+import { sealGoogle, acceptGoogle } from './hestia-google.mjs';
 import { inspectLegacyService } from './legacy-service.mjs';
 import { assertPortFree, localUnitFile } from './transfer-lifecycle.mjs';
 import { privateRequest } from './client/private-request.mjs';
@@ -262,7 +262,7 @@ async function prepareAccess(name, peer) {
   }
   if (name === 'chronos' && !process.env.CHRONOS_PUBLIC_ORIGIN) {
     const routes = await localRouteReport(peer).catch(() => null);
-    const url = routes?.services.chronos || (routes?.relays.includes(name) && routes.services.atlas);
+    const url = routes?.services.chronos || (autoPaired(peer) && routes?.services.atlas);
     if (url) transferredEnv.set(name,{ CHRONOS_PUBLIC_ORIGIN:new URL(url).origin });
   }
 }
@@ -274,7 +274,7 @@ const runner = PROJECT_REPO ? createRunner({
       if (!lyra?.mayRun() || !(transfers.permitsRun(name) || activating.has(name))) return false;
       await verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer?.serviceUnit || CONFIG.director?.serviceUnit });
       await verifyLyraRuntime('source');
-      await lyraNavigation?.setEnabled(false);
+      await relays.set(name,null);
       return true;
     }
     if (home && !homeReady) return false;
@@ -284,10 +284,12 @@ const runner = PROJECT_REPO ? createRunner({
     if (!(transfers.permitsRun(name) || activating.has(name)) || (appIntegration && !await appIntegration.canLaunch(name))) return false;
     const record = transfers.records()[name];
     if (record && localUnitFile(name)) return false;
-    if (record && !transferredEnv.has(name)) {
+    if (supervised(name)) await relays.set(name,null);
+    const pair = record ? (record.to === directorDevice ? record.from : record.to) : httpPeers().find(autoPaired);
+    if (pair && !transferredEnv.has(name)) {
       // A restart while offline must still allow the owner to run locally.
       // Without a verified identity, the app rejects forwarded requests.
-      await prepareAccess(name, record.to === directorDevice ? record.from : record.to)
+      await prepareAccess(name, pair)
         .catch(error => log('Local access only for',name,error.message));
     }
     return true;
@@ -501,7 +503,7 @@ async function routingRegistry() {
   return {...registry,apps};
 }
 const relays = appRelays({
-  enabled:(id,app) => autoPaired(id) && Boolean(verifiedServices[id]?.[app]),
+  owner:proxyOwner, log,
   async request(id,options) {
     const peer = configuredPeers[id];
     return verifiedPeerFetch(hubEndpoint(peer.url,'api/handovers/peer/relay'),{
@@ -533,22 +535,14 @@ function ensurePublished(name, peer, legacyActive = false) {
   const work = publishing.then(async () => {
     const local = await localRouteReport();
     const port = name === 'atlas' ? server.address().port : localManifest({path:'apps/'+name})?.port;
-    try {
-      // Never publish a new listener to an old process during discovery.
-      if (legacyActive && local.services[name]) return localRouteReport(peer);
-      if (contractFor(name)?.privateProfile || legacyActive) {
-        if (!autoPaired(peer) || !local.services.atlas) throw Error(name + ' needs a paired Atlas Hub route');
-      } else {
-        await publishService(run,local.dns,name,port);
-        return localRouteReport(peer);
-      }
+    // Automatic pairs reuse the authenticated Atlas HTTPS endpoint.
+    // Never add a separate Serve listener to a private or legacy process.
+    if (!supervised(name) || !autoPaired(peer)) {
+      if (contractFor(name)?.privateProfile || legacyActive) throw Error(name + ' needs a paired Atlas Hub route');
+      await publishService(run,local.dns,name,port);
+      return localRouteReport(peer);
     }
-    catch (error) {
-      // No new public listener or privilege change. Only a verified pair
-      // with its own private Atlas HTTPS origin may use the relay.
-      if (error.code !== 'SERVE_PERMISSION' || !supervised(name) || !autoPaired(peer) || !local.services.atlas)
-        throw error;
-    }
+    if (!local.services.atlas) throw Error('The paired Atlas Hub route is unavailable');
     const marker = relayMarker(name,peer);
     await fs.mkdir(path.dirname(marker),{recursive:true,mode:0o700});
     await fs.writeFile(marker,'',{mode:0o600,flush:true});
@@ -656,7 +650,6 @@ function enrollLyra(device) {
   CONFIG.handoverDevice = config.handoverDevice;
   lyraManaged = true;
   lyra ??= enrolledLyra();
-  lyraNavigation ??= enrolledNavigation();
 }
 function isPeerHub(url,dns) {
   return url.protocol === 'https:' && url.hostname === dns && validMount(url.pathname) &&
@@ -695,7 +688,10 @@ async function readPeerRoutes(id, publish) {
   if (autoPaired(id) && !discovered.atlas) throw new Error('Peer no longer reports a private Atlas Hub route');
   if (autoPaired(id) && Array.isArray(report.relays)) {
     for (const app of report.relays.filter(supervised))
-      if (contractFor(app).privateProfile || !discovered[app]) discovered[app] = await relays.address(id,app);
+      if (contractFor(app).privateProfile || !discovered[app]) {
+        const port = localManifest({path:'apps/'+app})?.port;
+        if (port) discovered[app] = localUrl(port);
+      }
   }
   verifiedServices[id] = discovered;
   verifiedWorkers.set(id, new Set(Array.isArray(report.workers) ? report.workers.filter(supportsTransferData) : []));
@@ -950,6 +946,8 @@ async function handoverState() {
     return s.reason ? [[name, s.reason]] : [];
   }));
   const owners = appIntegration && director.status().phase !== 'inactive' ? await appIntegration.readOwners().catch(() => ({})) : {};
+  if (appIntegration) directorOwners = owners;
+  await refreshProxies();
   const lyraState = lyraManaged ? await lyraRouteState() : null;
   const destinations = [...new Set([...httpPeers(), ...directorPeers, ...Object.keys(visibleHubs).filter(id => visibleHubs[id])])].filter(id => id !== device);
   const apps = {};
@@ -985,7 +983,17 @@ async function handoverState() {
   }
   const adoptionPeers = lyraState && !lyraState.prepared && !lyraState.owner && !records.lyra
     ? peerIds().filter(installPeer) : [];
-  return { device, peers: destinations, records, services: verifiedServices, manualServices, autoPaired:destinations.filter(autoPaired),
+  const services = structuredClone(verifiedServices);
+  for (const name of Object.keys(apps)) {
+    const peer = proxyOwner(name);
+    if (!peer || owners[name] !== peer) continue;
+    const port = relays.port(name);
+    const url = port ? localUrl(port) : null;
+    apps[name].url = url;
+    if (name === 'lyra' && lyraState) lyraState.url = url;
+    (services[peer] ??= {})[name] = url;
+  }
+  return { device, peers: destinations, records, services, manualServices, autoPaired:destinations.filter(autoPaired),
     setup:setupState, eligible, blockers, owners, apps, lyra: lyraState, adoptionPeers };
 }
 
@@ -996,18 +1004,58 @@ async function localLyraHealth() {
   await lyra.verifyLogin();
   return { healthy: await runner.health('lyra') };
 }
-const enrolledNavigation = () => lyra && lyraLoopback({
-  port: localManifest({ path: 'apps/lyra' })?.port || 4800, log,
-  resolve: async () => {
-    const state = await lyraRouteState();
-    return state.owner !== directorDevice && state.url;
-  },
-});
-let lyraNavigation = enrolledNavigation();
-function refreshLyraNavigation() {
-  const state = lyra?.status();
-  return lyraNavigation?.setEnabled(Boolean(state?.prepared && state.owner !== directorDevice &&
-    !runner.transfer.inspect('lyra').running));
+// Local bookmarks and app-to-app links keep each app's own origin. Never
+// bind a second listener while the local worker is starting or running.
+const localUrl = port => 'http://127.0.0.1:' + port + '/';
+let directorOwners = {};
+function proxyOwner(app) {
+  if (!runnerReady || shuttingDown || activating.has(app) || runner.transfer.inspect(app).running) return null;
+  const record = transfers.records()[app];
+  if (record && record.phase !== 'away') return null;
+  let owner = record?.to;
+  if (app === 'lyra') {
+    const status = lyra?.status();
+    if (!status?.prepared || status.owner === directorDevice) return null;
+    owner = status.owner;
+  } else if (!record) {
+    owner = appIntegration ? directorOwners[app] : reportedOwner(app);
+  }
+  return owner && httpPeers().includes(owner) ? owner : null;
+}
+async function refreshProxies() {
+  if (!runnerReady || shuttingDown) return;
+  await Promise.all(transferApps.map(app => {
+    const port = proxyOwner(app) && localManifest({path:'apps/'+app})?.port;
+    return relays.set(app,port);
+  }));
+}
+// Also repair transfers completed by older versions once both peers update.
+// Remember delivery across restarts so Disconnect is respected.
+let googleDelivery;
+async function syncHestiaGoogle() {
+  const record = transfers.records().hestia;
+  if (instance || record?.phase !== 'away' || !autoPaired(record.to) || !secrets.state.available) return;
+  if (googleDelivery) return googleDelivery;
+  googleDelivery = (async () => {
+    const receipt = path.join(DATA,'hestia-google-receipt');
+    if (await fs.readFile(receipt,'utf8').catch(() => '') === record.id) return;
+    const status = await run('tailscale',['status','--json']);
+    if (!status.ok || !sameAccountLogin(JSON.parse(status.out),record.to)) return;
+    const encrypted = await sealGoogle(runnerDataDir('hestia'),record,secrets);
+    if (!encrypted) return;
+    const reply = await requestTransfer(record.to,'hestia-google',{id:record.id,encrypted});
+    if (['existing','connected','different-client'].includes(reply.status))
+      await fs.writeFile(receipt,record.id,{mode:0o600,flush:true});
+    if (reply.status === 'different-client') log('Hestia kept the destination Google client.');
+  })().catch(() => log('Hestia Google connection pending. Will retry with the paired owner.'))
+    .finally(() => { googleDelivery = null; });
+  return googleDelivery;
+}
+async function moveApp(...args) {
+  const result = await transfers.move(...args);
+  await refreshProxies();
+  if (result.app === 'hestia') await syncHestiaGoogle();
+  return result;
 }
 async function lyraInstalls() {
   // A new standby can still have the pre-data-home registry. Check the same
@@ -1054,7 +1102,8 @@ async function localLyraAdoption(other, op, message) {
       await checkWorkerPort('lyra', localManifest({path:'apps/lyra'})?.port || 4800);
     if (autoPaired(other) && !peerServices[other]?.lyra) await discoverPeerRoutes(other);
     const route = new URL(serviceUrl(peerServices[other]?.lyra) || 'about:blank');
-    const bookmarkReady = route.protocol === 'https:' && route.hostname.endsWith('.ts.net') && !route.search && !route.hash;
+    const bookmarkReady = Boolean(autoPaired(other) && verifiedServices[other]?.atlas ||
+      route.protocol === 'https:' && route.hostname.endsWith('.ts.net') && !route.search && !route.hash);
     return {...state, devices, homeId, bookmarkReady};
   }
   verifyAdoptionPair(devices, directorDevice, other, intent);
@@ -1083,15 +1132,14 @@ async function localLyraAdoption(other, op, message) {
       saveRunList();
     });
     else if (runner.transfer.inspect('lyra').running) throw new Error('Unexpected Lyra standby worker');
-    await refreshLyraNavigation();
+    await refreshProxies();
     if (!peer.mayRun()) {
       const port = localManifest({path:'apps/lyra'})?.port || 4800;
-      if (!lyraNavigation?.ownsPort(port)) throw new Error('Cannot bind the local Lyra bookmark port');
+      if (relays.port('lyra') !== port) throw new Error('Cannot bind the local Lyra bookmark port');
       const state = await lyraRouteState();
       if (state.owner !== other) throw new Error(state.error || 'Lyra bookmark owner changed');
-      const target = new URL(state.url || 'about:blank');
-      if (target.protocol !== 'https:' || !target.hostname.endsWith('.ts.net'))
-        throw new Error('The active Lyra owner needs a verified HTTPS tailnet route for the bookmark');
+      if (!(await requestTransfer(other,'lyra-health',{})).healthy)
+        throw new Error('The active Lyra owner is unavailable');
     }
   }
   return {device:directorDevice, devices};
@@ -1115,7 +1163,7 @@ async function adoptExistingLyra(target, choice, onlyStandalone = false) {
     finish:(id, args) => invoke(id, 'finish-lyra', args) });
 }
 async function checkWorkerPort(name, port) {
-  if (name === 'lyra' && lyraNavigation?.ownsPort(port)) return;
+  if (port && relays.port(name) === port) return;
   await assertPortFree(port);
 }
 async function lyraRouteState() {
@@ -2033,18 +2081,23 @@ async function handle(req, res) {
   if (lyraManaged && p.startsWith('/api/apps/lyra/')) return lyraRoutes.handle(req,res);
   if (appIntegration && p.startsWith('/api/apps/')) return appIntegration.routes.handle(req,res);
   if (p === '/api/discovery' || p.startsWith('/api/discovery/')) {
-    if (lyraManaged) return discoveryRoute(req, res, p, async () => {
-      const apps = p === '/api/discovery/lyra' ? {} : appIntegration
+    return discoveryRoute(req,res,p,async () => {
+      await refreshProxies();
+      const apps = appIntegration
         ? (await appIntegration.routes.directory().catch(() => ({ apps: {} }))).apps
         : localDirectory(await routingRegistry(), await localDevice(), server.address().port, transfers.records(), peerServices);
-      delete apps.lyra;
-      if ((await lyraRouteState()).url) apps.lyra = 'http://127.0.0.1:' + server.address().port + '/api/apps/lyra/';
-      return { apps, cached: false };
+      if (lyraManaged) delete apps.lyra;
+      for (const app of transferApps) {
+        const port = relays.port(app);
+        if (proxyOwner(app)) {
+          if (port) apps[app] = localUrl(port);
+          else delete apps[app];
+        } else if (ownsRunningApp(app)) {
+          apps[app] = localUrl(runner.list().find(row => row.name === app).port);
+        }
+      }
+      return {apps,cached:false};
     });
-    if (appIntegration) return discoveryRoute(req,res,p,appIntegration.routes.directory);
-    return discoveryRoute(req, res, p, async () => ({
-      apps: localDirectory(await routingRegistry(), await selfDevice(), server.address().port, transfers.records(), peerServices), cached: false,
-    }));
   }
 
   if (p === '/api/handovers' && req.method === 'GET') return send(res, 200, await handoverState());
@@ -2118,7 +2171,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(hestia-google|echo-source|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -2130,15 +2183,33 @@ async function handle(req, res) {
           return send(res, 403, { error: 'Trusted peer required' });
         if (relay) {
           const app = req.headers['x-atlas-service'];
-          if (!autoPaired(id) || !relayApps(id).includes(app) || !ownsRunningApp(app) ||
-              transfers.records()[app]?.from !== id || transfers.records()[app]?.phase !== 'here')
-            return send(res,403,{error:'No active handover for this peer'});
+          const record = transfers.records()[app];
+          const trusted = autoPaired(id) || directorPeers.includes(id) || app === 'lyra' && lyra?.mayRun();
+          if (sshLocal || !supervised(app) || !ownsRunningApp(app) ||
+              (record ? !(record.phase === 'here' && record.from === id || record.phase === 'checking' && record.to === id) : !trusted))
+            return send(res,403,{error:'No active worker for this peer'});
           const port = runner.list().find(row => row.name === app)?.port;
           const login = req.headers['tailscale-user-login'];
           const origin = app === 'chronos' ? (transferredEnv.get(app)?.CHRONOS_PUBLIC_ORIGIN || process.env.CHRONOS_PUBLIC_ORIGIN) : null;
           return forwardToWorker(req,res,{port,login,origin});
         }
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'hestia-google') {
+          const record = transfers.records().hestia;
+          if (instance || sshLocal || !autoPaired(id) || record?.phase !== 'here' ||
+              record.from !== id || record.id !== message.id || !ownsRunningApp('hestia'))
+            return send(res,403,{error:'Current Hestia handover required'});
+          const status = await run('tailscale',['status','--json']);
+          const login = status.ok && sameAccountLogin(JSON.parse(status.out),id);
+          if (!login || login !== req.headers['tailscale-user-login'])
+            return send(res,403,{error:'Matching personal devices required'});
+          return transfers.localWrite('hestia',async () => {
+            try {
+              const result = await acceptGoogle(runnerDataDir('hestia'),record,message.encrypted,secrets);
+              return send(res,200,{status:result});
+            } catch { return send(res,409,{error:'Could not accept Google connection'}); }
+          });
+        }
         if (peerRoute[1].startsWith('echo-')) {
           const {app,transfer} = message;
           const row = transfers.records()[app];
@@ -2189,11 +2260,11 @@ async function handle(req, res) {
           if (!installPeer(id) || !supportsTransferData(message.app) || !ownsRunningApp(message.app) ||
               (appIntegration && (await appIntegration.readOwners())[message.app] !== await localDevice()))
             throw new Error('Cannot confirm app ownership');
-          return send(res, 200, await transfers.move(message.app, id));
+          return send(res, 200, await moveApp(message.app, id));
         }
         if (peerRoute[1] === 'request-lyra') {
           if (!requireLyra().mayRun()) throw new Error('Lyra is owned by another peer');
-          return send(res, 200, await transfers.move('lyra', id));
+          return send(res, 200, await moveApp('lyra', id));
         }
         if (peerRoute[1] === 'instances') return send(res, 200, await localInstances());
         if (peerRoute[1] === 'idle') {
@@ -2214,7 +2285,7 @@ async function handle(req, res) {
         }
         if (peerRoute[1] === 'return') {
           if (!message.previous) return send(res, 400, { error: 'Prior handover required' });
-          return send(res, 200, await transfers.move(message.app, id, null, message.previous));
+          return send(res, 200, await moveApp(message.app, id, null, message.previous));
         }
         return send(res, 200, await transfers.receive(id, peerRoute[1], message));
       }
@@ -2294,7 +2365,7 @@ async function handle(req, res) {
       }
       if (supervised(app) && !httpPeers().includes(target) && (directorPeers.includes(target) || visibleHubs[target]))
         await setupPeer(target);
-      return send(res, 200, await transfers.move(app, target, retry));
+      return send(res, 200, await moveApp(app, target, retry));
     } catch (error) { return send(res, 409, { error: error.message }); }
   }
 
@@ -2320,7 +2391,7 @@ async function handle(req, res) {
   if (p === '/api/state' && req.method === 'GET') {
     const force = url.searchParams.has('refresh');
     if (force) await refreshRoutes(true);
-    if (force && lyraNavigation) await refreshLyraNavigation();
+    if (force) await refreshProxies();
     const [registry, live, runningInstances] = await Promise.all([
       readRegistry().catch(error => {
         if (!lyra) throw error;
@@ -2333,10 +2404,10 @@ async function handle(req, res) {
       dashboardInstances(force).catch(error => { if (!lyra) throw error; return []; }),
     ]);
     const handovers = await handoverState();
-    if (handovers.lyra) {
-      const ids = registry.apps.filter(app => folderOf(app) === 'lyra').map(app => app.id);
-      for (const row of runningInstances.filter(row => ids.includes(row.appId))) {
-        row.openUrl = row.device === handovers.lyra.owner ? handovers.lyra.url : null;
+    for (const row of runningInstances) {
+      const app = folderOf(registry.apps.find(entry => entry.id === row.appId) || {}) || row.appId;
+      if (handovers.owners[app] === row.device && Object.hasOwn(handovers.apps[app] || {},'url')) {
+        row.openUrl = handovers.apps[app].url;
         row.previewUrl = null;
       }
     }
@@ -2544,8 +2615,11 @@ async function startRunner() {
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
-  await refreshLyraNavigation();
-  setInterval(refreshLyraNavigation, 1000).unref();
+  if (appIntegration) directorOwners = await appIntegration.readOwners().catch(() => ({}));
+  await refreshProxies();
+  setInterval(refreshProxies, 1000).unref();
+  syncHestiaGoogle();
+  setInterval(syncHestiaGoogle, 60000).unref();
   const here = await localDevice();
   for (const record of Object.values(transfers.records())) {
     if (record.from === here && ['checking', 'stopping', 'publishing', 'sending'].includes(record.phase)) {
@@ -2553,7 +2627,7 @@ async function startRunner() {
       // sender. Replay only this exact saved request and only on that error.
       const resume = async remaining => {
         if (shuttingDown) return;
-        try { await transfers.move(record.app, record.to, record.id); }
+        try { await moveApp(record.app, record.to, record.id); }
         catch (error) {
           log('handover:',record.app,error.message);
           if (remaining && autoPaired(record.to) && /tailscale serve status.*retry setup/i.test(error.message))

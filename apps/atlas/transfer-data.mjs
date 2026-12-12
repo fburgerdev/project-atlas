@@ -69,7 +69,7 @@ async function snapshot(app, dir, pendingFiles = {}) {
       const file = rel ? rel + '/' + e.name : e.name;
       // Traffic history belongs to this device. A live preflight can also
       // observe the inspector's temporary file during an atomic replacement.
-      if (e.isDirectory() && file === contract.localDirectory) continue;
+      if (e.isDirectory() && (file === contract.localDirectory || contract.localDirectories?.test(file))) continue;
       if (e.isFile() && contract.localFiles?.test(file)) continue;
       if (e.isFile() &&
           /^inspector-exchanges\.json(?:\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\.tmp)?)?$/.test(file)) continue;
@@ -83,7 +83,7 @@ async function snapshot(app, dir, pendingFiles = {}) {
         continue;
       }
       if (contract.privateProfile && !contract.files.test(file) && !contract.directories.test(file)) continue;
-      if (!e.isFile() || !contract.files?.test(file)) throw new Error('Unrecognised ' + app + ' storage layout');
+      if (!e.isFile() || !contract.files?.test(file)) throw new Error('Unrecognised ' + app + ' storage layout at ' + file);
       const location = path.join(dir, file);
       const info = await fs.lstat(location);
       if (!info.isFile() || info.nlink !== 1 || (size += info.size) > maxBytes(app)) throw new Error('Unsupported app data file');

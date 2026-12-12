@@ -8,7 +8,12 @@ const contracts = new Map([
   ['agora', { dataEnv:'AGORA_DATA' }],
   ['chronos', { dataEnv:'CHRONOS_DATA', files:/^(calendar|entries|calendar-sync|consumer)\.json$/ }],
   ['deadalus', { loginEnv:'DAEDALUS_OWNER_LOGIN', files:/^((consumer|echo-publication|threads)\.json|Artifacts\/(?:[^/]+\/)*[^/]+\.md)$/,
-    directories:/^Artifacts(?:\/[^/]+)*$/ }],
+    directories:/^Artifacts(?:\/[^/]+)*$/,
+    // Daedalus seeds its folder from the entire brain Artifacts directory,
+    // but reads and publishes only visible Markdown. Keep attachments local.
+    localFiles:/^(?:\.DS_Store|Thumbs\.db|desktop\.ini|(?:consumer|echo-publication|threads)\.json\.tmp|Artifacts\/(?:.*\/)?(?:\.[^/]+|(?![^/]*\.md$)[^/]+))$/,
+    localDirectories:/^(?:Artifacts\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|Artifacts\/(?:.*\/)?\.(?:obsidian|trash|idea|vscode))$/,
+    note:'Markdown and thread feedback move. Attachments and editor settings stay on each device.' }],
   ['dio', {}],
   // The externally installed inbox owns a mixed private directory. Only
   // its portable conversation records and text artifacts are in scope.
@@ -16,7 +21,7 @@ const contracts = new Map([
     privateProfile:true, maxBytes:128 << 20,
     files:/^((?:state|hermes-inbox(?:-other|-gmail-[a-f0-9]+)?|repairs|someday-labels)\.json|(?:plan|usage)\.jsonl|scratchpad\.md|athena-waiting-active|chronos-origin|threads\/[^/]+\/(?:(?:thread|artifacts)\.json|messages\.jsonl|(?:artifacts|versions)\/[^/]+\.(?:md|html|svg|txt|rtf|json))|(?:cards|drafts|reports|queue|talos|codekit-data)\/[^/]+\.(?:jsonl?|md)|(?:extractions|project-files)\/[^/]+\/[^/]+\.(?:json|md|html|svg|txt))$/,
     directories:/^(threads(?:\/[^/]+(?:\/(artifacts|versions))?)?|cards|drafts|reports|queue|talos|codekit-data|(?:extractions|project-files)(?:\/[^/]+)?)$/,
-    note:'Move conversations and text artifacts when Hestia is idle. Sign-ins, uploads, media and working copies stay on each device.' }],
+    note:'Move idle conversations and text artifacts. Same-account pairs can fill in a missing Google connection. ChatGPT sign-in, uploads and working copies stay local.' }],
   ['hermes', { dataEnv:'HERMES_DATA',
     files:/^(consumer|items|messages|contacts|contact-corrections|inbox-feed\/\d+)\.json$/,
     directories:/^inbox-feed$/, localFiles:/^(tokens\.css|whatsapp\.on)$/, localDirectory:'whatsapp-auth',

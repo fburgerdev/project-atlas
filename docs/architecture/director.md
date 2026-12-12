@@ -2,7 +2,7 @@
 
 ## Lyra peer handover
 
-The [install endpoint](../../apps/atlas/server.mjs) stages singleton apps through the destination's Atlas runner. A prepared registry entry records installation and is excluded from initial owner selection. Atlas itself can run on multiple devices. On a Lyra standby, the [loopback listener](../../apps/atlas/lyra-loopback.mjs) occupies the usual local port and redirects eligible browser navigations to the verified owner's registered Tailscale HTTPS URL. The runner releases this port before starting Lyra locally. Service inventory ignores responses marked `X-Atlas-Loopback`.
+The [install endpoint](../../apps/atlas/server.mjs) stages singleton apps through the destination's Atlas runner. A prepared registry entry records installation and is excluded from initial owner selection. Atlas itself can run on multiple devices. On a standby, the shared [loopback listener](../../apps/atlas/app-relay.mjs) proxies each managed app on its usual port through the authenticated peer connection. The runner releases that app’s listener before local startup. Service inventory ignores responses marked `X-Atlas-Loopback`.
 
 Either dashboard can prepare the other device over the authenticated peer transport. The [HTTP handlers](../../apps/atlas/server.mjs) bind local preparation, publication and transfer requests to the configured peers. The [transfer coordinator](../../apps/atlas/transfer-coordinator.mjs) journals each phase, fences the source and checks receiver health. The [device-local grant](../../apps/atlas/lyra-peer.mjs) records the verified owner epoch and revision across restarts.
 
@@ -16,7 +16,7 @@ The [Atlas server](../../apps/atlas/server.mjs) handles dashboard setup and auth
 
 On a Hub with an unset runner or data home, the [provisioner](../../apps/atlas/peer-provision.mjs) verifies or clones the code and data checkouts in the Hub service account, checks repository access and persists the configuration before a supervised restart. The receiver proves it can decrypt the source's transfer challenge. The source checks the new instance's identity and readiness before completing pairing. A newly provisioned standby keeps general data-home writes fenced.
 
-The [Lyra adoption coordinator](../../apps/atlas/lyra-adoption.mjs) checks both devices before selecting a library. The [integration](../../apps/atlas/lyra-integration.mjs) rechecks local evidence during adoption. The owner starts under its persistent launch grant. The standby [loopback listener](../../apps/atlas/lyra-loopback.mjs) redirects browser navigation to the healthy owner and is reconciled at startup and refresh.
+The [Lyra adoption coordinator](../../apps/atlas/lyra-adoption.mjs) checks both devices before selecting a library. The [integration](../../apps/atlas/lyra-integration.mjs) rechecks local evidence during adoption. The owner starts under its persistent launch grant. The standby proxy follows the healthy owner and is reconciled at startup and refresh.
 
 Setup returns the authenticated device and its routes separately from the Lyra adoption result. Either dashboard can initiate setup. The selected peer and the local device form the pair for inspection, login preflight, library choice, preparation, reconciliation and retry. Each receiver checks the caller against that pair and each response identifies the same pair. The standby checks the selected owner's HTTPS route. The dashboard's **Adopt existing Lyra** action names the peer to retry with.
 

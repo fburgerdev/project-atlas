@@ -126,6 +126,17 @@ test('portable files round trip by contract, leaving device-local data in place'
     assert.equal(await fs.readFile(local(b,app,'inspector-exchanges.json'),'utf8'),'target');
     if (app === 'hermes') assert.equal(await fs.readFile(local(b,app,'whatsapp-auth/creds.json'),'utf8'),'local');
   }
+  for (const localOnly of ['Artifacts/Notes and lists/files/image.png','Artifacts/.obsidian/workspace.json',
+      'Artifacts/.DS_Store','Artifacts/Hestia/Pool.md.tmp','consumer.json.tmp','threads.json.tmp']) {
+    await put(a,'deadalus',localOnly,'local');
+    await put(b,'deadalus',localOnly,'keep');
+  }
+  const {revision} = await a.preflight('deadalus');
+  await put(a,'deadalus','Artifacts/Notes and lists/Idea.md','# Updated');
+  const next = await a.publish('deadalus',revision);
+  await b.receive('deadalus',next.revision);
+  assert.equal(await fs.readFile(local(b,'deadalus','Artifacts/Notes and lists/Idea.md'),'utf8'),'# Updated');
+  assert.equal(await fs.readFile(local(b,'deadalus','Artifacts/Notes and lists/files/image.png'),'utf8'),'keep');
   await put(a,'deadalus','Artifacts/.git/hidden.md','ignored');
   await assert.rejects(a.preflight('deadalus'),/storage layout/);
   await put(a,'hermes','passwords.json','{}');

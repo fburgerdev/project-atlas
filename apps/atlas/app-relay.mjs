@@ -22,22 +22,29 @@ function fail(res, status) {
   if (res.headersSent) return res.destroy();
   res.writeHead(status, {'Cache-Control':'no-store'}).end('App route unavailable');
 }
-export function appRelays({request, enabled}) {
+export function appRelays({request, owner, log = () => {}}) {
   const listeners = new Map();
-  async function listen(peer, app) {
+  const pending = new Map();
+  const errors = new Map();
+  async function listen(app, port) {
     const server = http.createServer(async (req,res) => {
       try {
-        const host = '127.0.0.1:' + server.address().port;
-        if (req.headers.host !== host || !privateRequest(req) || !valid(req.method, req.url) ||
-            req.headers['sec-fetch-site'] === 'cross-site' ||
+        res.setHeader('X-Atlas-Loopback', app);
+        const host = req.headers.host;
+        const navigation = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' &&
+          req.headers['sec-fetch-dest'] === 'document' && !req.headers.origin &&
+          (req.url === '/' || app === 'hestia' && req.url.startsWith('/auth/google/callback?'));
+        if (!['127.0.0.1:'+port, 'localhost:'+port].includes(host) || !privateRequest(req) || !valid(req.method, req.url) ||
+            (!navigation && req.headers['sec-fetch-site'] === 'cross-site') ||
             ['authorization','x-atlas-account','x-atlas-delegate','x-atlas-athena','x-hermes-key'].some(key => req.headers[key]) ||
             (req.headers.origin && req.headers.origin !== 'http://' + host)) return fail(res,403);
-        if (!enabled(peer,app)) return fail(res,503);
+        const peer = owner(app);
+        if (!peer) return fail(res,503);
         const controller = new AbortController();
         res.on('close', () => controller.abort());
         const headers = {...select(req.headers,requestFields), 'x-atlas-service':app,
           'x-atlas-method':req.method, 'x-atlas-path':Buffer.from(req.url).toString('base64url'),
-          'x-atlas-browser':req.headers.origin ? '1' : '0'};
+          'x-atlas-local-origin':'http://'+host, 'x-atlas-browser':req.headers.origin ? '1' : '0'};
         const body = ['GET','HEAD'].includes(req.method) ? undefined : req;
         const reply = await request(peer,{method:'POST',headers,body,duplex:'half',signal:controller.signal,redirect:'manual'});
         res.writeHead(reply.status,select(Object.fromEntries(reply.headers),responseFields));
@@ -45,24 +52,39 @@ export function appRelays({request, enabled}) {
         else res.end();
       } catch { fail(res,502); }
     });
-    server.listen(0,'127.0.0.1');
+    server.listen(port,'127.0.0.1');
     await once(server,'listening');
     server.unref();
     return server;
   }
-  return {
-    async address(peer,app) {
-      const key = peer + '/' + app;
-      if (!listeners.has(key)) listeners.set(key,listen(peer,app).catch(error => { listeners.delete(key); throw error; }));
-      return 'http://127.0.0.1:' + (await listeners.get(key)).address().port + '/';
-    },
-    async close() {
-      for (const listener of listeners.values()) {
-        const server = await listener;
-        server.close();
-        server.closeAllConnections();
+  // Wait for socket teardown before giving the same port back to a worker.
+  // Only release listeners this Atlas created. A foreign process stays put.
+  function set(app, port) {
+    const task = (pending.get(app) || Promise.resolve()).then(async () => {
+      const current = listeners.get(app);
+      if (current && current.address()?.port === port) return;
+      if (current) {
+        listeners.delete(app);
+        const closed = new Promise(done => current.close(done));
+        current.closeAllConnections();
+        await closed;
       }
-      listeners.clear();
+      if (port && owner(app)) {
+        listeners.set(app,await listen(app,port));
+        errors.delete(app);
+      }
+    }).catch(error => {
+      if (errors.get(app) !== error.message) log(app + ' loopback:',error.message);
+      errors.set(app,error.message);
+    });
+    pending.set(app,task);
+    return task;
+  }
+  return {
+    set,
+    port: app => listeners.get(app)?.address()?.port,
+    async close() {
+      await Promise.all([...pending.keys()].map(app => set(app,null)));
     },
   };
 }
@@ -75,6 +97,10 @@ export async function forwardToWorker(req,res,{port,login,origin}) {
   if (!Number.isInteger(port) || !valid(method,path)) return fail(res,403);
   const headers = {...select(req.headers,requestFields), forwarded:'for=unknown'};
   if (login) headers['tailscale-user-login'] = login;
+  // OAuth must return to the browser's own port, including across instances.
+  const local = req.headers['x-atlas-local-origin'];
+  if (req.headers['x-atlas-service'] === 'hestia' && /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5}$/.test(local))
+    headers['x-atlas-local-origin'] = local;
   if (origin && req.headers['x-atlas-browser'] === '1') {
     headers.origin = origin;
     headers.host = new URL(origin).host;

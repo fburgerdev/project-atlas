@@ -3390,7 +3390,7 @@ function backgroundFields() {
     if (S.settings.automaticProvider !== 'codex') { state.textContent = ''; return; }
     state.textContent = 'checking…';
     api('GET', '/api/providers').then((p) => {
-      state.textContent = p.codex?.signedIn ? 'signed in on this computer' : 'not signed in on this computer: run "npm run login -- codex" in the app\'s folder';
+      state.textContent = p.codex?.signedIn ? 'signed in on the active device' : 'sign in under Settings → Connections → ChatGPT';
     }).catch(() => { state.textContent = ''; });
   };
   check();
@@ -3635,6 +3635,37 @@ async function fillConnections(body, token) {
   const block = connBlock;
   const note = connNote;
 
+  const chat = h('div');
+  body.append(chat);
+  const current = () => token === settingsToken && els.settings.open;
+  const connected = () => chat.replaceChildren(block('ChatGPT',{on:true,text:'connected'}));
+  const offer = (message) => chat.replaceChildren(block('ChatGPT',{text:'not connected'},
+    note(message || 'Sign in on the device running Hestia. You can approve it here.'),
+    h('button',{class:'btn btn-brain',type:'button',onclick:async event => {
+      event.currentTarget.disabled = true;
+      try {
+        const result = await api('POST','/api/providers/codex/login',{});
+        if (!current()) return;
+        if (result.signedIn) return connected();
+        chat.replaceChildren(block('ChatGPT',{text:'waiting for approval'},
+          note('Open ChatGPT and enter this one-time code. Only approve a sign-in you started.'),
+          h('p',{},h('code',{},result.code)),
+          h('a',{class:'btn btn-brain',href:'https://auth.openai.com/codex/device',target:'_blank',rel:'noopener noreferrer'},'Open ChatGPT')));
+        const check = async () => {
+          if (!current()) return;
+          try {
+            const {codex} = await api('GET','/api/providers?fresh=1');
+            if (codex.signedIn) return connected();
+            if (!codex.signingIn) return offer('Sign-in ended. Try again.');
+            setTimeout(check,4000);
+          } catch { offer('Could not check the active device. Try again.'); }
+        };
+        setTimeout(check,4000);
+      } catch (error) { offer(error.message); }
+    }},'Sign in with ChatGPT')));
+  api('GET','/api/providers?fresh=1').then(({codex}) => {
+    if (current()) codex.signedIn ? connected() : offer();
+  }).catch(() => offer('Could not check the active device.'));
   if (c.gmailAccessUrl) body.append(block('Gmail reads through Hermes', { text: 'Atlas grants' },
     h('a', { class: 'btn', href: c.gmailAccessUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Manage access in Atlas')));
   const g = c.google;

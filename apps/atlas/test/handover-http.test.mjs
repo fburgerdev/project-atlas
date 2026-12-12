@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,10 +60,26 @@ for (const paired of [false, true]) test(paired
   // Full checkout runs also exercise the external desktop -> managed runner transition.
   const hestia = !paired && await fs.access(path.join(rootDir,'apps/hestia/node_modules/express')).then(() => true,() => false);
   const files = {a:await port(),b:await port()};
+  const fakeLogin = hestia && process.platform === 'linux' && path.join(root,'fake-codex');
+  if (fakeLogin) await fs.writeFile(fakeLogin,'#!'+process.execPath+'\n'+`
+    const fs = require('node:fs');
+    const signedIn = process.env.HOME + '/fixture-signed-in';
+    if (process.argv[3] === 'status') {
+      console.log(fs.existsSync(signedIn) ? 'Logged in using ChatGPT' : 'Not logged in');
+    } else if (process.argv[3] === '--device-auth') {
+      console.log('https://auth.openai.com/codex/device');
+      console.log('WXYZ-9876');
+      fs.writeFileSync(signedIn,'done');
+    } else process.exitCode = 1;
+  `,{mode:0o700});
   const inbox = {a:await port(),b:await port()};
   const profile = path.join(root,'a','app-ai');
   const calendars = { a: await port(), b: await port() };
   const services = { a: await port(), b: await port() };
+  const occupied = http.createServer((req,res) => res.writeHead(418).end()).listen(services.b,'127.0.0.1');
+  await once(occupied,'listening');
+  if (!paired) await new Promise(done => occupied.close(done));
+  t.after(() => occupied.close());
   const homeRepo = path.join(root, 'home.git');
   const sharedUrl = 'https://github.com/fburgerdev/data-project-atlas.git';
   const transferUrl = 'https://github.com/fburgerdev/data-transfer.git';
@@ -145,6 +162,7 @@ for (const paired of [false, true]) test(paired
       const child = fork(entry, [], { windowsHide: true, silent: true,
         execArgv: paired ? [] : ['--import',new URL('./fixtures/setup-transport.mjs',import.meta.url).href],
         env: { SystemRoot: process.env.SystemRoot || '', ...service.env, PATH: childPath,
+          ...(fakeLogin && {APP_AI_CODEX_BIN:fakeLogin}),
           APP_AI_FAKE:'1',HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
           ATLAS_FIXTURE_REAL_GIT:'1',SELF:id,OTHER:peer,OTHER_DATA:path.join(root,peer),
           ...(!paired && {GIT_CONFIG_GLOBAL:gitConfig, GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file',
@@ -203,7 +221,7 @@ for (const paired of [false, true]) test(paired
       await delay(50);
     }
     assert.equal(status.state,'done',JSON.stringify(status));
-    await assert.rejects(fetch('http://127.0.0.1:'+services.b+'/api/health'));
+    assert.ok(!(await state('b')).eligible.includes('athena'));
     const snapshot = (await (await fetch(urls.a+'/api/state')).json()).registry;
     const install = snapshot.apps.find(app => app.id === 'legacy').installs.find(i => i.device === 'b');
     Object.assign(install,{local:false,url:'https://b.test.ts.net:9443/obsolete/'});
@@ -223,7 +241,7 @@ for (const paired of [false, true]) test(paired
   const dashboard = await (await fetch(urls.b + '/api/state?refresh=1')).json();
   const remoteApp = dashboard.live.runningInstances.find(row => row.key === 'legacy@a');
   assert.equal(remoteApp?.status, 'running');
-  assert.equal(remoteApp.openUrl, null);
+  if (remoteApp.openUrl) assert.equal(remoteApp.openUrl,'http://127.0.0.1:'+services.b+'/');
   assert.equal(remoteApp.previewUrl, null);
   assert.equal((await post(urls.a, '/api/handovers/move', body, { Origin: 'http://elsewhere.test' })).status, 403);
   const provide = async id => {
@@ -237,9 +255,7 @@ for (const paired of [false, true]) test(paired
   const retry = (await state('a')).records.athena.id;
   assert.equal((await fetch('http://127.0.0.1:' + services.a + '/api/health')).status, 200);
   await provide('b');
-  const occupied = net.createServer().listen(services.b,'127.0.0.1');
-  await once(occupied,'listening');
-  try {
+  if (paired) try {
     const refused = await move({...body,retry});
     assert.equal(refused.status,409);
     assert.match((await refused.json()).error,/port is held/);
@@ -250,10 +266,9 @@ for (const paired of [false, true]) test(paired
   const serveFile = path.join(root,'b','fixture-serve.json');
   if (!paired) {
     const serve = JSON.parse(await fs.readFile(serveFile));
-    // The failed transfer published once. Its retry must discover the
-    // replacement mount even though the catalogue still has a service URL.
-    assert.ok(serve.Web['b.test.ts.net:10000']);
-    delete serve.Web['b.test.ts.net:10000'];
+    // Paired apps use the existing Atlas endpoint, independently of any
+    // older app-specific Serve mapping that appears or disappears.
+    assert.equal(serve.Web['b.test.ts.net:10000'],undefined);
     serve.TCP[14443] = {HTTPS:true};
     serve.Web['b.test.ts.net:14443'] = {Handlers:{'/athena/':{Proxy:'http://127.0.0.1:'+services.b}}};
     await fs.writeFile(serveFile,JSON.stringify(serve));
@@ -261,7 +276,8 @@ for (const paired of [false, true]) test(paired
   const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
   async function checkRoutes() {
     for (const id of ['a','b']) {
-      assert.equal((await ready(await fetch(urls[id] + '/api/discovery/athena'))).url, stable[id]);
+      assert.equal((await ready(await fetch(urls[id] + '/api/discovery/athena'))).url, 'http://127.0.0.1:'+services[id]+'/');
+      await ready(await fetch('http://127.0.0.1:'+services[id]+'/api/health'));
       await ready(await fetch(stable[id] + 'api/health'));
     }
   }
@@ -313,15 +329,19 @@ for (const paired of [false, true]) test(paired
     assert.equal(resumed.to,'b');
   }
   const lookup = await (await fetch(urls.a + '/api/discovery/athena')).json();
-  assert.equal(lookup.url, paired ? stable.a : 'https://b.test.ts.net:14443/athena/');
+  assert.equal(lookup.url, 'http://127.0.0.1:'+services.a+'/');
+  const proxied = await fetch(lookup.url+'api/health');
+  assert.equal(proxied.headers.get('x-atlas-loopback'),'athena');
+  await ready(proxied);
   if (!paired) {
     const serve = JSON.parse(await fs.readFile(serveFile));
     delete serve.Web['b.test.ts.net:14443'];
     await fs.writeFile(serveFile,JSON.stringify(serve));
     const refreshed = await (await fetch(urls.a+'/api/state?refresh=1')).json();
-    assert.equal(refreshed.live.handovers.services.b.athena,undefined);
-    assert.equal(refreshed.live.runningInstances.find(row => row.key === 'legacy@b')?.openUrl,null);
-    assert.equal((await fetch(urls.a+'/api/discovery/athena')).status,404);
+    assert.equal(refreshed.live.handovers.services.b.athena,lookup.url);
+    assert.equal(refreshed.live.runningInstances.find(row => row.key === 'legacy@b')?.openUrl,lookup.url);
+    assert.equal((await ready(await fetch(urls.a+'/api/discovery/athena'))).url,lookup.url);
+    await ready(await fetch(lookup.url+'api/health'));
   }
   if (paired) {
     await checkRoutes();
@@ -343,7 +363,7 @@ for (const paired of [false, true]) test(paired
     // before deliberately disconnecting the director.
     for (let i=0;i<200 && !(await state('a')).eligible.includes('chronos');i++) await delay(50);
     assert.equal((await ready(await fetch(urls.a + '/api/director'))).active,false);
-    await assert.rejects(fetch('http://127.0.0.1:' + services.a + '/api/health'));
+    await ready(await fetch('http://127.0.0.1:' + services.a + '/api/health'));
     await checkRoutes();
     const current = children[1], offline = once(current, 'exit');
     current.kill(); await offline;
@@ -368,7 +388,7 @@ for (const paired of [false, true]) test(paired
   assert.equal((await state('b')).owners.chronos, 'b');
   assert.equal((await state('b')).records.athena.phase, 'here');
   await ready(await fetch('http://127.0.0.1:'+calendars.b+'/api/health'));
-  await assert.rejects(fetch('http://127.0.0.1:'+calendars.a+'/api/health'));
+  await ready(await fetch('http://127.0.0.1:'+calendars.a+'/api/health'));
   if (!paired) {
     const refreshed = await ready(await fetch(urls.a+'/api/state?refresh=1'));
     // Standby can poll the active publisher but cannot publish or grant
@@ -423,7 +443,10 @@ for (const paired of [false, true]) test(paired
   }
   if (hestia) {
     await fs.mkdir(profile,{recursive:true});
-    await fs.writeFile(path.join(profile,'config.json'),JSON.stringify({dataRepo:'',port:inbox.a}));
+    await fs.writeFile(path.join(profile,'config.json'),JSON.stringify({dataRepo:'',port:inbox.a,
+      google:{clientId:'fixture-id',clientSecret:'fixture-client'}}));
+    await fs.writeFile(path.join(profile,'google-token.json'),JSON.stringify({refresh_token:'fixture-refresh',
+      email:'example@example.test',access_token:'never-transfer',unrelated:'leave-here'}));
     await fs.writeFile(path.join(profile,'scratchpad.md'),'fixture conversation');
     const launch = () => fork(path.join(rootDir,'apps/hestia/server/index.js'),[],{silent:true,env:{
       ...process.env,HOME:path.dirname(profile),APP_AI_FAKE:'1',APP_AI_BRAIN_REPO:path.join(root,'empty.git'),
@@ -442,15 +465,34 @@ for (const paired of [false, true]) test(paired
     assert.equal(desktop.exitCode,0);
     const remoteProfile = path.join(root,'b','apps','hestia');
     assert.equal(await fs.readFile(path.join(remoteProfile,'scratchpad.md'),'utf8'),'fixture conversation');
+    const grant = JSON.parse(await fs.readFile(path.join(remoteProfile,'google-token.json')));
+    assert.deepEqual(grant,{atlasClient:{clientId:'fixture-id',clientSecret:'fixture-client'},
+      refresh_token:'fixture-refresh',email:'example@example.test',scope:''});
+    assert.ok(!JSON.stringify(await state('b')).includes('fixture-refresh'));
     const route = (await state('a')).services.b.hestia;
     assert.ok((await ready(await fetch(route+'api/health'))).ok);
+    const connected = await ready(await fetch(route+'api/connections'));
+    assert.equal(connected.google.connected,true);
+    const auth = await fetch(route+'auth/google',{redirect:'manual'});
+    assert.equal(new URL(auth.headers.get('location')).searchParams.get('redirect_uri'),route+'auth/google/callback');
+    assert.ok(!JSON.stringify(connected).includes('fixture-refresh'));
+    assert.equal((await post(route,'api/providers/codex/login',{}, {Origin:new URL(route).origin})).status,403);
     assert.equal((await post(route,'api/atlas-handover',{}, {Origin:new URL(route).origin})).status,403);
+    if (fakeLogin) {
+      const challenge = await ready(await post(route,'api/providers/codex/login',{},
+        {Origin:new URL(route).origin,'sec-fetch-site':'same-origin'}));
+      assert.deepEqual(challenge,{code:'WXYZ-9876'});
+      assert.equal((await ready(await fetch(route+'api/providers?fresh=1'))).codex.signedIn,true);
+      await fs.stat(path.join(root,'b','fixture-signed-in'));
+      await assert.rejects(fs.stat(path.join(root,'a','fixture-signed-in')),{code:'ENOENT'});
+    }
     const duplicate = launch();
     children.push(duplicate);
     assert.equal((await once(duplicate,'exit'))[0],0);
     await ready(await move({app:'hestia',bringBack:moved.id}));
     assert.ok((await ready(await fetch(local+'/api/health'))).ok);
-    assert.equal((await fetch(route+'api/health')).ok,false);
+    assert.equal(route,local+'/');
+    assert.equal((await fetch(route+'api/health')).headers.has('x-atlas-loopback'),false);
   }
   const returned = await move({ app: 'athena', bringBack: retry });
   assert.equal(returned.status, 200, await returned.text());

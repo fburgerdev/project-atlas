@@ -421,7 +421,23 @@ app.put('/api/settings', (req, res) => {
 // Whether ChatGPT (Codex) is signed in on this computer, for the switch in Settings → General.
 app.get('/api/providers', async (req, res) => {
   const { loginStatus } = await import('./providers/codex.js');
-  res.json({ codex: await loginStatus({ maxAgeMs: req.query.fresh ? 0 : undefined }) });
+  const { signingIn } = await import('./providers/device-login.js');
+  const status = await loginStatus({ maxAgeMs: req.query.fresh ? 0 : undefined });
+  res.set('Cache-Control','no-store').json({codex:{...status,signingIn:signingIn()}});
+});
+
+app.post('/api/providers/codex/login',async (req,res) => {
+  // Same-origin click on this host or via the owner's paired Atlas proxy.
+  if (!fromPage(req) || !localHosts.has(req.headers.host) ||
+      (!isLocal(req) && !(process.send && req.headers.forwarded === 'for=unknown')))
+    return res.status(403).json({error:'Start sign-in from Hestia Settings.'});
+  res.set('Cache-Control','no-store');
+  try {
+    const { beginLogin } = await import('./providers/device-login.js');
+    res.json(await beginLogin());
+  } catch {
+    res.status(503).json({error:'Cannot start ChatGPT sign-in. Check device code login in ChatGPT security settings and try again.'});
+  }
 });
 
 // Pads: the scratchpad, notes for Claude, and the queue's learned profile.
@@ -473,7 +489,12 @@ app.post('/api/projects/start', async (req, res) => {
 app.get('/api/connections', (req, res) => res.json(connections(req)));
 
 // ---------- signing in to Google ----------
-const ownOrigin = (req) => `${isLocal(req) ? 'http' : 'https'}://${req.headers.host}`;
+const ownOrigin = (req) => {
+  const local = req.headers['x-atlas-local-origin'];
+  if (process.send && req.headers.forwarded === 'for=unknown' && localHosts.has(req.headers.host) &&
+      /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5}$/.test(local)) return local;
+  return `${isLocal(req) ? 'http' : 'https'}://${req.headers.host}`;
+};
 
 app.get('/auth/google', (req, res) => {
   if (!google.googleStatus().configured) return res.status(400).send('Add your Google client id and secret to config.json first. See docs/google.md.');

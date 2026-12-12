@@ -51,9 +51,16 @@ function writeToken(token) {
   fs.writeFileSync(GOOGLE_TOKEN_FILE, JSON.stringify(token, null, 2), { mode: 0o600 });
 }
 
+// A paired Atlas may install a grant after startup. Keep its client next
+// to the grant so removing the connection also removes the imported secret.
+function client(token = readToken()) {
+  return config.google.clientId || config.google.clientSecret ? config.google : token?.atlasClient || config.google;
+}
+
 export function googleStatus() {
-  const configured = Boolean(config.google.clientId && config.google.clientSecret);
   const token = readToken();
+  const {clientId,clientSecret} = client(token);
+  const configured = Boolean(clientId && clientSecret);
   const connected = Boolean(configured && token?.refresh_token);
   // A sign-in from before archiving existed holds no record of its permissions; it has
   // to be made again before Send can archive.
@@ -76,7 +83,7 @@ export function authUrl(redirectUri) {
   const state = crypto.randomBytes(16).toString('hex');
   pendingStates.set(state, { redirectUri, expires: Date.now() + 10 * 60_000 });
   const params = new URLSearchParams({
-    client_id: config.google.clientId,
+    client_id: client().clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: SCOPES.join(' '),
@@ -91,7 +98,7 @@ async function tokenRequest(fields) {
   const res = await http('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: config.google.clientId, client_secret: config.google.clientSecret, ...fields }),
+    body: new URLSearchParams({ client_id: client().clientId, client_secret: client().clientSecret, ...fields }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Google refused the sign-in: ${data.error_description || data.error || res.status}`);
@@ -105,6 +112,7 @@ export async function finishAuth({ code, state }) {
   const data = await tokenRequest({ code, redirect_uri: pending.redirectUri, grant_type: 'authorization_code' });
   if (!data.refresh_token) throw new Error('Google sent no long-lived token. Remove the app under myaccount.google.com/permissions and connect again.');
   const token = {
+    ...(!config.google.clientId && {atlasClient:client()}),
     refresh_token: data.refresh_token,
     access_token: data.access_token,
     expires: Date.now() + (data.expires_in || 3600) * 1000,

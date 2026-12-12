@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { test } from 'node:test';
-import { lyraLoopback } from '../lyra-loopback.mjs';
+import { appRelays } from '../app-relay.mjs';
 import { inspectService } from '../running.mjs';
 
 test('the installed app opens its localhost start URL through the network', async () => {
@@ -33,27 +33,37 @@ test('a localhost bookmark follows the worker out and back', async t => {
       resolve({ status: incoming.statusCode, headers: new Headers(incoming.headers), text: () => Buffer.concat(body).toString() });
     }).on('error', reject).end();
   });
-  let owner = 'https://owner.tail.ts.net';
+  let owner = 'hub';
   const errors = [];
-  const listener = lyraLoopback({ port, resolve: () => owner, log: (...args) => errors.push(args) });
-  t.after(async () => { await listener.setEnabled(false); if (worker.listening) await stop(); });
-  await listener.setEnabled(true);
+  const listener = appRelays({owner:() => owner,log:(...args) => errors.push(args),
+    async request(peer,{headers,body}) {
+      assert.equal(peer,'hub');
+      assert.equal(headers.cookie,undefined);
+      assert.equal(headers['x-atlas-service'],'lyra');
+      const path = Buffer.from(headers['x-atlas-path'],'base64url').toString();
+      if (body) return new Response(await new Response(body).text(),{status:201});
+      return new Response(path,{status:headers.range ? 206 : 200});
+    }});
+  t.after(async () => { await listener.close(); if (worker.listening) await stop(); });
+  await listener.set('lyra',port);
   assert.match(errors[0][1], /EADDRINUSE/);
   assert.equal(await (await visit()).text(), bookmark);
   await stop();
-  await listener.setEnabled(true);
-  const away = await visit();
-  assert.equal(away.status, 302);
-  assert.equal(away.headers.get('location'), owner + bookmark);
-  assert.equal(away.headers.get('cache-control'), 'no-store');
+  await listener.set('lyra',port);
+  assert.equal(await (await visit()).text(), bookmark);
+  const ranged = await visit('/audio',{headers:{cookie:'local-secret',range:'bytes=0-10',host:'localhost:'+port}});
+  assert.equal(ranged.status,206);
+  assert.equal(ranged.headers.get('x-atlas-loopback'),'lyra');
+  const sent = await fetch(base+'/save',{method:'POST',headers:{Origin:base},body:'local edit'});
+  assert.equal(sent.status,201);
+  assert.equal(await sent.text(),'local edit');
   assert.deepEqual(await inspectService(base), {});
-  for (const response of [await visit('/%61pi/spotify/callback'), await visit('/?code=private'),
-    await visit('/', { method: 'POST' }), await visit('/', { headers: { ...headers, authorization: 'Bearer fixture' } })]) {
-    assert.equal(response.status, 403);
-    assert.equal(response.headers.get('location'), null);
-  }
-  for (owner of [null, 'https://unregistered.example', 'http://owner.tail.ts.net']) assert.equal((await visit()).status, 503);
-  await listener.setEnabled(false);
+  for (const bad of [{authorization:'Bearer fixture'},{'x-atlas-account':'key'},{forwarded:'for=other'},
+    {origin:'https://other.invalid'},{host:'example.test'},{'tailscale-user-login':'spoof'}])
+    assert.equal((await visit('/', {headers:bad})).status,403);
+  owner = null;
+  assert.equal((await visit()).status,503);
+  await listener.set('lyra',null);
   await start(port);
   assert.equal(await (await visit()).text(), bookmark);
 });

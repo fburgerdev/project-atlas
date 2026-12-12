@@ -95,7 +95,7 @@ The manifest (1) declares the app's side of all the others: which devices it run
 
 ## Lyra peer handover
 
-**Install on device** stages the selected peer through its authenticated Atlas service. Repeating installation leaves the current launch grant in place. **Open** follows the current owner. **Hand over** opens the destination selector. After transfer, the standby's localhost bookmark issues a temporary, uncached redirect for browser document navigation, preserving the path and query. API requests, credentials and OAuth callbacks stay on their original origin.
+**Install on device** stages the selected peer through its authenticated Atlas service. Repeating installation leaves the current launch grant in place. **Open** follows the current owner. **Hand over** opens the destination selector. After transfer, the standby serves the same localhost origin through the paired Atlas relay. Browser requests keep their path, query and local app port. Atlas filters local credentials and checks the owner before forwarding to the worker.
 
 The launcher shows the active owner and a single applicable handover action. **Bring here** requests a move from the verified owner or returns a completed transfer. Installation and one-time standalone library adoption live in Details. The dashboard reads per-app capabilities from `GET /api/handovers` and sends moves to `POST /api/handovers/move`. Remote preparation leaves the standby stopped.
 

@@ -42,7 +42,7 @@ const MISSING = /ENOENT|not found|Unable to locate Codex|unsupported platform|fa
 
 export function friendlyError(text) {
   const t = String(text || 'ChatGPT stopped with an error.').trim();
-  if (SIGNED_OUT.test(t)) return `ChatGPT is not signed in on this computer. Run "npm run login -- codex" in the app's folder. (${t})`;
+  if (SIGNED_OUT.test(t)) return `ChatGPT is not signed in on this computer. Open Settings → Connections → ChatGPT in Hestia, or run "npm run login -- codex" in the app's folder. (${t})`;
   if (/rate limit|usage limit|limit reached|overloaded|quota|capacity/i.test(t)) return `ChatGPT's usage limit was reached or the service is busy. (${t})`;
   return t;
 }

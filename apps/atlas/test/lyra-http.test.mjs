@@ -212,11 +212,12 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
     }
     async function bookmark() {
       await checkStandby('b');
-      const res = await new Promise((resolve,reject) => http.get(services.b+'/listen?album=4',
+      const res = await new Promise((resolve,reject) => http.get(services.b+'/?album=4',
         {headers:{'sec-fetch-mode':'navigate','sec-fetch-dest':'document'}},resolve).on('error',reject));
       res.resume();
-      assert.equal(res.statusCode,302);
-      assert.equal(res.headers.location,'https://a.test.ts.net:9443/library/listen?album=4');
+      assert.equal(res.statusCode,200);
+      assert.equal(res.headers.location,undefined);
+      assert.equal(res.headers['x-atlas-loopback'],'lyra');
       assert.ok(!JSON.parse(await fs.readFile(path.join(root,'b','config.json'))).run?.includes('lyra'));
     }
     await bookmark();
@@ -278,7 +279,7 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
     return;
   }
   async function checkStandby(id) {
-    // The old worker releases the port before Atlas binds its navigation listener.
+    // The worker releases the port before Atlas starts its local proxy.
     const deadline = Date.now() + 10000;
     for (;;) {
       let response;
@@ -288,7 +289,7 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
         await delay(100);
         continue;
       }
-      assert.equal(response.status, 403);
+      assert.equal(response.status, 200, await response.clone().text());
       assert.equal(response.headers.get('x-atlas-loopback'), 'lyra');
       return;
     }
