@@ -5,6 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { openDb, getKv, setKv, logRun } from './db.js';
 import { deezer } from './deezer.js';
@@ -17,7 +18,7 @@ import * as lib from './library.js';
 import * as queue from './queue.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
-import * as pi from './pi.js';
+import { playbackHost, prepareOutput } from './pi.js';
 import { lifecycle } from './lifecycle.js';
 import { checkLaunch } from './launch.js';
 import { checkLyraCredentials } from './handover.js';
@@ -29,6 +30,9 @@ const DATA = process.env.MUSIC_DATA || path.join(os.homedir(), '.local/share/app
 const PUBLIC_URL = process.env.MUSIC_PUBLIC_URL || `http://127.0.0.1:${PORT}`;
 
 if (checkLaunch(DATA)) checkLyraCredentials(DATA);
+const outputFile = path.join(os.homedir(), '.config/app-music-ai/playback.env');
+const audioEnv = { ...(fs.existsSync(outputFile) ? parseEnv(fs.readFileSync(outputFile, 'utf8')) : {}), ...process.env };
+const hostOutput = playbackHost(os.hostname(), audioEnv);
 const jobs = lifecycle();
 const db = openDb(path.join(DATA, 'music.db'));
 const sp = spotifyFor(db);
@@ -125,7 +129,7 @@ function status() {
       left: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'skip'"),
     },
     claude: { enabled: Boolean(claude.apiKey()), everyDays: claude.EVERY_DAYS },
-    piDevice: pi.deviceName(),
+    playbackHost: hostOutput,
   };
 }
 
@@ -297,8 +301,14 @@ async function handle(req, res) {
     return send(res, 200, { liked: Boolean(liked), version: lib.version(db) });
   }
 
-  // One tap to the Pi: connect its Bluetooth speaker first, then the page moves playback.
-  if (p === '/api/pi/speaker' && m === 'POST') return send(res, 200, { ...(await pi.ensureSpeaker()), device: pi.deviceName() });
+  if (p === '/api/host/speaker' && m === 'POST') {
+    const host = hostOutput;
+    const expected = await readJson(req);
+    if (expected.id !== host.id || expected.receiver !== host.receiver)
+      return send(res, 409, { error: 'Lyra moved. Check the output and try again.' });
+    await prepareOutput(audioEnv);
+    return send(res, 200, { host });
+  }
 
   if (p === '/api/pause' && m === 'POST') {
     const { paused } = await readJson(req);

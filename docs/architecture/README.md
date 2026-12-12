@@ -21,7 +21,7 @@ For an approved plan waiting for a builder, see [dispatch in the Hestia–Talos 
 | [Athena](../../apps/athena/server.mjs) | Owns personal GTD identities, placement, sibling order and lifecycle. After importing Mnemo's graph, it consumes attributed Hestia changes from Echo and authorized waiting evidence from Hermes. Hestia presents clarification requests. See [Athena's owner API](../../apps/athena/README.md) and [Hestia's GTD integration](../../apps/hestia/docs/athena-gtd.md). |
 | [Agora](../../apps/agora/server.mjs) | Reads people and groups from vault notes for its local hierarchy API. The vault owns these records. |
 | [Ktesios](../../apps/ktesios/server.mjs) | Catalogues a private folder. Files and catalogue state stay on the selected machine. See [storage and access](../../apps/ktesios/README.md). |
-| [Lyra](../../apps/lyra/server/index.js) | Builds a Spotify discovery playlist and tracks listening feedback. See its [service and data guide](../../apps/lyra/README.md). |
+| [Lyra](../../apps/lyra/server/index.js) | Builds a Spotify discovery playlist, tracks listening feedback and advertises the host’s device-local playback target. See its [service and data guide](../../apps/lyra/README.md). |
 | [Odysseus](../../apps/odysseus/src/main/main.js) | Electron browser with persistent profiles and spaces. A handed-off tab grants Hestia temporary navigation access. See the [browser architecture](../../apps/odysseus/docs/architecture/overview.md). |
 | [Dio](../../apps/dio/server.mjs) | Static media-app placeholder serving a page and icon. |
 | [Deadalus](../../apps/deadalus/atlas.json) | Artifact-improvement placeholder launched by the [shared placeholder server](../../scripts/serve-placeholder.mjs). |

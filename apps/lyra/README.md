@@ -1,6 +1,6 @@
 # app-music-ai (Lyra)
 
-Every morning at 6 the Raspberry Pi replaces the songs in a private Spotify playlist,
+Every morning at 6 Lyra replaces the songs in a private Spotify playlist,
 **Discovery**, with 30 songs you might like and don't know yet, and learns from what you
 do with them.
 
@@ -50,7 +50,21 @@ do with them.
   make a new one now), Listen, Settings (Spotify login, mood line for Claude, more
   artists, last runs).
 
-## On the Pi
+## Playback on the host
+
+Music, Hörspiele and the player sheet share the [output selector](public/player.js). The server advertises `playbackHost` in `GET /api/status` using its OS hostname as identity. A browser keeps either `local` or `host`. It refreshes the host when visible, when reopened and before resolving a remote play. An explicit host play checks for one available Connect receiver with the configured name, then calls `POST /api/host/speaker` with the expected host ID and receiver name before sending a Spotify command. A host change only updates the selector. Queue and listening progress stay with Lyra.
+
+### Set up the Debian Hub
+
+1. On the Hub, check `cat /etc/os-release` and `dpkg --print-architecture`. For Debian 13 stable, download the matching .deb from the [Raspotify releases](https://github.com/dtcooper/raspotify/releases). Install it with `sudo apt install ./raspotify-latest_amd64.deb alsa-utils` (substitute the actual filename). Check `command -v librespot aplay speaker-test`.
+2. Connect a USB audio output. Run `aplay -l` for its card ID and device number and `aplay -L` for its PCM name. For a card called USB and device 0, test with `sudo -u raspotify speaker-test -D plughw:CARD=USB,DEV=0 -c 2 -t wav -l 1`. Proceed once both channels are audible.
+3. In `/etc/raspotify/conf`, set `LIBRESPOT_NAME="Hub"`, `LIBRESPOT_BACKEND="alsa"` and `LIBRESPOT_DEVICE="plughw:CARD=USB,DEV=0"`, substituting the tested output. Run `sudo systemctl restart raspotify`, then `systemctl is-active raspotify`. If it fails, inspect `journalctl -u raspotify -n 40`. See the [upstream configuration](https://github.com/dtcooper/raspotify/blob/master/raspotify/etc/raspotify/conf).
+4. In the Lyra service user's `~/.config/app-music-ai/playback.env`, set `MUSIC_ALSA_CARD=USB` to the actual card ID. Both standalone and Atlas launches read this file at startup. Set `MUSIC_CONNECT_RECEIVER` if the exact Spotify name differs from the display label, and `MUSIC_HOST_LABEL=Hub` if the hostname differs from hub. Service environment variables override the file. On a Bluetooth installation configure the receiver's working Bluetooth audio route first, pair the speaker and set `MUSIC_BT_SPEAKER` to its MAC. Lyra checks that specific device via BlueZ before transfer.
+5. Restart Lyra through its existing runner. Check that `/api/status` reports the expected host and receiver. Using the same Premium account on the LAN, verify Hub appears exactly once in Spotify Connect and plays a track audibly. Verify Lyra transfers a paused Hörspiel to Hub and back to This device at the same position. Unplug the USB output and repeat a host selection to check the error. A powered-down analogue amplifier behind a connected sound card requires a listening check.
+
+Receiver installation and listening checks are operator actions. The receiver uses its own device-local discovery/login and service cache. Keep credentials and the playback environment outside the repository and the transferred data checkout. If the receiver is visible but Spotify refuses to stream, check its service log and the [upstream Audio Key Error notice](https://github.com/dtcooper/raspotify#regarding-audio-key-error-and-similar-messages).
+
+## Standalone deployment on the Pi
 
 ```
 git clone https://github.com/fburgerdev/project-atlas ~/project-atlas && sh ~/project-atlas/apps/lyra/deploy/install.sh

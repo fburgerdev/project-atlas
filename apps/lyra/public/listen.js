@@ -86,9 +86,10 @@ export function render(tab) {
   if (v.type === 'case') el.innerHTML = caseView(v);
   if (v.type === 'list' || likedHome(tab, v)) fillRows(tab, v);
   markNow();
+  player.renderDevice();
 }
 
-const top = (title, withBack, extra = '') => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `${logo()}<h1>${esc(title)}</h1>`}<div class="tools">${extra}<button class="chip pi" data-out aria-label="Where it plays">${icon('phone', false, 16)}<span>This phone</span></button></div></div>`;
+const top = (title, withBack, extra = '') => `<div class="topbar">${withBack ? `<button class="back" data-act="back">${icon('back')}</button><h2>${esc(title)}</h2>` : `${logo()}<h1>${esc(title)}</h1>`}<div class="tools">${extra}<button class="chip pi" data-out aria-label="Where it plays">${icon('phone', false, 16)}<span>This device</span></button></div></div>`;
 const banner = () => needsLogin ? `<div id="banner">To play here, Spotify needs one more permission. <a href="/api/spotify/login">Reconnect Spotify</a></div>` : '';
 
 function listTile(l, big) {

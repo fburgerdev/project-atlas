@@ -133,7 +133,7 @@ test('paired direct entry refused and supervised child drains through IPC', {tim
   fs.writeFileSync(path.join(root, 'director-paired'), '');
   fs.mkdirSync(data, {recursive:true, mode:0o700});
   fs.writeFileSync(path.join(data, 'spotify.local.json'), JSON.stringify({spotify_tokens:{refresh:'offline-fixture'}}), {mode:0o600});
-  const env = { ...process.env, MUSIC_DATA:data, ATLAS_DATA:root, ATLAS_APP_DATA:data, PORT:'0', HOST:'127.0.0.1' };
+  const env = { ...process.env, MUSIC_DATA:data, ATLAS_DATA:root, ATLAS_APP_DATA:data, MUSIC_HOST_LABEL:'Hub', MUSIC_CONNECT_RECEIVER:'Hub audio', PORT:'0', HOST:'127.0.0.1' };
   assert.throws(() => checkLaunch(data, env, false), /runner/);
   assert.throws(() => checkLaunch(data, env, true), /ownership grant/);
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({handoverDevice:'laptop'}));
@@ -143,6 +143,12 @@ test('paired direct entry refused and supervised child drains through IPC', {tim
   const exit = once(child, 'exit');
   const [ready] = await once(child, 'message');
   assert.equal(ready.atlas, 'ready');
+  const origin = 'http://127.0.0.1:' + ready.port;
+  const { playbackHost } = await (await fetch(origin + '/api/status')).json();
+  assert.equal(playbackHost.label, 'Hub');
+  assert.equal(playbackHost.receiver, 'Hub audio');
+  const stale = await fetch(origin + '/api/host/speaker', {method:'POST', body:JSON.stringify({id:'retired-pi'})});
+  assert.equal(stale.status, 409);
   const request = http.request({
     hostname:'127.0.0.1', port:ready.port, method:'POST', path:'/api/mood',
     headers:{expect:'100-continue', connection:'close'},

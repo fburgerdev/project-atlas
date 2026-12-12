@@ -16,6 +16,7 @@ HOSTNAME_TS="$(tailscale status --json | python3 -c 'import json,sys; print(json
 PUBLIC_URL="https://$HOSTNAME_TS:$HTTPS_PORT"
 UNITS="$HOME/.config/systemd/user"
 mkdir -p "$DATA" "$CONF" "$UNITS"
+# Optional host-specific receiver settings live in $CONF/playback.env (see README).
 
 cd "$APP" && npm ci --omit=dev --no-audit --no-fund
 

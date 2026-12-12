@@ -4,17 +4,23 @@
 // goes out as soon as the token and a speaker are ready.
 import { $, esc, mmss, icon, toast, store, getStatus, api, prefs } from './util.js';
 
+import { preferredOutput, resolveHost, switchOutput } from './output.js';
+
 const PLAYBACK_SCOPES = ['user-modify-playback-state', 'user-read-playback-state', 'streaming'];
 let token = store.get('echo.token');
 let sdk = null, localId = null, sdkWaiters = [];
 let now = null, nowAt = 0;          // last answer of GET /me/player, and when it came
 let pending = null;                 // what was tapped, shown until Spotify confirms it
-let pendingPlay = null;             // a play waiting for a speaker to be chosen
 let pollTimer = null, tickTimer = null;
 let ready = false;
 const listeners = [];
-const deviceKey = 'echo.device';
-let piName = 'Florians Pi';         // the Pi's Spotify Connect name (from /api/status)
+let host = null, switching = false;
+async function refreshHost() {
+  const status = await getStatus(true);
+  host = status.playbackHost;
+  renderDevice();
+  return host;
+}
 
 export const onState = fn => listeners.push(fn);
 export const current = () => now;
@@ -70,14 +76,8 @@ function loadSdk() {
 const waitLocal = ms => localId ? Promise.resolve(localId) : new Promise(res => { const t = setTimeout(() => res(null), ms); sdkWaiters.push(() => { clearTimeout(t); res(localId); }); });
 const activate = () => { try { sdk?.activateElement?.(); } catch { /* not needed everywhere */ } media.arm(); };
 
-/* ---------- where it plays: this phone or the Pi, nothing else ----------
-   One button switches between the two. "This phone" is Spotify's player inside the page
-   (Web Playback SDK). Spotify forgets that player when the phone sleeps or changes network,
-   and the page used to keep the old id, so Spotify answered "Device not found" and the music
-   stopped. Now the page checks the id against Spotify's list before using it, reconnects the
-   player when it is gone, and if it was playing, moves the song back onto it where it was. */
-const outKey = 'echo.out';
-const out = () => store.get(outKey) || (store.get(deviceKey) && store.get(deviceKey) !== 'local' ? 'pi' : 'local');
+/* ---------- playback output ---------- */
+const out = () => preferredOutput(store);
 let lastLocalPlay = 0, userPaused = false, healing = null, lastHeal = 0;
 const recentlyLocal = () => !userPaused && Date.now() - lastLocalPlay < 120e3;
 
@@ -108,71 +108,48 @@ function heal(resume) {
   healing = (async () => {
     try {
       const id = await ensureLocal(true);
-      if (id && resume) { await sp('PUT', '/me/player', { device_ids: [id], play: true }); setTimeout(poll, 800); setTimeout(poll, 2500); }
+      if (id && resume && !switching && out() === 'local') { await sp('PUT', '/me/player', { device_ids: [id], play: true }); setTimeout(poll, 800); setTimeout(poll, 2500); }
       return id;
     } catch { return null; } finally { healing = null; }
   })();
   return healing;
 }
 
-async function piDevice({ connect = true } = {}) {
-  let d = (await devicesNow()).find(x => x.name === piName);
-  if (d || !connect) return d || null;
-  const r = await api('/api/pi/speaker', {});
-  if (r.device) piName = r.device;
-  if (!r.ok) throw new Error(`${r.speaker || 'The Pi\'s speaker'} doesn't answer. Switch it on (or off your phone's Bluetooth), then try again.`);
-  for (let i = 0; i < 4 && !d; i++) { d = (await devicesNow()).find(x => x.name === piName); if (!d) await new Promise(res => setTimeout(res, 1000)); }
-  if (!d) throw new Error(`${piName} isn't in Spotify's list right now`);
-  return d;
-}
-
-async function chooseDevice() {
-  if (out() === 'pi') return (await piDevice()).id;
+async function chooseDevice(role = out()) {
+  if (role === 'host') {
+    return resolveHost(await refreshHost(), devicesNow, h => api('/api/host/speaker', { id: h.id, receiver: h.receiver }));
+  }
   const id = await ensureLocal();
-  if (!id) throw new Error('This phone\'s player didn\'t start. Reload Lyra and try again.');
+  if (!id) throw new Error('This device could not start its player. Reload Lyra and try again.');
   return id;
 }
 
-const playingOn = () => !now?.device ? null : now.device.id === localId || now.device.name === 'Lyra' ? 'local' : now.device.name === piName ? 'pi' : 'other';
+function selectedOutput() {
+  if (now?.device?.id && now.device.id === localId) return 'local';
+  if (host && now?.device?.name === host.receiver) return 'host';
+  if (now?.device) return 'other';
+  return out();
+}
 
-// The one button: switch to the other one.
 export async function toggleOut() {
-  const cur = playingOn() === 'pi' || (playingOn() !== 'local' && out() === 'pi') ? 'pi' : 'local';
-  return cur === 'pi' ? toLocal() : toPi();
-}
-
-async function toLocal() {
+  if (switching) return;
   activate();
-  store.set(outKey, 'local'); store.set(deviceKey, 'local');
-  renderDevice();
-  if (!now?.item && !pendingPlay) { toast('Plays on this phone from now on'); return; }
-  toast('Moving to this phone…', 10000);
+  switching = true;
   try {
-    const id = await ensureLocal();
-    if (!id) throw new Error('This phone\'s player didn\'t start. Reload Lyra and try again.');
-    if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(id, p.body); }
-    else await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(now?.is_playing) });
-    toast('Playing on this phone');
-    setTimeout(poll, 600); setTimeout(poll, 2000);
-  } catch (e) { toast(e.message, 4000); }
-}
-
-// One tap to the Pi: the Pi connects its Bluetooth speaker first (it would take the song and
-// fail without it), then playback moves there and keeps going where it was.
-export async function toPi() {
-  activate();
-  store.set(outKey, 'pi'); store.set(deviceKey, piName);
-  renderDevice();
-  if (now?.device?.name === piName) { toast(`Already playing on ${piName}`); return; }
-  toast('Connecting the Pi\'s speaker…', 16000);
-  try {
-    const d = await piDevice();
-    if (pendingPlay) { const p = pendingPlay; pendingPlay = null; await send(d.id, p.body); }
-    else if (now?.item) await sp('PUT', '/me/player', { device_ids: [d.id], play: Boolean(now.is_playing) });
-    else { toast(`Plays on ${piName} from now on`); return; }
-    toast(`Playing on ${piName}`);
-    setTimeout(poll, 600); setTimeout(poll, 2000);
+    const role = selectedOutput() === 'host' ? 'local' : 'host';
+    await switchOutput(role, chooseDevice, async id => {
+      const state = await sp('GET', '/me/player?additional_types=episode');
+      if (state?.device) {
+        await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(state.is_playing) });
+        nowAt = Date.now();
+        now = { ...state, device: { id, name: role === 'host' ? host.receiver : 'Lyra' } };
+      } else now = null;
+    }, store);
+    renderDevice();
+    toast(`Playback output: ${role === 'host' ? host.label : 'This device'}`);
+    setTimeout(poll, 600);
   } catch (e) { toast(e.message, 5000); }
+  finally { switching = false; }
 }
 
 /* ---------- Liked Songs: the heart ---------- */
@@ -248,7 +225,6 @@ async function send(id, body) {
       const fresh = await ensureLocal(true);
       if (!fresh) throw new Error('This phone\'s player didn\'t come back. Reload Lyra and try again.');
       await sp('PUT', `/me/player/play?device_id=${fresh}`, body);
-      store.set(deviceKey, 'local');
       setTimeout(poll, 400); setTimeout(poll, 1500);
       return;
     }
@@ -256,7 +232,6 @@ async function send(id, body) {
     await new Promise(r => setTimeout(r, 700));
     await sp('PUT', `/me/player/play?device_id=${id}`, body);
   }
-  if (id === localId) store.set(deviceKey, 'local');
   setTimeout(poll, 400); setTimeout(poll, 1500);
 }
 
@@ -337,7 +312,7 @@ function openMini() { $('mini').classList.remove('hidden'); document.querySelect
 
 export function render() {
   const v = shown();
-  if (!v) { $('mini').classList.add('hidden'); document.querySelectorAll('.screen').forEach(s => s.classList.remove('with-mini')); vol.draw(); return; }
+  if (!v) { renderDevice(); $('mini').classList.add('hidden'); document.querySelectorAll('.screen').forEach(s => s.classList.remove('with-mini')); vol.draw(); return; }
   openMini();
   const mini = $('mini');
   mini.querySelector('.art').style.backgroundImage = v.image ? `url("${v.image}")` : '';
@@ -618,12 +593,15 @@ function deviceLabel() {
 }
 export function renderDevice() {
   // The button shows where it plays (or will play); a tap moves it to the other one.
-  const on = playingOn();
-  const pi = on === 'pi' || (on !== 'local' && out() === 'pi');
+  const selected = selectedOutput();
+  const remote = selected === 'host';
+  const active = selected === 'other' ? now.device.name : remote ? host?.label : 'This device';
+  const label = host?.label || 'Lyra host';
   for (const el of document.querySelectorAll('[data-out]')) {
-    el.innerHTML = `${icon(pi ? 'pi' : 'phone', false, 16)}<span>${pi ? 'Pi' : 'This phone'}</span>`;
-    el.classList.toggle('on', pi);
-    el.setAttribute('aria-label', pi ? 'Playing on the Pi. Tap to play on this phone' : 'Playing on this phone. Tap to play on the Pi');
+    el.innerHTML = `${icon(remote ? 'pi' : 'phone', false, 16)}<span>${esc(active || label)}</span>`;
+    el.classList.toggle('on', remote);
+    el.title = `Switch to ${remote ? 'This device' : label}`;
+    el.setAttribute('aria-label', `${active || label}. ${el.title}`);
   }
 }
 
@@ -664,7 +642,10 @@ export async function init() {
   vol.bind();
 
   const s = await getStatus().catch(() => null);
-  if (s?.piDevice) piName = s.piDevice;
+  host = s?.playbackHost;
+  const updateHost = () => refreshHost().catch(() => {});
+  setInterval(() => { if (!document.hidden) updateHost(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateHost(); });
   const missing = s?.spotify?.missingScopes || [];
   if (!s?.spotify?.connected || missing.some(x => PLAYBACK_SCOPES.includes(x))) return { needsLogin: true };
   ready = true;

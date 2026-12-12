@@ -1,43 +1,31 @@
-// The Pi as a speaker: Spotify Connect (raspotify, "Florians Pi") plays through a Bluetooth
-// speaker. Before Lyra moves playback to the Pi it makes sure that speaker is connected, since
-// without it the Pi takes the song and then fails ("Audio Sink Error").
-// MUSIC_PI_DEVICE: the Pi's name in Spotify. MUSIC_BT_SPEAKER: the speaker's address; if
-// unset, the first paired Bluetooth device. Off the Pi (no bluetoothctl) this does nothing.
+import os from 'node:os';
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
-export const deviceName = () => process.env.MUSIC_PI_DEVICE || 'Florians Pi';
+const run = promisify(execFile);
 
-const bt = (args, ms = 5000) => new Promise(res => {
-  execFile('bluetoothctl', args, { timeout: ms }, (err, stdout) => res({ ok: !err, out: String(stdout || '') }));
-});
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-export function parseDevices(out) {
-  return [...String(out).matchAll(/Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2}) (.+)/gi)].map(m => ({ mac: m[1], name: m[2].trim() }));
+export function playbackHost(hostname = os.hostname(), env = process.env) {
+  const id = hostname.toLowerCase();
+  const label = env.MUSIC_HOST_LABEL?.trim() || (id.split('.')[0] === 'hub' ? 'Hub' : hostname);
+  return { id, label, receiver: env.MUSIC_CONNECT_RECEIVER?.trim() || label };
 }
 
-async function speaker() {
-  const env = process.env.MUSIC_BT_SPEAKER;
-  if (env) return { mac: env, name: env };
-  let r = await bt(['devices', 'Paired']);
-  let list = parseDevices(r.out);
-  if (!list.length) { r = await bt(['devices']); list = parseDevices(r.out); }
-  return list[0] || null;
-}
-const isConnected = async mac => /Connected:\s*yes/i.test((await bt(['info', mac])).out);
-
-// { ok, speaker }: ok when the speaker is connected (or there is none to connect).
-export async function ensureSpeaker({ waitMs = 14000 } = {}) {
-  const s = await speaker();
-  if (!s) return { ok: true, speaker: null };
-  if (await isConnected(s.mac)) return { ok: true, speaker: s.name };
-  const t0 = Date.now();
-  const connecting = bt(['connect', s.mac], waitMs);
-  try {
-    while (Date.now() - t0 < waitMs) {
-      await sleep(1500);
-      if (await isConnected(s.mac)) { await sleep(800); return { ok: true, speaker: s.name }; }
-    }
-    return { ok: false, speaker: s.name };
-  } finally { await connecting; }
+// Run only in response to an explicit playback request.
+export async function prepareOutput(env = process.env, command = run) {
+  const speaker = env.MUSIC_BT_SPEAKER;
+  if (speaker) {
+    if (!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/i.test(speaker)) throw new Error('Set MUSIC_BT_SPEAKER to the paired speaker address.');
+    const bt = args => command('bluetoothctl', args, { timeout: 14000 });
+    const connected = async () => /Connected:\s*yes/i.test((await bt(['info', speaker])).stdout);
+    try {
+      if (!await connected()) await bt(['connect', speaker]);
+      if (!await connected()) throw new Error();
+    } catch { throw new Error('Turn on the paired speaker, check bluetoothctl on the Lyra host and try again.'); }
+  }
+  if (env.MUSIC_ALSA_CARD) {
+    let cards = '';
+    try { cards = (await command('aplay', ['-l'], { timeout: 5000, env: { ...process.env, LC_ALL: 'C' } })).stdout; } catch {}
+    if (![...cards.matchAll(/^card \d+: (\S+) /gm)].some(m => m[1] === env.MUSIC_ALSA_CARD))
+      throw new Error('Reconnect the host audio output and check MUSIC_ALSA_CARD with aplay -l.');
+  }
 }
