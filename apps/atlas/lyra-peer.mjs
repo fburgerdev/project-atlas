@@ -43,6 +43,10 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     status: () => ({ prepared: ready(), owner: state?.owner, epoch: state?.epoch,
       revision: state?.revision, pending: !!state?.pending, error: state?.error || '' }),
     mayRun: grant,
+    adoptionIntent: () => state?.device === device ? structuredClone(state.adoptionIntent) : null,
+    finishAdoption() {
+      if (ready() && state.adoptionIntent) save({adoptionIntent:null});
+    },
     async verifyStandby(record) {
       if (ready() && record?.owner !== device)
         await checkStandby?.([state.releasedSnapshot, state.preparedSnapshot, record?.snapshot]);
@@ -50,15 +54,29 @@ export function lyraPeer({ file, device, read, bootstrap, publish, retryPending,
     async prepare(adoption) {
       return exclusive(async () => {
         if (state && state.device !== device) throw new Error('Lyra device identity changed. Restore the original device journal');
+        if (state?.adoptionIntent && !adoption) throw new Error('Resume the verified Lyra adoption first');
         if (!adoption && !ready() && !initialOwner) throw new Error('Use Adopt existing Lyra to select the initial owner');
         await repoReady();
         if (adoption) {
           if (state?.prepared) throw new Error('Lyra already has a local grant');
           const current = await read();
+          // A retry can observe the first publication created by this intent.
+          // A different epoch or later handover needs its own authority check.
+          const observed = current ? [current.owner,current.epoch,current.revision,current.snapshot] : null;
+          const expected = adoption.intent.published;
+          const bootstrapped = !expected && current?.epoch === 1 && current.revision === 1 && !current.transfer;
+          if (!bootstrapped && JSON.stringify(observed) !== JSON.stringify(expected))
+            throw new Error('Lyra publication changed since the verified adoption decision');
           if (current && (current.owner !== adoption.owner || current.snapshot !== adoption.snapshot))
             throw new Error('Lyra publication changed before adoption');
           if (!current && device !== adoption.owner) throw new Error('Prepare the selected Lyra owner first');
           await adoption.verify();
+          // This journal entry is durable before systemctl can retire the
+          // source. It grants no launch rights until publication is verified.
+          if (state?.adoptionIntent) {
+            if (JSON.stringify(state.adoptionIntent) !== JSON.stringify(adoption.intent))
+              throw new Error('Lyra adoption differs from its verified intent');
+          } else save({prepared:false, adoptionIntent:adoption.intent});
         }
         await service({ prepare: true, adoption: Boolean(adoption) });
         await prepare(adoption);
