@@ -6,6 +6,8 @@ Choose **Send to Hestia** above a Home tab to hand it over. You can watch the li
 
 On upgrade, tabs and pins from the old area spaces appear in Home. Dia imports also go into Home. [Architecture and migration details](docs/architecture/overview.md#spaces-and-migration)
 
+See the [vision](VISION.md) and [browser interactions](../../docs/architecture/interactions.md#browsing-alongside-hestia) for the intended experience and gaps in the current desktop browser.
+
 ## Run and install
 
 ```

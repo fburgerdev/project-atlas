@@ -380,3 +380,41 @@ The [interrupted filing test](../../apps/ktesios/test/filing.test.mjs) moves and
 - Approve removal with no archive and restore the file from trash. Repeat with an offline archive. Verify the file stays active and out of trash until the archive returns and the selected revision is verified.
 - Edit a shared proposal and run a normal one-way update. Check that the collaborator’s changes survive and the primary is unchanged. Ask Hestia to bring the edits back and verify the primary reflects them.
 - Approve sending revision one, then save revision two. Verify that only revision one reaches the recipient. Check that the folder and file exceptions apply to the link and its contents.
+
+## Browsing alongside Hestia
+
+[Odysseus](../../apps/odysseus/VISION.md) owns the tabs and their arrangement. [Hestia](#working-through-the-hestia-inbox) owns the thread and the work the user has authorized. [Athena](#maintaining-a-workflow-through-hestia) supplies project context and action status. Changing an action’s status can retire a tab. Closing a tab by itself says nothing about whether an action is complete.
+
+### Intended behavior
+
+Suppose I ask Hestia to research an application. I give it a tab from my laptop, leave it working on the Hub, then return to finish the application.
+
+1. **Identity.** A handed-off tab normally keeps its current account. For a fresh task prefer a dedicated Hestia account for that site when available. Stay within the accounts and access granted to this person and task. If the required identity is unavailable, surface that problem before continuing under another account.
+2. **Control.** Hestia can keep working with the laptop off. Reopening Odysseus fetches Hestia’s current tabs and state. A busy tab is watch-only. Allow takeover once idle and invalidate Hestia’s old control handle. Switching spaces or reconnecting must never transfer control by itself.
+3. **Approval.** Research and filling fields can proceed within the authorized work. Stop before a payment or delivery to another person, including a final submission, publication or invitation. Check what the action does, including implicit delivery. Keep [Send in Hestia](#communication-through-hestia), [calendar confirmation](#keeping-the-calendar-current) and [file sharing approval](#keeping-useful-files) effective even if the page offers another way to act. A browser session cannot bypass them.
+4. **Organization.** Group and order tabs by related content, thread and project. A manual move overrides subsequent automatic placement for that tab until I request a full reorganization. That request changes layout only. Use eligible before-and-after arrangements as examples for [Daedalus](#learning-from-my-work) under its ordinary improvement rules.
+5. **Completion.** When Athena marks the associated action done, archive its finished pages, including manually moved ones. Protect pins, active tabs and unsaved work. Independent short-lived pages can retire when their purpose expires. On resumption, recover only useful context and avoid opening duplicates.
+
+### Privacy and knowledge
+
+Exclude incognito and sensitive visits before saving local history, restorable sessions, archives, synchronized data or learning examples. Filtering at Echo publication alone is too late. For ordinary pages, keep visit records in Odysseus and Echo. Only extracted knowledge belongs in [Mnemo’s active notes](#keeping-knowledge-useful-beyond-atlas).
+
+**Open design questions.** How does Odysseus recognize a sensitive visit before persistence? How should it detect unsaved work and resolve a tab linked to several actions? How should a remote session preserve identity and recover a busy tab after a disconnect? Automatic revisiting of sources for extraction is still exploratory.
+
+### Current implementation and gaps
+
+- **Tab lifetime.** The [model](../../apps/odysseus/src/main/state.js) and [desktop process](../../apps/odysseus/src/main/main.js) archive stale normal Home tabs at startup and every ten minutes. The default threshold is twelve hours. Zero disables it. Pins, active tabs, split views and Hestia tabs are protected. The timer has no unsaved-work check, project association or knowledge of completion. Contextual grouping, manual placement protection, full relayout, thread reconstruction and layout feedback to Daedalus remain gaps.
+- **Control.** [Hestia’s local link route](../../apps/hestia/server/index.js) uses `POST /api/browser/open` to open a Home tab. [Thread tools](../../apps/hestia/server/apptools.js) use `browser_tabs` and `browser_navigate` through the [client](../../apps/hestia/server/odysseus.js) and [local control service](../../apps/odysseus/src/main/hestia-control.js). A tab can move between spaces with the same live page. Return to Home immediately revokes the handle and stops pending navigation. The connection requires both processes on the same machine. This interface lacks remote control, idle-only takeover, page interaction and approval handling for the proposed actions.
+- **Persistence.** [Atlas sync](../../apps/odysseus/src/main/datasync.js) shares pins, settings and encrypted logins. Session and history files are saved under `devices/<device>/odysseus/`. Chromium cookies stay on the device. Saved data does not provide a running Hub browser or select a task-specific account. See the [browser architecture](../../apps/odysseus/docs/architecture/overview.md).
+- **Exposure.** [Echo collection](../../apps/mnemo/lib/echo-sources.mjs) renders history, archive entries and pins under `Browsing/`. It strips URL credentials, queries and fragments. Titles and paths can still reveal a visit. There is no end-to-end exclusion for sensitive browsing or incognito in this flow.
+
+### Verification
+
+Current coverage includes [tab state](../../apps/odysseus/test/state.test.mjs), [device sync](../../apps/odysseus/test/sync.test.mjs), [live handles and revocation](../../apps/hestia/test/odysseus.test.mjs) and [Echo URL filtering across all three sources](../../apps/mnemo/test/echo-sources.test.mjs).
+
+**Future acceptance checks**
+
+- Move a research tab, reorganize automatically twice and check it stays put. Request a full layout and verify it becomes eligible again. Move it manually once more, finish its action and replay the completion. Expect one archive entry. Repeat with pinned, active and unsaved tabs and expect each to stay open.
+- Start fresh with two available accounts, then hand over a tab signed in as the other account. Verify the correct identity in each case. Disconnect the laptop while Hestia works. Reconnect, watch, try takeover while busy, then take over when idle. Expect one current page and no further control through the old handle.
+- Prepare an application with a saved payment method. Reach both the payment step and the final submission in separate trials. Verify neither proceeds without its own user decision, including after a reconnect.
+- Visit a distinct test page in incognito, then a sensitive page in an ordinary window. After close, restart and sync, verify neither visit appears locally, on a peer, in Echo, in Mnemo or in Daedalus examples. Include an ordinary control visit to check the pipeline ran.

@@ -40,6 +40,8 @@ If the merge cannot be verified and I explicitly say to unblock it anyway, prese
 
 [Ktesios](../apps/ktesios/VISION.md) keeps the useful files from Hestia and Hermes in an ordinary folder hierarchy. I can find them without Atlas. Hestia waits for my decision on proposed cleanup and asks before sharing with anyone.
 
+[Odysseus](../apps/odysseus/VISION.md) is my everyday browser. It organizes tabs around my work, respects my arrangements and lets me watch or take over Hestia’s browser when it is idle. Sensitive visits leave no history.
+
 ## How this guides development
 
 A fresh coding session should be able to explain the intended experience, say where the implementation falls short and identify which apps a change could affect. The [interaction map](architecture/interactions.md) connects these experiences to the current interfaces and tests. The [architecture index](architecture/README.md) lists all 13 apps and their entry points.

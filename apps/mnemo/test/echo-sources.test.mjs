@@ -67,6 +67,25 @@ test('Chronos, Athena, and Odysseus select published fields and reflect removals
   assert.ok(!(await f.read()).files.some(f => f.path === 'Browsing/Spaces/one.md'));
 });
 
+test('Odysseus history, archived tabs and pins expose only the web address through the path in Echo', async t => {
+  const f = await fixture(t);
+  const pages = name => [
+    { title: name, url: 'https://OMIT:OMIT@example.org/' + name + '?token=OMIT#OMIT' },
+    { title: 'OMIT', url: 'file:///OMIT' },
+  ];
+  await f.put('devices/laptop/odysseus/history.json', pages('visited'));
+  await f.put('devices/laptop/odysseus/session.json', { archive: pages('closed'), tabs: pages('OMIT') });
+  await f.put('apps/odysseus/items/space/home.json', {
+    kind: 'space', data: { name: 'Home', pinned: pages('pinned') },
+  });
+  const result = await f.read();
+  const files = Object.fromEntries(result.files.map(file => [file.path, file.content]));
+  for (const [file, name] of [['laptop/History', 'visited'], ['laptop/Archive', 'closed'], ['Spaces/home', 'pinned']]) {
+    assert.ok(files['Browsing/' + file + '.md'].includes(name + ' · https://example.org/' + name));
+  }
+  assert.doesNotMatch(JSON.stringify(result), /OMIT/);
+});
+
 test('calendar and work publications retain canonical paths and fresher contact dates survive', async t => {
   const f = await fixture(t);
   await f.put('apps/mnemo/Core/Calendar.md', 'Old calendar');

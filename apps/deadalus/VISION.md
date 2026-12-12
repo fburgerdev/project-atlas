@@ -6,6 +6,8 @@ I want the next draft to benefit from all the work I have already done with Hest
 
 Daedalus learns from **my feedback and choices**. If I cut a long introduction, compare the draft with what I actually sent. If I send it unchanged, keep that example too. If I decide there was no reason to write an email at all, reconsider when Hestia proposes one. That decision says little about the quality of the prose. A recipient’s enthusiastic reply is part of the correspondence and carries no vote on my preferences.
 
+The way [Odysseus](../odysseus/VISION.md) organizes my tabs is another kind of work I want to improve. My rearrangements can teach it what belongs together. Exclude private browsing from the examples.
+
 ## Why the examples matter
 
 A thousand notes about individual emails can miss a pattern I would see by reading the thousand emails together. Keep the underlying examples available alongside individual lessons. An improvement round should be able to revisit the original work, my revisions and the result, and compare them across contexts.
