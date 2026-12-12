@@ -46,6 +46,17 @@ export function lyraAdoptionDecision(peers, choice) {
     if (!active) throw new Error('Cannot verify current Lyra owner');
     return {owner:active.device, snapshot:active.snapshot};
   }
+  const pending = peers.find(p => p.intent)?.intent;
+  if (pending) {
+    const current = adoptionIntent(peers, pending.owner, pending.snapshot, pending.published);
+    if (JSON.stringify(pending) !== JSON.stringify(current) ||
+        peers.some(row => row.intent && JSON.stringify(row.intent) !== JSON.stringify(current)) ||
+        !candidates.some(row => row.device === pending.owner && row.snapshot === pending.snapshot) ||
+        (owners.length && owners[0] !== pending.owner) ||
+        (choice && (choice.device !== pending.owner || choice.snapshot !== pending.snapshot)))
+      throw new Error('Current Lyra libraries or authority differ from the interrupted adoption');
+    return {owner:pending.owner, snapshot:pending.snapshot};
+  }
   if (!owners.length && !candidates.some(p => p.standalone)) throw new Error('No verified running standalone Lyra');
   const distinct = new Set(candidates.map(p => p.snapshot));
   if (distinct.size > 1) {
@@ -60,23 +71,37 @@ export function lyraAdoptionDecision(peers, choice) {
   return { owner: selected.device, snapshot: selected.snapshot };
 }
 
+function adoptionIntent(peers, owner, snapshot, published = peers[0].published ?? null) {
+  const libraries = peers.map(row => ({device:row.device, snapshot:row.snapshot ?? null}))
+    .sort((a,b) => a.device.localeCompare(b.device));
+  return {owner, snapshot, homeId:peers[0].homeId ?? null, libraries, published};
+}
+
 // Both peers must finish inspection before either receives an adoption
 // command. Only the owner starts a worker; both reconcile their bookmark.
-export async function adoptLyraPair({ devices, inspect, prepare, reconcile, choice }) {
+export async function adoptLyraPair({ devices, inspect, preflight, prepare, reconcile, choice, onlyStandalone = false }) {
   const peers = await Promise.all(devices.map(async id => {
     const row = await inspect(id);
-    if (row.device !== id) throw new Error('Lyra peer identity changed');
+    if (row.device !== id || !row.verified) throw new Error('Lyra peer identity could not be verified');
     return row;
   }));
+  if (onlyStandalone && !peers.some(row => row.verified && (row.standalone || row.intent))) return null;
   const decision = lyraAdoptionDecision(peers, choice);
   if (decision.choices) return decision;
   const { owner, snapshot } = decision;
   if (peers.some(row => row.device !== owner && row.bookmarkReady === false))
     throw new Error('The standby needs an HTTPS tailnet route to the selected Lyra owner');
   const ownerFirst = [...peers].sort((a,b) => Number(b.device === owner) - Number(a.device === owner));
+  // An empty pair can be inspected without either device's Spotify login.
+  // Once there is a library to adopt, verify both logins before any stop.
+  if (preflight) await Promise.all(peers.map(async row => {
+    const current = await preflight(row.device);
+    if (JSON.stringify(current) !== JSON.stringify(row)) throw new Error('Lyra evidence changed before adoption');
+  }));
+  const intent = peers.find(row => row.intent)?.intent || adoptionIntent(peers, owner, snapshot);
   for (const row of ownerFirst) {
     if (!row.prepared) await prepare(row.device, {owner, snapshot, localSnapshot:row.snapshot,
-      sourceProcess:row.sourceProcess || null});
+      sourceProcess:row.sourceProcess || null, intent});
     else if (row.owner !== owner) throw new Error('Existing Lyra grant disagrees with adoption');
   }
   for (const row of ownerFirst) await reconcile(row.device, {owner});

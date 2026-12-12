@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomBytes } from 'node:crypto';
 import { openDb } from '../../lyra/server/db.js';
+import { inspectLyraLibrary } from '../../lyra/server/handover.js';
 import { directorServiceFixture } from './fixtures/director-service.mjs';
 
 async function port() {
@@ -21,12 +22,14 @@ async function port() {
   return value;
 }
 
-for (const mode of ['transfer','install','adopt','auto']) test(mode === 'auto' ? 'setup adopts a single verified standalone library' :
+for (const mode of ['transfer','install','adopt','auto','recover','absent']) test(mode === 'recover' ? 'setup resumes after standalone stop and Atlas restart' :
+  mode === 'absent' ? 'setup with no Lyra library or login leaves both peers idle' :
+  mode === 'auto' ? 'setup adopts a single verified standalone library' :
   mode === 'adopt' ? 'dashboard adoption reconciles bookmark after refresh and restart' :
   mode === 'install' ? 'install twice prepares a standby without starting Lyra' :
   'two Atlas HTTP peers prepare, acquire and return supervised Lyra without a director', {timeout: 180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-lyra-http-'));
-  const install = mode === 'install', adopt = ['adopt','auto'].includes(mode);
+  const install = mode === 'install', adopt = ['adopt','auto','recover','absent'].includes(mode);
   const children = [];
   const restart = {};
   t.after(async () => {
@@ -50,19 +53,7 @@ for (const mode of ['transfer','install','adopt','auto']) test(mode === 'auto' ?
   const preload = path.join(root, 'fixture-network.mjs');
   await fs.writeFile(preload, `const request = globalThis.fetch;
     globalThis.fetch = (url, opts) => new URL(url).hostname === '127.0.0.1' ? request(url, opts) : Promise.reject(Error('offline fixture'));`);
-  // Substitute only the OS process probe. Credential, database, publication,
-  // peer authentication, managed workers and navigation run normally.
-  if (adopt) await fs.appendFile(preload, `
-    import {registerHooks} from 'node:module';
-    registerHooks({load(url, context, next) {
-      const loaded = next(url, context);
-      if (!url.endsWith('/lyra-adoption.mjs')) return loaded;
-      const source = String(loaded.source).replace('export async function inspectStandaloneLyra',
-        'async function originalProcessProbe') +
-        "export async function inspectStandaloneLyra({dataDirs, inspectLibrary}) { return process.env.FIXTURE_STANDALONE && !fsSync.existsSync(path.join(process.env.ATLAS_DATA,'lyra-peer.json')) ? {unit:'app-music-ai.service',snapshot:(await inspectLibrary(dataDirs[0])).snapshot} : null; } import fsSync from 'node:fs';";
-      return {...loaded, source};
-    }});
-  `);
+  if (adopt) await fs.appendFile(preload, '\nimport ' + JSON.stringify(new URL('./fixtures/lyra-standalone.mjs', import.meta.url).href) + ';');
   const gitBin = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'],
     { encoding:'utf8', windowsHide:true }).trim().split(/\r?\n/)[0];
   for (const id of ['a','b']) {
@@ -88,8 +79,8 @@ for (const mode of ['transfer','install','adopt','auto']) test(mode === 'auto' ?
     }));
     await fs.writeFile(mf,JSON.stringify(manifest));
     await fs.mkdir(old,{recursive:true});
-    await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
-    if (id === 'a' || mode === 'adopt') {
+    if (mode !== 'absent') await fs.writeFile(path.join(old,'spotify.local.json'),JSON.stringify({spotify_tokens:{refresh:'fixture-'+id}}),{mode:0o600});
+    if (mode !== 'absent' && (id === 'a' || mode === 'adopt')) {
       const db = openDb(path.join(old,'music.db'));
       if (adopt) db.prepare('INSERT INTO kv VALUES (?,?)').run('mood',JSON.stringify(id));
       db.close();
@@ -108,7 +99,8 @@ for (const mode of ['transfer','install','adopt','auto']) test(mode === 'auto' ?
     const options = {windowsHide:true,silent:true,execArgv:[],env:{
       SystemRoot:process.env.SystemRoot || '', HOME:dir, LOCALAPPDATA:dir, ...service.env, PATH:bin,
       ATLAS_DATA:dir, ATLAS_PORT:new URL(origins[id]).port, ATLAS_HANDOVER_FIXTURE:token,
-      ...(adopt && id === 'a' && {FIXTURE_STANDALONE:'1'}),
+      ...(adopt && mode !== 'absent' && id === 'a' && {FIXTURE_STANDALONE:'1'}),
+      ...(mode === 'recover' && {FIXTURE_INTERRUPT:'1'}),
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href+(adopt ? ' --import='+new URL('./fixtures/setup-transport.mjs',import.meta.url).href : ''),
       ...(adopt && {SELF:id,OTHER:other,OTHER_DATA:path.join(root,other),ATLAS_FIXTURE_REAL_GIT:'1'}),
     }};
@@ -125,10 +117,35 @@ for (const mode of ['transfer','install','adopt','auto']) test(mode === 'auto' ?
     const result = await response.json(); assert.equal(response.status,200,JSON.stringify(result)); return result;
   }
   if (adopt) {
-    const setup = await post('b','setup',{target:'a'});
+    const legacy = path.join(root,'a','legacy');
+    const original = inspectLyraLibrary(legacy);
+    let setup = await post('b','setup',{target:'a'});
     assert.equal(setup.services.lyra,'https://a.test.ts.net:9443/library/');
+    if (mode === 'absent') {
+      assert.equal(setup.adoption,undefined);
+      for (const id of ['a','b']) await assert.rejects(fs.access(path.join(root,id,'lyra-peer.json')), {code:'ENOENT'});
+      return;
+    }
+    if (mode === 'recover') {
+      assert.match(setup.adoption.error,/fixture interrupted after service stop/);
+      await fs.access(path.join(root,'a','fixture-standalone-stopped'));
+      const journal = JSON.parse(await fs.readFile(path.join(root,'a','lyra-peer.json')));
+      assert.equal(journal.prepared,false);
+      assert.equal(journal.adoptionIntent.snapshot,original.snapshot);
+      assert.deepEqual(inspectLyraLibrary(legacy),original);
+      const exited = once(children[0],'exit');
+      children[0].kill(); await exited; await restart.a();
+      setup = await post('b','setup',{target:'a'});
+      assert.equal(setup.adoption.owner,'a',JSON.stringify(setup.adoption));
+      const runtime = path.join(root,'a','data-project-atlas','apps','lyra');
+      assert.equal((await fetch(services.a + '/api/health')).status,200);
+      assert.deepEqual(inspectLyraLibrary(legacy),original);
+      assert.deepEqual(await fs.readFile(path.join(runtime,'spotify.local.json'),'utf8'),await fs.readFile(path.join(legacy,'spotify.local.json'),'utf8'));
+      const db = openDb(path.join(runtime,'music.db'));
+      try { assert.equal(db.prepare("SELECT value FROM kv WHERE key='mood'").get().value,'"a"'); } finally { db.close(); }
+    }
     const preview = setup.adoption;
-    if (mode === 'auto') assert.equal(preview.owner,'a',JSON.stringify(preview));
+    if (mode !== 'adopt') assert.equal(preview.owner,'a',JSON.stringify(preview));
     else {
       assert.equal(preview.choices.length, 2);
       for (const id of ['a','b']) await assert.rejects(fs.access(path.join(root,id,'lyra-peer.json')), {code:'ENOENT'});

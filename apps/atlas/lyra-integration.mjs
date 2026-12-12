@@ -47,45 +47,48 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
     release: async (expected, move) => (await shared()).release(expected, move),
     restore: async expected => (await shared()).restore(expected),
   });
-  async function localEvidence() {
+  async function localEvidence(checkLogin) {
     const storage = await recipe();
     const dirs = [...new Set([runtime, ...[legacy].flat()].filter(Boolean))];
-    const libraries = dirs.map(dir => storage.inspectLyraLibrary(dir));
+    const libraries = dirs.map(dir => storage.inspectLyraLibrary(dir, {checkLogin}));
     const snapshots = [...new Set(libraries.map(row => row.snapshot).filter(Boolean))];
     if (snapshots.length > 1) throw new Error('Competing local Lyra libraries require reconciliation');
-    const login = libraries.some(row => row.login) || (backup && storage.checkLyraCredentials(backup));
-    if (!login) throw new Error('Restore the local Spotify login before adoption');
+    if (checkLogin && !libraries.some(row => row.login) && !(backup && storage.checkLyraCredentials(backup)))
+      throw new Error('Restore the local Spotify login before adoption');
     return snapshots[0] || null;
   }
   async function verifyLibraries(adoption) {
-    if ((await localEvidence()) !== adoption.localSnapshot ||
+    if ((await localEvidence(true)) !== adoption.localSnapshot ||
         (adoption.owner === device && adoption.snapshot !== adoption.localSnapshot))
       throw new Error('Lyra library changed since inspection');
   }
   return {
     ...peer,
-    async inspectAdoption() {
+    async inspectAdoption({checkLogin = false} = {}) {
       await repoReady();
       if (!standalone) throw new Error('Standalone process verifier required');
       const process = await standalone();
       const journal = peer.status();
-      const snapshot = journal.prepared ? (await recipe()).inspectLyraLibrary(runtime).snapshot : await localEvidence();
+      const snapshot = journal.prepared ? (await recipe()).inspectLyraLibrary(runtime, {checkLogin}).snapshot : await localEvidence(checkLogin);
       if (process && process.snapshot !== snapshot) throw new Error('Running Lyra library changed');
       const record = await (await shared()).read();
       if (journal.prepared && (!record || record.owner !== journal.owner || record.epoch !== journal.epoch))
         throw new Error('Resolve the existing Lyra grant before adoption');
       if (journal.prepared) {
-        (await recipe()).checkLyraCredentials(runtime);
+        if (checkLogin) (await recipe()).checkLyraCredentials(runtime);
         await peer.verifyStandby(record);
         if (process) throw new Error('Standalone process is running beside a prepared Lyra peer');
       }
       return { device, verified:true, snapshot, standalone:Boolean(process), owner:record?.owner || null,
         sourceProcess:process ? [process.unit, process.pid || null] : null,
         published:record && [record.owner,record.epoch,record.revision,record.snapshot],
-        prepared:peer.status().prepared };
+        prepared:journal.prepared, intent:peer.adoptionIntent() };
     },
-    async adopt({ owner, snapshot, localSnapshot, sourceProcess }) {
-      return peer.prepare({ owner, snapshot, localSnapshot, verify: async () => {
+    async adopt({ owner, snapshot, localSnapshot, sourceProcess, intent }) {
+      if (!intent || intent.owner !== owner || intent.snapshot !== snapshot ||
+          !intent.libraries?.some(row => row.device === device && row.snapshot === localSnapshot))
+        throw new Error('Missing verified Lyra adoption intent');
+      return peer.prepare({ owner, snapshot, localSnapshot, intent, verify: async () => {
         if (!standalone) throw new Error('Standalone process verifier required');
         const process = await standalone();
         if (JSON.stringify(process ? [process.unit, process.pid || null] : null) !== JSON.stringify(sourceProcess))
