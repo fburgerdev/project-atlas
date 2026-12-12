@@ -27,6 +27,7 @@ export function createLyraIntegration({ file, api, runtime, atlasDir, device, le
     },
     read: async () => (await shared()).read(),
     verify: async record => (await shared()).verify(record),
+    checkStandby: async accepted => (await shared()).checkStandby(accepted),
     bootstrap: async () => (await shared()).bootstrap(),
     publish: async (expected, remember) => (await shared()).publish(expected, remember),
     retryPending: () => api?.retryPending(),

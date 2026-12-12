@@ -29,15 +29,15 @@ test('the unit is marked as Atlas\'s and carries port, host and env', () => {
 });
 
 test('the install script refuses foreign services and busy ports, and ends with DONE', () => {
-  const s = installScript({ repo: 'fburgerdev/app-demo', manifest: m, port: 4712 });
+  const s = installScript({ repo: 'fburgerdev/project-atlas', path: 'apps/atlas', manifest: m, port: 4712 });
   assert.match(s, /outside Atlas/);
   assert.match(s, /already in use/);
-  assert.match(s, /gh repo clone 'fburgerdev\/app-demo'/);
+  assert.match(s, /gh repo clone 'fburgerdev\/project-atlas'/);
   assert.match(s, /bash -lc 'npm ci --omit=dev'/);
   assert.match(s, /127\.0\.0\.1:\$port\/api\/health/);
   assert.match(s, /tailscale serve --bg/);
   assert.match(s, /ATLAS:DONE \$port \$serve_port/);
-  assert.doesNotMatch(installScript({ repo: 'fburgerdev/app-demo', manifest: { ...m, serve: false }, port: 4712 }), /tailscale serve --bg/);
+  assert.doesNotMatch(installScript({ repo: 'fburgerdev/project-atlas', path: 'apps/atlas', manifest: { ...m, serve: false }, port: 4712 }), /tailscale serve --bg/);
   assert.throws(() => installScript({ repo: 'bad repo; rm -rf ~', manifest: m, port: 1 }));
 });
 
@@ -56,12 +56,17 @@ test('marker lines are read', () => {
 });
 
 test('an app in a folder of project-atlas: one clone, its own service, run from its folder', () => {
-  const s = installScript({ repo: 'fburgerdev/project-atlas', path: 'apps/chronos', manifest: m, port: 4720 });
-  assert.match(s, /name='app-chronos'/);
+  const s = installScript({ repo: 'fburgerdev/project-atlas', path: 'apps/atlas', manifest: m, port: 4720 });
+  assert.match(s, /name='app-atlas'/);
   assert.match(s, /dir="\$HOME\/"'project-atlas'/);
-  assert.match(s, /app="\$HOME\/"'project-atlas\/apps\/chronos'/);
+  assert.match(s, /app="\$HOME\/"'project-atlas\/apps\/atlas'/);
   assert.match(s, /cd "\$app"/);
-  assert.match(s, /WorkingDirectory=%h\/project-atlas\/apps\/chronos/);
+  assert.match(s, /WorkingDirectory=%h\/project-atlas\/apps\/atlas/);
   assert.match(uninstallScript({ repo: 'fburgerdev/project-atlas', path: 'apps/chronos', port: 4720 }), /name='app-chronos'/);
   assert.throws(() => installScript({ repo: 'fburgerdev/project-atlas', path: '../etc', manifest: m, port: 4720 }), /bad app folder/);
+});
+
+test('raw SSH recipes cannot activate singleton apps', () => {
+  for (const dir of ['apps/lyra', 'apps/athena', 'apps/chronos'])
+    assert.throws(() => installScript({ repo: 'fburgerdev/project-atlas', path: dir, manifest: m, port: m.port }), /standby/);
 });

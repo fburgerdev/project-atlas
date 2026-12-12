@@ -84,7 +84,7 @@ function commandLine(pid) {
   });
 }
 
-export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged = () => {} }) {
+export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged = () => {} }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
@@ -158,13 +158,14 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
     });
   }
 
-  async function install(name, force = false) {
+  async function install(name, force = false, ignoreScripts = false) {
     const cwd = path.join(repo, 'apps', name);
     const pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8'));
     if (!Object.keys(pkg.dependencies || {}).length) return true;
     if (!force && fs.existsSync(path.join(cwd, 'node_modules'))) return true;
     log(`run: ${name}: npm ci`);
-    return npm(cwd, fs.existsSync(path.join(cwd, 'package-lock.json')) ? ['ci', '--omit=dev', '--no-audit', '--no-fund'] : ['install', '--omit=dev', '--no-audit', '--no-fund']);
+    const command = fs.existsSync(path.join(cwd, 'package-lock.json')) ? 'ci' : 'install';
+    return npm(cwd, [command, '--omit=dev', '--no-audit', '--no-fund', ...(ignoreScripts ? ['--ignore-scripts'] : [])]);
   }
 
   async function start(name) {
@@ -406,7 +407,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       const state = inspect(name);
       if (!state.supported) throw new Error(state.reason);
       if (!state.running) {
-        await assertPortFree(manifestOf(name).port);
+        await checkPort(name, manifestOf(name).port);
         if (!await install(name)) throw new Error('Target app dependencies are unavailable');
       }
     },
@@ -430,10 +431,10 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
           if (!a.ipcReady) throw new Error('Unverified app process');
           await (a.drain ??= drainChild(a.child).finally(() => { a.drain = null; }));
         } else if (!idleWhenFenced.has(name)) throw new Error('Previous app drain could not be verified');
-        await assertPortFree(manifestOf(name).port);
+        await checkPort(name, manifestOf(name).port);
         fences.finish(name);
         idleWhenFenced.delete(name);
-      } else await assertPortFree(manifestOf(name).port);
+      } else await checkPort(name, manifestOf(name).port);
       a.state = 'fenced';
     },
     async activate(name) {
@@ -441,7 +442,7 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
       if (!state.supported) throw new Error(state.reason);
       if (state.running && !state.fenced) return;
       if (!state.fenced || !fences.drained(name)) throw new Error('Activation requires a verified drain');
-      await assertPortFree(manifestOf(name).port);
+      await checkPort(name, manifestOf(name).port);
       if (!apps.has(name)) apps.set(name, emptyApp(name));
       const a = apps.get(name);
       if (stopping) throw new Error('Runner is shutting down');
@@ -460,12 +461,13 @@ export function createRunner({ repo, names, dataFor, brain, logDir, stateFile, p
         clearTimeout(a.retry);
         if (a.child && a.ipcReady) await transfer.quiesce(name);
         else if (!launched && !a.child) {
-          await assertPortFree(manifestOf(name).port);
+          await checkPort(name, manifestOf(name).port);
           fences.finish(name);
         }
         throw error;
       }
     },
   };
-  return { transfer, status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove, has: (n) => apps.has(n), names: () => [...names] };
+  return { transfer, status, init, start, stop, restart, health, runTimers, deploy, stopAll, list, add, remove,
+    installDependencies: name => install(name, false, true), has: (n) => apps.has(n), names: () => [...names] };
 }

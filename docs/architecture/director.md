@@ -2,6 +2,8 @@
 
 ## Lyra peer handover
 
+The [install endpoint](../../apps/atlas/server.mjs) stages singleton apps through the destination's Atlas runner. A prepared registry entry records installation and is excluded from initial owner selection. Atlas itself can run on multiple devices. On a Lyra standby, the [loopback listener](../../apps/atlas/lyra-loopback.mjs) occupies the usual local port and redirects eligible browser navigations to the verified owner's registered Tailscale HTTPS URL. The runner releases this port before starting Lyra locally. Service inventory ignores responses marked `X-Atlas-Loopback`.
+
 Either dashboard can prepare the other device over the authenticated peer transport. The [HTTP handlers](../../apps/atlas/server.mjs) bind local preparation, publication and transfer requests to the configured peers. The [transfer coordinator](../../apps/atlas/transfer-coordinator.mjs) journals each phase, fences the source and checks receiver health. The [device-local grant](../../apps/atlas/lyra-peer.mjs) records the verified owner epoch and revision across restarts.
 
 The [publisher](../../apps/atlas/app-publication.mjs) conditionally updates shared main and its checkpoint using a private Git index. A release commits the ownership record and the cleaned SQLite database together. The [Lyra recipe](../../apps/lyra/server/handover.js) reads committed rows from the owner's data checkout and restores portable state on the receiver. Spotify credentials are provisioned locally. See the [dashboard and configuration contract](../../apps/atlas/docs/contracts.md#lyra-peer-handover).

@@ -43,6 +43,13 @@ export function lyraShared({ api, runtime, atlasDir, device, recipe }) {
   }
   return {
     read: async () => normal(await api.read(app)),
+    async checkStandby(accepted) {
+      const files = (await recipe()).captureLyra(runtime);
+      const snapshot = files['music.db'] && blob(Buffer.from(files['music.db'], 'base64'));
+      if (snapshot && !accepted.includes(snapshot))
+        throw new Error('Competing Lyra database in ' + runtime + '. Reconcile its data before handover');
+      return snapshot;
+    },
     async verify(record) {
       const files = (await recipe()).captureLyra(runtime);
       if (!files['music.db'] || blob(Buffer.from(files['music.db'], 'base64')) !== record.snapshot)

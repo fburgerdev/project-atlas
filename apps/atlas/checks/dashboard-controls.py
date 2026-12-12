@@ -1,0 +1,95 @@
+"""Exercise production Atlas dashboard DOM, CSS and handlers with isolated API fixtures."""
+import mimetypes
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+from playwright.sync_api import sync_playwright, expect
+
+atlas = Path(__file__).resolve().parents[1]
+origin = "http://127.0.0.1:4599"
+app = {"id": "echo", "name": "Lyra", "path": "apps/lyra", "installs": []}
+fresh = {"id": "fresh", "name": "Fresh", "path": "apps/fresh", "installs": []}
+handovers = {"device": "laptop", "owners": {"lyra": "laptop"}, "peers": ["pi"],
+             "eligible": ["lyra"], "records": {}, "blockers": {},
+             "lyra": {"prepared": True, "owner": "laptop", "url": origin + "/owner"}}
+state = {"registry": {"apps": [app, fresh], "connections": [], "places": []},
+         "live": {"selfDevice": "laptop", "devices": [], "handovers": handovers}}
+installs = []
+prepared = []
+
+
+def respond(route):
+    path = urlparse(route.request.url).path
+    if not route.request.url.startswith(origin + "/"):
+        return route.abort()
+    if path == "/api/install":
+        installs.append(route.request.post_data_json)
+    if path == "/owner":
+        return route.fulfill(content_type="text/html", body="<title>Owner</title>")
+    if path == "/api/handovers/prepare-peer":
+        prepared.append(route.request.post_data_json)
+        return route.fulfill(json={"ok": True})
+    fixtures = {"/api/state": state, "/api/data": {"apps": []}, "/api/contracts": {},
+                "/api/plan": {"installable": True, "kind": "local"}, "/api/install": {"job": "1"},
+                "/api/jobs/1": {"lines": ["Installed"], "state": "done"}}
+    if path in fixtures:
+        return route.fulfill(json=fixtures[path])
+    file = atlas / ("lib-ui" if path.startswith("/lib-ui/") else "public") / (Path(path).name or "index.html")
+    if file.is_file():
+        return route.fulfill(body=file.read_bytes(), content_type="text/javascript" if file.suffix == ".js" else mimetypes.guess_type(file.name)[0])
+    route.fulfill(status=404, body="")
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL", "msedge"))
+    context = browser.new_context(viewport={"width": 360, "height": 740}, has_touch=True)
+    context.route("**/*", respond)
+    page = context.new_page()
+    page.goto(origin, wait_until="networkidle")
+    card = page.locator("article").filter(has_text="Lyra")
+    hand = card.get_by_role("button", name="Hand over", exact=True)
+    link = card.get_by_role("link", name="Open", exact=True)
+    hand.scroll_into_view_if_needed()
+    # Recreate the original stretched link against the real rendered app card.
+    original = page.add_style_tag(content=".launcher-card {position:relative} .launch-action::after {content:'';position:absolute;inset:0}")
+    box = hand.bounding_box()
+    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+    target = "([x,y]) => document.elementFromPoint(x,y).outerHTML"
+    assert "launch-action" in page.evaluate(target, [x, y])
+    original.evaluate("(style) => style.remove()")
+    hit = page.evaluate(target, [x, y])
+    assert "data-transfer-app" in hit, hit
+    page.touchscreen.tap(x, y)
+    expect(page.locator("dialog select")).to_have_value("pi")
+    page.keyboard.press("Escape")
+    with page.expect_popup() as touched:
+        link.tap()
+    touched.value.wait_for_url(origin + "/owner")
+    touched.value.close()
+    link.focus()
+    with page.expect_popup() as popup:
+        page.keyboard.press("Enter")
+    popup.value.wait_for_url(origin + "/owner")
+    popup.value.close()
+    link.focus()
+    page.keyboard.press("Tab")  # Details
+    page.keyboard.press("Tab")
+    expect(hand).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator("dialog select")).to_have_value("pi")
+    page.keyboard.press("Escape")
+    for _ in range(2):
+        card.get_by_role("button", name="Install on pi").tap()
+        page.locator("[data-install-app=fresh]").tap()
+        expect(page.locator("#plan-line")).to_contain_text("project-atlas")
+        page.locator("#dlg-ok").click()
+        expect(page.locator("#job-log")).to_contain_text("done")
+        page.locator("#dlg-ok").click()
+    assert installs == [{"app": "fresh", "device": "laptop"}] * 2
+    assert prepared == [{"target": "pi"}] * 2
+    handovers["owners"]["lyra"] = handovers["lyra"]["owner"] = "pi"
+    page.reload(wait_until="networkidle")
+    expect(card).to_contain_text("Installed on laptop · Standby")
+    browser.close()
+    print("Dashboard touch, keyboard, owner navigation and two install submissions passed.")

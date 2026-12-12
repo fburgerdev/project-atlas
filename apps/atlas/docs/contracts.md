@@ -95,6 +95,8 @@ The manifest (1) declares the app's side of all the others: which devices it run
 
 ## Lyra peer handover
 
+**Install on device** stages the selected peer through its authenticated Atlas service. Repeating installation leaves the current launch grant in place. **Open** follows the current owner. **Hand over** opens the destination selector. After transfer, the standby's localhost bookmark issues a temporary, uncached redirect for browser document navigation, preserving the path and query. API requests, credentials and OAuth callbacks stay on their original origin.
+
 The Lyra card also offers **Prepare** for each named peer. The local dashboard posts the selected device to `/api/handovers/prepare-peer`. Atlas authenticates the request to that device, which stages its own runtime and returns its readiness result. Remote preparation leaves the standby stopped.
 
 Both installations need a stable `handoverDevice`, the same `dataHome`, and an authenticated `handoverPeers` entry naming the other device. Configure its reachable Lyra URL in `handoverPeers.<device>.services.lyra`. Set `lyraPeer.initialOwner` on both devices to the device with the original library. A paired Atlas requires this setup to run Lyra. Hestia repository leases and Athena transfers retain their director contracts.

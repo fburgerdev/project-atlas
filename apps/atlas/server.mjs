@@ -30,7 +30,8 @@ import { readEchoChanges } from './echo-diff.mjs';
 import { watchEchoSources } from './echo-watch.mjs';
 import { createEchoJob, renderDataHomeEcho } from '../mnemo/lib/echo-run.mjs';
 import { createRunner, resolveBrain, RESTART_CODE } from './runner.mjs';
-import { validManifest, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
+import { lyraLoopback } from './lyra-loopback.mjs';
+import { validManifest, atlasServiceRecipe, stageRunnerInstall, installScript, uninstallScript, parseLine } from './deploy-script.mjs';
 import { createSecrets } from './secrets.mjs';
 import { createLibUi } from './lib-ui/sync.mjs';
 import { allContracts, evaluate, validContracts, manifestKey, onMnemo } from './public/contracts.js';
@@ -186,11 +187,13 @@ const store = createStore({
 });
 
 const runner = PROJECT_REPO ? createRunner({
+  checkPort: checkWorkerPort,
   launchAllowed: async name => {
     if (name === 'lyra' && lyraManaged) {
       if (!lyra?.mayRun() || !(transfers.permitsRun(name) || activating.has(name))) return false;
       await verifyLyraService({ root: ROOT, run, unit: CONFIG.lyraPeer.serviceUnit || CONFIG.director?.serviceUnit });
       await verifyLyraRuntime('source');
+      await lyraNavigation?.setEnabled(false);
       return true;
     }
     if (home && !homeReady) return false;
@@ -477,6 +480,22 @@ async function localLyraHealth() {
   await lyra.verifyLogin();
   return { healthy: await runner.health('lyra') };
 }
+const lyraNavigation = lyra && lyraLoopback({
+  port: localManifest({ path: 'apps/lyra' })?.port || 4800, log,
+  resolve: async () => {
+    const state = await lyraRouteState();
+    return state.owner !== directorDevice && state.url;
+  },
+});
+function refreshLyraNavigation() {
+  const state = lyra?.status();
+  return lyraNavigation?.setEnabled(Boolean(state?.prepared && state.owner !== directorDevice &&
+    !runner.transfer.inspect('lyra').running));
+}
+async function checkWorkerPort(name, port) {
+  if (name === 'lyra' && lyraNavigation?.ownsPort(port)) return;
+  await assertPortFree(port);
+}
 async function lyraRouteState() {
   const state = { ...(lyra?.status() || { prepared: false }), publication: home?.status.publication,
     equalPeers: Boolean(CONFIG.lyraPeer && !CONFIG.director) };
@@ -518,7 +537,7 @@ async function recordLocalInstalls() {
     const entry = { device: here, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port };
     const i = app.installs.findIndex((x) => x.device === here);
     if (i < 0) { app.installs.push(entry); changed = true; }
-    else if (!app.installs[i].local) { app.installs[i] = entry; changed = true; }
+    else if (!app.installs[i].local || app.installs[i].prepared) { app.installs[i] = entry; changed = true; }
   }
   // A desktop app already installed here (its atlas.json "local.installed" path exists) counts too.
   for (const app of reg.apps) {
@@ -532,7 +551,7 @@ async function recordLocalInstalls() {
     if (!HOME_REPO && !DATA_REPO && !CONFIG.director && !previouslyPaired) await store.write(reg, 'atlas: local runner inventory');
     else if (active()) await writeRegistry(reg, `atlas: apps run on ${here} recorded`);
     else {
-      const installs = reg.apps.flatMap(a => (a.installs || []).filter(i => i.local && i.device === here)
+      const installs = reg.apps.flatMap(a => (a.installs || []).filter(i => i.local && !i.prepared && i.device === here)
         .map(i => ({id:a.id, port:i.port, desktop:i.desktop === true})));
       await directorTransport.request(await currentDirector(),'record-installs',{installs});
     }
@@ -599,25 +618,38 @@ async function updateDesktopApps() {
   } finally { desktopBusy = false; }
 }
 
-// Checks what an install needs: the app's repo and atlas.json, the device's SSH target, Linux.
-// On the machine Atlas runs on, an app with a "local" section in its atlas.json is run by Atlas itself.
+// Coalesce repeated requests while the destination is preparing dependencies.
+const preparingInstalls = new Map();
+const installPeer = id => peerIds().includes(id) && (httpPeers().includes(id) || directorPeers.includes(id));
+async function stageInstall(name) {
+  if (typeof name !== 'string' || !/^[a-z0-9-]+$/.test(name) || name === 'atlas') throw new Error('Invalid standby app');
+  if (name === 'lyra' && CONFIG.lyraPeer?.initialOwner === directorDevice && !requireLyra().status().prepared)
+    throw new Error('Initialize the Lyra owner before installing standby copies');
+  const transfer = transfers.records()[name];
+  if (transfer && !['away','here'].includes(transfer.phase)) throw new Error('Handover in progress');
+  const app = { path: 'apps/' + name };
+  if (!preparingInstalls.has(name)) {
+    const operation = stageRunnerInstall(name, { runner, manifest: localManifest(app), lyra: requireLyra });
+    preparingInstalls.set(name, operation.finally(() => preparingInstalls.delete(name)));
+  }
+  return preparingInstalls.get(name);
+}
+
 async function installPlan(appId, deviceId) {
   const reg = await readRegistry();
   const app = reg.apps.find((a) => a.id === appId);
   if (!app) return { error: 'no such app' };
-  if (lyraManaged && folderOf(app) === 'lyra')
-    return { app, reg, installable: false, reason: 'Prepare Lyra in the destination Atlas and use handover' };
-  if (deviceId && deviceId === await selfDevice()) {
-    const out = { app, reg, kind: 'local', installable: false, reason: '', target: 'this machine' };
-    const m = localManifest(app);
-    if (!runner) out.reason = 'this Atlas has no project-atlas clone to run apps from (config "repo")';
-    else if (!m) out.reason = 'the app has no atlas.json in project-atlas';
-    else if (folderOf(app) === 'atlas') out.reason = 'Atlas already runs here';
-    else if (m.local?.start) { out.manifest = m; out.installable = true; }
-    else if (m.local?.install) { out.manifest = m; out.kind = 'desktop'; out.installable = true; }
-    else out.reason = 'it starts itself on this machine (no "local" section in its atlas.json)';
-    return out;
+  const local = deviceId === await selfDevice();
+  if (!atlasServiceRecipe(app.repo, app.path)) {
+    const name = folderOf(app);
+    const manifest = localManifest(app);
+    const paired = local ? name !== 'lyra' || !!lyra && peerIds().some(installPeer) : installPeer(deviceId);
+    const reason = !paired ? 'Choose a paired Atlas device' :
+      app.repo !== 'fburgerdev/project-atlas' || !name || name === 'atlas' || !manifest?.local?.start || !Number.isInteger(manifest.port)
+        ? 'This app has no supported standby recipe' : '';
+    return { app, reg, kind: 'standby', manifest, target: deviceId, installable: !reason, reason };
   }
+  if (local) return { app, reg, installable: false, reason: 'Atlas already runs here' };
   const target = reg.deviceSsh?.[deviceId];
   const dev = (await tailscale()).devices.find((d) => d.id === deviceId);
   const out = { app, target, dev, reg, installable: false, reason: '' };
@@ -763,6 +795,7 @@ async function probe(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
+      if (res.headers.has('x-atlas-loopback')) return 'down';
       if (res.status < 500) return 'up';
     } catch {}
   }
@@ -1334,7 +1367,7 @@ async function handle(req, res) {
     if (req.method !== 'POST' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
       return send(res, 405, { error: 'JSON POST required' });
     try {
-      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances|lyra-health|prepare-lyra|request-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -1345,6 +1378,10 @@ async function handle(req, res) {
         if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted))
           return send(res, 403, { error: 'Trusted peer required' });
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1] === 'stage-install') {
+          if (!installPeer(id)) return send(res, 403, {error: 'Paired Atlas required for standby installation'});
+          return send(res, 200, await stageInstall(message.app));
+        }
         if (peerRoute[1] === 'prepare-lyra') {
           await transfers.localWrite('lyra', () => requireLyra().prepare());
           return send(res, 200, lyra.status());
@@ -1362,7 +1399,7 @@ async function handle(req, res) {
           if (state.supported && !state.running) {
             const app = (await readRegistry()).apps.find(entry => folderOf(entry) === message.app);
             if (!app || !localManifest(app)?.port) throw new Error('Cannot verify third device port');
-            await assertPortFree(localManifest(app).port);
+            await checkWorkerPort(message.app, localManifest(app).port);
           }
           return send(res, 200, {idle:state.supported && !state.running && (!record || record.phase === 'away')});
         }
@@ -1495,40 +1532,22 @@ async function handle(req, res) {
   if (p === '/api/install' && req.method === 'POST') {
     let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'not JSON' }); }
     const plan = await installPlan(body.app, body.device);
-    if (plan.app && transfers.records()[folderOf(plan.app)])
-      return send(res, 409, { error: 'Use handover to change the active device' });
-    if (plan.error && !plan.app) return send(res, 404, { error: plan.error });
+    if (!plan.app) return send(res, 404, { error: plan.error });
     if (!plan.installable) return send(res, 400, { error: plan.reason });
-    if (plan.kind === 'local' || plan.kind === 'desktop') {
-      const name = folderOf(plan.app), m = plan.manifest;
-      const job = taskJob(`Install ${plan.app.name} on ${body.device}`, async (line) => {
-        if (plan.kind === 'local') {
-          line(`starting ${name} from ${PROJECT_REPO}`);
-          if (appIntegration) await appIntegration.install(name);
-          await runner.add(name);
-          saveRunList();
-        } else {
-          // A desktop app is built here (desktop.mjs); the version it was built from is noted, so the
-          // deploy check rebuilds it when its folder changes.
-          const version = await desktopVersion(name);
-          try { await buildDesktop({ cwd: path.join(PROJECT_REPO, 'apps', name), install: m.local.install, line }); }
-          catch (e) { throw new Error(`${e.message}${name === 'odysseus' ? ' (is the browser still open? close it and try again)' : ''}`); }
-          if (version) markBuilt(name, version);
-        }
+    if (plan.kind === 'standby') {
+      const name = folderOf(plan.app);
+      const job = taskJob(`Prepare ${plan.app.name} on ${body.device}`, async line => {
+        const result = body.device === await selfDevice() ? await stageInstall(name)
+          : await requestTransfer(body.device, 'stage-install', { app: name });
+        if (!result.prepared || !Number.isInteger(result.port)) throw new Error('Target did not confirm preparation');
         const reg = await readRegistry();
-        const app = reg.apps.find((a) => a.id === body.app);
+        const app = reg.apps.find(a => a.id === body.app);
         app.installs ||= [];
-        const entry = plan.kind === 'local'
-          ? { device: body.device, url: `http://127.0.0.1:${m.port}/`, managed: true, local: true, port: m.port }
-          : { device: body.device, url: '', managed: true, local: true, desktop: true };
-        const i = app.installs.findIndex((x) => x.device === body.device);
-        if (i >= 0) app.installs[i] = entry; else app.installs.push(entry);
-        await writeRegistry(reg, `atlas: installed ${app.name} on ${body.device}`);
-        probes.clear();
-        const caps = new Set([...(app.requires || []), ...(app.optional || [])]);
-        const want = reg.connections.filter((c) => caps.has(c.provides) && c.secret).map((c) => c.id);
-        if (want.length) { line('handing over ' + want.join(', ')); await handOver(body.device, { put: want }, line).catch((e) => line('handing over failed: ' + e.message)); }
-        if (plan.kind === 'local') { await new Promise((r) => setTimeout(r, 3000)); line((await runner.health(name)) ? `${plan.app.name} answers on port ${m.port}` : `${plan.app.name} is starting (see Data for its state)`); }
+        if (!app.installs.some(i => i.device === body.device)) {
+          app.installs.push({ device: body.device, local: true, managed: true, prepared: true, port: result.port, url: '' });
+          await writeRegistry(reg, `atlas: prepared ${app.name} on ${body.device}`);
+        }
+        line('Prepared on ' + body.device);
       });
       return send(res, 202, { job: job.id });
     }
@@ -1575,7 +1594,7 @@ async function handle(req, res) {
       probes.clear();
     };
     if (inst.local) {
-      if (runner?.has(folderOf(app))) { await runner.remove(folderOf(app)); saveRunList(); }
+      if (!inst.prepared && body.device === await selfDevice() && runner?.has(folderOf(app))) { await runner.remove(folderOf(app)); saveRunList(); }
       await drop(`atlas: ${app.name} taken off ${body.device}`);
       return send(res, 200, { ok: true });
     }
@@ -1661,6 +1680,10 @@ async function startRunner() {
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
+  if (lyraNavigation) {
+    await refreshLyraNavigation();
+    setInterval(refreshLyraNavigation, 1000).unref();
+  }
   const here = await localDevice();
   for (const record of Object.values(transfers.records())) {
     if (record.from === here && ['checking', 'stopping', 'publishing', 'sending'].includes(record.phase)) {

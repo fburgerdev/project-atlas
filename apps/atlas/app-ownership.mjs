@@ -14,7 +14,7 @@ export function initialAppOwners(registry, records, assigned = {}) {
         throw new Error('Complete the ' + name + ' handover before initializing ownership');
       owners[name] = transfer.to;
     } else {
-      const devices = [...new Set((app.installs || []).map(i => i.device))];
+      const devices = [...new Set((app.installs || []).filter(i => !i.prepared).map(i => i.device))];
       if (devices.length === 1) owners[name] = devices[0];
     }
     if (Object.hasOwn(assigned, name)) {
