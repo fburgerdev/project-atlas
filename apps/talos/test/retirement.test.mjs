@@ -38,5 +38,9 @@ test('standalone archive rejects stale writes even when paired with an older Hes
     });
     assert.equal(response.status, 410, route);
   }
+  // Inspector reads queue behind the response history writes. Drain them before cleanup.
+  const history = await fetch(base + '/api/inspector/exchanges');
+  assert.equal(history.status, 200);
+  await history.json();
   assert.deepEqual(requests, ['GET /api/talos/plans']);
 });
