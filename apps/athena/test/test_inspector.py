@@ -37,6 +37,7 @@ class AthenaMap(unittest.TestCase):
                         page = browser.new_page(viewport={"width": width, "height": 700})
                         page.set_default_timeout(5000)
                         page.goto(base + "/inspector")
+                        expect(page.get_by_text("Decisions and evidence", exact=True)).to_be_visible()
                         page.get_by_text("Workflow trees", exact=True).press("Enter")
                         expect(page.get_by_text("gtd", exact=True)).to_be_visible()
                         page.get_by_role("button", name="Hestia to Athena · Collect waiting work", exact=True).press("Enter")

@@ -7,7 +7,7 @@ const routes = [
   ['actions','hestia','GET','/api/next-actions','List sleeping actions','Return available next actions.'],
   ['wake-action','hestia','POST','/api/next-actions/wake','Wake an action','Consume a sleeping action.'],
   ['defer-action','hestia','POST','/api/next-actions/defer','Defer a thread','Place a confirmed next action into the tree.'],
-  ['echo-wake','atlas','POST','/api/echo/wake','Consume Echo publication','Reconcile published records from the durable cursor.'],
+  ['echo-wake','atlas','POST','/api/echo/wake','Acknowledge Echo notification','Athena checks Echo on its own schedule or on dashboard refresh. This response only acknowledges the notification.'],
   ['workflows','chronos','GET','/api/trees','List workflows','Chronos enumerates workflows before reading their trees.'],
   ['tree','chronos','GET','/api/trees/:workflow','Read a workflow tree','Chronos reads ordered nodes with their definition and revision.'],
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
@@ -72,7 +72,7 @@ export function observedFetch(inspector, fetcher = fetch) {
 }
 export function dataChildren(trees,service,parent) {
   const node=(id,title,hasChildren=true)=>({id,title,hasChildren});
-  if (parent===null) return [node('trees','Workflow trees'),node('evidence','Waiting evidence')];
+  if (parent===null) return [node('trees','Workflow trees'),node('evidence','Decisions and evidence')];
   if (parent==='evidence' || parent.startsWith('evidence/')) return service.evidenceChildren(parent);
   const names=trees.workflows();
   if (parent==='trees') return names.map(name=>node('workflow/'+name,name));

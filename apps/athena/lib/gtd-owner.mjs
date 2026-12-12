@@ -165,11 +165,27 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       .map(({id,question,reason})=>({id,question,reason})),resolutions:[]};
   }
   function evidenceChildren(parent) {
-    const evidence = read().echo?.evidence || {};
-    if (parent === 'evidence') return Object.entries(evidence).map(([id,e]) =>
-      ({id:'evidence/'+id,title:e.source+' · '+e.outcome,hasChildren:true}));
+    const tree = read();
+    const evidence = tree.echo?.evidence || {};
+    if (parent === 'evidence') {
+      const outcomes = {apply:'Applied', keep:'No change', clarify:'Asked for clarification'};
+      const titles = new Map(tree.nodes.map(node => [node.id, node.title]));
+      return Object.entries(evidence).reverse().map(([id, decision]) => {
+        const first = titles.get(decision.affected?.[0]);
+        const title = [decision.source, outcomes[decision.outcome] ?? decision.outcome, first].filter(Boolean).join(' · ');
+        return { id:'evidence/'+id, title, hasChildren:true };
+      });
+    }
     const entry = evidence[parent.slice('evidence/'.length)];
-    return entry ? [{id:parent+'/reason',title:entry.reason,hasChildren:false}] : [];
+    if (!entry) return [];
+    const children = [{id:parent+'/reason',title:entry.reason,hasChildren:false}];
+    const affected = new Set(entry.affected);
+    for (const node of tree.nodes) {
+      if (!affected.delete(node.id)) continue;
+      children.push({id:parent+'/node/'+node.id, title:'Now · '+node.title+' ('+node.type+', '+node.state+')', hasChildren:false});
+    }
+    if (affected.size) children.push({id:parent+'/missing',title:'Items no longer in the tree · '+affected.size,hasChildren:false});
+    return children;
   }
   return { ready, round, actions, act, work, evidenceChildren };
 }

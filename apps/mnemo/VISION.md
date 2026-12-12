@@ -4,7 +4,7 @@
 
 I want Hestia and the other apps to understand enough about me to make intelligent decisions. Today that starts with my work. As I bring more of my personal life into Atlas, it includes my relationships, values, ambitions, personality, recurring mistakes, intellectual development and changes of mind. The test for keeping something is whether it helps me or an app make a better decision later.
 
-Mnemo should maintain this knowledge autonomously. It regularly reviews changes from across the workspace, updates the relevant notes and brings unresolved factual questions to me through Hestia. Each app still owns its operational records. For example, Athena owns the task tree and Mnemo can explain why a project matters.
+Mnemo’s code builds Echo from the workspace. Atlas publishes it. Mnemo then reads changes in Echo to maintain active knowledge, just as Athena reviews changes for the tree. Run this review both on schedule and when I ask through **Update Brain** in Hestia. Update the relevant notes and bring unresolved factual questions to me through Hestia. A note derived from a decision must never turn into a fresh instruction on the next pass. See [the shared workflow and current gaps](../../docs/architecture/workspace-contract.md#evidence-and-gaps-today). Each app still owns its operational records. For example, Athena owns the task tree and Mnemo can explain why a project matters.
 
 [Daedalus](../deadalus/VISION.md) learns how to work with me. Mnemo keeps the facts and decisions that explain the work. For example, changing a delivery date in an email can update project knowledge without becoming a writing rule.
 

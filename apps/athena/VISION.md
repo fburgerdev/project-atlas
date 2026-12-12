@@ -4,6 +4,8 @@
 
 Athena keeps an accurate picture of what I intend to accomplish. Most of the time I maintain it by talking to Hestia. Athena knows what work exists, how it fits together and what state it is in. Hestia decides what deserves my attention right now. Picking a different thread for the afternoon should leave the order of my longer-term priorities intact.
 
+Hestia should ask Athena directly when I give a clear instruction. If Athena is down, tell me the update failed. My saved request can reach Athena through Echo when it resumes. Check whether it already took effect or I changed my mind. An old email arriving late cannot overrule my cancellation. A genuine new conflict deserves a question. See [recovery during an outage](../../docs/architecture/workspace-contract.md#a-project-request-during-an-outage).
+
 ## How my personal tree changes
 
 | Situation | Expected behavior |
@@ -32,6 +34,6 @@ In a team workspace Athena keeps the work and its progress. [Agora](../agora/VIS
 
 ## When I open Athena
 
-I want a readable graph of the whole tree. Colour should help me see which work belongs together and where each item sits. I also open Athena to adjust settings, diagnose errors, repair the tree and improve the workflow. Routine work should remain possible through Hestia.
+I want to trace why an item changed, what Athena used as evidence and what still needs attention. I want a readable graph of the whole tree. Colour should help me see which work belongs together and where each item sits. I also open Athena to adjust settings, diagnose errors, repair the tree and improve the workflow. Routine work should remain possible through Hestia.
 
 See [how Athena maintains a workflow](../../docs/architecture/interactions.md#maintaining-a-workflow-through-hestia) for current behavior, gaps and verification.

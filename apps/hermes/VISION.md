@@ -22,6 +22,8 @@ For now I still want to read and write messages to friends and family myself in 
 
 I decide what leaves Atlas. Every outgoing message needs my explicit approval in Hestia. I click **Send** for an ordinary message. Asking for a draft, agreeing to a task or reaching a follow-up date never authorizes delivery. For a proposed meeting, **Choose & Send** in Hestia authorizes the displayed reply and books the selected time. Hermes delivers the message. Calendar invitations have a separate path. I confirm them in Hestia and [Chronos](../chronos/VISION.md) sends them.
 
+If the connection drops after I click Send, check whether the message went out. If we still cannot tell, show me the uncertainty and ask before risking a duplicate. See [recovery across apps](../../docs/architecture/workspace-contract.md#a-project-request-during-an-outage).
+
 Hermes keeps the contact details and evidence of what we said. Mnemo keeps the understanding that follows from it, including which channel someone prefers, whether we are losing touch and who might help with a project. Athena tracks what I owe people and what I am waiting for.
 
 See [communication through Hestia](../../docs/architecture/interactions.md#communication-through-hestia) for current behavior, gaps and verification.

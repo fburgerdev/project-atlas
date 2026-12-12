@@ -1,0 +1,56 @@
+# How Atlas earns trust across apps
+
+These are workspace decisions from 13 December 2026. The [interaction map](interactions.md) describes the individual journeys. The implementation notes below distinguish what a chat can rely on today from behavior that still needs work.
+
+## Two ways work reaches an app
+
+| Path | Who acts | What Hestia can tell me |
+| --- | --- | --- |
+| Direct instruction | Hestia calls the app that owns the state. For “Create project Pilot”, Athena validates the change and returns the result. | Report the result the owner confirmed. Distinguish an accepted request, a completed change and an unknown outcome. |
+| Background review | Each owner reads new evidence on its own schedule or when requested. It applies the rules for that kind of evidence. | Leave routine changes inspectable. Ask about ambiguous intent or a decision that needs approval. |
+
+Mnemo participates in the second path twice. Its code turns eligible app data, including saved Hestia conversations, into Echo. Atlas publishes the snapshot. Mnemo should then read changes in Echo to maintain active knowledge, both on schedule and when I press **Update Brain** in Hestia. Athena can independently use the same published conversation to update its tree. Neither app needs to wait for the other to interpret it.
+
+A new Mnemo note derived from that conversation can appear in the next Echo. Preserve attribution so a summary, assistant suggestion or regenerated note never becomes a second instruction. Keep the existing [privacy](interactions.md#privacy-and-knowledge) and [access rules](interactions.md#working-together-through-agora) on all paths. A restricted source can require a direct authorized read, as with [scoped mail](interactions.md#communication-through-hestia).
+
+## A project request during an outage
+
+1. I say “Create project Pilot” in Hestia. The direct call cannot reach Athena. Tell me what failed and how recovery works. For example, “I couldn’t reach Athena. Your request is saved in this thread. Athena can pick it up after the next update when it reconnects.” Only promise what the saved record and the available recovery path support.
+2. Echo includes my attributed instruction. Athena resumes from its last processed revision, checks for an existing result and any later decision, and creates the project once if the instruction is still current. Follow the [first action rule](interactions.md#pausing-and-resuming-a-personal-project).
+3. If Athena had committed before the response was lost, reuse that result. A successful direct call followed by Echo review must also produce just one project. Match the originating instruction to the owner's recorded effect. Two different requests can deliberately use the same project name.
+4. I can check the result, why it happened and anything still pending in Hestia or Athena. A successful Echo publication proves only that the snapshot was published.
+
+**Conflicts.** A clear user decision takes precedence over inference, independent of processing order. If I cancel Pilot, an older email arriving later cannot reopen it. A genuinely new, contradictory development deserves a question in Hestia. If I explicitly reverse my decision, follow the new one. Check source, scope and decision time before relying on the order in which records arrived.
+
+**Delivery is different.** A saved “send this” conversation never substitutes for [Send in Hestia](interactions.md#sending-a-message). If a response goes missing after Send, check the provider for evidence of delivery first. If delivery is confirmed, show the result and stop. If it is still uncertain, explain the risk of a duplicate and ask before attempting another send. Keep the original account, recipients, content and attachments visible. Recovery for other operations needs its own evidence and approval rules.
+
+## Permission to do more
+
+Repeated approvals give Hestia a reason to suggest a narrower set of prompts. Show the exact proposed action, when it applies and what will still require approval. Keep the existing rule until I explicitly accept the proposal. Silence, dismissing the suggestion, approving one task and granting a one-off exception leave the standing rule intact.
+
+For example, authorizing preparation of a particular recurring report for one project would leave other reports and projects unchanged. Sending that report would still need Send. A learned preference in [Daedalus](interactions.md#learning-from-my-work) cannot grant permission. The same scope must hold after a restart, a handover and a background review.
+
+## Inspecting and reversing changes
+
+I should be able to ask Hestia, “What did Atlas change automatically for Pilot since yesterday?” Each owner should be able to show the relevant changes, what triggered them, whether I approved them, the result, the current state and what can be reversed. I can also inspect that app directly. [Utility inspectors](utility-inspectors.md) help me build confidence until I rarely need to open them. Keep these views available even then.
+
+For “Undo those changes”, identify the affected records across apps and check for dependencies and later edits. Explain concrete risks and offer a smaller correction through the owners’ normal APIs. For example, reopening a wait might leave a review task and its deadline in place. If I still want the wider reversal, carry it out wherever technically possible within my access. Preserve unrelated work and report what succeeded, what remains and why. A delivered message cannot be unsent by restoring a database. Any corrective message needs its own approval.
+
+## Evidence and gaps today
+
+| Boundary | What exists | What still needs work |
+| --- | --- | --- |
+| Hestia → Echo | [Committed records](../../apps/hestia/server/echo.js) carry IDs and authors. Saves signal Atlas. [Mnemo renders the snapshot](../../apps/mnemo/lib/echo-run.mjs) and [Atlas publishes it](../../apps/atlas/server.mjs) separately from knowledge filing. | Surface whether a particular instruction was exported and processed. A thread save or brain update alone cannot establish that. |
+| Echo → Mnemo | [Update Brain and the background host](../../apps/hestia/server/index.js) use [Hestia extraction](../../apps/hestia/server/extract.js). [Mnemo’s scheduler](../../apps/mnemo/lib/knowledge.mjs) checks the extraction backlog. | Review changes from published Echo across sources. The scheduler tracks a completed extraction batch, not a cursor through Echo revisions. |
+| Hestia and Echo → Athena | [Existing direct actions](../../apps/hestia/docs/athena-gtd.md) include wake and defer. The [tree API](../../apps/athena/lib/http.mjs) takes revisioned commands. The [Echo client](../../apps/athena/lib/echo-client.mjs) and [owner](../../apps/athena/lib/gtd-owner.mjs) persist the processed evidence and cursor. | General direct project creation in Hestia, deduplication across both paths and durable protection against conflicting stale evidence. A first import starts at the current publication. It cannot guarantee recovery of older requests. |
+| History and approval | [Athena’s inspector](../../apps/athena/lib/inspector.mjs) can show individual assessments. [Other apps](utility-inspectors.md) expose different slices of state. | Cross-app history and undo, a shared way to inspect approved exceptions and consistent enforcement of their scope. The local API journal alone cannot reconstruct these. |
+
+**Executable example.** The [recovery test](../../apps/hestia/test/athena-recovery.test.mjs) starts with an initialized Athena, saves a Hestia instruction during downtime, publishes to a local Echo repository, interrupts assessment and publishes a later knowledge note. After restart the user turn results in one project. The inspector connects the decision to its reason and follows subsequent changes to the item. The assessment is simulated. The test starts after a missed direct write and leaves the direct call, automatic knowledge extraction and first-action question untested.
+
+**Acceptance checks for future changes**
+
+- Run the same instruction with a successful direct response, with a lost response after commit and with Athena offline. Replay Echo twice in each case. Find one project, one first-action question and an accurate status. Issue a second independent request with the same title and check that it survives.
+- Cancel the project before the delayed review. Deliver older evidence, then a genuinely new conflict. Expect no silent reopening and one relevant question. Run scheduled and manual knowledge review over the same publication and verify that the generated note creates no new work.
+- Lose a Send response and try both a confirmed provider result and an inconclusive search. Verify no second delivery occurs automatically.
+- Approve one precise rule change. Try another project, a related action and another user. Each retains its original rules. Repeat after handover.
+- Request a project-wide undo after a later manual edit and an external delivery. Inspect the warning and narrower option, choose the wider reversal and verify the resulting state in every affected owner. Repeat the request and verify it cannot reverse unrelated changes.

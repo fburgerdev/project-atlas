@@ -2,6 +2,8 @@
 
 The [vision](../vision.md) describes the experience. This map follows interactions through their producers, owners and consumers. It covers part of the [app inventory](README.md). Use the [inspector catalogs](utility-inspectors.md) for individual operations.
 
+Read the [workspace contract](workspace-contract.md) for the rules shared by these journeys, including how to recover a [missed project instruction](workspace-contract.md#a-project-request-during-an-outage) and how to [inspect and reverse changes](workspace-contract.md#inspecting-and-reversing-changes).
+
 ## An email changes my work
 
 **Intended experience.** A supplier delivers a document and asks for a review by Friday. Hermes supplies the evidence. Athena resolves the matching wait and creates a correctable review task due Friday. A clear request is enough to create the task even without a prior wait. When no decision is needed, the change is visible in history and in the professional digest without an interruption. A question card is appropriate when a decision is needed.
@@ -118,7 +120,7 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 
 ### Continuing with Echo alone
 
-[Source collection](../../apps/mnemo/lib/echo-sources.mjs) brings together published app data including Athena workflow nodes and Chronos entries. The [renderer](../../apps/mnemo/lib/echo-render.mjs) combines these with the vault and converts resolvable links to ordinary Markdown. [Atlas](../../apps/atlas/server.mjs) schedules the job and [publishes](../../apps/atlas/echo-publish.mjs) complete Git trees. Publication and knowledge maintenance are independent. An up-to-date export can still reflect an old decision if filing has fallen behind.
+[Source collection](../../apps/mnemo/lib/echo-sources.mjs) brings together published app data including Athena workflow nodes and Chronos entries. The [renderer](../../apps/mnemo/lib/echo-render.mjs) combines these with the vault and converts resolvable links to ordinary Markdown. [Atlas](../../apps/atlas/server.mjs) schedules the job and [publishes](../../apps/atlas/echo-publish.mjs) complete Git trees. The target is for Mnemo to read changes from its own Echo output in both scheduled and on-demand reviews. See [the two paths](workspace-contract.md#two-ways-work-reaches-an-app). Publication and knowledge maintenance are independent. An up-to-date export can still reflect an old decision if filing has fallen behind.
 
 **Limits today.** The root README lists collections and points to the snapshot commit. The timestamp alone cannot establish that each source was current. Some records are deliberately withheld. For example, [Hermes](../../apps/mnemo/lib/echo-sources/hermes.mjs) excludes scoped Gmail, [Hestia](../../apps/hestia/server/echo.js) excludes unsent drafts and tool transcripts, and device-local attachments may be represented only by metadata. A reader needs to distinguish unavailable material from evidence that something never happened.
 
@@ -177,7 +179,7 @@ The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next q
 
 ### Sending a message
 
-**Required path.** Hestia shows the outgoing message, sending account, recipients and attachments. I authorize that message by clicking **Send** in Hestia or **Choose & Send** for a displayed scheduling reply. Hermes delivers it over the chosen channel and reports the result. A prompt, a draft, a timer, an Athena follow-up or a retry after an uncertain result cannot independently authorize a send. Atlas can continue to broker credentials. [Calendar invitations](#keeping-the-calendar-current) go through Chronos after confirmation in Hestia.
+**Required path.** Hestia shows the outgoing message, sending account, recipients and attachments. I authorize that message by clicking **Send** in Hestia or **Choose & Send** for a displayed scheduling reply. Hermes delivers it over the chosen channel and reports the result. A prompt, a draft, a timer, an Athena follow-up or a retry after an uncertain result cannot independently authorize a send. After a lost response check provider delivery first. If delivery remains uncertain, ask before risking a duplicate. Atlas can continue to broker credentials. [Calendar invitations](#keeping-the-calendar-current) go through Chronos after confirmation in Hestia.
 
 **Current gap.** Hestia’s [send route](../../apps/hestia/server/index.js) at `POST /api/threads/:id/mail/send` calls [Google directly](../../apps/hestia/server/google.js). [WhatsApp](../../apps/hermes/lib/whatsapp.mjs) is receive-only and [Outlook](../../apps/hermes/lib/outlook.mjs) ingests mail. There is no common Hermes delivery operation. The [earlier integration plan](../../apps/hermes/docs/hestia-via-hermes.md) describes a transition.
 

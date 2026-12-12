@@ -4,6 +4,12 @@
 
 On a normal day I barely open another app. I work through Hestia, where I can ask a question, make a decision, give an instruction or correct something that happened elsewhere. Hestia brings in the relevant context and uses the other apps to carry out my intent.
 
+## Earning my trust
+
+When I give a clear instruction, ask the owner directly. Tell me when it failed, what was saved and what can still happen on the next review. I can ask what changed automatically for one project and have Hestia reverse it across apps. Explain dependencies and suggest a narrower correction when that is safer. Respect my choice to proceed where possible.
+
+If I keep approving the same thing, suggest a precise rule change. Keep asking until I agree. My approval applies only to the proposed action in that context. See the [workspace contract](../../docs/architecture/workspace-contract.md).
+
 ## An inbox I can trust
 
 I want to work through the inbox one item at a time. Today I often scan the side panel and choose threads manually. Some of the most important items are the ones I cannot deal with right now. Leaving them at the front blocks the queue. Closing them feels risky because I cannot tell whether I will get the context back in time.

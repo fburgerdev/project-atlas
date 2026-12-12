@@ -4,6 +4,14 @@
 
 I want to tell Atlas something once and have it matter wherever it is useful. If a message changes my plans, I should be able to act on it without carrying the details from my inbox to my task list and back. I also want to steer what happens next.
 
+### Autonomy has to be earned
+
+If I have to remember what might have gone wrong and check it all myself, automation has given me more work. Start cautiously where the rules are unclear. Seeing Hestia consistently propose what I would have done builds confidence. It can suggest relaxing a rule. I decide, and my approval applies only to the precise action and context it described.
+
+I want to open a utility app like Athena or Hermes and understand what it knows, what it changed and why. As I come to trust it, I expect to spend almost all my time in Hestia. Keep the ability to check for myself.
+
+I can ask Hestia to review and undo automatic changes across apps. If a broad reversal could break something, explain the risk and propose a narrower correction through the apps’ own APIs. If I still want the wider undo, proceed wherever possible and tell me what remains. See the [workspace contract](architecture/workspace-contract.md).
+
 ### When information comes in
 
 A supplier sends the document I was waiting for and asks me to review it by Friday. Hermes reads the email. Athena closes the wait and creates the review task with its deadline. I can correct the task afterwards.
