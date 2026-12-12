@@ -791,3 +791,46 @@ test('blocked filing preserves the batch and advancing its checkpoint consumes e
   assert.equal(noop.filingCount, 0);
   assert.equal((await call('GET', pad)).data.text, '');
 });
+
+test('Try again reuses a legacy batch and only logs the card decisions present at the original press', async () => {
+  const pad = '/api/pads/notes';
+  const journal = path.join(data,'cards','log.jsonl');
+  const log = () => git(remote,'show','main:Artifacts/Opportunities/Log.md');
+  const decide = (key,outcome) => fs.appendFileSync(journal,JSON.stringify({
+    key,ts:Date.now(),type:'opportunity',title:'Follow up',channel:'mail',outcome,
+    reason:'Already met | no follow-up',thread:'example',proposed:'Sample',final:'Sample',
+  })+'\n');
+  decide('opp:test:original','declined');
+  await call('PUT',pad,{text:'BRAIN-BLOCK-TEST\nBRAIN-NOTHING-TEST'});
+  const failed = await pressAndFinish();
+  assert.equal(failed.status,'failed');
+  assert.doesNotMatch(log(),/opp:test:original/);
+  const batchFile = path.join(data,'extractions',failed.id,'transcripts','batch.json');
+  const batch = JSON.parse(fs.readFileSync(batchFile,'utf8'));
+  assert.equal(batch.decisions.length,1);
+  delete batch.decisions;
+  fs.writeFileSync(batchFile,JSON.stringify(batch));
+  decide('opp:test:later','accepted');
+  const retried = await call('POST','/api/threads/'+failed.threadId+'/retry',{});
+  assert.equal(retried.status,200);
+  const result = await finishedRun(failed.threadId,undefined,new Set([failed.id]));
+  assert.equal(result.startedAt,failed.startedAt);
+  assert.equal(result.status,'updated',result.error);
+  assert.equal(result.filingCount,1);
+  assert.equal(result.written,'Recorded 1 card decision.');
+  assert.match(log(),/opp:test:original .* rejected \| Already met &#124; no follow-up/);
+  assert.doesNotMatch(log(),/opp:test:later/);
+  assert.equal((await state()).brain.cards,1);
+  await call('PUT',pad,{text:'BRAIN-BLOCK-TEST'});
+  const blocked = await pressAndFinish();
+  assert.equal(blocked.status,'failed');
+  const typed = await call('POST','/api/threads/'+blocked.threadId+'/messages',{text:'retry'});
+  assert.equal(typed.status,200);
+  const done = await finishedRun(blocked.threadId,undefined,new Set([blocked.id]));
+  assert.equal(done.status,'updated',done.error);
+  assert.equal(done.startedAt,blocked.startedAt);
+  assert.equal((log().match(/opp:test:original/g) || []).length,1);
+  assert.match(log(),/opp:test:later .* accepted/);
+  assert.equal((await state()).brain.cards,0);
+  assert.equal((await thread(blocked.threadId)).thread.brainBatch,null);
+});

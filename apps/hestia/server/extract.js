@@ -42,6 +42,7 @@ import * as store from './store.js';
 import { EXTRACTIONS_DIR, log } from './config.js';
 import { logToolRead } from './reads.js';
 import { readCardLog } from './cards.js';
+import { appendOutcomes, opportunityLog } from './opportunitylog.js';
 import { saveNow } from './datasync.js';
 import { getState, readPad, setState, writePad } from './state.js';
 import { ownership, protectedTreePaths } from './gtd.js';
@@ -262,7 +263,7 @@ async function writeThreads(dir, changed) {
   }
 }
 
-function writeCards(dir, cards) {
+function cardsText(cards) {
   const blocks = cards.map((c) => [
     `## ${c.outcome === 'accepted' ? 'Accepted' : 'Declined'}: ${c.title}`,
     '',
@@ -278,7 +279,23 @@ function writeCards(dir, cards) {
     c.proposed,
     ...(c.outcome === 'accepted' ? ['', `### As Florian took it${c.edited ? ' (he edited it)' : ' (unchanged)'}`, '', c.final] : []),
   ].join('\n'));
-  fs.writeFileSync(path.join(dir, 'Cards.md'), `# Cards Florian decided since the last brain update\n\n${blocks.join('\n\n')}\n`);
+  return `# Cards Florian decided since the last brain update\n\n${blocks.join('\n\n')}\n`;
+}
+
+function decisionsSince(level, pressedAt) {
+  return readCardLog({strict:true}).filter(e => e.ts > level && e.ts <= pressedAt && e.type !== 'prep');
+}
+
+function batchDecisions(batch, dir, level) {
+  if (!batch.cardCount) return [];
+  // Legacy retries have Cards.md but no structured snapshot. Verify the
+  // original inputs before using the corresponding entries from the journal.
+  const cards = batch.decisions ?? decisionsSince(level,batch.pressedAt);
+  if (cards.length !== batch.cardCount || (!batch.decisions &&
+      cardsText(cards) !== fs.readFileSync(path.join(dir,'Cards.md'),'utf8'))) {
+    throw Error('The saved cards do not match the decision journal. The batch is still pending.');
+  }
+  return cards;
 }
 
 function writeMail(dir, threads, since) {
@@ -341,6 +358,7 @@ export function parseReport(text) {
 const visibleChanges = (changes) => changes.filter((c) => !c.path.startsWith('Artifacts/Thinking/') && !c.path.startsWith(`${brain.THREADS_FOLDER}/`));
 
 export function filingOutcome(report, changes) {
+  if (changes.some(c => /^Artifacts(?:\/|$)/i.test(c.path))) throw Error('Artifacts are managed by the app.');
   const filed = changes.filter(c => !/^(?:Threads|Work|Archive\/Work)\//.test(c.path));
   if (report.failure || report.status === 'blocked') throw new Error(report.failure || report.written || 'Required filing was blocked.');
   if (!['updated', 'nothing'].includes(report.status)) throw new Error('Missing filing outcome. ' + (report.questions || report.written || report.status));
@@ -395,6 +413,7 @@ function finishThread(threadId, record, parts) {
   const open = record.status === 'failed' || Boolean(record.questions) || problems.length > 0;
   const now = Date.now();
   const patch = {
+    brainFailed: record.status === 'failed',
     activity: '', workingOn: '', error: record.status === 'failed' ? record.error : '',
     gist: record.questions ? 'Questions from the brain update' : record.status === 'failed' ? 'The brain update stopped' : problems[0] || '',
   };
@@ -421,7 +440,7 @@ export function startExtraction({ only = '', threadId = '', provider } = {}) {
     only = pending.brainOnly;
   }
   const previous = threadId && store.getThread(threadId);
-  provider = provider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
+  provider = provider || pending?.brainProvider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';
@@ -538,9 +557,9 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
     }
 
     // A preparation the app started from the calendar is a thread, and is filed as one.
-    const cards = mailOnly ? [] : readCardLog().filter((e) => e.ts > state.cardsLevel && e.ts <= pressedAt && e.type !== 'prep');
+    const cards = mailOnly ? [] : decisionsSince(state.cardsLevel,pressedAt);
     if (cards.length) {
-      writeCards(dir, cards);
+      fs.writeFileSync(path.join(dir,'Cards.md'),cardsText(cards));
       material.push('- `Cards.md`');
     }
 
@@ -589,6 +608,8 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
     }
 
     return { id, pressedAt, material, notes, cardCount: cards.length, mailCount: mailThreads.length,
+      decisions: cards.map(({key,type,channel,to,project,title,thread,ts,outcome,reason}) =>
+        ({key,type,channel,to,project,title,thread,ts,outcome,reason})),
       mailError, mailRead, mailAccount, waRead,
       changed: changed.map(({ thread, count }) => ({ thread: { id: thread.id, title: thread.title, deferred: thread.deferred }, count })) };
 }
@@ -631,6 +652,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       return { ...base, finishedAt: Date.now(), status: 'nothing', written: '', changes: [], filingCount: 0, pushed: true, replyThreads: [] };
     }
 
+    const decisions = batchDecisions(batch,dir,state.cardsLevel);
     setStep('Reading what is new');
     const calendar = chronos.enabled() ? await google.buildGoogleServer({ calendarOnly: true,
       calendarContext: { filing: true, source: 'Hestia brain update ' + batch.id } }) : null;
@@ -640,7 +662,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       provider,
       resume,
       cwd: brain.brainDir(),
-      systemAppend: ownership + ' You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
+      systemAppend: ownership + ' Artifacts is read-only, even when vault instructions ask for edits. Hestia logs card outcomes itself. You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
       model: state.model,
       effort: state.effort,
       mode: 'extract',
@@ -677,6 +699,9 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       const left = overLimit(brain.brainDir(), tooLong.map((n) => n.path));
       if (left.length) log(`brain update: still over the limit: ${left.map((n) => `${n.path} (${n.words}/${n.limit})`).join(', ')}`);
     }
+    // Validate model work separately so an automatic log entry can neither
+    // disguise a failed edit nor invalidate a truthful 'nothing' response.
+    const logged = appendOutcomes(brain.brainDir(), decisions);
     // The threads as they stand now, written into the vault by the app itself; they go
     // into the same commit. A failure here must not cost the update what it filed.
     let exportError = '';
@@ -705,7 +730,10 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       holderId: repos.jobHolder('brain update'),
       verifyChanges: (changes, restored) => {
         if (restored.length) throw new Error(`The vault restored protected paths: ${restored.join(', ')}`);
-        filed = filingOutcome(report, changes);
+        const logEntry = changes.find(c => c.path === opportunityLog);
+        if (logged && !logEntry) throw Error('Card decisions were not staged for the vault commit.');
+        filed = filingOutcome(report, logged ? changes.filter(c => c !== logEntry) : changes);
+        if (logged) filed.push(logEntry);
       },
       subject,
       body: result.provider === 'codex' ? '' : `Co-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: app-ai brain update ${id}`,
@@ -725,7 +753,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       // A commit that holds nothing but thread files filed nothing new.
       status: filed.length ? 'updated' : 'nothing',
       filingCount: filed.length,
-      written: filed.length ? report.written : '',
+      written: logged && report.status === 'nothing' ? `Recorded ${logged} card decision${logged === 1 ? '' : 's'}.` : filed.length ? report.written : '',
       questions: report.questions,
       hasQuestions: Boolean(report.questions),
       questionsThread: report.questions ? current?.threadId || null : null,

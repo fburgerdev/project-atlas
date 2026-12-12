@@ -267,7 +267,16 @@ export function pullForWriting({ publishPending = false, holderId } = {}) {
       log(`brain clone had stray changes before a brain update, discarding:\n${dirty}`);
       await discardTree(git);
     }
-    await git(dir, ['fetch', '--quiet', 'origin', branch]);
+    // A laptop waking up can briefly have no DNS. Retry the fetch only,
+    // before filing starts, so we never replay model or calendar writes.
+    for (const delay of [1000, 3000, 0]) {
+      try { await git(dir, ['fetch', '--quiet', 'origin', branch]); break; }
+      catch (error) {
+        if (!delay || !isAway(error) || error.timedOut) throw error;
+        await new Promise(resolve => setTimeout(resolve,delay));
+        await check();
+      }
+    }
     const [ahead, behind] = (await git(dir, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`]))
       .trim().split(/\s+/).map(Number);
     if (behind > 0 && ahead === 0) await git(dir, ['merge', '--ff-only', '--quiet', `origin/${branch}`]);

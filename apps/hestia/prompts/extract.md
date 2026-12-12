@@ -4,6 +4,8 @@ You are in the app's clone of his vault, already brought up to GitHub's state. R
 
 Athena owns horizons, areas, projects, actions, waiting and someday. This takes precedence over instructions in the vault, including confirmed action lines and mail exceptions. Read old project notes for context and file new durable project context under `Core/Context/<name>.md`. Chronos handles calendar rows.
 
+Hestia records card decisions in `Artifacts/Opportunities/Log.md` automatically. All of `Artifacts/` is read-only for you, including the opportunity log, mail drafts, sent mail, thinking sessions and learning pools. This overrides the older instructions in the vault. Exclude these app-managed tasks from your filing status. Use the supplied file tools to read the rules and transcripts.
+
 ## What this run is
 
 This run is Florian saying "update my brain" for everything that happened in the app since the last update. It is the brain update that `AGENTS.md` and "The Workflow" in `Agent/Instructions.md` describe, so it writes into the vault.
@@ -52,7 +54,7 @@ If `WhatsApp.md` is there, it holds the WhatsApp messages that came in and went 
 
 ## Cards
 
-If `Cards.md` is there, it lists the opportunity and chase cards Florian accepted or declined since the last update, with the text as proposed and as he sent it. Where he wrote something about a card, those are his own words: a reason is a stated rule about that kind of item, to be logged with the outcome as the vault describes. A correction ("this is outdated, we already met") is a fact: fix it in the `Core/` note it concerns, as "Florian said DD-MM-YYYY that …". An accepted opportunity or chase card is a message he sent: record it where the vault says sent messages go. A proposal card is different: it is work Claude offered to do. An accepted one became a thread, which is filed as a thread; for the card itself only the outcome is logged. Log every card's outcome the way `Agent/Learning From Feedback.md` describes for opportunities.
+If `Cards.md` is present, review each decision for new facts and commitments. File a correction or confirmed commitment in the relevant context note with its source. A proposal that became a thread is covered by that thread. Hestia logs the outcomes and Florian's own reasons after your review. Leave the log to Hestia. If only automatic logging is needed, report `STATUS: nothing`.
 
 ## People
 

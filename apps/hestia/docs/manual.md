@@ -183,14 +183,10 @@ Every thread has a line: **In the brain up to here**. Everything above it has be
 
 The same press also takes in:
 
-- **New mail**, everything received and sent since mail was last taken in (the first time: the last day): what matters is filed in the brain, and sent mail gets its Waiting For row. Under the button you see up to when mail has been taken in.
-- **Cards you decided**, with your reasons, so sent messages and their Waiting For rows land in the vault.
+- **New mail** since the last update, including confirmed commitments. The button shows when Hestia last checked mail. Athena manages Waiting For and Chronos manages calendar entries.
+- **Cards you decided**, including your reasons. Hestia adds each decision once to `Artifacts/Opportunities/Log.md`, using the card ID. The model reviews the decisions for facts and commitments while Hestia handles the log.
 
-For every thread in which Claude made something (a mail, a document, a deck, a script) the update also does the first two stages of the vault's `Agent/Learning From Feedback.md`:
-
-- **Capture, every time.** Your feedback rounds in your words, the first and the latest version as outlines, your own edits, and what you praised go into the piece's capture file under `Artifacts/<Format>/`. A thinking session gets its session file in `Artifacts/Thinking/`.
-- **Extract, once you closed the thread.** A thread marked Done means the piece is finished: its learnings go into that format's `Pool.md`.
-- Turning a pool into rules ("improve on mails" and the like) stays your call and is not something the update does.
+Daedalus handles artifact captures, draft history and feedback through Echo. The brain update model can read `Artifacts/` and leaves its files unchanged.
 
 **The threads themselves go into the vault too.** Before the commit, the app writes every thread you said or did something in as a Markdown file into `Threads/` (`YYYY-MM-DD Title.md`): the conversation, each turn labelled with who said it, and the final text of the files Claude made. No tool output, and no model is involved: `server/threadexport.js` makes the files from the app's data, which stays the original, and writes each one again on every update, so the two cannot drift. A thread the app has deleted since keeps its file. The vault then has two layers: `Core/` (the notes: dense, current, read by default) and `Threads/` with `Archive/` (finished projects' notes, frozen), which a thread only searches. One exception: a thread on a project is told which thread on that project came last, and reads it in full once.
 
@@ -198,7 +194,7 @@ For every thread in which Claude made something (a mail, a document, a deck, a s
 
 Then the app makes one `thinking:` commit and pushes.
 
-**Each update runs in a thread of its own**, "Brain update DD-MM-YYYY HH:MM", made the moment you press the button (click "Updating the brain" in the drawer to watch its steps; pressing again while it runs opens it). It ends in one short sentence, its questions and any problem, and nothing else. With no questions and no problem it closes itself and never enters the inbox. Otherwise it waits in the inbox, and in Focus. Answer there: that thread writes your answers into the vault and commits them at once (`thinking: answers in the brain update, …`), so they do not wait for the next press. What the vault says needs your confirmation is asked there and not written until you answer. If the update fails, it says so in the same thread instead of opening a Repair thread: say "retry" and it runs again in that thread, or ask Claude there to look into it. The night prune's morning thread works the same way.
+**Each update runs in a thread of its own**, "Brain update DD-MM-YYYY HH:MM", made the moment you press the button (click "Updating the brain" in the drawer to watch its steps; pressing again while it runs opens it). It ends in one short sentence, its questions and any problem, and nothing else. With no questions and no problem it closes itself and never enters the inbox. Otherwise it waits in the inbox, and in Focus. Answer there: that thread writes your answers into the vault and commits them at once (`thinking: answers in the brain update, …`), so they do not wait for the next press. What the vault says needs your confirmation is asked there and not written until you answer. If the update fails, use **Try again** or send **retry** in that thread on the computer that collected the inputs. Hestia reuses the saved transcripts and original cutoff. Later messages and card decisions wait for the next update. The night prune's morning thread works the same way.
 
 **Mail that needs your answer** does not wait for the button. With `"mail": "hermes"` in config.json, Hermes reads Gmail every 5 minutes and Hestia asks it every 3 minutes for mail it marked "reply needed": each becomes a thread in the queue with Claude already drafting the reply (`server/handoff.js`). Without Hermes, the brain update opens those threads. There is no separate "Update Gmail" button any more (07-12-2026).
 

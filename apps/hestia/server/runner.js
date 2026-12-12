@@ -85,7 +85,7 @@ export function runPending(threadId) {
 
 const FILING_PROMPT = [
   '[The app: this is the thread of a brain update (or of the night prune), so unlike other threads this turn writes the vault itself. What Florian says below answers the update\'s questions, corrects it, or adds something. File it now, directly in the vault (the folder you work in), with your file tools, under the vault\'s rules in the Instructions.md file named by AGENTS.md: attribution and editing durable context in place. Athena handles GTD confirmations.',
-  '`Threads/` and `Archive/` are not yours to edit. You cannot move or delete files here; if something needs that, say so in one line and leave it for the next brain update. Do not commit or push: the app commits and pushes when this turn ends.',
+  'Leave `Threads/`, `Archive/` and `Artifacts/` unchanged. Hestia writes the opportunity log during extraction. You cannot move or delete files here; if something needs that, say so in one line and leave it for the next brain update. Do not commit or push: the app commits and pushes when this turn ends.',
   'If he wants the update run again ("retry", "try again"), call run_brain_update_again and end the turn. If he asks you to look into why it failed, do that like any thread (open the app\'s repo to fix code).',
   'Reply in one short sentence, plus a question only if one is still open. Do not say that the next brain update will file it: this turn does.]',
 ].join(' ');
@@ -207,6 +207,15 @@ export function sendMessage(threadId, text, { eventId, auto = false, humanReply 
   if (humanReply) stored.humanReply = true;
   if (files.length) stored.files = files;
   if (doneAfter && !auto) stored.unanswered = true;
+  // A retry belongs to the saved extraction, whose transcript directory is
+  // deliberately unavailable to ordinary chat turns.
+  if (!night && !auto && !doneAfter && !files.length && !answers.length && !heldQueued.length &&
+      !thread.unsent?.length && thread.state === 'ready' && !run && retryableUpdate(thread) &&
+      /^(?:retry|try again)[.!]?$/i.test(text.trim())) {
+    const retry = store.appendMessage(threadId, { ...stored, event:true, auto:true });
+    rerunBrain(threadId);
+    return retry;
+  }
   const message = store.appendMessage(threadId, stored);
   // Only for a message Claude answers: one that just closes the thread starts no turn.
   if (tier && isTier(tier) && !doneAfter) store.updateThread(threadId, { nextTier: tier }, { quiet: true });
@@ -1182,7 +1191,7 @@ async function runTurn(threadId, prompt) {
       workDir,
       showFile,
       readDirs: [store.uploadsDir(threadId), ...(thread.project ? [projectFilesDir(thread.project)] : [])],
-      protectedPaths: thread.filesItself ? [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, ...(chronos.enabled() ? [brain.corePath('Calendar.md')] : [])] : config.protectedPaths,
+      protectedPaths: thread.filesItself ? [...config.protectedPaths, ...protectedTreePaths.map(p => brain.corePath(p)), brain.THREADS_FOLDER, brain.ARCHIVE_FOLDER, 'Artifacts', ...(chronos.enabled() ? [brain.corePath('Calendar.md')] : [])] : config.protectedPaths,
       vaultWrite: Boolean(filing),
       rerunBrain: thread.kind === 'brain-update' && typeof thread.brainOnly === 'string' && rerunBrain ? async () => {
         run.rerun = true;
@@ -1809,11 +1818,22 @@ export async function tierFor(threadId, prompt) {
 // The same message again, one tier higher, pinned on the thread from now on.
 // "Try again", his click on a thread that stopped with an error: the same work once more,
 // from where it stopped. Until 25-11-2026 the only way was to type a message for it.
+function retryableUpdate(thread) {
+  return rerunBrain && thread.kind === 'brain-update' &&
+    (thread.brainBatch || thread.brainFailed);
+}
+
 export function tryAgain(threadId) {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
   if (thread.state === 'working') throw new Error('Claude is already working on this thread.');
   if (!thread.error) throw new Error('This thread did not stop with an error.');
+  if (retryableUpdate(thread)) {
+    assertExecution(thread);
+    store.appendMessage(threadId, {role:'user', event:true, auto:true, text:'[Florian pressed "Try again" on the brain update.]'});
+    rerunBrain(threadId);
+    return {thread:store.getThread(threadId)};
+  }
   const last = [...store.readMessages(threadId)].reverse().find((m) => m.role === 'user' && !m.event && !m.auto);
   const about = thread.turnPrompt || (last ? promptFor(threadId, messageText(last), last.files || []) : '');
   if (!about) throw new Error('There is nothing to try again here.');

@@ -81,10 +81,11 @@ export const unseenEntries = (now, seen) => now.filter((k) => !seen.includes(k))
 // Those do not count as made: the entry gets its event thread like any other.
 const oldPrep = (e) => e.type === 'prep' && !/as an event/.test(e.how || '');
 
-export function readCardLog() {
+export function readCardLog({strict = false} = {}) {
   try {
     return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  } catch {
+  } catch (error) {
+    if (strict && error.code !== 'ENOENT') throw error;
     return [];
   }
 }
