@@ -62,7 +62,7 @@ for (const paired of [false, true]) test(paired
   const codeRemote = path.join(root,'code-origin.git'), gitConfig = path.join(root,'fixture.gitconfig');
   const run = (...args) => execFileSync(git,args,{windowsHide:true,stdio:'pipe'});
   const registry = {apps:[{id:'legacy',name:'Athena',repo:'fburgerdev/project-atlas',path:'apps/athena',requires:['test-key'],installs:[]}],
-    connections:[],places:[],...(!paired && {deviceSsh:{b:'flo@hub'}})};
+    connections:[],places:[],...(!paired && {deviceSsh:{b:'flo@hub',pi:'pi'}})};
   {
     const seed = path.join(root, 'seed');
     run('init', '--bare', '-b', 'main', homeRepo);
@@ -244,8 +244,44 @@ for (const paired of [false, true]) test(paired
     assert.equal((await post(stable.b, 'api/trees/gtd', change)).status,403);
     await ready(await post(stable.a, 'api/trees/gtd', change));
   }
-  const moved = await move({ ...body, retry });
-  assert.equal(moved.status, 200, await moved.text());
+  if (paired) {
+    const moved = await move({ ...body, retry });
+    assert.equal(moved.status, 200, await moved.text());
+  } else {
+    // An unreachable SSH alias only blocks Athena when it may host a copy.
+    const snapshot = (await (await fetch(urls.a+'/api/state')).json()).registry;
+    const entry = snapshot.apps.find(app => app.id === 'legacy');
+    const sync = async () => {
+      const result = await fetch(urls.a+'/api/registry',{method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(snapshot)});
+      assert.equal(result.status,200,await result.text());
+    };
+    entry.installs.push({device:'pi',url:'https://pi.test.ts.net/athena/'});
+    await sync();
+    const blocked = await move({...body,retry});
+    assert.equal(blocked.status,409);
+    assert.match((await blocked.json()).error,/pi/);
+    const pending = (await state('a')).records.athena;
+    assert.equal(pending.to,'b');
+    assert.equal(pending.phase,'checking');
+    assert.equal(pending.id,retry);
+    entry.installs.pop();
+    await sync();
+    // An Atlas update restarts the sender and replays its saved transfer.
+    const stopped = once(children[0],'exit');
+    children[0].kill();
+    await stopped;
+    await boot.a();
+    let resumed;
+    for (let i=0;i<200;i++) {
+      resumed = (await state('a')).records.athena;
+      if (resumed.phase === 'away') break;
+      await delay(50);
+    }
+    assert.equal(resumed.phase,'away',JSON.stringify(resumed)+'\n'+serviceLogs.a);
+    assert.equal(resumed.id,retry);
+    assert.equal(resumed.to,'b');
+  }
   const lookup = await (await fetch(urls.a + '/api/discovery/athena')).json();
   assert.equal(lookup.url, paired ? stable.a : 'https://b.test.ts.net:14443/athena/');
   if (!paired) {

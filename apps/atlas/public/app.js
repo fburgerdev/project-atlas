@@ -167,7 +167,7 @@ function handoverStatus(app) {
     return `<div class="row foot" role="status">${esc(text)} ${esc(r.error || '')}
       ${r.phase === 'away' || (r.to === h.device && r.previous)
         ? `<button data-return-app="${esc(name)}" data-transfer="${esc(r.id)}">${r.phase === 'away' ? 'Bring here' : 'Retry return'}</button>`
-        : r.from === h.device ? button('Retry', r.id) : ''}</div>`;
+        : r.from === h.device ? button('Retry to ' + esc(deviceName(r.to)), r.id) : ''}</div>`;
   }
   if (h?.blockers?.[name] || lyra?.error)
     return `<div class="row foot" role="status">${esc(h.blockers[name] || lyra.error)}

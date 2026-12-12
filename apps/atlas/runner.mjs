@@ -422,14 +422,14 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
 
   const transfer = {
     inspect,
-    async verifyStarted(name) {
+    async verifyStarted(name, role = 'Target') {
       const app = apps.get(name);
       const child = app?.child;
       const deadline = Date.now() + 15000;
       while (child && child === app.child && !app.ipcReady && Date.now() < deadline)
         await new Promise(resolve => setTimeout(resolve, 50));
       if (!child || child !== app.child || !app.ipcReady || !(await health(name)))
-        throw new Error('Target app startup was not verified');
+        throw new Error(role + ' app startup was not verified');
     },
     async prepare(name) {
       const state = inspect(name);

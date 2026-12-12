@@ -679,6 +679,10 @@ async function checkTransfer(name, role) {
     throw new Error('This app has no supported local lifecycle');
   if (role === 'source' && !runner.has(name)) throw new Error('App is not managed here');
   await checkConnections(app);
+  // A replay of a saved 'checking' transfer can race the newly spawned
+  // source. Wait for its own ready receipt before inspecting the lifecycle.
+  if (name === 'athena' && role === 'source' && runner.transfer.inspect(name).running)
+    await runner.transfer.verifyStarted(name,'Source');
   if (name === 'athena' && role === 'target') {
     if (runner.transfer.inspect(name).running) throw new Error('Target already runs Athena');
     await runner.transfer.prepare(name);
@@ -705,10 +709,19 @@ async function requestTransfer(id, op, record) {
     }
     if (!address) throw new Error(id + ' did not report a private HTTPS route for ' + record.app +
       '. Verify the target Atlas version, app manifest and Tailscale Serve mapping, then retry.');
-    const installs = registry.apps.find(app => folderOf(app) === record.app)?.installs || [];
-    for (const other of new Set([...peerIds(), ...installs.map(i => i.device)])) {
+    const apps = registry.apps.filter(app => folderOf(app) === record.app);
+    const installs = apps.flatMap(app => (app.installs || []).map(i => i.device));
+    // SSH aliases also cover machines used only for deployment. Check paired
+    // Atlas peers and every device with evidence of a possible Athena copy.
+    const others = record.app === 'athena'
+      ? [...httpPeers(), ...directorPeers, ...peerIds().filter(peer => peerServices[peer]?.athena ||
+          rememberedInstalls.get(peer)?.some(([,row]) => apps.some(app => app.id === row.app.id)))]
+      : peerIds();
+    for (const other of new Set([...others, ...installs])) {
       if (other === here || other === id) continue;
-      const state = await requestTransfer(other, 'idle', {app:record.app});
+      let state;
+      try { state = await requestTransfer(other, 'idle', {app:record.app}); }
+      catch (error) { throw new Error('Could not check for another copy on ' + other + '. ' + error.message); }
       if (state.idle !== true) throw new Error('Another copy or handover exists on ' + other);
     }
   }

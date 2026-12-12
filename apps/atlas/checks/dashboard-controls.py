@@ -17,6 +17,7 @@ state = {"registry": {"apps": [app, fresh], "connections": [], "places": []},
          "live": {"selfDevice": "laptop", "devices": [], "handovers": handovers}}
 installs = []
 prepared = []
+moves = []
 
 
 def respond(route):
@@ -27,6 +28,9 @@ def respond(route):
         installs.append(route.request.post_data_json)
     if path == "/owner":
         return route.fulfill(content_type="text/html", body="<title>Owner</title>")
+    if path == "/api/handovers/move":
+        moves.append(route.request.post_data_json)
+        return route.fulfill(json={"ok": True})
     if path == "/api/handovers/prepare-peer":
         prepared.append(route.request.post_data_json)
         return route.fulfill(json={"ok": True})
@@ -91,5 +95,15 @@ with sync_playwright() as pw:
     handovers["owners"]["lyra"] = handovers["lyra"]["owner"] = "pi"
     page.reload(wait_until="networkidle")
     expect(card).to_contain_text("Installed on laptop · Standby")
+    state["registry"]["deviceNames"] = {"hub": "Hub", "laptop": "Laptop"}
+    state["registry"]["apps"].append({"id": "athena", "path": "apps/athena", "name": "Athena",
+                                      "installs": [{"device": "laptop"}]})
+    handovers["peers"] = ["pi", "hub"]
+    handovers["records"]["athena"] = {"id": "saved", "from": "laptop", "to": "hub",
+                                       "phase": "checking", "error": "Cannot reach Atlas through trusted SSH on pi"}
+    page.reload(wait_until="networkidle")
+    with page.expect_response(origin + "/api/handovers/move"):
+        page.get_by_role("button", name="Retry to Hub", exact=True).tap()
+    assert moves == [{"app": "athena", "target": "hub", "retry": "saved"}]
     browser.close()
     print("Dashboard touch, keyboard, owner navigation and two install submissions passed.")
