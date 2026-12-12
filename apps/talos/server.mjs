@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { privateRequest } from '../atlas/client/private-request.mjs';
 
 const assets = new Map([
-  ['/', ['public/inspector.html', 'text/html; charset=utf-8']],
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/inspector', ['public/inspector.html', 'text/html; charset=utf-8']],
   ['/dashboard', ['public/index.html', 'text/html; charset=utf-8']],
   ['/inspector-page.js', ['public/inspector-page.js', 'text/javascript']],
   ['/inspector-page.css', ['public/inspector-page.css', 'text/css']],
@@ -70,6 +71,9 @@ export function createServer({ hestia = process.env.TALOS_HESTIA_URL || 'http://
         if (asset) {
           const bytes = await readFile(new URL(asset[0], import.meta.url));
           res.writeHead(200, { 'Content-Type': asset[1] });
+          // Hestia also serves index.html directly for its embedded plan links.
+          if (asset[0] === 'public/index.html') return res.end(bytes.toString('utf8').replace('</head>',
+            '<script defer src="/packages/lib-ui/view-switch.js"></script></head>'));
           return res.end(bytes);
         }
       }

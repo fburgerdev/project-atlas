@@ -1,6 +1,5 @@
 import {mountInspector} from '/packages/lib-ui/inspector.js';
-if (location.hash) location.replace('/index.html'+location.hash);
-else mountInspector(document.querySelector('#inspector'));
+mountInspector(document.querySelector('#inspector'));
 
 const results = document.querySelector('#results');
 let search;
