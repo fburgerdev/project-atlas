@@ -44,7 +44,7 @@ for (const [app, description] of Object.entries(descriptions)) {
     }
     const child = spawn(process.execPath, [entries[app] || 'server.mjs'], {
       cwd: new URL('../../' + app + '/', import.meta.url), windowsHide: true,
-      env: { ...process.env, PORT: port, ATLAS_PORT: port, APP_AI_PORT: port, APP_AI_FAKE: '1',
+      env: { ...process.env, PORT: port, ATLAS_PORT: port, APP_AI_PORT: port, APP_AI_FAKE: '1', ATLAS_MANAGED_HESTIA:'1',
         APP_AI_BRAIN_REPO: path.join(data, 'empty.git'), APP_AI_DATA_REPO: '', APP_AI_DATA: data,
         ATLAS_URL:'off', ATLAS_DATA: data, ATLAS_DATA_HOME: '', ATLAS_RUN: '',
         ATLAS_APP_DATA:data, AGORA_DATA:data, TALOS_DATA:data, CHRONOS_DATA:data, MNEMO_DATA:data,

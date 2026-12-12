@@ -36,3 +36,44 @@ export async function hestiaHandover({config, device, devices, request = fetch})
     },
   };
 }
+
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { assertPortFree } from './transfer-lifecycle.mjs';
+
+// Prove the loopback process reads the very profile we are about to
+// snapshot. Never kill a process based on a port number or a saved PID.
+export async function desktopHestia(dir, port, stop) {
+  const marker = dir + '.atlas-managed';
+  let receipt;
+  if (stop) {
+    try { receipt = JSON.parse(await fs.readFile(marker,'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (receipt && receipt.stop !== stop) throw Error('Hestia is already managed');
+  }
+  if (!receipt) {
+    const challenge = randomUUID(), proof = randomUUID();
+    const file = dir + '.atlas-request-' + challenge;
+    await fs.writeFile(file,proof,{flag:'wx',mode:0o600});
+    try {
+      const result = await fetch('http://127.0.0.1:' + port + '/api/atlas-handover',{
+        method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+        signal:AbortSignal.timeout(5000),body:JSON.stringify({challenge,stop}),
+      }).catch(() => null);
+      const body = await result?.json().catch(() => null);
+      if (result?.status === 409 && body?.error) throw Error(body.error);
+      if (!result?.ok || body?.proof !== proof) throw Error('Update and restart Hestia on this device before handing it over');
+      if (!stop) return;
+      receipt = JSON.parse(await fs.readFile(marker,'utf8'));
+      if (receipt.stop !== stop || receipt.pid !== body.pid) throw Error('Hestia stop receipt mismatch');
+    } finally { await fs.unlink(file); }
+  }
+  if (!Number.isSafeInteger(receipt.pid) || receipt.pid <= 0) throw Error('Invalid Hestia stop receipt');
+  for (let i=0; i<100; i++) {
+    try { process.kill(receipt.pid,0); }
+    catch (error) { if (error.code === 'ESRCH') return assertPortFree(port); throw error; }
+    await delay(50);
+  }
+  throw Error('Waiting for Hestia to exit');
+}

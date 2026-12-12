@@ -1,11 +1,11 @@
-import { supportsTransferData } from './transfer-contracts.mjs';
+import { contractFor, supportsTransferData } from './transfer-contracts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 // Encrypted transfer branches carry live app data. Once paired,
 // the runtime must not write into either director checkpoint checkout.
 export function appRuntimeFolder(atlasDir, name, dataFor, {seed = true} = {}) {
-  if (!supportsTransferData(name) || !fs.existsSync(path.join(atlasDir, 'director-paired'))) return dataFor(name);
+  if (!supportsTransferData(name) || contractFor(name).privateProfile || !fs.existsSync(path.join(atlasDir, 'director-paired'))) return dataFor(name);
   const parent = path.join(atlasDir, 'paired-apps');
   const dest = path.join(parent, name);
   if (fs.existsSync(dest)) return dest;

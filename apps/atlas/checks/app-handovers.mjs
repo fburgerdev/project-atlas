@@ -18,7 +18,7 @@ import { transferApps, lifecycleFor } from '../transfer-contracts.mjs';
 const repo = fileURLToPath(new URL('../../../',import.meta.url));
 test('each shared HTTP server moves between two real runners and back', {timeout:180000}, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'atlas-roundtrip-'));
-  const apps = transferApps.filter(name => lifecycleFor(name) === 'http-ipc-v1');
+  const apps = transferApps.filter(name => ['http-ipc-v1','hestia-ipc-v1'].includes(lifecycleFor(name)));
   const runners = {}, nodes = {};
   t.after(async () => {
     await Promise.all(Object.values(runners).map(runner => runner.stopAll()));
@@ -48,7 +48,8 @@ test('each shared HTTP server moves between two real runners and back', {timeout
     const runner = runners[id] = createRunner({repo, ports, brain, dataFor, logDir:dir,
       names:id === 'laptop' ? [...apps] : [], stateFile:path.join(dir,'timers.json'),
       launchAllowed:name => nodes[id].permitsRun(name) || activating.has(name),
-      runtimeEnv:() => ({HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,ATLAS_URL:'off',HERMES_NO_SYNC:'1',
+      runtimeEnv:() => ({APP_AI_FAKE:'1',APP_AI_BRAIN_REPO:path.join(dir,'empty.git'),APP_AI_DATA_REPO:'',
+        HOME:dir,USERPROFILE:dir,LOCALAPPDATA:dir,ATLAS_URL:'off',HERMES_NO_SYNC:'1',
         KTESIOS_DATA:path.join(dir,'private'),MNEMO_DATA:path.join(dir,'reader'),
         CHRONOS_KEY_FILE:path.join(dir,'chronos.key'),MNEMO_PORT:''})});
     const data = createTransferData({repo:remote, stateDir:path.join(dir,'transfer'),dataFor,secrets});

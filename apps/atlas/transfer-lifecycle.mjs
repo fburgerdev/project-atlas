@@ -11,7 +11,10 @@ export function transferReason(name, manifest, env = process.env, nodeVersion = 
   const label = manifest?.name || name;
   if (name === 'lyra' || name === 'ktesios') {
     const [major, minor] = nodeVersion.split('.').map(Number);
-    if (!(major > 22 || (major === 22 && minor >= 13))) return label + ' requires Node 22.13 or later with node:sqlite';
+    const sqlite = major > 22 || (major === 22 && minor >= 13);
+    const linuxLock = name === 'ktesios' && major >= 20 && process.platform === 'linux' && fs.existsSync('/usr/bin/flock');
+    if (!sqlite && !linuxLock) return label + ' requires Node 22.13 or later with node:sqlite' +
+      (name === 'ktesios' && process.platform === 'linux' ? ' or Node 20+ with /usr/bin/flock' : '') + '. Found Node ' + nodeVersion;
   }
   if (manifest?.transfer?.lifecycle !== lifecycleFor(name) || manifest.transfer.data !== 'apps/' + name ||
       manifest.local?.dataEnv !== contract.dataEnv ||

@@ -54,6 +54,11 @@ for (const paired of [false, true]) test(paired
   if (process.platform !== 'win32') await fs.symlink(git, path.join(bin, 'git'));
   const trust = randomBytes(32).toString('hex');
   const urls = { a: 'http://127.0.0.1:' + await port(), b: 'http://127.0.0.1:' + await port() };
+  // Full checkout runs also exercise the external desktop -> managed runner transition.
+  const hestia = !paired && await fs.access(path.join(rootDir,'apps/hestia/node_modules/express')).then(() => true,() => false);
+  const files = {a:await port(),b:await port()};
+  const inbox = {a:await port(),b:await port()};
+  const profile = path.join(root,'a','app-ai');
   const calendars = { a: await port(), b: await port() };
   const services = { a: await port(), b: await port() };
   const homeRepo = path.join(root, 'home.git');
@@ -65,6 +70,9 @@ for (const paired of [false, true]) test(paired
   const registry = {apps:[{id:'legacy',name:'Athena',repo:'fburgerdev/project-atlas',path:'apps/athena',requires:['test-key'],installs:[]},
     {id:'chronos',name:'Chronos',repo:'fburgerdev/project-atlas',path:'apps/chronos',requires:[],installs:[]}],
     connections:[],places:[],...(!paired && {deviceSsh:{b:'flo@hub',pi:'pi'}})};
+  if (!paired) registry.apps.push({id:'ktesios',name:'Ktesios',repo:'fburgerdev/project-atlas',path:'apps/ktesios',requires:[],installs:[]});
+  if (hestia) registry.apps.push({id:'dot',name:'Hestia',repo:'fburgerdev/project-atlas',path:'apps/hestia',
+    requires:['llm','git'],installs:[{device:'pi',url:'https://pi.test.ts.net/'}]});
   {
     const seed = path.join(root, 'seed');
     run('init', '--bare', '-b', 'main', homeRepo);
@@ -87,6 +95,21 @@ for (const paired of [false, true]) test(paired
     const repo = path.join(dir, 'code');
     for (const rel of ['apps/athena', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
+    if (!paired) {
+      for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
+        await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true});
+      const file = path.join(repo,'apps/ktesios/atlas.json');
+      await fs.writeFile(file,JSON.stringify({...JSON.parse(await fs.readFile(file)),port:files[id]}));
+    }
+    if (hestia) {
+      for (const rel of ['apps/talos','apps/mnemo/lib'])
+        await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true});
+      const folder = path.join(repo,'apps/hestia');
+      const file = path.join(folder,'atlas.json');
+      await fs.cp(path.join(rootDir,'apps/hestia'),folder,{recursive:true,
+        filter:f => !['test','node_modules'].includes(path.basename(f))});
+      await fs.writeFile(file,JSON.stringify({...JSON.parse(await fs.readFile(file)),port:inbox[id]}));
+    }
     const calendarPath = path.join(repo, 'apps/chronos/atlas.json');
     await fs.writeFile(calendarPath,JSON.stringify({...JSON.parse(await fs.readFile(calendarPath)), port:calendars[id]}));
     const mf = path.join(repo, 'apps/athena/atlas.json');
@@ -106,12 +129,13 @@ for (const paired of [false, true]) test(paired
       run('-C',repo,'-c','user.name=Atlas','-c','user.email=atlas@localhost','commit','-m','fixture runtime');
       run('-C',repo,'push',codeRemote,'main');
       run('-C',repo,'remote','add','origin',codeUrl);
-    } else await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena','chronos'] : [],
+    } else await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ repo, run: id === 'a' ? ['athena','chronos',...(paired ? [] : ['ktesios'])] : [],
       handoverRepo: remote, handoverDevice: id,
       ...(paired && { dataHome: homeRepo, director: { device: id, initialDirector: 'a', peers: [peer], appOwners: { athena: 'a', chronos:'a' } } }),
       ...(!paired ? {handoverRepo:transferUrl,dataHome:sharedUrl} : {handoverPeers: {
         [peer]:{url:urls[peer],tokenEnv:'ATLAS_HANDOVER_PAIR',services:{chronos:'http://127.0.0.1:'+calendars[peer]+'/',athena:'http://127.0.0.1:'+services[peer]+'/'}}}}),
     }));
+    if (hestia) await fs.symlink(path.join(rootDir,'apps/hestia/node_modules'),path.join(repo,'apps/hestia/node_modules'),'junction');
     const service = paired || fresh ? await directorServiceFixture(dir,fresh ? path.join(repo,'apps','atlas') : undefined) : {env:{}};
     const childPath = process.platform === 'win32' ? path.dirname(git)
       : [path.join(dir, 'service-bin'), bin].join(path.delimiter);
@@ -119,7 +143,7 @@ for (const paired of [false, true]) test(paired
       const child = fork(entry, [], { windowsHide: true, silent: true,
         execArgv: paired ? [] : ['--import',new URL('./fixtures/setup-transport.mjs',import.meta.url).href],
         env: { SystemRoot: process.env.SystemRoot || '', ...service.env, PATH: childPath,
-          HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
+          APP_AI_FAKE:'1',HOME: dir, LOCALAPPDATA: dir, ATLAS_DATA: dir, ATLAS_PORT: new URL(urls[id]).port, ATLAS_HANDOVER_PAIR: trust,
           ATLAS_FIXTURE_REAL_GIT:'1',SELF:id,OTHER:peer,OTHER_DATA:path.join(root,peer),
           ...(!paired && {GIT_CONFIG_GLOBAL:gitConfig, GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file',
             ...(id === 'a' && {FIXTURE_SSH_TARGET:'flo@hub'})}),
@@ -334,6 +358,7 @@ for (const paired of [false, true]) test(paired
   const source = await state('a');
   assert.ok(source.eligible.includes('chronos'), JSON.stringify(source.blockers));
   assert.deepEqual(source.apps.chronos.peers, ['b']);
+  if (!paired) await fs.writeFile(path.join(root,'b','fixture-deny-serve'),'');
   const calendar = paired
     ? await ready(await post(urls.b, '/api/handovers/move', {app:'chronos', acquire:'a'}, {Origin:urls.b}))
     : await ready(await move({app:'chronos', target:'b'}));
@@ -342,8 +367,64 @@ for (const paired of [false, true]) test(paired
   assert.equal((await state('b')).records.athena.phase, 'here');
   await ready(await fetch('http://127.0.0.1:'+calendars.b+'/api/health'));
   await assert.rejects(fetch('http://127.0.0.1:'+calendars.a+'/api/health'));
+  if (!paired) {
+    const refreshed = await ready(await fetch(urls.a+'/api/state?refresh=1'));
+    const address = refreshed.live.handovers.services.b.chronos;
+    assert.match(address,/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    assert.equal((await ready(await fetch(address+'api/health'))).app,'chronos');
+    assert.equal((await fetch(address)).status,200);
+    assert.equal((await fetch(address+'api/health',{headers:{Origin:'https://other.invalid'}})).status,403);
+    assert.equal((await post(urls.b,'/api/handovers/peer/relay',{})).status,403);
+  }
   await ready(await move({app:'chronos',bringBack:calendar.id}));
   assert.equal((await state('a')).records.chronos.phase,'here');
+  if (!paired) {
+    const body = {app:'ktesios',target:'b'};
+    if (process.platform === 'linux') {
+      const file = path.join(root,'b','systemd/user/app-ktesios.service');
+      await fs.mkdir(path.dirname(file),{recursive:true});
+      await fs.writeFile(file,'');
+      assert.match((await (await move(body)).json()).error,/independent systemd service/);
+      await fs.unlink(file);
+      body.retry = (await state('a')).records.ktesios.id;
+    }
+    const moved = await ready(await move(body));
+    const address = (await state('a')).services.b.ktesios;
+    assert.equal((await ready(await fetch(address+'api/files'))).available,false);
+    assert.equal((await fetch(address,{headers:{'tailscale-user-login':'spoof'}})).status,403);
+    await ready(await move({app:'ktesios',bringBack:moved.id}));
+  }
+  if (hestia) {
+    await fs.mkdir(profile,{recursive:true});
+    await fs.writeFile(path.join(profile,'config.json'),JSON.stringify({dataRepo:'',port:inbox.a}));
+    await fs.writeFile(path.join(profile,'scratchpad.md'),'fixture conversation');
+    const launch = () => fork(path.join(rootDir,'apps/hestia/server/index.js'),[],{silent:true,env:{
+      ...process.env,HOME:path.dirname(profile),APP_AI_FAKE:'1',APP_AI_BRAIN_REPO:path.join(root,'empty.git'),
+      APP_AI_DATA:profile,APP_AI_PORT:String(inbox.a),APP_AI_DATA_REPO:''}});
+    const desktop = launch();
+    children.push(desktop);
+    const local = 'http://127.0.0.1:'+inbox.a;
+    for (let i=0;i<100 && !await fetch(local+'/api/health').catch(() => null);i++) await delay(50);
+    assert.equal((await post(local,'/api/atlas-handover',{}, {Origin:local})).status,403);
+    const available = await state('a');
+    assert.ok(available.eligible.includes('hestia'));
+    assert.deepEqual(available.apps.hestia.peers,['b']);
+    const response = await move({app:'hestia',target:'b'});
+    if (!response.ok) t.diagnostic(await fs.readFile(path.join(root,'b','logs','hestia.log'),'utf8').catch(()=>''));
+    const moved = await ready(response);
+    assert.equal(desktop.exitCode,0);
+    const remoteProfile = path.join(root,'b','apps','hestia');
+    assert.equal(await fs.readFile(path.join(remoteProfile,'scratchpad.md'),'utf8'),'fixture conversation');
+    const route = (await state('a')).services.b.hestia;
+    assert.ok((await ready(await fetch(route+'api/health'))).ok);
+    assert.equal((await post(route,'api/atlas-handover',{}, {Origin:new URL(route).origin})).status,403);
+    const duplicate = launch();
+    children.push(duplicate);
+    assert.equal((await once(duplicate,'exit'))[0],0);
+    await ready(await move({app:'hestia',bringBack:moved.id}));
+    assert.ok((await ready(await fetch(local+'/api/health'))).ok);
+    assert.equal((await fetch(route+'api/health')).ok,false);
+  }
   const returned = await move({ app: 'athena', bringBack: retry });
   assert.equal(returned.status, 200, await returned.text());
   assert.equal((await state('a')).records.athena.phase, 'here');

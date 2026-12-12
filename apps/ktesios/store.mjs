@@ -1,7 +1,43 @@
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
+import { constants, existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+
+const flock = process.platform === 'linux' && existsSync('/usr/bin/flock')
+const { DatabaseSync } = await import('node:sqlite').catch(error => {
+  if (!flock || error.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error
+  return {}
+})
+
+// Linux runners can have different Node versions. All use the same OS
+// lock. flock(1) takes it on the inherited descriptor, so it remains held
+// by this process until close, even after the helper exits. Keep the SQLite
+// lock as well where available for compatibility with existing writers.
+async function writerLock(dir, lockPath) {
+  let handle, db
+  async function close() {
+    try { db?.close() } finally { await handle?.close() }
+  }
+  try {
+    if (flock) {
+      handle = await fs.open(path.join(dir,'writer.lock'), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
+      if (!(await handle.stat()).isFile()) throw Error('Invalid writer lock')
+      const child = spawn('/usr/bin/flock',['-w','10','3'],{stdio:['ignore','ignore','ignore',handle.fd]})
+      const [code] = await once(child,'exit')
+      if (code !== 0) throw Error('Ktesios writer lock unavailable')
+    }
+    if (DatabaseSync) {
+      db = new DatabaseSync(lockPath)
+      db.exec('PRAGMA busy_timeout=10000; BEGIN IMMEDIATE')
+    }
+    return close
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
 
 const marker = '.ktesios-root'
 const queues = new Map()
@@ -268,16 +304,14 @@ export async function openStore(dataDir) {
         const lockPath = path.join(dir, 'writer.sqlite')
         const lockStat = await stat(lockPath)
         if (lockStat && !lockStat.isFile()) throw Error('Invalid writer lock')
-        // SQLite's OS lock releases on process exit, including an unclean exit.
-        const lock = new DatabaseSync(lockPath)
+        const release = await writerLock(dir,lockPath)
         try {
-          lock.exec('PRAGMA busy_timeout=10000; BEGIN IMMEDIATE')
           const s = await stat(catalogue)
           if (s && !s.isFile()) throw Error('Invalid catalogue')
           state = s ? JSON.parse(await fs.readFile(catalogue, 'utf8')) :
             { folder: null, files: [], dirs: {} }
           return await fn(...args)
-        } finally { lock.close() }
+        } finally { await release() }
       })
       const tail = pending.catch(() => {})
       queues.set(dir, tail)

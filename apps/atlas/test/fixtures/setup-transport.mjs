@@ -16,12 +16,16 @@ cp.execFile = (bin,args,options,callback) => {
   if (bin === 'tailscale') {
     let value;
     if (args[0] === 'status') {
-      const peer = id => ({HostName:id,DNSName:dns(id)+'.',Online:true});
-      value = {BackendState:'Running',Self:peer(SELF),Peer:{other:peer(OTHER)}};
+      const peer = id => ({HostName:id,DNSName:dns(id)+'.',Online:true,UserID:1});
+      value = {BackendState:'Running',Self:peer(SELF),User:{1:{LoginName:'owner@example.test'}},Peer:{other:peer(OTHER)}};
     } else {
       const file = path.join(ATLAS_DATA,'fixture-serve.json');
       value = JSON.parse(fs.readFileSync(file));
       if (args[1] !== 'status') {
+        if (fs.existsSync(path.join(ATLAS_DATA,'fixture-deny-serve'))) {
+          queueMicrotask(() => callback(Error('Permission denied'),'','Permission denied. Use sudo'));
+          return;
+        }
         const port = Number(args[2].split('=')[1]);
         if (value.TCP[port]) throw Error('Existing fixture route overwritten');
         value.TCP[port] = {HTTPS:true};
@@ -66,7 +70,8 @@ globalThis.fetch = (input,init) => {
     const handlers = status.Web[url.hostname+':'+(url.port || 443)]?.Handlers || {};
     const mount = Object.keys(handlers).filter(key => url.pathname.startsWith(key)).sort((a,b) => b.length-a.length)[0];
     if (!mount) return Promise.resolve(new Response('Other service',{status:404}));
-    return request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,'')+url.search,handlers[mount].Proxy),init);
+    return request(new URL('/'+url.pathname.slice(mount.length).replace(/^\//,'')+url.search,handlers[mount].Proxy),{...init,
+      headers:{...init?.headers,'tailscale-user-login':'owner@example.test'}});
   }
   if (!['localhost','127.0.0.1'].includes(url.hostname)) throw Error('External fixture request');
   return request(input,init);

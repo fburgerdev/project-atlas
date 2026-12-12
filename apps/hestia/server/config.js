@@ -264,6 +264,11 @@ export function loadConfig() {
   if (process.env.APP_AI_BRAIN_REPO) config.brainRepo = process.env.APP_AI_BRAIN_REPO;
   if (process.env.APP_AI_DATA_REPO !== undefined) config.dataRepo = process.env.APP_AI_DATA_REPO;
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
+  if (process.env.ATLAS_MANAGED_HESTIA === '1' && process.send) {
+    config.selfUpdate = false;
+    config.dataRepo = '';
+    config.remote = '';
+  }
   if (process.env.ATLAS_INSTANCE) {
     config.selfUpdate = false;
     config.repair = {auto:false,autoMerge:false};

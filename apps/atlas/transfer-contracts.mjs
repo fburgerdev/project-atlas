@@ -10,6 +10,13 @@ const contracts = new Map([
   ['deadalus', { loginEnv:'DAEDALUS_OWNER_LOGIN', files:/^((consumer|echo-publication|threads)\.json|Artifacts\/(?:[^/]+\/)*[^/]+\.md)$/,
     directories:/^Artifacts(?:\/[^/]+)*$/ }],
   ['dio', {}],
+  // The externally installed inbox owns a mixed private directory. Only
+  // its portable conversation records and text artifacts are in scope.
+  ['hestia', { lifecycle:'hestia-ipc-v1', dataEnv:'APP_AI_DATA', entry:'server/index.js',
+    privateProfile:true, maxBytes:128 << 20,
+    files:/^((?:state|hermes-inbox(?:-other|-gmail-[a-f0-9]+)?|repairs|someday-labels)\.json|(?:plan|usage)\.jsonl|scratchpad\.md|athena-waiting-active|chronos-origin|threads\/[^/]+\/(?:(?:thread|artifacts)\.json|messages\.jsonl|(?:artifacts|versions)\/[^/]+\.(?:md|html|svg|txt|rtf|json))|(?:cards|drafts|reports|queue|talos|codekit-data)\/[^/]+\.(?:jsonl?|md)|(?:extractions|project-files)\/[^/]+\/[^/]+\.(?:json|md|html|svg|txt))$/,
+    directories:/^(threads(?:\/[^/]+(?:\/(artifacts|versions))?)?|cards|drafts|reports|queue|talos|codekit-data|(?:extractions|project-files)(?:\/[^/]+)?)$/,
+    note:'Move conversations and text artifacts when Hestia is idle. Sign-ins, uploads, media and working copies stay on each device.' }],
   ['hermes', { dataEnv:'HERMES_DATA',
     files:/^(consumer|items|messages|contacts|contact-corrections|inbox-feed\/\d+)\.json$/,
     directories:/^inbox-feed$/, localFiles:/^(tokens\.css|whatsapp\.on)$/, localDirectory:'whatsapp-auth',

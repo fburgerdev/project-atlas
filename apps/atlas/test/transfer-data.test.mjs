@@ -71,7 +71,7 @@ test('refuses divergent destination data, secret files and unsupported apps', as
   assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), '{"b":1}');
   await fs.writeFile(path.join(a.dir, '.env'), 'local=yes');
   await assert.rejects(a.preflight('athena'), /storage layout/);
-  await assert.rejects(a.preflight('hestia'), /Unsupported/);
+  await assert.rejects(a.preflight('odysseus'), /Unsupported/);
 });
 
 test('real age round trip with a disposable identity', async t => {
@@ -130,4 +130,27 @@ test('portable files round trip by contract, leaving device-local data in place'
   await assert.rejects(a.preflight('deadalus'),/storage layout/);
   await put(a,'hermes','passwords.json','{}');
   await assert.rejects(a.preflight('hermes'),/storage layout/);
+});
+
+test('Hestia transfers conversations without moving credentials or overwriting uploads', async t => {
+  const {a,b} = await setup(t);
+  const dir = device => path.join(device.dir,'..','hestia');
+  for (const device of [a,b]) {
+    const home = dir(device);
+    await fs.mkdir(path.join(home,'threads','example','uploads'),{recursive:true});
+    await fs.writeFile(path.join(home,'config.json'),device === a ? 'source' : 'target');
+  }
+  const thread = path.join('threads','example');
+  await fs.writeFile(path.join(dir(a),thread,'messages.jsonl'),'{"text":"🔎"}\n'.repeat(10000));
+  await fs.writeFile(path.join(dir(a),thread,'uploads','private.md'),'private');
+  await fs.writeFile(path.join(dir(a),'google-token.json'),'private');
+  const first = await a.publish('hestia',(await a.preflight('hestia')).revision);
+  await b.preflight('hestia',{role:'target'});
+  await b.receive('hestia',first.revision);
+  assert.equal(await fs.readFile(path.join(dir(b),thread,'messages.jsonl'),'utf8'),'{"text":"🔎"}\n'.repeat(10000));
+  assert.equal(await fs.readFile(path.join(dir(b),'config.json'),'utf8'),'target');
+  for (const file of ['google-token.json',path.join(thread,'uploads','private.md')])
+    await assert.rejects(fs.access(path.join(dir(b),file)),{code:'ENOENT'});
+  await fs.writeFile(path.join(dir(a),thread,'thread.json'),'{}');
+  await assert.rejects(a.preflight('hestia',{role:'target'}),/local changes/);
 });

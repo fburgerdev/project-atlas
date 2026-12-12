@@ -1,5 +1,13 @@
 {
   "atlas": 1,
   "name": "Hestia",
-  "about": "Everyday workflow"
+  "about": "Everyday workflow",
+  "port": 4317,
+  "health": "/api/health",
+  "transfer": { "lifecycle": "hestia-ipc-v1", "data": "apps/hestia" },
+  "local": {
+    "start": ["node", "server/index.js"],
+    "dataEnv": "APP_AI_DATA",
+    "env": { "APP_AI_PORT": "{port}", "ATLAS_MANAGED_HESTIA": "1" }
+  }
 }

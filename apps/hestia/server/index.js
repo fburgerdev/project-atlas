@@ -1,3 +1,4 @@
+import { atlasControl } from './atlas-control.js';
 import * as gtd from './gtd.js';
 // The local server: serves the interface and the API it talks to.
 // Bound to this computer only (127.0.0.1); nothing here is reachable from outside.
@@ -96,6 +97,8 @@ datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueu
 
 const app = express();
 app.disable('x-powered-by');
+const atlasReady = atlasControl({ app, config, json:express.json({limit:'1kb'}),
+  busy:() => isBusy(), server:() => server });
 
 // ---------- only this computer's own browser may talk to the API ----------
 //
@@ -105,7 +108,7 @@ app.disable('x-powered-by');
 // send without asking permission first, and permission is never given).
 const localHosts = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`]);
 const allowedHosts = new Set([...localHosts, ...(config.allowedHosts || []).map((h) => String(h).toLowerCase())]);
-const isLocal = (req) => localHosts.has(req.headers.host || '');
+const isLocal = (req) => !req.headers.forwarded && localHosts.has(req.headers.host || '');
 
 // Twilio's "a call is coming in". It arrives from the internet, so it is checked on its
 // own terms (Twilio's signature and your phone number) instead of by address.
@@ -1376,6 +1379,7 @@ try {
   if (wantsOpen) await openBrowser();
   process.exit(0);
 }
+atlasReady();
 log(`app-ai is running at ${url}  (data: ${DATA_DIR}${config.fake ? ', stand-in Claude' : ''})`);
 if (wantsOpen) openBrowser();
 brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.events.emit('brain', extraction.extractionStatus()))

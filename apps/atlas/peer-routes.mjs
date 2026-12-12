@@ -93,7 +93,7 @@ export async function publishService(run, dns, name, localPort) {
     if (/permission|access denied|must be root|operation not permitted|administrator|sudo/i.test(result.err || '')) {
       const command = 'tailscale ' + args.join(' ');
       const step = process.platform === 'win32' ? 'in an administrator terminal run ' + command : 'run sudo ' + command;
-      throw new Error('On ' + dns + ', check that HTTPS port ' + port + ' is still free in tailscale serve status, then ' + step + ' and retry setup.');
+      throw Object.assign(new Error('On ' + dns + ', check that HTTPS port ' + port + ' is still free in tailscale serve status, then ' + step + ' and retry setup.'), {code:'SERVE_PERMISSION'});
     }
     throw new Error('Cannot publish the private Tailscale Serve route for ' + name + ' on ' + dns);
   }

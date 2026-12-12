@@ -89,7 +89,6 @@ function commandLine(pid) {
 export function localAppManifest(repo, name, ports) {
   const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'apps', name, 'atlas.json'), 'utf8'));
   if (!ports) return manifest;
-  if (name === 'hestia') manifest.local = {start:['node','server/index.js'], env:{APP_AI_PORT:'{port}'}};
   if (manifest.local?.start && !Number.isInteger(ports[name])) throw Error('Missing instance port for ' + name);
   return {...manifest, port:ports[name]};
 }
