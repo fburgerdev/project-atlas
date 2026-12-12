@@ -160,10 +160,6 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       for (const id of ['a','b']) {
         const journal = JSON.parse(await fs.readFile(path.join(root,id,'lyra-peer.json')));
         assert.equal(journal.adoptionIntent.snapshot,original.snapshot);
-      assert.equal(journal.adoptionSource,legacy);
-      const stale = path.join(root,'a','previous-library');
-      const previous = inspectLyraLibrary(stale);
-      assert.notEqual(previous.snapshot,original.snapshot);
         assert.equal(journal.owner,'a');
       }
       assert.equal((await fetch(services.a+'/api/health')).status,200);
@@ -188,6 +184,10 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       await fs.access(path.join(root,'a','fixture-standalone-stopped'));
       const journal = JSON.parse(await fs.readFile(path.join(root,'a','lyra-peer.json')));
       assert.equal(journal.prepared,false);
+      assert.equal(journal.adoptionSource,legacy);
+      const stale = path.join(root,'a','previous-library');
+      const previous = inspectLyraLibrary(stale);
+      assert.notEqual(previous.snapshot,original.snapshot);
       assert.equal(journal.adoptionIntent.snapshot,original.snapshot);
       assert.deepEqual(inspectLyraLibrary(legacy),original);
       const exited = once(children[0],'exit');
