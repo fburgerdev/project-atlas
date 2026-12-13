@@ -41,8 +41,14 @@ export function consumer(app, directory, run, now = Date.now) {
 
 export function followEcho(app, directory, apply, { replay = false, finish, remove } = {}) {
   const atlas = process.env.ATLAS_URL || 'http://127.0.0.1:' + (process.env.ATLAS_PORT || 4700);
+  // Draining a large diff can take longer than a deployment. Stop reads,
+  // let an active write settle, and retry incomplete passes from the last
+  // committed revision. Never return a partial revision to consumer().
+  const stop = new AbortController();
   async function get(route) {
-    const response = await fetch(new URL('/api/echo/' + route,atlas), {redirect:'error',signal:AbortSignal.timeout(30000)});
+    stop.signal.throwIfAborted();
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]);
+    const response = await fetch(new URL('/api/echo/' + route,atlas), {redirect:'error',signal});
     if (!response.ok) throw Error('Echo HTTP ' + response.status);
     return response.json();
   }
@@ -57,6 +63,7 @@ export function followEcho(app, directory, apply, { replay = false, finish, remo
       const page = await get('diff?' + query);
       if (page.to !== revision || page.from !== (from || null)) throw Error('Echo revision changed');
       for (const {record,op} of page.changes) {
+        stop.signal.throwIfAborted();
         if (!sources.includes(record.source)) continue;
         if (op === 'delete') await remove?.(record);
         else await apply(record);
@@ -68,11 +75,13 @@ export function followEcho(app, directory, apply, { replay = false, finish, remo
     return revision;
   });
   let running;
-  const poll = () => running = tick().catch(error => console.warn(app + ' consumer:',error.message));
+  const poll = () => running = tick().catch(error => {
+    if (error !== stop.signal.reason) console.warn(app + ' consumer:',error.message);
+  });
   if (atlas !== 'off') {
     poll();
     const timer = setInterval(poll,30000).unref();
-    return () => { clearInterval(timer); return running; };
+    return () => { clearInterval(timer); stop.abort(); return running; };
   }
   return () => {};
 }
