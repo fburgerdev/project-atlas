@@ -41,7 +41,7 @@ The [director coordinator](../../apps/atlas/director.mjs) records the current ow
 
 The [peer transport](../../apps/atlas/director-transport.mjs) authenticates director control requests. Each device keeps its own journal outside the replicated data home so restoring application data cannot roll back its fence.
 
-[Hestia's lease client](../../apps/hestia/server/atlaslease.js) remembers pairing in a device-local `director-paired` file next to Atlas's configuration. A paired Hestia checks live director authority and lease ownership for repository work, including after a disconnected restart.
+[Hestia's lease client](../../apps/hestia/server/atlaslease.js) reads Atlas's `director-paired` marker and remembers pairing in its own device-local `director-paired.hestia` file. Only Atlas creates the Director marker. A paired Hestia checks live director authority and lease ownership for repository work, including after a disconnected restart.
 
 The [owner ledger](../../apps/atlas/app-ownership.mjs) records the app's device and its last accepted transfer. The [local router](../../apps/atlas/app-routing.mjs) resolves each request through that ledger. Director handover carries the ledger in the verified data-home checkpoint. App handover updates its entry after receiver health is confirmed.
 
@@ -67,3 +67,5 @@ Use the **Workspace AI** menu in the local Atlas rail. ChatGPT uses the Codex lo
 The Director owns the selection in its Atlas data folder. The same-origin dashboard posts to `/api/workspace-model`. Standbys forward the change over authenticated Director transport and refresh their local copy every 30 seconds. A disconnected worker keeps its last selection. Managed workers read `ATLAS_MODEL_FILE` at the start of work. A model failure leaves the work with its selected provider. Switching never transfers a conversation session between vendors.
 
 After pairing, Echo projects the live calendar, tree and document publications from `paired-apps`. The original data-home copies can predate the transfer and are unsuitable as evidence of what the running worker has processed.
+
+Director readiness checks the running Hestia profile on the destination at preparation and activation. Historical worktrees in the former profile stay intact. The source distinguishes them from active work only when its worker is stopped and fenced, its transfer and ownership ledger agree, and the receiving Director confirms it is already running Hestia. Leases, jobs, other profiles and worktrees in the shared checkpoint still block a move.

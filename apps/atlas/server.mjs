@@ -11,7 +11,7 @@ import http from 'node:http';
 import { workspaceModel } from './workspace-model.mjs';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
-import { inactiveDirector, verifyDirectorService, verifyLyraService } from './director-readiness.mjs';
+import { inactiveDirector, hestiaMovedToTarget, verifyDirectorService, verifyLyraService } from './director-readiness.mjs';
 import { createAppIntegration } from './app-integration.mjs';
 import { appRouting } from './app-routing.mjs';
 import { appOwnerLedger, initialAppOwners } from './app-ownership.mjs';
@@ -1986,8 +1986,16 @@ async function directorReady() {
   const hestiaBase = process.platform === 'win32' ? process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData','Local')
     : process.platform === 'darwin' ? path.join(os.homedir(),'Library','Application Support')
     : process.env.XDG_DATA_HOME || path.join(os.homedir(),'.local','share');
-  const hestiaHomes = new Set([MIRRORS.hestia?.from, path.join(HOME_DIR,'apps','hestia'),
-    process.env.APP_AI_DATA || path.join(hestiaBase,'app-ai')].filter(Boolean));
+  const state = director.status();
+  const moved = state.pending?.from === directorDevice && await hestiaMovedToTarget({
+    device:directorDevice, target:state.pending.to, record:transfers.records().hestia,
+    worker:runner?.transfer.inspect('hestia'), owner:ownerLedger?.snapshot().owners.hestia,
+    report:id => requestTransfer(id,'routes',{publish:false}),
+  });
+  const hestiaHomes = new Set([path.join(HOME_DIR,'apps','hestia')]);
+  const profile = runnerDataDir('hestia');
+  for (const dir of [profile, MIRRORS.hestia?.from, process.env.APP_AI_DATA || path.join(hestiaBase,'app-ai')])
+    if (dir && !(moved && path.resolve(dir) === path.resolve(profile))) hestiaHomes.add(dir);
   async function occupied(dir, depth) {
     const entries = await fs.readdir(dir,{withFileTypes:true}).catch(e => { if(e.code === 'ENOENT') return []; throw e; });
     for (const entry of entries) {

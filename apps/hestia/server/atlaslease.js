@@ -85,15 +85,19 @@ function rememberPairing() {
   if (!pairedMarker) return;
   try {
     fs.mkdirSync(path.dirname(pairedMarker), { recursive: true });
-    fs.writeFileSync(pairedMarker, '', { flag: 'wx', mode: 0o600, flush: true });
+    // Atlas alone owns director-paired. Creating it before the first
+    // Director startup would make a new standby look like a lost journal.
+    fs.writeFileSync(pairedMarker + '.hestia', '', { flag: 'wx', mode: 0o600, flush: true });
   } catch (err) {
     if (err.code !== 'EEXIST') log(`atlas: cannot persist director pairing marker: ${err.code}`);
   }
 }
 export function requiresAuthority() {
   if (!coordinated && pairedMarker) {
-    try { fs.statSync(pairedMarker); coordinated = true; }
-    catch (err) { if (err.code !== 'ENOENT') coordinated = true; }
+    for (const file of [pairedMarker, pairedMarker + '.hestia']) {
+      try { fs.statSync(file); coordinated = true; break; }
+      catch (err) { if (err.code !== 'ENOENT') coordinated = true; }
+    }
   }
   if (!coordinated && atlasConfigFile) {
     try {

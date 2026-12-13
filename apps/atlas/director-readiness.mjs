@@ -57,3 +57,13 @@ export function inactiveDirector(device, peers, paired, reason) {
   return {status:() => ({device, peers, paired, reason, active:false, owner:null, phase:'inactive', epoch:null, pending:null}),
     run:refuse, receive:refuse, move:refuse, retry:refuse};
 }
+
+// A completed Hestia move leaves historical checkouts on the old machine.
+// Ignore only that fenced profile when the incoming Director independently
+// confirms the live worker. The target checks its own working directories.
+export async function hestiaMovedToTarget({ device, target, record, worker, owner, report }) {
+  if (!target || target === device || record?.phase !== 'away' || record.from !== device ||
+      record.to !== target || owner !== target || !worker?.supported || worker.running || !worker.fenced) return false;
+  const peer = await report(target);
+  return peer?.device === target && peer.runtimeReady === true && Array.isArray(peer.workers) && peer.workers.includes('hestia');
+}

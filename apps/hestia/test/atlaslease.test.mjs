@@ -288,6 +288,8 @@ test('pairing fences an already running standalone client, including when Atlas 
   fs.writeFileSync(atlasConfigFile, JSON.stringify({ director: { peers: ['pi'] } }));
   await assert.rejects(openFor(id, repo), /current lease/);
   assert.equal(await acquire('o/fresh-enroll', id, { wait: false }), false);
+  assert.equal(fs.existsSync(path.join(dir, 'director-paired')), false);
+  assert.ok(fs.existsSync(path.join(dir, 'director-paired.hestia')));
   release(repo, id);
 });
 
@@ -298,7 +300,8 @@ test('a live paired status survives a cold restart without Atlas, config or envi
   const f = await fakeAtlas();
   f.director.paired = true;
   await connect(f, { atlasConfigFile });
-  assert.ok(fs.existsSync(path.join(dir, 'director-paired')));
+  assert.ok(fs.existsSync(path.join(dir, 'director-paired.hestia')));
+  assert.equal(fs.existsSync(path.join(dir, 'director-paired')), false);
   atlas.stop();
   await close(f);
   atlas.start({}, { enabled: false, atlasConfigFile, fetch: async () => { throw Error('offline'); } });
