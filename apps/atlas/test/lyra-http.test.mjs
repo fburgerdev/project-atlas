@@ -70,6 +70,8 @@ for (const mode of ['transfer','install','adopt','auto','recover','absent','book
       await fs.writeFile(path.join(generic,'package.json'),'{}');
       await fs.writeFile(path.join(generic,'atlas.json'), JSON.stringify({ port: 4705, local:{start:['node','must-not-start.mjs']} }));
     }
+    await fs.mkdir(path.dirname(app), {recursive:true});
+    await fs.copyFile(fileURLToPath(new URL('../../model-provider.mjs',import.meta.url)), path.join(repo,'apps','model-provider.mjs'));
     await fs.cp(fileURLToPath(new URL('../../lyra/',import.meta.url)), app, {
       recursive:true, filter: source => path.basename(source) !== 'node_modules',
     });
