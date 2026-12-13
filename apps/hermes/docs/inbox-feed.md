@@ -16,6 +16,10 @@ Hestia polls every three minutes while Hermes mail is enabled on the device runn
 
 ## Reply eligibility
 
+The [classifier](../lib/ai.mjs) shares a retry delay across mail and chat. Hermes shows the error and earliest retry time in its inbox and `GET /api/state` under `classification`. A configured AI connection can still lack credits. Insufficient balance and rejected credentials pause classification for 30 minutes. Other provider errors pause it for two minutes. Restarting Hermes clears the timer.
+
+During a provider failure, newly collected mail stays available with rule-based labels. [Gmail and WhatsApp recovery](../test/sync.test.mjs) preserves pending bursts and outgoing requests. A failed sent-mail assessment leaves its message unseen by the classifier for retry. A later successful assessment can publish an updated version for an unread inbox item, including when [Outlook returns an empty delta](../test/outlook.test.mjs). Acknowledged items stay closed. Older rules-only items without a recorded failure are not automatically reclassified.
+
 Hermes classifies the purpose of the latest exchange as `professional`, `personal` or `uncertain` in `replyContext`. Only a clearly professional request can cause a new automatic draft. A personal category overrides any conflicting classification. Urgency, a known contact or an existing project alone do not qualify. Classification can be wrong, so the inspector retains the conversation for manual review.
 
 A WhatsApp burst without this field, including pending work from before the upgrade, stays available as context only. Personal and uncertain messages remain available to Mnemo and can supply evidence for an existing wait. They cannot request a draft or create an outgoing wait. Existing Hestia threads remain intact.

@@ -104,6 +104,32 @@ const keyOf = () => {
 
 export const aiAvailable = () => Boolean(keyOf());
 
+// Mail sync and the 30-second chat loop share one provider account. Keep the
+// failure visible until a successful request, without publishing SDK payloads.
+export function createClassifier({ sort = aiSort, asks = aiAsks, now = Date.now, log = () => {} } = {}) {
+  let failure;
+  const ready = () => !failure || now() >= failure.retryAt;
+  const guard = run => async input => {
+    if (!ready()) throw Error(failure.error);
+    const previous = failure;
+    try {
+      const result = await run(input);
+      if (previous === failure) failure = undefined;
+      return result;
+    } catch (e) {
+      const balance = e?.status === 400 && /credit balance/i.test(e.message);
+      const denied = [401, 403].includes(e?.status);
+      const error = balance ? 'Anthropic API credit balance is too low.'
+        : denied ? 'Anthropic rejected access. Check the Claude connection in Atlas.'
+        : 'Claude classification failed.';
+      failure = { error, retryAt: now() + (balance || denied ? 30 : 2) * 60_000 };
+      log(error + ' Pausing classification until ' + new Date(failure.retryAt).toISOString());
+      throw Error(error);
+    }
+  };
+  return { ai: guard(sort), asks: guard(asks), ready, status: () => failure };
+}
+
 // The SDK is loaded when first needed, so the rest of Hermes (and its tests) runs without it.
 async function getClient() {
   const key = keyOf();

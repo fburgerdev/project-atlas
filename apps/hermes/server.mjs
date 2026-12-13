@@ -14,7 +14,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
-import { aiSort, aiAsks, aiAvailable } from './lib/ai.mjs';
+import { createClassifier, aiAvailable } from './lib/ai.mjs';
 import { followEcho } from '../echo-consumers.mjs';
 import { directory, collectGmailHistory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
@@ -67,6 +67,8 @@ async function localMessage(id, action) {
 }
 const readOriginal = id => id.startsWith('outlook-m-') ? outlook.original(id) : localMessage(id, gmail.getMessage);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+const classifier = createClassifier({ log });
+const classification = () => aiAvailable() ? classifier : {};
 
 // WhatsApp, receive only; starts once he has linked it (button on the page). Every message
 // goes to chats.mjs in full; the settled bursts are sorted by sortWhatsApp below.
@@ -87,11 +89,10 @@ const whatsapp = createWhatsApp({
 
 let sortingChats = false;
 async function sortWhatsApp() {
-  if (sortingChats) return;
+  if (sortingChats || !aiAvailable() || !classifier.ready()) return;
   sortingChats = true;
   try {
-    const ai = aiAvailable();
-    await sortChats(store, chats, { ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN, await contacts()) }, log);
+    await sortChats(store, chats, { ...classifier, brain: loadBrain(BRAIN, await contacts()) }, log);
   } catch (e) { log('whatsapp sorting failed:', e.message); }
   finally { sortingChats = false; }
 }
@@ -102,8 +103,7 @@ async function sync(reason) {
   if (syncing) return syncing;
   syncing = (async () => {
     try {
-      const ai = aiAvailable();
-      const deps = { gmail, ai: ai ? aiSort : null, asks: ai ? aiAsks : null, brain: loadBrain(BRAIN, await contacts()) };
+      const deps = { gmail, ...classification(), brain: loadBrain(BRAIN, await contacts()) };
       await outlook.sync({...deps,history:true});
       let r = { unread: 0, added: 0 };
       const account = await currentAccount();
@@ -196,6 +196,7 @@ export const server = http.createServer(async (req, res) => {
         ...view(store, item => visibleTo(item, allowed && account)),
         spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
         whatsapp: whatsapp.state(),
+        classification: classifier.status(),
         connected: { google: Boolean(allowed), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
       });
     }

@@ -97,6 +97,22 @@ test('consent, two delegated Inboxes, interrupted page, restart and original ide
   await o.finish(); await assert.rejects(o.add('one@example.org'),/work or school/);
 });
 
+test('a later empty delta retries only pending classification in the same mailbox', async t => {
+  const dir=directory(t), ms=microsoft(), store=openStore(dir);
+  const o=createOutlook({dir, credentialDir:directory(t), store, clientId:'test', request:ms.request});
+  await o.start('work'); await o.finish();
+  const deps={brain:buildIndex({}),ready:()=>false,ai:async()=>({category:'project',replyContext:'professional',replyNeeded:true})};
+  await o.sync(deps);
+  const [id] = Object.keys(store.data.items);
+  assert.equal(store.data.items[id].classificationPending,true);
+  assert.equal(store.data.items[id].replyNeeded,false);
+  const cursor=store.changesSince(0).fetchedAt;
+  await o.sync({...deps,ready:()=>true});
+  assert.equal(store.data.items[id].replyNeeded,true);
+  assert.equal(store.data.items[id].classificationPending,undefined);
+  assert.equal(store.changesSince(cursor).changes.length,1);
+});
+
 test('Graph paging stays within the signed-in mailbox, folder and attachment collection', async t => {
   const dir = directory(t), ms = microsoft();
   const store = openStore(dir);

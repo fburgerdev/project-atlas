@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openStore, syncOnce, acknowledge, view } from '../lib/sync.mjs';
+import { openStore, syncOnce, sortChats, acknowledge, view } from '../lib/sync.mjs';
 import { buildIndex, whoIs } from '../lib/brain.mjs';
+import { createClassifier } from '../lib/ai.mjs';
+import { sentIds } from '../lib/gmail.mjs';
+import { openChats, addMessage } from '../lib/chats.mjs';
 
 const h = (o) => Object.entries(o).map(([name, value]) => ({ name, value }));
 const NOW = Date.UTC(2026, 11, 6, 12);
@@ -70,6 +73,67 @@ test('works on rules alone without the AI', async () => {
   assert.equal(store.data.items.a.category, 'personal');
   assert.equal(store.data.items.a.sortedBy, 'rules');
   assert.equal(store.data.items.b.category, 'newsletter');
+});
+
+test('one balance failure pauses both loops, preserves chat and unread mail and recovers after the delay', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-classifier-'));
+  const store = openStore(dir), chats = openChats(dir);
+  let time = NOW, calls = 0;
+  const logs = [];
+  const run = async () => {
+    if (++calls === 1) throw Object.assign(Error('credit balance too low: sensitive details'), {status:400});
+    return { category:'personal', replyContext:'personal', replyNeeded:true, asks:false };
+  };
+  const service = createClassifier({ now: () => time, sort: run, asks: run, log: text => logs.push(text) });
+  const deps = { ...service, gmail: fakeGmail(['a','b']), brain: buildIndex({}), now: NOW };
+  for (const fromMe of [false,true]) addMessage(store, chats, { id:String(fromMe), chat:String(fromMe),
+    fromMe, from:'Test', date:NOW - 180000, text:'Dinner?' }, NOW);
+  await sortChats(store, chats, deps);
+  const status = service.status();
+  assert.match(status.error, /credit balance/);
+  assert.doesNotMatch(JSON.stringify([status, logs]), /sensitive/);
+  for (let i=0; i<10; i++) {
+    await sortChats(store, chats, deps);
+    await syncOnce(store, deps);
+    time += 30_000;
+  }
+  assert.equal(calls, 1);
+  assert.equal(store.data.items.a.classificationPending, true);
+  assert.equal(store.data.items['wa:false'].unsorted, true);
+  assert.deepEqual(chats.data.pendingAsks, ['true']);
+  acknowledge(store, ['b'], NOW);
+  time = status.retryAt;
+  const resumed = openStore(dir);
+  assert.equal((await syncOnce(resumed, deps)).added, 0);
+  await sortChats(resumed, chats, deps);
+  assert.equal(service.status(), undefined);
+  assert.equal(calls, 4);
+  assert.equal(resumed.data.items.a.sortedBy, 'ai');
+  assert.equal(resumed.data.items.a.replyNeeded, false);
+  assert.equal(resumed.data.items.b.state, 'acknowledged');
+  assert.equal(resumed.data.items['wa:false'].replyNeeded, false);
+  assert.deepEqual(chats.data.pendingAsks, []);
+});
+
+test('sent mail review starts on the oldest page and never consumes a failed request', async () => {
+  const store = openStore(mkdtempSync(path.join(os.tmpdir(), 'hermes-sent-')));
+  const seen = [];
+  const gmail = { ...fakeGmail([]), sentIds: options => sentIds(options, async url =>
+    url.includes('pageToken=next') ? {messages:[{id:'a'}]} : {messages:[{id:'b'}], nextPageToken:'next'}),
+    getMessage: async id => ({ ...mails[id], text:id, date:NOW - (id === 'a' ? 100000 : 1000) }) };
+  const deps = { gmail, brain:buildIndex({}), now:NOW, asks: async input => {
+    seen.push(input.text);
+    if (seen.length === 1) throw Error('unavailable');
+    return { asks:false };
+  } };
+  await syncOnce(store, deps);
+  assert.deepEqual(seen, ['a']);
+  assert.deepEqual(store.data.sentSeen, {});
+  assert.ok(store.data.sentAfter < NOW - 100000);
+  await syncOnce(store, deps);
+  await syncOnce(store, deps);
+  assert.deepEqual(seen, ['a','a','b']);
+  assert.equal(store.data.sentAfter, NOW - 1000);
 });
 
 test('a sent mail that asks for something becomes a Waiting For event, once', async () => {

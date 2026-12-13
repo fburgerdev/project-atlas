@@ -79,7 +79,7 @@ function asked(store, { ref, source, provider, account, date, out, now, echoIds 
 
 const itemId = (account, id) => account ? 'gmail-' + account + '-' + id : id;
 
-export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.now(), log = () => {} }) {
+export async function classifyMail(store, m, { ai, ready, brain, ctx = {}, now = Date.now(), log = () => {} }) {
   const sender = parseFrom(m.from);
   const knownAs = whoIs(brain, sender.email);
   const rules = rulesFor({ headers: m.headers, subject: m.subject, text: m.text, hasCalendar: m.hasCalendar, threadHasSent: ctx.wroteBefore, knownSender: knownAs.length > 0 });
@@ -107,7 +107,8 @@ export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.n
   };
   // Every mail but a login code goes to the AI when it is there, newsletters too, so one
   // that matters is not greyed out unseen. The AI decides; the rules were only its hint.
-  if (ai && rules.category !== 'code') {
+  if (ai && rules.category !== 'code' && ready?.() === false) item.classificationPending = true;
+  else if (ai && rules.category !== 'code') {
     try {
       const out = await ai({
         channel: 'mail', from: m.from, subject: m.subject, text: m.text, rules,
@@ -127,7 +128,10 @@ export async function classifyMail(store, m, { ai, brain, ctx = {}, now = Date.n
         item.sortedBy = 'ai';
         if (out.answers?.length) answered(store, brain, item, out.answers, now);
       }
-    } catch (e) { log('ai: ' + e.message); }
+    } catch (e) {
+      item.classificationPending = true;
+      log('ai: ' + e.message);
+    }
   }
   // Sorted by the rules alone (no AI, or it failed): a reply to him is never greyed away.
   if (item.sortedBy === 'rules' && rules.category === 'reply') item.important = true;
@@ -145,7 +149,8 @@ export async function syncOnce(store, deps, log = () => {}) {
   let added = 0;
   for (const id of ids) {
     const scopedId = itemId(account, id);
-    if (items[scopedId]) continue;
+    const previous = items[scopedId];
+    if (previous && !(previous.classificationPending && previous.state === 'new' && ai && deps.ready?.() !== false)) continue;
     const m = await gmail.getMessage(id);
     if ((m.labels || []).includes('SENT')) continue;
     let ctx = { wroteBefore: false, lastSent: '' };
@@ -153,8 +158,11 @@ export async function syncOnce(store, deps, log = () => {}) {
       ctx = gmail.threadContext ? await gmail.threadContext(m.threadId, m.id) : { wroteBefore: await gmail.threadHasSent(m.threadId, m.id), lastSent: '' };
     } catch {}
     const message = account ? { ...m, id: scopedId, scope: { provider: 'gmail', account, messageId: m.id } } : m;
-    items[scopedId] = await classifyMail(store, message, { ai, brain, ctx, now, log });
-    added++;
+    const item = await classifyMail(store, message, { ai, ready: deps.ready, brain, ctx, now, log });
+    // The local UI can acknowledge an item while provider reads are in flight.
+    if (previous && previous.state !== 'new') continue;
+    items[scopedId] = item;
+    if (!previous) added++;
   }
   // Read in Gmail, Hestia or elsewhere: no longer unread there.
   if (complete) {
@@ -174,33 +182,37 @@ export async function syncOnce(store, deps, log = () => {}) {
 }
 
 // The mail he sent since the last look: does it ask for something he will wait on?
-async function scanSentMail(store, { gmail, asks, brain, account }, now, log) {
+async function scanSentMail(store, { gmail, asks, brain, account, ready }, now, log) {
   const cursor = account ? ((store.data.sentByAccount ||= {})[account] ||= {}) : store.data;
   const after = cursor.sentAfter || now - FIRST_SENT_LOOK_BACK_MS;
+  cursor.sentAfter = after;
+  if (ready?.() === false) return;
   const seen = (cursor.sentSeen ||= {});
   let latest = after;
+  let processed = 0;
   for (const id of await gmail.sentIds({ afterSec: after / 1000 - 60 })) {
     if (seen[id]) continue;
+    if (processed++ >= 50) break;
     const m = await gmail.getMessage(id);
+    const text = gmail.stripQuoted ? gmail.stripQuoted(m.text) : m.text;
+    if (text.trim()) {
+      const recipients = String(m.to || '').split(',').map(parseFrom);
+      const notesList = [...new Set(recipients.flatMap((r) => whoIs(brain, r.email)))];
+      const out = await asks({ channel: 'mail', to: m.to, subject: m.subject, text, date: dmy(m.date), sections: brain.sections || [], notesList, ...brainInput(brain) });
+      if (asked(store, { ref: itemId(account, id), source: 'mail', provider: account && 'gmail', account, date: m.date, out, now })) log('Waiting For: recorded an outgoing mail request');
+    }
     seen[id] = m.date || now;
     latest = Math.max(latest, m.date || 0);
-    const text = gmail.stripQuoted ? gmail.stripQuoted(m.text) : m.text;
-    if (!text.trim()) continue;
-    const recipients = String(m.to || '').split(',').map(parseFrom);
-    const notesList = [...new Set(recipients.flatMap((r) => whoIs(brain, r.email)))];
-    try {
-      const out = await asks({ channel: 'mail', to: m.to, subject: m.subject, text, date: dmy(m.date), sections: brain.sections || [], notesList, ...brainInput(brain) });
-      if (asked(store, { ref: itemId(account, id), source: 'mail', provider: account && 'gmail', account, date: m.date, out, now })) log(`waiting for: his mail "${m.subject}" asks ${out.person}`);
-    } catch (e) { log('asks: ' + e.message); }
   }
   cursor.sentAfter = Math.max(latest, after);
-  for (const [id, t] of Object.entries(seen)) if (now - t > 7 * 864e5) delete seen[id];
+  for (const [id, t] of Object.entries(seen)) if (now - t > 7 * 864e5 && t < latest - 61_000) delete seen[id];
 }
 
 // The WhatsApp bursts that have settled: sorted by the AI, with the chat around them.
-export async function sortChats(store, chats, { ai, asks, brain, now = Date.now() }, log = () => {}) {
+export async function sortChats(store, chats, { ai, asks, ready, brain, now = Date.now() }, log = () => {}) {
   let sorted = 0;
   for (const item of dueForSorting(store, now)) {
+    if (ready?.() === false) break;
     const ids = (item.messages || []).slice(item.burstStart || 0);
     const msgs = ids.map((id) => chats.data.messages[id]).filter(Boolean);
     const first = Math.min(...msgs.map((m) => m.date), item.date);
@@ -244,6 +256,7 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
   }
   // What he wrote, once he has stopped writing: does it ask for something?
   for (const { chat, ids } of dueAsks(chats, now)) {
+    if (ready?.() === false) break;
     const mine = ids.map((id) => chats.data.messages[id]).filter(Boolean);
     const sent = mine.map(m => m.text).join('\n');
     if (asks && mine.length && sent.length <= 6000) {
@@ -259,7 +272,7 @@ export async function sortChats(store, chats, { ai, asks, brain, now = Date.now(
         if (asked(store, { ref: `wa:${mine.at(-1).id}`, source: 'whatsapp', date: mine.at(-1).date, out, now,
           echoIds: mine.map(whatsAppEchoId) })) {
           store.save();
-          log(`waiting for: his WhatsApp to ${name} asks ${out.person}`);
+          log('Waiting For: recorded an outgoing WhatsApp request');
         }
       } catch (e) { log('asks (whatsapp): ' + e.message); continue; }
     }

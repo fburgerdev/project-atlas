@@ -245,7 +245,24 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
           }
           store.save(); // Publish the page before advancing the local cursor. Replay is idempotent.
           b.cursor=next; b.error=''; saveAuth(auth);
-          if (!page['@odata.nextLink']) break;
+          if (!page['@odata.nextLink']) {
+            // Delta may never mention an unread message again. Only retry
+            // after applying removals and reads for this authorized mailbox.
+            if (deps.ai) for (const item of Object.values(store.data.items)) {
+              if (deps.ready?.() === false) break;
+              if (!item.classificationPending || item.state !== 'new' || item.provider !== 'outlook' ||
+                  item.account !== auth.id || item.mailbox !== box) continue;
+              let detail;
+              try { detail = await original(item.id, item.mailboxKey); }
+              catch (e) { if (e.status === 404) continue; throw e; }
+              const reviewed = await classifyMail(store, detail, deps);
+              if (item.state === 'new') {
+                store.data.items[item.id] = reviewed;
+                store.save();
+              }
+            }
+            break;
+          }
         }
       } catch (e) {
         if (e.retry) b.retryAt = now() + e.retry * 1000;
