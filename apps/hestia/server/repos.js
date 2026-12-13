@@ -99,19 +99,22 @@ const vaultAtlas = (full) => Boolean(config?.vaultAtlas) && isVault(full);
 export const isVaultOnAtlas = (full) => vaultAtlas(full);
 const isDataRepo = (full) => Boolean(config?.vaultAtlas) && key(full) === key(vaultRepo(config.vaultRemote) || '');
 
-async function ensureVault() {
+async function ensureVault(requireFetch) {
   await brain.ensureClone();
   const dir = config.vaultRoot;
   if (!fs.existsSync(path.join(dir, '.git'))) throw new Error(`The vault is not cloned yet: ${brain.brainStatus().error || 'the app is still cloning it'}`);
-  await brain.vaultGit(() => git(dir, ['fetch', '--quiet', 'origin', config.brainBranch])).catch((err) => log(`repos: fetching the vault failed: ${err.message}`));
+  await brain.vaultGit(() => git(dir, ['fetch', '--quiet', 'origin', config.brainBranch])).catch(err => {
+    if (requireFetch) throw err;
+    log(`repos: fetching the vault failed: ${err.message}`);
+  });
   return { dir, base: config.brainBranch };
 }
 
 // Clones the repo if it is not here yet, otherwise fetches. Returns its folder and main branch.
-export function ensure(full, holderId) {
+export function ensure(full, holderId, { requireFetch = false } = {}) {
   if (isDataRepo(full)) return Promise.reject(new Error(`${full} is written only by Atlas. To change the vault, open it as \`brain\`.`));
   return serial(full, () => atlas.withRepoLease(full, holderId, 'shared', async (check) => {
-    if (vaultAtlas(full)) return ensureVault();
+    if (vaultAtlas(full)) return ensureVault(requireFetch);
     const dir = dirOf(full);
     if (!fs.existsSync(path.join(dir, '.git'))) {
       fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -119,13 +122,16 @@ export function ensure(full, holderId) {
       try {
         await git(path.dirname(dir), ['clone', '--quiet', remoteUrl(full), dir], { timeout: 600_000 });
       } catch (err) {
-        fs.rmSync(dir, { recursive: true, force: true });
+        // Git cleans up failed clones. A pre-existing folder may contain work.
         throw new Error(/not found|does not exist|repository .* not found/i.test(err.message)
           ? `There is no repo ${full} on GitHub, or this machine has no access to it.`
           : `Could not clone ${full}: ${err.message.split('\n')[0]}`);
       }
     } else {
-      await git(dir, ['fetch', '--quiet', '--prune', 'origin']).catch((err) => log(`repos: fetch ${full} failed: ${err.message}`));
+      await git(dir, ['fetch', '--quiet', '--prune', 'origin']).catch(err => {
+        if (requireFetch) throw err;
+        log(`repos: fetch ${full} failed: ${err.message}`);
+      });
     }
     await startEmpty(dir, full, check);
     const base = await defaultBranch(dir);
@@ -853,30 +859,58 @@ export function dropShip(threadId, full) {
   store.updateThread(threadId, { repoShip: list.filter((r) => key(r) !== key(full)) });
 }
 
+// A returning device can have both refs, with its local branch several turns
+// behind. Choose the tip containing both histories, or preserve both for review.
+// Shipping and opening a repo must agree before declaring a branch empty.
+export async function savedBranch(dir, branch) {
+  const local = 'refs/heads/' + branch;
+  const remote = 'refs/remotes/origin/' + branch;
+  const refs = (await git(dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, remote])).trim();
+  const tips = new Map(refs.split('\n').map(line => line.trim().split(' ')));
+  const here = tips.get(local);
+  const there = tips.get(remote);
+  if (!here && !there) return null;
+  if (!here) return { branch, from: there, source: there };
+  if (!there || here === there) return { branch, from: null, source: here, pushed: there };
+  const [ours, theirs] = (await git(dir, ['rev-list', '--left-right', '--count', here + '...' + there])).trim().split(/\s+/).map(Number);
+  if (ours && theirs) throw Error('The local and pushed copies of ' + branch + ' have diverged. Inspect both before continuing.');
+  return { branch, from: null, source: theirs ? there : here, advance: theirs ? there : null, pushed: there };
+}
+
+async function advanceBranch(dir, advance) {
+  if (!advance) return;
+  if (await dirty(dir)) throw Error('This device has unsaved changes and the pushed branch advanced. Inspect the working copy before continuing.');
+  await git(dir, ['merge', '--quiet', '--ff-only', advance]);
+}
+
 // Which branch the thread works on, and from what it starts if the branch is not here yet.
 //   { branch, from }   from: null (the local branch is there), or the ref to make it from
 async function pickBranch(dir, thread, threadId, full, base) {
   let branch = thread.repo && key(thread.repo) === key(full) && thread.repoBranch ? thread.repoBranch : '';
-  if (branch && await hasRef(dir, `refs/heads/${branch}`)) return { branch, from: null };
-  // The thread's branch may have been made on the other computer and pushed from there.
-  if (branch && await hasRef(dir, `refs/remotes/origin/${branch}`)) return { branch, from: `origin/${branch}` };
+  const saved = branch && await savedBranch(dir, branch);
+  if (saved) return saved;
   if (branch && planId(thread)) throw Error('The saved builder branch is unavailable on this device. Recover it from the previous worktree.');
   const remote = await hasRef(dir, `refs/remotes/origin/${base}`) ? `origin/${base}` : 'HEAD';
   // A thread that worked here, went to another repo and comes back no longer has this
   // repo's branch as `repoBranch`, but the branch is still there, with work main does not
   // have (the turn ended in the other repo, so nothing merged it). It goes on from that
   // work instead of starting over from main and dropping it.
-  const unmerged = async (ref) => (await hasRef(dir, ref)) && !(await git(dir, ['merge-base', '--is-ancestor', ref, remote]).then(() => true, () => false));
+  const unmerged = async (ref) => !(await git(dir, ['merge-base', '--is-ancestor', ref, remote]).then(() => true, () => false));
   // The branch it had here is kept under the repo's name (`repoBranches`), because the
   // thread may have been renamed since: a name made from the title it has now would be a
   // new, empty branch, "nothing to merge", and the work would stay on the old one (55d1,
   // 23-11-2026).
   const kept = thread.repoBranches?.[key(full)] || '';
-  if (kept && await unmerged(`refs/heads/${kept}`)) return { branch: kept, from: null };
-  if (kept && await unmerged(`refs/remotes/origin/${kept}`)) return { branch: kept, from: `origin/${kept}` };
+  if ((branch || kept) && (thread.repoDrafts?.[key(full)] || thread.repoShip?.some(r => key(r) === key(full)))) {
+    const pending = !branch && kept && await savedBranch(dir, kept);
+    if (pending) return pending;
+    throw Error('This thread has pending work but its branch is missing. Check the previous device for unpushed work before continuing.');
+  }
   branch = thread.talosPlan ? 'talos/' + thread.talosPlan : `claude/${slug(thread.title)}-${threadId.slice(-4)}`;
-  if (await unmerged(`refs/heads/${branch}`)) return { branch, from: null };
-  if (await unmerged(`refs/remotes/origin/${branch}`)) return { branch, from: `origin/${branch}` };
+  for (const name of new Set([kept, branch].filter(Boolean))) {
+    const candidate = await savedBranch(dir, name);
+    if (candidate && await unmerged(candidate.source)) return candidate;
+  }
   return { branch, from: remote };
 }
 
@@ -954,12 +988,13 @@ function openMain(threadId, full, dir, base, { share, current = true }) {
   return serial(full, async () => {
     await atlas.assertLease(full, threadId);
     const on = await currentBranch(dir);
-    const { branch, from } = await pickBranch(dir, thread, threadId, full, base);
+    const { branch, from, advance } = await pickBranch(dir, thread, threadId, full, base);
     // What is left uncommitted goes onto the branch that is checked out: this thread's own
     // (it opened the repo a second time in one turn), or the one of the thread before.
     if (await dirty(dir)) await commitLeftovers(dir, on === branch && !from ? `Work in progress: ${thread.title}` : 'Work in progress, saved when another thread took the repo');
     if (from) await git(dir, ['checkout', '--quiet', '-B', branch, from]);
     else if (on !== branch) await git(dir, ['checkout', '--quiet', branch]);
+    await advanceBranch(dir, advance);
     if (share) await linkShared(full, dir);
     store.updateThread(threadId, openedPatch(threadId, full, branch, base, current));
     return { dir, branch, base, worktree: false };
@@ -971,21 +1006,20 @@ async function openWorktree(threadId, full, mainDir, base, { current = true } = 
   const wt = worktreeOf(full, threadId);
   return serial(full, async () => {
     await atlas.assertLease(full, threadId);
-    const { branch, from } = await pickBranch(mainDir, thread, threadId, full, base);
+    const { branch, from, advance } = await pickBranch(mainDir, thread, threadId, full, base);
     const known = (await worktreeList(mainDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
       if (from) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', '-B', branch, from]); }
       else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
     } else {
-      // A folder left from a worktree git no longer knows: its links go first, then the folder.
-      if (fs.existsSync(wt) && planId(thread)) throw Error('An unregistered worktree exists at ' + wt + '. Inspect it before resuming.');
-      if (fs.existsSync(wt)) { unlinkShared(wt); fs.rmSync(wt, { recursive: true, force: true }); }
+      if (fs.existsSync(wt)) throw Error('An unregistered worktree exists at ' + wt + '. Inspect it before resuming.');
       await git(mainDir, ['worktree', 'prune']).catch(() => {});
       fs.mkdirSync(path.dirname(wt), { recursive: true });
       if (from) await git(mainDir, ['worktree', 'add', '--quiet', '-B', branch, wt, from]);
       else await git(mainDir, ['worktree', 'add', '--quiet', wt, branch]);
       log(`repos: "${thread.title}" opened its own worktree in ${full}`);
     }
+    await advanceBranch(wt, advance);
     await linkShared(full, wt);
     store.updateThread(threadId, { ...openedPatch(threadId, full, branch, base, current), ...(planId(thread) ? { talosBranch: branch } : {}) });
     return { dir: wt, branch, base, worktree: true };
@@ -1001,13 +1035,13 @@ function openVaultWorktree(threadId, full, rootDir, base, { current = true } = {
   const prefix = config.vaultPrefix;
   return serial(full, () => brain.vaultGit(async () => {
     await atlas.assertLease(full, threadId);
-    const { branch, from } = await pickBranch(rootDir, thread, threadId, full, base);
+    const { branch, from, advance } = await pickBranch(rootDir, thread, threadId, full, base);
     const known = (await worktreeList(rootDir)).includes(worktreePath(wt));
     if (known && fs.existsSync(path.join(wt, '.git'))) {
       if (from) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', '-B', branch, from]); }
       else if ((await currentBranch(wt)) !== branch) { await commitLeftovers(wt, `Work in progress: ${thread.title}`); await git(wt, ['checkout', '--quiet', branch]); }
     } else {
-      if (fs.existsSync(wt)) fs.rmSync(wt, { recursive: true, force: true });
+      if (fs.existsSync(wt)) throw Error('An unregistered vault worktree exists at ' + wt + '. Inspect it before resuming.');
       await git(rootDir, ['worktree', 'prune']).catch(() => {});
       fs.mkdirSync(path.dirname(wt), { recursive: true });
       if (from) await git(rootDir, ['worktree', 'add', '--quiet', '--no-checkout', '-B', branch, wt, from]);
@@ -1016,6 +1050,7 @@ function openVaultWorktree(threadId, full, rootDir, base, { current = true } = {
       await git(wt, ['reset', '--quiet', '--hard', 'HEAD']);
       log(`repos: "${thread.title}" got a worktree of the vault (${prefix} of the data repo)`);
     }
+    await advanceBranch(wt, advance);
     store.updateThread(threadId, openedPatch(threadId, full, branch, base, current));
     return { dir: path.join(wt, ...prefix.split('/')), branch, base, worktree: true };
   }));
@@ -1065,9 +1100,13 @@ async function removeWorktree(full, threadId) {
   const wt = worktreeOf(full, threadId);
   if (!fs.existsSync(wt)) return;
   const mainDir = dirOf(full);
-  if (fs.existsSync(path.join(wt, '.git')) && await dirty(wt).catch(() => false)) {
+  if (!fs.existsSync(path.join(wt, '.git')) || !(await worktreeList(mainDir)).includes(worktreePath(wt))) {
+    throw Error('An unregistered worktree exists at ' + wt + '. Inspect it before removing.');
+  }
+  if (await dirty(wt)) {
     const t = store.getThread(threadId);
-    if (t) await commitLeftovers(wt, `Work in progress: ${t.title}`).catch(() => {});
+    if (!t) throw Error('Unsaved work remains in ' + wt);
+    await commitLeftovers(wt, `Work in progress: ${t.title}`);
   }
   unlinkShared(wt);
   await git(mainDir, ['worktree', 'remove', '--force', wt]).catch(() => {});
@@ -1167,11 +1206,12 @@ export async function status(threadId) {
     out.holderJob = isJob(held);
   }
   if (out.parallel && others.length) out.alongside = others.length;
-  if (!out.cloned || !out.branch) return out;
+  if (!out.branch) return out;
+  if (!out.cloned) return { ...out, unavailableBranch: out.branch };
   return serial(full, async () => {
     const base = `origin/${out.main}`;
     const has = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${out.branch}`]).then(() => true, () => false);
-    if (!has) { out.branch = ''; return out; }
+    if (!has) return { ...out, branch: '', unavailableBranch: out.branch };
     const checkedOut = (await currentBranch(dir)) === out.branch;
     const range = `${base}...${out.branch}`;
     const names = (await git(dir, ['diff', '--name-status', range]).catch(() => '')).trim();
@@ -1282,7 +1322,7 @@ async function mergeTree(full, base) {
     await git(md, ['clean', '-fdq']).catch(() => {});
     await git(md, ['checkout', '--quiet', '--detach', `origin/${base}`]);
   } else {
-    if (fs.existsSync(md)) { unlinkShared(md); fs.rmSync(md, { recursive: true, force: true }); }
+    if (fs.existsSync(md)) throw Error('An unregistered merge worktree exists at ' + md + '. Inspect it before resuming.');
     await git(mainDir, ['worktree', 'prune']).catch(() => {});
     fs.mkdirSync(path.dirname(md), { recursive: true });
     await git(mainDir, ['worktree', 'add', '--quiet', '--detach', md, `origin/${base}`]);
@@ -1316,7 +1356,7 @@ export async function merge(threadId, { locked = false, full: which = '', checke
   if (thread.state === 'working') throw new Error('Claude is still working in this thread. Merge when it is done.');
   if (!(await acquire(full, threadId, { wait: false, mode: 'shared' }))) throw new Error(`${(holderName(full, threadId) || 'A thread waiting to work in it alone').replace(/^the /, 'The ')} ${holders(full).length ? 'is working' : 'goes first'} in ${full} right now. Merge when it is done.`);
   try {
-    const { dir, base: main } = await ensure(full, threadId);
+    const { dir, base: main } = await ensure(full, threadId, { requireFetch: true });
     if (vaultAtlas(full)) return await mergeVault(threadId, thread, full, main, current);
     // A stack's subthread merges into the stack's branch, not into main (server/stack.js).
     const base = thread.stackBase || main;
@@ -1328,6 +1368,13 @@ export async function merge(threadId, { locked = false, full: which = '', checke
       const apart = own !== dir; // the thread has a worktree of its own
       if ((await currentBranch(own)) === branch) await commitLeftovers(own, `Work in progress: ${thread.title}`);
       if (!apart && !parallel && (await dirty(dir))) await commitLeftovers(dir, 'Work in progress, saved before a merge');
+      // A manual merge can start from an old panel. Refuse an advanced
+      // source and tie cleanup to the remote tip included in this merge.
+      const saved = await savedBranch(dir, branch);
+      if (!saved || saved.from || saved.advance) {
+        throw Error('The saved branch is missing here or the pushed branch has changes. Reopen it before merging.');
+      }
+      const { pushed } = saved;
       const ahead = (await git(dir, ['rev-list', '--count', `origin/${base}..${branch}`])).trim();
       if (ahead === '0') throw new Error('There is nothing on this branch that main does not have.');
       if (checked) {
@@ -1352,14 +1399,12 @@ export async function merge(threadId, { locked = false, full: which = '', checke
           throw new Error(CLASH(base));
         }
         await atlas.assertLease(full, threadId);
-        await git(at, ['push', '--quiet', 'origin', parallel ? `HEAD:refs/heads/${base}` : base], { timeout: 180_000 });
+        const target = parallel ? 'HEAD:refs/heads/' + base : base;
+        const lease = '--force-with-lease=refs/heads/' + branch + ':' + pushed;
+        const args = pushed ? ['--atomic', lease, 'origin', target, ':refs/heads/' + branch] : ['origin', target];
+        await git(at, ['push', '--quiet', ...args], { timeout: 180_000 });
       }
       if (parallel) await git(dir, ['fetch', '--quiet', 'origin']).catch(() => {});
-      const pushed = await git(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).then(() => true, () => false);
-      if (!checked && pushed) {
-        await atlas.assertLease(full, threadId);
-        await git(dir, ['push', '--quiet', 'origin', '--delete', branch]).catch(() => {});
-      }
       // The branch goes once nothing has it checked out: its worktree goes, or the main copy
       // goes back to main (only this thread works there while its branch is checked out).
       if (apart) await removeWorktree(full, threadId);

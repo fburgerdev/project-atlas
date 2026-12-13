@@ -40,6 +40,21 @@ about how it behaves, and about the one extra for renaming and creating repos.
 - **Every repo a turn opened is merged by itself**, one after another in the order the turn
   opened them. If one does not go in (failing tests, a clash), the ones after it wait for it.
 
+## Resuming on another device
+
+Hestia compares the saved branch here and on origin before opening or publishing it.
+Publication waits for a successful fetch. If the pushed branch is newer, Hestia
+fast-forwards the local copy. If both copies
+have independent commits, review both before proceeding. A missing pending branch,
+unsaved work that cannot be committed or an unregistered worktree also needs inspection.
+The repo panel identifies a saved branch unavailable on this device. Check GitHub and
+the previous device before deciding whether work remains. For a merge that removes a
+pushed thread branch, Hestia publishes the target and removes the expected source tip
+together. A concurrent change to that tip keeps the merge pending.
+
+[The recovery test](../test/ship-recovery.test.mjs) uses a real Git remote on disk and
+simulates GitHub checks, including a handover to a device with an outdated local branch.
+
 ## Threads side by side in one repo
 
 Florian's decisions, 23-11-2026. Every repo lets several threads work in it at the same time,
