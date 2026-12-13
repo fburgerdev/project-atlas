@@ -2892,7 +2892,11 @@ server.listen(PORT, '127.0.0.1', () => {
   renameSync(stagedCredential,credentialFile);
   if (process.send) process.send({ listening: server.address().port });
   log(`Atlas on http://127.0.0.1:${PORT}/ · data in ${DATA} · state ${store.status.mode === 'home' ? 'in the data home (' + HOME_REPO + ')' : store.status.mode === 'git' ? 'in ' + DATA_REPO : 'local only'}${runner ? ' · runs ' + RUN.join(', ') : ''}`);
-  startRunner().catch((e) => log('run:', e.message));
-  scheduleShared(() => liveState().then(() => checkContracts()));
+  // A pre-start sweep sees closed ports and the old install locations.
+  // Wait for ownership, workers and local relay listeners before probing.
+  startRunner().catch((e) => log('run:', e.message)).then(() => {
+    probes.clear();
+    scheduleShared(checkContracts);
+  });
   if (!instance) libUi.afterBoot(); // after start, never before: loading stays as fast as it is
 });
