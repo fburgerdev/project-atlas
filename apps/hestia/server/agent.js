@@ -216,13 +216,13 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       const soon = /EVENT-SOON/.test(userPrompt);
       const at = new Date(Date.now() + (soon ? 2 : 26) * 3600_000);
       fs.writeFileSync(path.join(artifactsDir, 'four.json'), JSON.stringify({
-        type: 'prep', channel: 'thread', key: `prep:${at.toISOString().slice(0, 10)}:example-fair`,
+        type: 'prep', channel: 'thread', replyContext: 'internal', key: `prep:${at.toISOString().slice(0, 10)}:example-fair`,
         title: 'Example fair', why: 'In the calendar, and nothing in the Brain prepares it.',
         project: someArea, important: true, start: at.toISOString(), end: new Date(at.getTime() + 3 * 3600_000).toISOString(), where: 'Messe Köln',
         text: 'The calendar has "Example fair". Brief Florian on what he wants out of it, from the project notes, then start a preparation session with him.',
       }));
       fs.writeFileSync(path.join(artifactsDir, 'five.json'), JSON.stringify({
-        type: 'prep', channel: 'thread', key: `prep:${at.toISOString().slice(0, 10)}:example-call`,
+        type: 'prep', channel: 'thread', replyContext: 'internal', key: `prep:${at.toISOString().slice(0, 10)}:example-call`,
         title: 'Call with the example office', why: 'A call about one of his projects.',
         project: '', important: false, start: at.toISOString(), end: new Date(at.getTime() + 1800_000).toISOString(),
         text: 'A short call. Brief Florian in a few lines.',

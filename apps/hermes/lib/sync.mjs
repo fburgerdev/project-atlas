@@ -307,7 +307,7 @@ export function handoffList(store, chats = null, visible = () => true) {
     .sort((a, b) => a.date - b.date)
     .map(({ id, provider, account, source, threadId, chat, group, fromName, fromEmail, subject, date, project, summary, deadline, important, replyContext, state }) => (source === 'whatsapp'
       ? { id, source, chat, group: Boolean(group), fromName, subject, date, project, summary, deadline, important, replyContext, state, text: chats ? burstText(chats, store.data.items[id]) : '' }
-      : { id, provider, account, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important }));
+      : { id, provider, account, threadId, fromName, fromEmail, subject, date, project, summary, deadline, important, replyContext }));
 }
 
 export function markHanded(store, id, { thread = '' } = {}, now = Date.now()) {

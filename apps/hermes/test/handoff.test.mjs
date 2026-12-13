@@ -9,11 +9,13 @@ test('the hand-off lists mail that needs an answer until Hestia takes it, oldest
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-handoff-'));
   const store = openStore(dir);
   store.data.items = {
-    b: { id: 'b', threadId: 'tb', subject: 'Later', date: 2, replyNeeded: true, state: 'new', summary: 's' },
-    a: { id: 'a', threadId: 'ta', subject: 'Earlier', date: 1, replyNeeded: true, state: 'read-elsewhere' },
+    b: { id: 'b', threadId: 'tb', subject: 'Later', date: 2, replyNeeded: true, replyContext: 'professional', state: 'new', summary: 's' },
+    a: { id: 'a', threadId: 'ta', subject: 'Earlier', date: 1, replyNeeded: true, replyContext: 'professional', state: 'read-elsewhere' },
+    legacy: { id: 'legacy', threadId: 'td', date: 4, replyNeeded: true, state: 'new' },
     c: { id: 'c', threadId: 'tc', subject: 'Newsletter', date: 3, replyNeeded: false, state: 'new' },
   };
   assert.deepEqual(handoffList(store).map((i) => i.id), ['a', 'b']);
+  assert.ok(handoffList(store).every(i => i.replyContext === 'professional'));
   assert.equal(markHanded(store, 'a', { thread: 'h1' }, 100), true);
   assert.equal(markHanded(store, 'zz'), false);
   assert.deepEqual(handoffList(store).map((i) => i.id), ['b']);

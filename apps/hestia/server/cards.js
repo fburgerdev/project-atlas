@@ -127,9 +127,8 @@ const WORK = ['proposal', 'prep'];
 export function validCard(card) {
   if (!card || !['opportunity', 'chase', ...WORK].includes(card.type)) return false;
   // The card run reads context independently of Hermes. Never let a missing
-  // classification or a proposal masquerading as outreach enter the queue.
-  if (card.type === 'proposal' && card.replyContext !== 'internal') return false;
-  if (!WORK.includes(card.type) && card.replyContext !== 'professional') return false;
+  // classification or outreach disguised as internal work enter the queue.
+  if (card.replyContext !== (WORK.includes(card.type) ? 'internal' : 'professional')) return false;
   if (WORK.includes(card.type)) card.channel = 'thread';
   return ['mail', 'linkedin', 'message', 'thread'].includes(card.channel) && (card.channel === 'thread') === WORK.includes(card.type)
     && typeof card.title === 'string' && card.title.trim() && typeof card.text === 'string' && card.text.trim()

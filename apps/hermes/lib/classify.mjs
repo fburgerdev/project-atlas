@@ -96,8 +96,7 @@ export function replyContextFor(result) {
 
 export function allowsReply(item) {
   if (item.unsorted || item.state === 'answered' || item.category === 'personal') return false;
-  // Old WhatsApp items used the channel as their category and discarded the
-  // classifier's personal decision. They cannot safely authorize a draft.
-  if (item.source === 'whatsapp') return item.state === 'new' && item.replyContext === 'professional';
-  return item.replyContext === undefined || item.replyContext === 'professional';
+  // A legacy reply flag carries no professional classification. The provider
+  // and mailbox alone cannot authorize a draft, even for an older queued item.
+  return item.replyContext === 'professional' && (item.source !== 'whatsapp' || item.state === 'new');
 }

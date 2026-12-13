@@ -31,7 +31,7 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   const publisher = openStore(path.join(root, 'hermes'));
   const now = Date.now();
   for (let i = 0; i < 10; i++) publisher.data.items['msg' + i] = {
-    id: 'msg' + i, threadId: 'one-conversation', source: 'mail', date: now + i, replyNeeded: true, state: 'new',
+    id: 'msg' + i, threadId: 'one-conversation', source: 'mail', date: now + i, replyNeeded: true, replyContext: 'professional', state: 'new',
   };
   publisher.save();
   const times = [];
@@ -54,7 +54,7 @@ test('feed reader saves the returned time, drains overflow, cancels stale replie
   delete publisher.data.items.msg8;
   publisher.data.items.outlook = {
     id: 'outlook', threadId: 'outlook-c-inbox', provider: 'outlook', source: 'outlook',
-    account: 'account', mailbox: 'me', mailboxKey: 'account-scoped-mailbox', replyNeeded: true, state: 'new', date: now,
+    account: 'account', mailbox: 'me', mailboxKey: 'account-scoped-mailbox', replyNeeded: true, replyContext: 'professional', state: 'new', date: now,
   };
   publisher.save();
   const mixed = (await handoff.pollFeed()).map(id => store.getThread(id));
@@ -87,7 +87,7 @@ test('Outlook uses exact mailbox evidence on bootstrap and retry, even when Gmai
   const boxes = ['primary@example.test', 'shared@example.test'];
   const items = boxes.map(mailbox => ({
     id: 'outlook:user:' + mailbox + ':id/+', provider: 'outlook', source: 'outlook', account: 'user',
-    mailbox: 'b:user:' + mailbox, mailboxName: mailbox, conversationId: 'one-conversation', messageIds: ['id/+'], date: now, replyNeeded: true, subject: 'Meeting',
+    mailbox: 'b:user:' + mailbox, mailboxName: mailbox, conversationId: 'one-conversation', messageIds: ['id/+'], date: now, replyNeeded: true, replyContext: 'professional', subject: 'Meeting',
   }));
   let first = true;
   let mismatch = true;
@@ -129,7 +129,7 @@ test('managed replies resume the account cursor and keep identical Gmail IDs on 
     fetchChanges: async (since, scope) => {
       times.push([scope.account, since]);
       const item = { id: 'm', messageIds: ['m'], conversationId: 'overlap', account,
-        source: 'mail', replyNeeded: true, date: now };
+        source: 'mail', replyNeeded: true, replyContext: 'professional', date: now };
       return { fetchedAt: now, changes: since === now ? [] : [
         { type: 'added', item }, { type: 'added', item: { ...item, id: 'foreign', account: 'different' } },
       ] };
@@ -146,12 +146,13 @@ test('managed replies resume the account cursor and keep identical Gmail IDs on 
   assert.equal(store.listThreads().filter(t => t.mailThreadId === 'overlap').length, 2);
 });
 
-const item = (id, threadId, date, more = {}) => ({ id, threadId, date, subject: `Mail ${id}`, fromName: 'Sarah', fromEmail: 'sarah@stw.de', summary: 'asks for a date', ...more });
+const item = (id, threadId, date, more = {}) => ({ id, threadId, date, replyContext: 'professional', subject: `Mail ${id}`, fromName: 'Sarah', fromEmail: 'sarah@stw.de', summary: 'asks for a date', ...more });
 
 test('each new mail gets one reply thread, Hermes is told, and old mail is left alone', async () => {
   const taken = [];
   const list = async () => [
     item('old', 'tOld', NOW - 3 * 864e5),
+    item('unknown', 'tUnknown', NOW, { replyContext: undefined }),
     item('a', 'tA', NOW - 3600_000, { deadline: '09-12-2026', project: 'Mensa Pilot' }),
   ];
   const opened = await handoff.pollOnce({ now: NOW, list, taken: async (id, thread) => { taken.push([id, thread]); } });
@@ -207,7 +208,7 @@ test('reading replies leaves quiet messages available to an independent reader a
   const mail = { provider: 'gmail', account: scope.account, date: NOW, state: 'new' };
   publisher.data.items = {
     statement: { ...mail, id: 'statement', threadId: 'statements', replyNeeded: false },
-    request: { ...mail, id: 'request', threadId: 'review', replyNeeded: true },
+    request: { ...mail, id: 'request', threadId: 'review', replyNeeded: true, replyContext: 'professional' },
   };
   publisher.save();
   const poll = () => handoff.pollFeed({

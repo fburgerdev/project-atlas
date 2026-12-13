@@ -88,12 +88,13 @@ test('Hermes and Hestia preserve personal chats but open a draft only for the cu
 
 test('independent card generation requires positive outreach classification before queueing', async () => {
   const { validCard } = await import('../server/cards.js');
-  for (const type of ['opportunity', 'chase', 'proposal']) {
+  for (const type of ['opportunity', 'chase', 'proposal', 'prep']) {
+    const internal = type === 'proposal' || type === 'prep';
     const make = replyContext => ({ type, replyContext, title: 'Update', key: 'example',
-      channel: type === 'proposal' ? 'thread' : 'message', text: 'Example' });
-    for (const context of [undefined, 'uncertain', 'personal', type === 'proposal' ? 'professional' : 'internal']) {
+      channel: internal ? 'thread' : 'message', text: 'Example' });
+    for (const context of [undefined, 'uncertain', 'personal', internal ? 'professional' : 'internal']) {
       assert.equal(validCard(make(context)), false);
     }
-    assert.ok(validCard(make(type === 'proposal' ? 'internal' : 'professional')));
+    assert.ok(validCard(make(internal ? 'internal' : 'professional')));
   }
 });
