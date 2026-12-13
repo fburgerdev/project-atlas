@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { git } from './datahome.mjs';
-import { makeCheck, TEXT_LIMIT } from './guard.mjs';
+import { makeCheck, inspectText, TEXT_LIMIT } from './guard.mjs';
 
 export const VAULT_LIMIT = 16 << 20;
 const check = makeCheck();
@@ -21,12 +21,24 @@ async function run(dir, args, input) {
   catch { invalid('only UTF-8 notes can be transferred. Review the pending commit.'); }
 }
 
-function inspect(file, text) {
-  if (typeof text !== 'string' || text.includes('\0') || !text.isWellFormed() || Buffer.byteLength(text) > TEXT_LIMIT)
+function inspect(file, text, limit = TEXT_LIMIT) {
+  if (typeof text !== 'string' || text.includes('\0') || !text.isWellFormed() || Buffer.byteLength(text) > limit)
     invalid('review the pending commit for binary files or notes over 2 MB.');
   const bytes = Buffer.from(text);
-  const reason = check(file, bytes.length, () => bytes);
+  const reason = check(file, bytes.length, () => bytes) || (bytes.length > TEXT_LIMIT && inspectText(text));
   if (reason) invalid('review the pending commit before publishing. The data guard blocked a file (' + reason + ').');
+}
+
+// A Windows project copy may carry CRLF into an LF vault on Linux.
+// Only allow an oversized working document if the parent already has
+// exactly the same content. Scan the entire document at both ends.
+async function inspectChange(dir, parent, file, text) {
+  if (typeof text !== 'string' || Buffer.byteLength(text) <= TEXT_LIMIT ||
+      !file.startsWith('apps/mnemo/Work/')) return inspect(file, text);
+  inspect(file, text, VAULT_LIMIT);
+  const old = await run(dir, ['cat-file','blob',parent + ':' + file]);
+  if (old.replaceAll('\r\n','\n') !== text.replaceAll('\r\n','\n'))
+    invalid('review the pending working document over 2 MB. Only line-ending changes are supported.');
 }
 
 function note(file) {
@@ -86,7 +98,7 @@ export async function exportVault(profile, {from,ref}) {
     const files = [];
     for (const {file,blob} of await changes(dir,parent,tree)) {
       const text = blob && await run(dir,['cat-file','blob',blob]);
-      if (text !== null) inspect(file,text);
+      if (text !== null) await inspectChange(dir,parent,file,text);
       size += Buffer.byteLength(text || '') + file.length;
       if (size > VAULT_LIMIT) invalid('split this large update into smaller batches.');
       files.push({file,text});
@@ -119,7 +131,7 @@ export async function acceptVault(home, packet) {
         note(file);
         if (text === null) index.push('0 ' + '0'.repeat(40) + '\t' + file + '\0');
         else {
-          inspect(file,text);
+          await inspectChange(tmp,parent,file,text);
           const blob = (await run(tmp,['hash-object','-w','--stdin'],text)).trim();
           index.push('100644 ' + blob + '\t' + file + '\0');
         }

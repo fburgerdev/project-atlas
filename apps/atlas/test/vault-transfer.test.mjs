@@ -112,3 +112,26 @@ test('only the current remote owner can publish, and a return cannot race an in-
     await assert.rejects(owner.move('hestia','hub'),/busy/);
   });
 });
+
+test('large working copies can change line endings only, with full guard checks on both devices', async t => {
+  const {dir,repo,home,write,send} = await fixture(t);
+  const name = 'apps/mnemo/Work/Demo/Preview.html';
+  const content = 'x'.repeat(2_000_001);
+  await write(name,content+'\n');
+  commit(dir,'base working copy');
+  git(dir,'push','origin','main');
+  git(home.dir,'pull','--ff-only','origin','main');
+  await write(name,content+'\r\n');
+  const id = commit(dir,'Windows copy');
+  const packet = await send();
+  const file = packet.commits[0].files[0];
+  file.text += 'changed';
+  await assert.rejects(acceptVault(home,packet),/line-ending/);
+  file.text += ' ghp_'+'a'.repeat(35);
+  await assert.rejects(acceptVault(home,packet),/data guard/);
+  await acceptVault(home,await send());
+  git(repo,'merge-base','--is-ancestor',id,'main');
+  await write(name,content+'changed');
+  commit(dir,'modified document');
+  await assert.rejects(send(),/line-ending/);
+});

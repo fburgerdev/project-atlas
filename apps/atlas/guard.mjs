@@ -47,6 +47,11 @@ const CONTENT = [
   [/\bDE\d{2}(?:[ ]?\d{4}){4}[ ]?\d{2}\b/, 'an IBAN'],
 ];
 
+export function inspectText(text) {
+  for (const [re, why] of CONTENT) if (re.test(text)) return `contains ${why}`;
+  return null;
+}
+
 // The first reason a file must not be saved, or null. `read(max)` gives the file's first bytes as a Buffer.
 export function inspect(rel, { size = 0, read = () => null, allow = () => false, documentsOk = () => false } = {}) {
   if (/^apps\/lyra\/.*(?:\.local\.json(?:\.tmp)?|\.(?:db|sqlite)-(?:wal|shm|journal))$/i.test(rel))
@@ -59,8 +64,7 @@ export function inspect(rel, { size = 0, read = () => null, allow = () => false,
   if (size > 0 && size <= TEXT_LIMIT && !/\.snapshot$/i.test(rel)) {
     const buf = read(TEXT_LIMIT);
     if (buf && !buf.subarray(0, 8000).includes(0)) {
-      const text = buf.toString('utf8');
-      for (const [re, why] of CONTENT) if (re.test(text)) return `contains ${why}`;
+      return inspectText(buf.toString('utf8'));
     }
   }
   return null;
