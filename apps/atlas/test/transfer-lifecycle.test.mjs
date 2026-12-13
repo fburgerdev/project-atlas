@@ -57,7 +57,7 @@ test('the runner needs a drain receipt and a clean exit from the same child', as
 
 test('real Athena remains fenced across runner restart and another app keeps running', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-transfer-'));
-  for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+  for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
     fs.cpSync(path.join(source, rel), path.join(root, rel), { recursive: true });
   for (const name of ['athena', 'dio']) {
     const file = path.join(root, 'apps', name, 'atlas.json');
@@ -66,7 +66,7 @@ test('real Athena remains fenced across runner restart and another app keeps run
     await once(probe, 'listening');
     manifest.port = probe.address().port;
     await new Promise(resolve => probe.close(resolve));
-    manifest.env = { ...manifest.env, HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
+    manifest.env = { ...manifest.env, ATLAS_URL: 'http://127.0.0.1:1', HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
     fs.writeFileSync(file, JSON.stringify(manifest));
   }
   const options = { repo: root, names: ['athena', 'dio'], logDir: root, stateFile: path.join(root, 'timers.json'),

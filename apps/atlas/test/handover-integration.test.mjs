@@ -47,14 +47,14 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   const destinationManifest = path.join(root, 'b', 'apps', 'athena', 'atlas.json');
   for (const id of ['a', 'b']) {
     const dir = path.join(root, id);
-    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(project, rel), path.join(dir, rel), { recursive: true });
     for (const app of ['athena', 'dio']) {
       const file = path.join(dir, 'apps', app, 'atlas.json');
       const manifest = JSON.parse(await fs.readFile(file));
       manifest.port = await freePort();
       if (id === 'b' && app === 'athena') manifest.health = '/missing-health-endpoint';
-      manifest.env = { ...manifest.env, HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
+      manifest.env = { ...manifest.env, ATLAS_URL: 'http://127.0.0.1:1', HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
       await fs.writeFile(file, JSON.stringify(manifest));
     }
     const dataFor = app => path.join(dir, 'data', app);

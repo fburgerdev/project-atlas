@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
