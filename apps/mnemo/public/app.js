@@ -112,7 +112,7 @@ async function loadTree() {
   const [path] = route();
   if (!path || (previous.has(path) && !files.has(path))) {
     const next = data.files.find(p => /^readme\.md$/i.test(p)) || data.files.find(p => /^core\/readme\.md$/i.test(p))
-      || data.files.find(p => p.startsWith('Core/')) || data.files[0];
+      || data.files.find(p => p.startsWith('Knowledge/') || p.startsWith('Core/')) || data.files[0];
     history.replaceState(null, '', next ? address(next) : location.pathname + location.search);
   }
   tree();

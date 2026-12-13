@@ -62,25 +62,6 @@ Apps don't log in themselves: Atlas holds the credentials and hands them to the 
 - **Handed over** (Connections → Devices, and automatically when Atlas installs an app that needs it): written to `~/.config/atlas/connections/<connection>.json` on the device, readable only by your user, with `index.json` mapping each capability to the connections there. Over SSH, or directly on this machine. Taking it back deletes the file; "Forget" takes it back everywhere and deletes the stored credential.
 - **Used by apps** through `client/atlas-connect.mjs` (copy the file into the app): `apiKey('llm')`, `await accessToken('google')` (renews Google's token when needed), `connection(name)`. Spotify comes next.
 
-## Contracts
-
-Contracts are Atlas's ground truth: every app, device and connection has to match them. When one breaks, the app is what gets repaired, never the contract; only Florian changes a contract, as work on Atlas. The **Contracts** view shows them as a graph (devices | apps | connections and repo paths), each line one contract, coloured by its state; clicking a node lights everything a change to it touches.
-
-| Kind | Where it comes from | Checked by |
-| --- | --- | --- |
-| Manifest | every app with a repo | `atlas.json` is in the repo, has `"atlas": 1` and the name Atlas knows the app by |
-| Connection | the app's required and optional capabilities | a working connection provides it |
-| Device | each install with an address | the address answers |
-| Repo path | written in Atlas (Add contract), kept in data-atlas `contracts/contracts.json` | the folder or file exists in the repo; each has its intent in plain words |
-
-The checks are deterministic, no AI: at start, every 10 minutes (a push is seen at the next sweep, since a repo is read again only when it was pushed), after a registry change, and on "Check now". When GitHub can't be reached a contract shows "not checked" rather than broken. Pure logic in `public/contracts.js`; the first contracts come from `seed/contracts.json` and go into data-atlas at the first start.
-
-The smallest manifest an app carries:
-
-```json
-{ "atlas": 1, "name": "Hestia", "about": "Threads, inbox and the brain" }
-```
-
 ## Installing apps on a device
 
 **On the machine Atlas runs on** (the laptop, Windows included), "Install on device" needs no SSH. An app whose `atlas.json` has a `local.start` is run by Atlas itself from the project-atlas clone: it joins `run` in Atlas's `config.json`, starts, restarts when it stops, and gets every new version (see Data). An app with `local.install` (Odysseus: `npm run install-local`) is a desktop app that Atlas builds and installs. Removing it stops the app and takes it off `run`; its data stays. Hestia starts itself and Atlas already runs, so both are refused with a reason. Apps Atlas runs here are recorded as installed on this device at every start.

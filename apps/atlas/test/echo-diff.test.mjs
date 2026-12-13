@@ -88,3 +88,16 @@ test('a single record cannot bypass the 32 MiB Git read limit', async t => {
   const to = publish({ [record(1)]: ' '.repeat((32 << 20) + 1) });
   await assert.rejects(echoDiff(dir, { to }), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
 });
+
+test('moving an index and its records preserves consumer progress even with a concurrent edit', async t=>{
+  const {dir,publish}=history(t);
+  const names=n=>'System/Records/'+id(n)+'.json';
+  fs.mkdirSync(path.join(dir,'..','System','Records'),{recursive:true});
+  const from=publish({[record(1)]:{id:'one'},[record(2)]:{id:'two'},
+    'Echo/athena.json':index([[1,'a'],[2,'b']])});
+  const to=publish({[record(1)]:null,[record(2)]:null,'Echo/athena.json':null,
+    [names(1)]:{id:'one'},[names(2)]:{id:'two',text:'edited'},
+    'System/athena.json':index([[1,'a'],[2,'c']])});
+  for (const audience of [undefined,'athena']) assert.deepEqual((await echoDiff(dir,{from,to,audience})).changes,
+    [{op:'edit',record:{id:'two',text:'edited'}}]);
+});

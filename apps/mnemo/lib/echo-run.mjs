@@ -1,3 +1,4 @@
+import {assembleSnapshot} from './echo-layout.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
@@ -13,6 +14,7 @@ export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport, liveC
     if (!Array.isArray(snapshot?.records)) throw new Error('Invalid Hestia Echo export');
     projection.records = snapshot.records;
   }
+  await assembleSnapshot(dataRoot,projection);
   await renderEcho({ vaultRoot, outputDir, projection });
 }
 
@@ -23,7 +25,7 @@ export function createEchoJob({ publish, wake = async () => {}, stateFile, now =
     log('Echo: invalid interval, using 60 minutes');
     minutes = 60;
   }
-  const slot = 300_000;
+  const slot = 120_000;
   let state = { dirty: true, started: null, reconciled: null, sha: null };
   function reload() {
     if (!stateFile) return;

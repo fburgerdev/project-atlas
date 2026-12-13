@@ -3,7 +3,25 @@ import { promisify } from 'node:util';
 import { echoRevision } from './echo-publish.mjs';
 
 const exec = promisify(execFile);
-const records = 'Echo/records/';
+const records = 'System/Records/';
+const legacy = 'Echo/records/';
+// A directory move is not a deletion followed by a new instruction.
+function alignRecords(raw) {
+  const rows = new Map();
+  for (let i=0;i+1<raw.length;i+=2) {
+    const name=raw[i+1].replace(/^Echo\/records\//,records);
+    if (!name.startsWith(records) || !rows.has(name)) {
+      rows.set(name,raw[i]);
+      continue;
+    }
+    const a=rows.get(name).split(' '), b=raw[i].split(' ');
+    const old=a[4]==='D'?a:b, added=a[4]==='A'?a:b;
+    if (old[4]!=='D' || added[4]!=='A') throw bad('Duplicate record in Echo');
+    if (old[2]===added[3]) rows.delete(name);
+    else rows.set(name,[old[0],added[1],old[2],added[3],'M'].join(' '));
+  }
+  return [...rows].flatMap(([name,info])=>[info,name]);
+}
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
 // Keep one cat-file process per page. Request one blob at a time to
@@ -103,15 +121,19 @@ export async function echoDiff(cacheDir, { from, to, cursor = 0, limit = 50, aud
 }
 
 async function readPage(git, blobs, { from, to, cursor, limit, audience }) {
-  const indexPath = ['athena','mnemo'].includes(audience) && 'Echo/' + audience + '.json';
-  const indexed = indexPath && await git('ls-tree',to,'--',indexPath);
-  // During a rolling upgrade the publisher may still serve an old snapshot.
-  // Never send the full transcript diff to Mnemo to fill in a missing index.
+  async function locate(rev) {
+    if (!rev || !['athena','mnemo'].includes(audience)) return;
+    for (const root of ['System/','Echo/']) {
+      const file=root+audience+'.json';
+      if (await git('ls-tree',rev,'--',file)) return file;
+    }
+  }
+  const indexed=await locate(to);
   if (audience === 'mnemo' && !indexed) return {from:from || null,to,changes:[],nextCursor:null};
   if (indexed) {
-    const index = async rev => JSON.parse(await blobs.read(rev + ':' + indexPath));
-    const previous = from && await git('ls-tree',from,'--',indexPath);
-    const before = new Map(previous ? (await index(from)).map(row => [row.id,row.hash]) : []);
+    const index = async (rev,file=indexed) => JSON.parse(await blobs.read(rev + ':' + file));
+    const previous = await locate(from);
+    const before = new Map(previous ? (await index(from,previous)).map(row => [row.id,row.hash]) : []);
     // The first attributed export includes the entire retained history.
     // Preserve the existing import boundary instead of actioning old chats.
     const cutoff = from && !previous ? Number(await git('show','-s','--format=%ct',from)) * 1000 : null;
@@ -122,7 +144,7 @@ async function readPage(git, blobs, { from, to, cursor, limit, audience }) {
     for (; i < rows.length && changes.length < limit; i++) {
       const {id} = rows[i];
       if (!/^[a-f0-9]{64}$/.test(id)) throw bad('Invalid Echo record');
-      const raw = await blobs.read(to + ':' + records + id + '.json');
+      const raw = await blobs.read(to + ':' + (indexed.startsWith('System/') ? records : legacy) + id + '.json');
       bytes += Buffer.byteLength(raw);
       if (changes.length && bytes > (2 << 20)) break;
       changes.push({op:before.has(id) ? 'edit' : 'add',record:JSON.parse(raw)});
@@ -133,13 +155,13 @@ async function readPage(git, blobs, { from, to, cursor, limit, audience }) {
   // Use Git's object IDs directly. Resolving thousands of rev:path names
   // repeatedly scans the same large records directory. The old ID is the
   // only source of a deleted record, even on a later pinned page.
-  const lines = (await git('diff', '--raw', '--no-abbrev', '--no-renames', '-z', base, to)).split('\0');
+  const lines = alignRecords((await git('diff', '--raw', '--no-abbrev', '--no-renames', '-z', base, to)).split('\0'));
   const changes = [];
   let i = cursor, bytes = 0;
   for (; 2 * i + 1 < lines.length && changes.length < limit; i++) {
     const [info, path] = lines.slice(i * 2, i * 2 + 2);
     const [, , before, after, status] = info.split(' ');
-    if (path === 'Echo/athena.json' || path === 'Echo/mnemo.json') continue;
+    if (/^(?:Echo|System)\/(?:athena|mnemo|Manifest)\.json$/.test(path)) continue;
     const change = { op: { A: 'add', D: 'delete', M: 'edit' }[status] || 'edit' };
     if (path.startsWith(records)) {
       const raw = await blobs.read(status === 'D' ? before : after);

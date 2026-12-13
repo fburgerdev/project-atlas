@@ -133,3 +133,9 @@ Keep machine records under System. Move the current `Echo/records/` publisher, [
 2. Trace a work message through a resolved wait, a single new action, its project note and a combined calendar entry. Retry after an interrupted handover and replay the same Echo revision. Verify no duplicate task, calendar publication or message.
 3. Test an offline Echo clone with no running apps. Navigate from a project to its decision, source conversation, correspondence, evidence and file location. Check missing sources, ambiguous names, private content restrictions and the calendar boundary across time zones.
 4. Verify the generator works with model access disabled. Run knowledge review separately. A failed review must not prevent publication or erase existing knowledge.
+
+## Rollout
+
+The first runtime change removes the Atlas contracts editor, API and periodic checks. App installation still validates manifests. Data transfer still restricts each app to its allowed files. Echo writes thematic folders, reads both generations of machine indexes and batches changes at two minutes. The default reconciliation interval is also two minutes. A configured reconciliation interval remains in effect.
+
+Import eligible received and sent mail from 1 September 2026 inclusive in Europe/Berlin. Metadata alone does not count as a complete message. Respect account scope and avoid importing credentials or login codes. Never change provider read status, send, trash or trigger reply suggestions as a side effect of historical import.

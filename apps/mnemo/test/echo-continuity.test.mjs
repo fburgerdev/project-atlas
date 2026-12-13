@@ -51,10 +51,10 @@ test('a standalone Echo checkout connects current work to a lesson and its origi
   assert.match(guide, /without Atlas/);
   assert.match(guide, /sources may be older or incomplete/);
   assert.doesNotMatch(guide, /\[Messages\]/);
-  for (const label of ['Core', 'Threads', 'Contacts', 'Work']) {
+  for (const label of ['Knowledge', 'Threads', 'Communication/Contacts', 'Productivity']) {
     await fs.access(path.join(checkout, follow('README.md', guide, label)));
   }
-  const core = follow('README.md', guide, 'Core');
+  const core = follow('README.md', guide, 'Knowledge');
   const project = path.posix.join(core, 'Projects/Pilot.md');
   const note = await read(project);
   assert.match(note, /Current decision: run a small pilot/);

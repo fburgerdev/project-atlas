@@ -9,10 +9,11 @@ async function chronos(io, out) {
 }
 function calendarRows(store,out,source,path) {
   for (const entry of store.entries) {
-    if (!entry.id || !entry.title) continue;
+    if (!entry.id || !entry.title || entry.id.startsWith('chase-') || entry.readOnly) continue;
     const id = (source==='chronos'?'chronos:':'athena:calendar:') + createHash('sha256').update(String(entry.id)).digest('hex');
     out.ownerRecords.push({ source, kind:'calendar-entry', id, author:'system',
-      title:entry.title, start:entry.start || entry.when, end:entry.end, eventKind:entry.kind });
+      title:entry.title, start:entry.start || entry.when, end:entry.end, eventKind:entry.kind,
+      description:[entry.project,entry.location,entry.notes,entry.guests?.join(', ')].filter(Boolean).join('\n\n') });
   }
   const time = e => Date.parse(e.start);
   const rows = [...store.entries].sort((a,b) => time(a) - time(b) || a.id.localeCompare(b.id));

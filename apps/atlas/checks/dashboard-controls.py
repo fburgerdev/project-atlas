@@ -31,7 +31,7 @@ def respond(route):
     if path == "/api/handovers/move":
         moves.append(route.request.post_data_json)
         return route.fulfill(json={"ok": True})
-    fixtures = {"/api/state": state, "/api/data": {"apps": []}, "/api/contracts": {},
+    fixtures = {"/api/state": state, "/api/data": {"apps": []},
                 "/api/plan": {"installable": True, "kind": "local"}, "/api/install": {"job": "1"},
                 "/api/jobs/1": {"lines": ["Installed"], "state": "done"}}
     if path in fixtures:
