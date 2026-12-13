@@ -58,6 +58,7 @@ test('a failed brain update follows handover and a crash after commit cannot rep
     const port = await freePort();
     const child = spawn(process.execPath, [server], {
       env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.04', APP_AI_DATA: data,
+        HESTIA_PRIVATE_UPLOADS: path.join(data, 'private'),
         APP_AI_DATA_REPO: '', APP_AI_BRAIN_REPO: remote, APP_AI_PORT: String(port), ATLAS_URL: 'off' },
       stdio: ['ignore', 'ignore', 'inherit'],
     });
@@ -81,12 +82,39 @@ test('a failed brain update follows handover and a crash after commit cannot rep
     }, 'brain update finished', 5000);
   }
   const [a, b, c] = ['a', 'b', 'c'].map(name => path.join(dir, name));
+  // A migrated builder uses deferred to keep itself out of the inbox.
+  // An old Send and done chat has an inflated counter but every real line
+  // is already filed. Neither should be included in this or future batches.
+  const closed = { id: 'closed', title: 'Earlier chat', kind: 'chat', state: 'done',
+    messageCount: 2, lastUserAt: 2, lastUserTs: 11, updatedAt: 10, doneAt: 12, extractedAt: 13,
+    extractedCount: 1, unsent: ['Saved final input'] };
+  const last = { id: 'last', role: 'user', text: closed.unsent[0], ts: 10, unanswered: true };
+  const builder = { id: 'retired', title: 'Archived worker', kind: 'batch-builder', state: 'ready',
+    talosRetired: true, hidden: true, deferred: true, messageCount: 1, lastUserAt: 1, extractedCount: 1 };
+  for (const meta of [closed, builder]) {
+    const folder = path.join(a, 'threads', meta.id);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'thread.json'), JSON.stringify(meta));
+    fs.writeFileSync(path.join(folder, 'messages.jsonl'), JSON.stringify(last) + '\n');
+  }
   const laptop = await start(a);
+  assert.equal((await laptop('state')).brain.waiting, 1);
   const { thread } = await laptop('threads', { text: 'Discuss the workshop' });
   await until(async () => (await laptop('threads/' + thread.id)).thread.state === 'ready', 'source ready');
   await laptop('pads/notes', { text: 'BRAIN-BLOCK-TEST' }, 'PUT');
   const failed = await extract(laptop);
   assert.equal(failed.status, 'failed');
+  assert.ok(!failed.threads.includes(closed.title) && !failed.threads.includes(builder.title));
+  const repaired = await laptop('threads/closed');
+  assert.equal(repaired.thread.messageCount, 1);
+  assert.equal(repaired.thread.lastUserAt, 1);
+  assert.equal(repaired.thread.extractedCount, 1);
+  assert.equal(repaired.thread.extractedAt, 13);
+  assert.equal(repaired.thread.archived, true);
+  assert.deepEqual(repaired.thread.unsent, closed.unsent);
+  assert.deepEqual(repaired.messages, [last]);
+  const folder = path.join(a, 'private', 'thread-count-backups');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, fs.readdirSync(folder)[0]), 'utf8')), closed);
   assert.match(failed.error, /edit denied/);
   assert.equal((await laptop('state')).brain.pendingBatch, true);
   await laptop('pads/notes', { text: 'Some durable note' }, 'PUT');

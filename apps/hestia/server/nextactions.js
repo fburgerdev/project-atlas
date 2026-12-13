@@ -1,4 +1,5 @@
 import * as gtd from './gtd.js';
+import { legacyBuilder } from './buildguard.js';
 // Athena commits each confirmed wake/defer under a repeatable operation ID.
 import path from 'node:path';
 import { DATA_DIR } from './config.js';
@@ -24,7 +25,10 @@ export function parse(text) {
   return out;
 }
 
-const awake = () => store.listThreads().filter((t) => t.nextAction && !t.nextAction.removed);
+// Talos migration used deferred to hide a retired worker. It was never
+// a user click, even when an old handover still carries that flag.
+export const actionThread = t => !t.talosRetired && !legacyBuilder(t);
+const awake = () => store.listThreads().filter((t) => actionThread(t) && t.nextAction && !t.nextAction.removed);
 
 export async function list() {
   const lines = await sleeping();
@@ -32,7 +36,7 @@ export async function list() {
   return {
     actions: lines.filter((l) => !woken.has(l.id || l.text)),
     // A deferred conversation remains available until its context has been filed.
-    deferred: store.listThreads().filter((t) => t.deferred && !t.archived && !t.athenaFiled).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
+    deferred: store.listThreads().filter((t) => actionThread(t) && t.deferred && !t.archived && !t.athenaFiled).map((t) => ({ id: t.id, title: t.title, project: t.project || '' })),
   };
 }
 
@@ -103,6 +107,7 @@ export async function wake({ id, project, text }) {
 export async function defer(threadId, note = '') {
   const thread = store.getThread(threadId);
   if (!thread) throw new Error('No such thread');
+  if (!actionThread(thread)) throw new Error('A retired builder cannot be deferred.');
   if (thread.state === 'working') throw new Error('Claude is still working on this thread.');
   if (thread.deferred) return thread;
   if (!gtd.legacyFixture()) {
@@ -121,6 +126,7 @@ export function reconcileEarlierClicks() {
   if (gtd.legacyFixture()) return;
   if (!migrating) migrating = (async () => {
     for (const t of store.listThreads()) {
+      if (!actionThread(t)) continue;
       if (t.nextAction && !t.nextAction.removed) {
         const { actions } = await gtd.nextActions();
         const original = new Set(gtd.snapshot().nodes.filter(n => n.type === 'next-action' &&
@@ -145,7 +151,7 @@ export function reconcileEarlierClicks() {
 export function afterUpdate(changed) {
   for (const c of changed) {
     const t = store.getThread(c.thread.id);
-    if (!t) continue;
+    if (!t || !actionThread(t)) continue;
     if (gtd.legacyFixture() && t.nextAction && !t.nextAction.removed) store.updateThread(t.id, { nextAction: { ...t.nextAction, removed: true } });
     if (c.thread.deferred && t.deferred && t.state === 'done' && (t.messageCount || 0) <= c.count) {
       if (gtd.legacyFixture()) store.deleteThread(t.id);

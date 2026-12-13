@@ -741,6 +741,7 @@ app.post('/api/threads/:id/defer', async (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
+  if (!nextActions.actionThread(thread)) return res.status(409).json({ error: 'A retired builder cannot be deferred.' });
   try {
     const blocked = store.stackClosureError(thread);
     if (blocked) return res.status(409).json({ error: blocked });

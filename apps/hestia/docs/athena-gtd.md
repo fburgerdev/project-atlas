@@ -7,3 +7,17 @@ A standalone instruction such as “Create project Pilot” uses `POST /api/inst
 Atlas reads Hestia's loopback `GET /api/echo/export` directly for each publication. The response has version 1 and a records array. Records carry stable IDs, thread IDs, text, source `hestia`, and author `user`, `assistant` or `system`. Clarification answers also name their source and request ID. The exporter selects persisted messages, saved notes, explicit confirmations and user edits to shown text files. It skips copied history, worker threads, automated startup prompts, tool data and unsubmitted input. Saved secret values are redacted before serving. Thread, edit and answer saves notify Atlas through `POST /api/echo/dirty`.
 
 See the [export implementation](../server/echo.js), [Athena client](../server/gtd.js), [action handlers](../server/nextactions.js) and [filing policy](../server/policy.js).
+
+### Replaying older conversations
+
+A migrated Talos builder can carry a deferral flag from retirement. Hestia excludes
+that flag from Athena click replay, Next Actions and brain transcripts. New user
+messages or notes on the conversation still count as filing input.
+
+For an already filed **Send and done** conversation with a one-line overcount,
+Update Brain checks the complete message log, timestamps and final saved prompt.
+It backs up the original thread metadata in the device-private
+**thread-count-backups** folder before correcting the message counts. The filing
+checkpoint stays unchanged. Ambiguous histories stay pending. See the
+[handover recovery test](../test/brain-recovery.test.mjs) and
+[replay checks](../test/gtd-cutover.test.mjs).
