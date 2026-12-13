@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { extractCode } from '../../hermes/lib/classify.mjs';
+import { extractCode, replyContextFor } from '../../hermes/lib/classify.mjs';
 
 import { hermesHeaders } from './hermes-headers.mjs';
 
@@ -146,23 +146,41 @@ export function createEvidence({ fetcher = fetch, model = codex, endpoint, sourc
     return model(instructions, data);
   }
   return {
-    async assessMessage({ item, rows }) {
+    async assessMessage({ item, rows, observed }) {
       if (!rows.length || item.category === 'code') return [];
       const messages = await source(item);
       if (!messages?.length) throw new Error('Missing message evidence');
       if (messages.some(m => m.sent || m.fromMe || m.direction === 'outgoing' || m.labels?.includes('SENT'))) return [];
-      if (containsCode(messages) || containsCode(item) || messages.some(m =>
-        extractCode(m.subject, m.text) || /^\s*\d{3}[- ]?\d{3}\s*$/.test(m.text))) return [];
-      const evidence = { summary: item.summary, channel: item.source, messages };
-      const first = checked(await ask(task, { ...evidence, rows }), rows);
-      for (let i = 0; i < first.length; i++) {
-        if (first[i].outcome !== 'clarify') continue;
-        const row = rows.find(r => r.id === first[i].rowId);
-        const relevant = await context(row, item);
-        if (!Array.isArray(relevant)) throw new Error('Invalid Mnemo evidence');
-        [first[i]] = checked(await ask(task, { ...evidence, rows: [row], priorAssessment: first[i], notes: relevant }), [row]);
+      if (containsCode(item)) return [];
+      // WhatsApp's item date is the newest arrival, not the age of every
+      // message in it. Never use an earlier delivery to close a later wait.
+      if (observed && messages.some(m => !Number.isSafeInteger(m.date))) throw Error('Original message date is missing');
+      const groups = new Map();
+      for (const row of rows) {
+        const eligible = observed ? messages.filter(m => m.date > observed.get(row.id)) : messages;
+        if (!eligible.length) continue;
+        // Every subset is a time suffix, even if Hermes received it out of order.
+        if (!groups.has(eligible.length)) groups.set(eligible.length,{eligible, batch:[]});
+        groups.get(eligible.length).batch.push(row);
       }
-      return first;
+      const results = [];
+      for (const {eligible,batch} of groups.values()) {
+        if (containsCode(eligible) || eligible.some(m => extractCode(m.subject, m.text) ||
+            /^\s*\d{3}[- ]?\d{3}\s*$/.test(m.text))) continue;
+        const evidence = { channel:item.source, messages:eligible,
+          ...(eligible.length === messages.length && {summary:item.summary}) };
+        const first = checked(await ask(task, { ...evidence, rows:batch }), batch);
+        for (let i = 0; i < first.length; i++) {
+          if (first[i].outcome !== 'clarify') continue;
+          if (item.source === 'whatsapp' && replyContextFor(item) !== 'professional') continue;
+          const row = batch.find(r => r.id === first[i].rowId);
+          const relevant = await context(row, item);
+          if (!Array.isArray(relevant)) throw new Error('Invalid Mnemo evidence');
+          [first[i]] = checked(await ask(task, { ...evidence, rows: [row], priorAssessment: first[i], notes: relevant }), [row]);
+        }
+        results.push(...first);
+      }
+      return results;
     },
     async assessAnswer({ request, text }) {
       if (!request || typeof text !== 'string' || !text.trim()) throw new Error('Missing clarification answer');

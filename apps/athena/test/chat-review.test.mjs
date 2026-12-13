@@ -29,8 +29,8 @@ test('private or unclassified WhatsApp stays quiet, including when a wait is ope
     if (record.text === 'Delivered') return {outcome:'apply',reason:'Direct delivery',commands:[{op:'transition',id:'w',state:'resolved'}]};
     return {outcome:'clarify',question:'Should I reply?',reason:'Maybe'};
   },importGraph:async()=>({nodes:[{id:'w',type:'waiting-for',parent:null,title:'Delivery'}]})});
-  const records = [undefined,'personal','uncertain'].flatMap((replyContext,i) => ['user','contact'].map(author=>({
-    ...message,id:author+i,author,replyContext,
+  const records = [undefined,'personal','uncertain','professional'].flatMap((replyContext,i) => ['user','contact'].map(author=>({
+    ...message,id:author+i,author,replyContext,...(replyContext === 'professional' && {category:'personal'}),
   })));
   const owner = review(records);
   await owner.round();
@@ -38,6 +38,67 @@ test('private or unclassified WhatsApp stays quiet, including when a wait is ope
   assert.deepEqual(trees.read('gtd').nodes.map(n=>n.state),['waiting']);
   await review([{...message, id:'arrival', text:'Delivered', author:'contact', replyContext:'personal',version:'r2'}]).round();
   assert.deepEqual(trees.read('gtd').nodes.map(n=>n.state),['resolved']);
+});
+
+test('a later delivery in a baseline chat retries with only the messages newer than each wait', async t => {
+  const wait = id => ({id,type:'waiting-for',parent:null,title:id,details:{person:'Robin',waitingOn:id}});
+  const {trees,review} = setup(t, {importGraph:async()=>({nodes:[wait('early')]})});
+  await review().ready();
+  let time=10, fail=true;
+  const assessments=[];
+  const open = () => hermesWaiting({trees, endpoint:'https://fixture.invalid',now:()=>time,
+    fetcher:async url=>{
+      if (url.pathname === '/api/mail/waiting') return Response.json([]);
+      if (url.pathname === '/api/mail/changes') {
+        const since=Number(url.searchParams.get('since'));
+        const item={id:'wa:first',source:'whatsapp',category:'personal',replyContext:'professional',
+          date:time===30?28:5,conversationId:'chat',messageIds:time===30?['first','last','middle']:['first']};
+        return Response.json({changes:time>since?[{type:since?'updated':'added',item,changedAt:time}]:[],
+          fetchedAt:time,gmailFetchedAt:0,gmailRead:{allowed:false}});
+      }
+      assert.equal(url.pathname,'/api/mail/evidence');
+      const messageId=url.searchParams.get('messageId');
+      if (fail && messageId==='middle') return Response.json({},{status:404});
+      return Response.json({messageId,provider:'whatsapp',conversationId:'chat',text:messageId,date:{first:5,last:28,middle:15}[messageId]});
+    },model:async (_,data)=>{
+      assert.equal(data.rows.length,1);
+      const rowId=data.rows[0].id;
+      assessments.push([rowId,data.messages.map(m=>m.text)]);
+      return [{rowId,outcome:rowId==='early'?'fulfilled':'clarify',question:'Which version?',reason:'Delivery check'}];
+    }});
+  await open()();
+  time=20;
+  trees.transaction('gtd',tree=>{tree.nodes.push({...wait('late'),state:'waiting'});return {};});
+  await open()();
+  time=30;
+  await assert.rejects(open()(),/HTTP 404/);
+  assert.equal(trees.read('gtd').hermes.since,20);
+  fail=false;
+  await open()();
+  await open()();
+  assert.deepEqual(assessments,[['early',['last','middle']],['late',['last']]]);
+  assert.deepEqual(trees.read('gtd').nodes.map(n=>n.state),['resolved','waiting']);
+  assert.deepEqual(review().work().requests,[]);
+  assert.equal(trees.read('gtd').hermes.since,30);
+});
+
+test('Hermes diagnostic is separate from Echo and does not expose upstream data', async t => {
+  let denied=true;
+  const {review}=setup(t,{pollHermes:async()=>{
+    if (denied) throw Error('Hermes waiting returned HTTP 403 private details');
+    return {gmailAllowed:false};
+  }});
+  const owner=review();
+  await assert.rejects(owner.round(), error=>{
+    assert.equal(error.checks[0].status,'Last check succeeded');
+    assert.equal(error.checks[1].status,'Check failed');
+    assert.match(error.checks[1].help,/denied access/);
+    assert.doesNotMatch(JSON.stringify(error.checks),/private details/);
+    return true;
+  });
+  denied=false;
+  const checks=await owner.round();
+  assert.match(checks[1].help,/Gmail withheld/);
 });
 
 for (const first of ['Hermes','Echo']) {

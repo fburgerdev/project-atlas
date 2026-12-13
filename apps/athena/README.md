@@ -78,7 +78,12 @@ The same round checks [Hermes Waiting For evidence](lib/hermes-waiting.mjs) dire
 at `HERMES_URL` (default loopback port 4950). Athena tracks the categorized inbox
 cursor and each authorized Gmail account's cursor separately. For incoming deliveries
 it reads the exact published messages and checks active person waits that predate
-the message. For outgoing requests it consumes Hermes's open `asked` events and
+the message. A WhatsApp conversation already open on first sync can receive new
+messages under the same item ID. Each wait sees only originals that arrived
+after Athena observed it. Missing originals leave the cursor available for retry.
+The dashboard reports source-specific failures and identifies polls where
+Hermes withheld Gmail while other providers were readable.
+For outgoing requests it consumes Hermes's open `asked` events and
 acknowledges each event after its tree receipt is durable. Trigger waits stay separate.
 Authentication codes are excluded from assessment. Scoped Gmail never passes through Echo.
 
