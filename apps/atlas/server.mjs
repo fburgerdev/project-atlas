@@ -8,6 +8,7 @@
 // the Project Atlas apps from the project-atlas clone, deploying what is merged into main (runner.mjs).
 
 import http from 'node:http';
+import { repositoryLocations } from './repo-locations.mjs';
 import { workspaceModel } from './workspace-model.mjs';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
@@ -205,6 +206,12 @@ const contextRoot = path.join(HOME_DIR,'apps','mnemo');
 const contextVault = createVault(contextRoot,{coreOnly:true});
 const echoCache = path.join(DATA, 'echo-published.git');
 const ageIdentity = findIdentity();
+const locations = repositoryLocations({
+  folders:{ app:PROJECT_REPO || path.resolve(ROOT,'../..'), data:HOME_DIR, echo:echoCache },
+  remotes:{ app:CONFIG.appRepo, data:HOME_REPO, echo:CONFIG.echoRepo || 'fburgerdev/atlas-echo' },
+  run,
+});
+const repoReport = async () => ({ device:directorDevice, director:active(), repos:await locations.list() });
 // Read only the active writer's approved Echo export. Browser relays
 // deliberately cannot use local-only export endpoints.
 async function remoteEchoSource(app) {
@@ -2085,6 +2092,30 @@ async function control(req,res) {
   try {
     if (provisioning && req.method !== 'GET' && req.method !== 'HEAD' && p !== '/api/handovers/peer/identify')
       return send(res,409,{error:'Destination Atlas is preparing its service restart'});
+    if (p === '/api/repo-locations' || p === '/api/repo-locations/open') {
+      const origin = 'http://' + req.headers.host;
+      if (!privateRequest(req) || (req.headers.origin && req.headers.origin !== origin) ||
+          req.headers['sec-fetch-site'] === 'cross-site') return send(res,403,{error:'Use the local Atlas dashboard'});
+      if (p === '/api/repo-locations/open') {
+        if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
+          return send(res,403,{error:'Local dashboard required'});
+        try {
+          const body = JSON.parse(await readBody(req,256));
+          if (!await locations.open(body.id)) return send(res,404,{error:'Folder unavailable on this device'});
+          return send(res,200,{ok:true});
+        } catch { return send(res,400,{error:'Could not open this folder'}); }
+      }
+      if (req.method !== 'GET') return send(res,405,{error:'GET required'});
+      const peer = new URL(req.url,'http://localhost').searchParams.get('device');
+      if (!peer) return send(res,200,{...await repoReport(),peers:directorPeers,canOpen:locations.canOpen,
+        mnemoPort:relays.port('mnemo') || runner?.list().find(row=>row.name==='mnemo' && row.state==='up')?.port || null});
+      if (!directorPeers.includes(peer)) return send(res,404,{error:'Unknown device'});
+      try {
+        const report = await directorTransport.request(peer,'repo-locations',{});
+        if (report.device === peer && report.repos) return send(res,200,report);
+      } catch { /* never expose transport diagnostics or credentials */ }
+      return send(res,503,{error:'Device unavailable'});
+    }
     if (p === '/api/workspace-model') {
       if (!privateRequest(req) || (req.method !== 'GET' && req.headers.origin !== 'http://' + req.headers.host))
         return send(res,403,{error:'Use the local Atlas dashboard'});
@@ -2164,6 +2195,7 @@ async function control(req,res) {
         const id = directorTransport.authenticate(req);
         if (!id) return send(res,403,{error:'Paired device required'});
         const msg = JSON.parse(await readBody(req, op === 'shared' ? 23 << 20 : 2 << 20));
+        if (op === 'repo-locations') return send(res,200,await repoReport());
         if (op === 'workspace-model') return send(res,200,await model.receive(msg));
         if (appIntegration?.operations.includes(op)) return send(res,200,await appIntegration.receive(id,op,msg));
         if (op === 'record-installs') {

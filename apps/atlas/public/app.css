@@ -194,3 +194,28 @@ table.kv td:first-child { color: var(--muted); width: 180px; }
   .workspace-ai small { grid-column: 1/-1; }
   .rail { max-height: 55dvh; overflow-y:auto; }
 }
+
+/* Workspace repositories */
+.repo-locations { display:grid; gap:16px; max-width:68rem; grid-template-columns:minmax(0,1fr); }
+.repo-location { min-width:0; padding: 0 20px; }
+.repo-location header, .repo-copy, .repo-device, .repo-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.repo-location header, .repo-copy { padding:14px 0; justify-content:space-between; }
+.repo-location header h2 { margin:0; }
+.repo-location .source-link { color:var(--sea); overflow-wrap:anywhere; font-size:14px; }
+.repo-copy, .repo-note { border-top:var(--hairline); }
+.repo-info { min-width:0; flex:1 1 17rem; display:grid; gap:5px; }
+.repo-device { font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.repo-device code, .repo-path { font:400 12px/1.6 var(--mono); overflow-wrap:anywhere; }
+.repo-device code, .repo-note { color:var(--muted); }
+.repo-path { color:var(--moon); user-select:all; }
+.repo-director { color:var(--sea); font:500 11px var(--mono); }
+.repo-actions { gap:6px; }
+.repo-note { padding:12px 0; margin:0; font-size:13px; line-height:1.55; }
+.repo-note a { white-space:normal; color:var(--sea); }
+#lease-table { overflow-x:auto; }
+@media (max-width:700px) {
+  .repo-location { padding:0 14px; }
+  .repo-location header, .repo-copy { align-items:flex-start; flex-direction:column; }
+  .repo-info { flex:auto; width:100%; }
+  .repo-actions button { min-height:40px; }
+}

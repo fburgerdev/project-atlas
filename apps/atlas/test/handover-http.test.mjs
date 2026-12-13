@@ -182,6 +182,18 @@ for (const paired of [false, true]) test(paired
   }
   const state = id => fetch(urls[id] + '/api/handovers').then(r => r.json());
   if (paired) {
+    const locations = urls.b + '/api/repo-locations';
+    const local = await (await fetch(locations)).json();
+    assert.equal(local.device,'b');
+    assert.deepEqual(Object.keys(local.repos),['app','data','echo']);
+    assert.equal(local.repos.data.folder,path.join(root,'b','data-project-atlas'));
+    const primary = await (await fetch(locations + '?device=a')).json();
+    assert.equal(primary.device,'a');
+    assert.equal(primary.repos.echo.folder,path.join(root,'a','echo-published.git'));
+    assert.equal((await fetch(locations + '?device=unknown')).status,404);
+    assert.equal((await fetch(locations,{headers:{forwarded:'for=unknown'}})).status,403);
+    assert.equal((await post(urls.b,'/api/repo-locations/open',{id:'app'})).status,403);
+    assert.equal((await post(urls.b,'/api/repo-locations/open',{id:'../elsewhere'},{Origin:urls.b})).status,404);
     const set = (provider, origin) => post(urls.b, '/api/workspace-model', {provider}, {Origin:origin});
     assert.equal((await set('codex','http://example.test')).status,403);
     assert.equal((await set('other',urls.b)).status,400);

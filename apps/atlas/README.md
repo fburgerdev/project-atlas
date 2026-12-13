@@ -176,3 +176,9 @@ On either paired device, **Open** and discovery keep each managed app on its nor
 The running-app inventory includes live runner processes after a handover even if their device has no install row. The displayed commit is the checkout at process startup. A later fast-forward can leave an unaffected app on its original startup revision. An unavailable peer does not provide revision evidence.
 
 On an automatically paired standby, Athena, Chronos and Daedalus provide their current Echo projections through the same authenticated owner check as Hestia. The Director skips those apps' stale local copies. A missing owner response delays publication until a retry.
+
+### Workspace repository locations
+
+Open **Repos** in the Atlas sidebar for app code, workspace data and Echo. Each entry links to its GitHub repository when available and shows the path and revision on this computer and each reachable paired Director device. Copy paths from either device. Open folders on the computer serving the local dashboard. The Director label identifies the publisher. Standby data and Echo copies can lag. Echo is a bare Git cache. Browse its published Markdown through Mnemo.
+
+The local dashboard reads `GET /api/repo-locations`. The optional device query accepts a paired Director ID. Each device inspects its own repositories. Folder opening requires a same-origin JSON POST to `/api/repo-locations/open` with a fixed app, data or echo ID. The caller cannot supply a path or launch a folder on another device. Active leases remain below the locations.

@@ -1,7 +1,7 @@
 // Atlas UI: views over the registry (what Florian records) and live state (what the machine reports).
 import { CAPABILITIES, connectionUp, providers, isMet, unmetRequired, installState, uniqueId, sortedApps, isSelfApp, kindOf, slug } from './model.js';
 import { buildGraph, neighbours, contractsOf, summary, cleanPath, BRAIN_REPO, BRAIN_DIR } from './contracts.js';
-import { reposView, loadLeases } from './repos-view.js';
+import { reposView, loadLeases, loadLocations, leaseTable } from './repos-view.js';
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
 import { backupStatus } from './backup-status.js';
 import { launcherAction, liveInstall, runningSlide, runningStep } from './model.js';
@@ -63,6 +63,7 @@ async function load(refresh = false) {
   } catch {}
   live.director = director;
   const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
+  if (!res.ok && currentView() === 'repos') return render();
   if (!res.ok && director && !gmailRoute(location.hash)) {
     reg = null;
     viewBody.innerHTML = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>' +
@@ -725,7 +726,7 @@ panel.addEventListener('touchend', event => {
 });
 function render() {
   const route = gmailRoute(location.hash);
-  if (!reg && !route) return;
+  if (!reg && !route && currentView() !== 'repos') return;
   const view = route ? (route.appView ? 'apps' : 'connections') : currentView();
   const focused = document.activeElement?.id;
   const scroll = $('#view').scrollTop;
@@ -750,7 +751,7 @@ function render() {
   if (focused === 'repo-filter' && view === 'repos') { const el = $('#repo-filter'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }
 window.addEventListener('hashchange', () => {
-  if (currentView() === 'apps' && !gmailRoute(location.hash)) $('#manage').open = false;
+  if (['apps','repos'].includes(currentView()) && !gmailRoute(location.hash)) $('#manage').open = false;
   $('#view').scrollTop = 0;
   focusGmailGrant = true;
   if (gmailRoute(location.hash)) gmail.refresh();
@@ -761,10 +762,18 @@ window.addEventListener('pageshow', event => {
 });
 
 /* ---------- Repos: the lease table (repos-view.js) ---------- */
-views.repos = reposView;
-const refreshLeases = () => loadLeases().then(() => { if (currentView() === 'repos' && !dlg.open) render(); });
-window.addEventListener('hashchange', () => { if (currentView() === 'repos') refreshLeases(); });
-refreshLeases();
+views.repos = () => reposView(deviceName);
+const refreshLeases = () => loadLeases().then(() => {
+  const table = $('#lease-table');
+  if (table) table.innerHTML = leaseTable();
+});
+function refreshRepos() {
+  if (currentView() !== 'repos') return;
+  refreshLeases();
+  loadLocations(() => { if (currentView() === 'repos') render(); });
+}
+window.addEventListener('hashchange', refreshRepos);
+window.addEventListener('pageshow', event => { if (event.persisted) refreshRepos(); });
 setInterval(() => { if (currentView() === 'repos') refreshLeases(); }, 5_000);
 /* ---------- end Repos ---------- */
 
@@ -1084,6 +1093,16 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
+  if (d.copyPath) {
+    if (!navigator.clipboard) return toast('Select the path and copy it manually.',true);
+    navigator.clipboard.writeText(d.copyPath).then(() => toast('Path copied'), () => toast('Select the path and copy it manually.',true));
+    return;
+  }
+  if (d.openRepo) {
+    b.disabled = true;
+    post('/api/repo-locations/open',{id:d.openRepo}).catch(e => toast(e.message,true)).finally(() => { b.disabled = false; });
+    return;
+  }
   if (d.setupPeer) {
     b.disabled = true;
     return post('/api/handovers/setup', {target:d.setupPeer})
@@ -1203,6 +1222,7 @@ document.addEventListener('click', (e) => {
     post('/api/data/restore', { app: hist.app, commit: d.restore }).then(() => { toast(`${hist.app} restored`); hist = null; }).catch((e) => toast(e.message, true))
       .finally(() => loadData().catch(() => {}));
   } else if (b.id === 'refresh') {
+    refreshRepos();
     b.disabled = true;
     if (gmailRoute(location.hash)) gmail.refresh();
     load(true).then(() => toast('Checked again')).finally(() => { b.disabled = false; });
@@ -1226,11 +1246,12 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'repo-filter') { ui.repoFilter = e.target.value; render(); }
 });
 
+refreshRepos();
 const signinReturn = sessionStorage.getItem('gmail-signin-return');
 sessionStorage.removeItem('gmail-signin-return');
 if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
   history.replaceState(null, '', signinReturn);
 if (gmailRoute(location.hash)) gmail.refresh();
-load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash)) viewBody.innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+load().then(() => Promise.allSettled([loadContracts(), loadData()])).catch((e) => { if (!gmailRoute(location.hash) && currentView() !== 'repos') viewBody.innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
 setInterval(() => { if (!dlg.open && !$('[data-lyra-choices]') && !$('[data-setup-peer]:disabled'))
   load().then(() => Promise.all([loadContracts(), loadData()])).catch(() => {}); }, 30_000);
