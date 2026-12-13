@@ -108,7 +108,10 @@ function render() {
   $('#status').textContent = state.syncing ? 'syncing…' : `synced ${ago(state.lastSync)}${state.spam ? ` · ${state.spam} spam this week` : ''}`;
 
   const c = state.connected;
-  const warn = [!c.google && 'Personal Gmail sync is unavailable. Check Personal Gmail settings.', !c.ai && 'No Claude connection: sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
+  const provider = {codex:'ChatGPT', claude:'Claude', anthropic:'Anthropic API'}[state.classificationProvider];
+  $('#sort-provider').textContent = provider ? 'Sorting with ' + provider : c.ai ? 'AI sorting' : 'Rules only';
+  if (provider) $('#status').textContent += ' \u00b7 ' + provider;
+  const warn = [!c.google && 'Personal Gmail sync is unavailable. Check Personal Gmail settings.', !c.ai && 'No AI connection. Sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
   if (state.classification) {
     const { error, retryAt } = state.classification;
     const when = retryAt > Date.now() ? ' after ' + new Date(retryAt).toLocaleTimeString() : '';

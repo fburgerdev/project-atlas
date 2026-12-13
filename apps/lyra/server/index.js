@@ -128,7 +128,7 @@ function status() {
       right: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'like'"),
       left: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'skip'"),
     },
-    claude: { enabled: Boolean(claude.enabled()), everyDays: claude.EVERY_DAYS },
+    claude: { provider: claude.provider(), enabled: claude.enabled(), everyDays: claude.EVERY_DAYS },
     playbackHost: hostOutput,
   };
 }

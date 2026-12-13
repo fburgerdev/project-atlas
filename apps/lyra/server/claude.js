@@ -1,4 +1,4 @@
-// Every few days Claude reads what you kept and skipped from Discovery, plus who you
+// Every few days the selected model reads what you kept and skipped from Discovery, plus who you
 // listen to, and names artists the related-artist data would not reach. They join the
 // candidates with a good prior. One run costs a few cents; each is logged in `runs`.
 import { selectedProvider, runModel } from '../../model-provider.mjs';
@@ -21,6 +21,7 @@ export function apiKey(env = process.env) {
   return c && c.type === 'key' && c.key ? c.key : null;
 }
 
+export const provider = () => selectedProvider() || (apiKey() ? 'anthropic' : '');
 export const enabled = () => Boolean(selectedProvider() || apiKey());
 export const EVERY_SWIPES = 40;
 

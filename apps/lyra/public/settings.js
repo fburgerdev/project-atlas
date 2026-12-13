@@ -5,8 +5,8 @@ const head = '<div class="topbar"><button class="back" data-act="settings-back" 
 
 function runLine(r) {
   const s = r.summary, when = new Date(r.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-  if (r.kind === 'daily') { const f = s.feedback || {}; return `${when}: ${s.songs} songs · ${f.like || 0} saved, ${f.played || 0} played, ${f.removed || 0} deleted${s.claude ? ` · Claude +${s.claude.length}` : ''}`; }
-  if (r.kind === 'claude') return `${when}: Claude added ${esc((s.added || []).join(', ') || 'nobody')}`;
+  if (r.kind === 'daily') { const f = s.feedback || {}; return `${when}: ${s.songs} songs · ${f.like || 0} saved, ${f.played || 0} played, ${f.removed || 0} deleted${s.claude ? ` · AI +${s.claude.length}` : ''}`; }
+  if (r.kind === 'claude') return `${when}: ${s.provider === 'codex' ? 'ChatGPT' : 'Claude'} added ${esc((s.added || []).join(', ') || 'nobody')}`;
   if (r.kind === 'error') return `<span class="err">${when}: ${esc(s.error)}</span>`;
   return `${when}: ${esc(r.kind)}`;
 }
@@ -30,11 +30,11 @@ export async function render() {
     <div class="panel"><h4>Player</h4>
       <div class="toggle"><span class="small">Shuffle button</span><button class="switch${prefs().shuffleButton ? ' on' : ''}" id="st-shuffle" aria-label="Shuffle button on or off"></button></div>
       <p class="small muted" style="margin:8px 0 0">Which lists show on the Music screen: tap the pencil there.</p></div>
-    <div class="panel"><h4>Mood</h4><p class="small muted">Claude reads it the next time it picks artists.</p>
+    <div class="panel"><h4>Mood</h4><p class="small muted">The next artist suggestions use this mood.</p>
       <input id="st-mood" placeholder="e.g. calm for studying" value="${esc(s.mood || '')}"><div class="btns"><button class="btn" id="st-save-mood">Save</button></div></div>
     <div class="panel"><h4>Your artists</h4><p class="small muted">${esc(s.seeds.join(', ') || 'None yet.')}</p>
       <input id="st-more" placeholder="Add artists, separated by commas"><div class="btns"><button class="btn" id="st-add">Add</button></div></div>
-    <div class="panel"><h4>Lately</h4><p class="small muted">Swipes: ${s.swipes.right} right, ${s.swipes.left} left · Claude ${s.claude.enabled ? 'on' : 'off'}</p>
+    <div class="panel"><h4>Lately</h4><p class="small muted">Swipes: ${s.swipes.right} right, ${s.swipes.left} left · ${s.claude.provider === 'codex' ? 'ChatGPT' : 'Claude'} ${s.claude.enabled ? 'on' : 'off'}</p>
       <ol class="runs">${s.runs.map(r => `<li>${runLine(r)}</li>`).join('') || '<li>Nothing yet.</li>'}</ol></div>
   </div>`;
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
