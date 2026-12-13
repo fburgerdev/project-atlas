@@ -2,6 +2,8 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
+The [data layout and Echo design](data-layout.md) records the agreed migration target, ownership boundaries and recovery checks.
+
 Use [the impact command](development.md#check-the-impact-of-a-change) to trace callers, consumers and tests. The [integration review](integration-review.md) records verified repairs and the remaining cross-app work.
 
 The [workspace contract](workspace-contract.md) covers direct instructions, background review through Echo, failure recovery, approval scope, inspection and undo.

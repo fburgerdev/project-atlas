@@ -1,0 +1,135 @@
+# Workspace data and Echo
+
+Product decisions, 13 December 2026. This is the target for migration. The [interaction map](interactions.md) and [data service notes](../data.md) describe existing behavior. Check the owning app before relying on any target path. Names in the examples illustrate the layout.
+
+## Where to make a change
+
+Each instance has its own data and private Echo repositories. Instances can share the application checkout. Use the owning app to change its data. The [Managing Director](director.md) coordinates shared writes. A generated Echo is read-only and can be rebuilt. Keep architecture and developer guidance in the application repo.
+
+Each app has an `AGENT.md` explaining how to work with its data. Keep durable processing state separate from user content under `System/` where needed. Keep temporary files, logs, local installation paths, ports, private keys and machine-bound sessions on the appropriate device, isolated by instance. Preserve stable identities across renames and moves. A readable filename can change without creating a second task or losing a link.
+
+## Productivity and knowledge
+
+Example paths under the data repository's `apps/` directory, with app-level instructions omitted for brevity.
+
+```text
+athena/Trees/GTD/
+  AGENT.md
+  Purpose.md
+  Vision.md
+  0. Research/
+    area.json
+    Field study/
+      project.json
+      Review results.action
+      Signed form.wait
+      Review meeting.calendar
+  1. Operations/area.json
+  Unordered/Health/area.json
+  Waiting For/Receipt.wait
+  Someday/Learn pottery.idea
+chronos/Calendars/
+  Personal/YYYY/MM/DD Appointment.calendar
+  Work/YYYY/MM/DD Conference.calendar
+mnemo/
+  Self/
+  Trees/GTD/0. Research/
+    Area.md
+    Field study.md
+  People/
+  Organizations/
+  Learnings/
+```
+
+- **Athena** discovers named trees under `Trees/`. The tree's instructions explain its rules. Area prefixes encode priority. Items have short names and structured contents. Encourage projects while allowing direct area items and standalone projects. Each item lives in one place. A linked wait belongs to its project. Completed work leaves the live tree, with Git for recovery. Keep tracking open waits even when the project pauses for lack of an action. Resume when that condition alone clears.
+- **Chronos** uses one app guide and the same event format as Athena. Events attached to productivity live with their work. Chronos owns independent personal and work calendars. Route clear matches and ask about ambiguous ones in batches through Hestia. Retain dated history. On project closure preserve historical events in Chronos with references and resolve future dates before removal. Store a recurrence rule and exceptions. On change or cancellation close the old rule at its last actual occurrence, preserve it there and date any successor under the same series identity.
+- Publish upcoming and new events from both owners to Google, including visibly tentative events that leave the slot available. Exclude waits and chases. Remove old Google imports locally only. Avoid republishing existing events. Never infer a Google deletion from the disappearance of a local import.
+- **Mnemo** mirrors areas and projects only, with one Markdown file per project. Create and move notes with the tree. Create notes for approved contacts. On retirement extract enduring knowledge into relevant active notes before removing the obsolete note. Replace superseded decisions in context. Keep exploration distinct, ask before promoting inferred personal lessons and prune manually. Extended background belongs here. Daedalus owns evidence for improving AI instructions.
+
+## Communication and conversations
+
+```text
+hermes/
+  Contacts/People/*.contact
+  Contacts/Organizations/*.org
+  Contacts/Unconfirmed/
+  Conversations/Gmail/<account>/YYYY/YYYY-MM-DD HH-MM Subject.mail
+  Conversations/Outlook/<account>/YYYY/YYYY-MM-DD HH-MM Subject.mail
+  Conversations/WhatsApp/<number>/YYYY/YYYY-MM-DD.jsonl
+  Junk/YYYY-MM/
+hestia/
+  Threads/YYYY/MM/DD Title/
+    thread.json
+    messages.jsonl
+    events.jsonl
+    tools.jsonl
+    usage.jsonl
+    draft.md
+    references.json
+    Artifacts/Versions/
+  Cards/
+```
+
+- **Hermes** stores each inbound or outbound message once. Dated indexes connect people and organizations across channels. Groups share the organization format. An organization can refer to an exclusive contact's index. Classify individual messages where relationships overlap. Generate the inbox from records. Start an unconfirmed index at first contact, propose promotions in Hestia batches and allow later suggestions. Promotion preserves the backlog. Expire unpromoted indexes and exclusively associated records after three months of inactivity. Clean junk older than three months monthly.
+- Ignore archived WhatsApp chats in both directions without backfill. Keep earlier records. Personal messages provide silent context. Exclude them from professional digests, reply suggestions, attachment downloads and voice transcription. A clear work exception applies to that message alone. Transcribe work voice notes. Link retained attachments to Ktesios. Sending still requires the user's explicit action in Hestia.
+- **Hestia** retains conversations, cards including rejected ones, and artifact revisions. Preserve both histories when folding one thread into another. Retire reports. Keep uploads that Ktesios declines outside Git on the hosting device, with availability visible elsewhere. Protect credentials throughout. A recurring task such as queue ordering can move from general instructions to a Daedalus artifact on approval.
+
+## Learning, files and browsing
+
+- **Daedalus** uses an app and capability hierarchy such as `Hestia/Writing Mails/Instructions.md` and `Evidence/YYYY/MM/DD Title/` within its data root (currently keyed as `deadalus`). Collect independent evidence including context, original, final, feedback and intermediate revisions. Interpret feedback at collection. Weight original and final most heavily. Keep useful excerpts or feedback for large media. Preserve manual edits as strong evidence. Offer periodic counts, run improvements on approval and show the changes in Hestia. Proposal runs and pruning remain manual. For a future company instance, personal instructions override company defaults. The admin selects whose evidence can contribute directly to company rounds.
+- **Ktesios** manages one readable tree of actual files outside Git. Mirror its paths under `Catalogue/` with a `name.ext.json` per file containing location, summary, source links and destinations. Keep destination settings in `destinations.json`. No version library. Copies flow outward. Bring back edits from a separate collaboration copy on request. Wait for a cleanup answer, then verify the configured archive before removal or use recoverable trash when none exists. An offline archive blocks removal.
+- **Odysseus** starts with device-specific sessions under `devices/<device>/odysseus/`, separate profiles, daily browsing records and short undo with original placement. Keep credentials separate. Incognito and locally detected sensitive visits leave no history, Echo record or learning sample. Moving a tab to incognito forgets the retained visit. Filter before persistence and publication. Removing a previously published record from the current snapshot cannot erase earlier Git commits.
+
+## Workspace administration
+
+Proposed physical paths for administrative and device records. The device directory here contains portable records specific to that device. Runtime state stays on the machine.
+
+```text
+apps/atlas/
+  AGENT.md
+  Workspace.json
+  Devices/*.device
+  Apps/*.app
+  Connections/*.connection
+  Secrets/*.age
+  System/
+devices/<device>/odysseus/
+  session.json
+  History/YYYY/MM/DD.jsonl
+```
+
+- **Atlas** retains registered devices until explicitly removed. Track current ownership and investigate discrepancies. Placement changes by explicit handover. Keep operational history limited. Eliminate runtime contract management from Atlas. Maintain design guidance here in the code repository.
+- Keep transferable credentials encrypted per instance. The proposed split gives Atlas the connection overview and credential availability checks. Each consuming app handles its provider protocol and live sessions. Check authentication on the destination before completing a transfer and surface necessary reauthentication. Keep private keys local.
+- **Agora** is deferred to a company instance. Use a free hierarchy rooted at `Roles/Company/`, with `role.json` and `Role.md` per role, employee records and central permissions. People can have multiple roles. A grant from either role suffices. Apply folder inheritance and explicit file exceptions. Preserve departing employees' records unless explicitly purged. Athena and Hestia own delegation. No mandatory external contact creation.
+- Leave Lyra and Dio outside this redesign. Talos stays retired. Preserve outstanding useful work in Hestia before clearing obsolete plans and inspector records from active data.
+
+## Echo
+
+```text
+README.md
+AGENT.md
+Knowledge/        Self, Trees, People, Organizations, Learnings
+Productivity/     GTD, other trees and combined Calendar
+Communication/    People, Organizations, Gmail, Outlook, WhatsApp
+Threads/
+Artifacts/
+Browsing/
+Files/
+Workspace/
+System/           Sources, Records, Manifest.json
+```
+
+**Generation is code only.** Mnemo builds the snapshot and Atlas publishes it. Batch changes about every two minutes. Reconcile missed changes independently of app review schedules. Time passing alone must remove finished events, even when no app wrote a file. Preserve ongoing events and future occurrences of an older series. The calendar contains no past events, waits or chases. Historical conversations can still mention past dates.
+
+Use a folder map, reading instructions, ordinary Markdown and portable relative links. Include the apps' and trees' applicable `AGENT.md` files. Keep architecture documents in the application repo. Describe workspace configuration without secrets. Include complete retained correspondence, including personal messages for context under the same usage limits. Prioritize attributed conversations in Threads and leave raw tool traces and execution logs in Hestia. Include **all retained Daedalus evidence**, including intermediate versions. Describe Ktesios locations and summaries. Mark unavailable material and source freshness. Apply access and privacy rules to every projection, including indexes, links and machine records.
+
+Generate links from stable IDs, explicit references and unambiguous structured relationships. A shared name alone cannot establish identity. If semantic interpretation is needed, Mnemo's scheduled or on-demand AI review can record a supported relationship in knowledge. The next code pass can link it. Never treat a derived note or a historical quotation as a fresh command.
+
+Keep machine records under System. Move the current `Echo/records/` publisher, [diff reader](../../apps/atlas/echo-diff.mjs) and [consumers](../../apps/echo-consumers.mjs) together or provide compatibility during rollout. A path change must neither replay old work nor appear to delete every source. Advance each consumer only after successful processing. A failed publication must leave the last good snapshot available.
+
+## Migration checks
+
+1. Save a permanent data commit before and after each migration, alongside normal checkpoints and daily backups. Test on a disposable copy first. Inventory stable IDs, counts, ambiguous matches and unaccounted files. Stop on unexplained loss. Verify a second run makes no duplicates and a restore preserves references. Git cannot recover external file bytes or local credentials.
+2. Trace a work message through a resolved wait, a single new action, its project note and a combined calendar entry. Retry after an interrupted handover and replay the same Echo revision. Verify no duplicate task, calendar publication or message.
+3. Test an offline Echo clone with no running apps. Navigate from a project to its decision, source conversation, correspondence, evidence and file location. Check missing sources, ambiguous names, private content restrictions and the calendar boundary across time zones.
+4. Verify the generator works with model access disabled. Run knowledge review separately. A failed review must not prevent publication or erase existing knowledge.

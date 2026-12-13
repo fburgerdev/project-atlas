@@ -121,6 +121,8 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 
 ### Continuing with Echo alone
 
+The [Echo design](data-layout.md#echo) describes the target export. The evidence below describes the current implementation.
+
 [Source collection](../../apps/mnemo/lib/echo-sources.mjs) brings together published app data including Athena workflow nodes and Chronos entries. The [renderer](../../apps/mnemo/lib/echo-render.mjs) combines these with the vault and converts resolvable links to ordinary Markdown. [Atlas](../../apps/atlas/server.mjs) schedules the job and [publishes](../../apps/atlas/echo-publish.mjs) complete Git trees. Both scheduled and on-demand reviews can read [selected Echo changes](../../apps/hestia/test/mnemo-echo.test.mjs). A [filing receipt](../../apps/hestia/server/filingreceipt.js) helps [recover interrupted updates](../../apps/hestia/test/brain-recovery.test.mjs). See [the two paths](workspace-contract.md#two-ways-work-reaches-an-app). Publication and knowledge maintenance are independent. An up-to-date export can still reflect an old decision if filing has fallen behind.
 
 **Limits today.** The root README lists collections and points to the snapshot commit. The timestamp alone cannot establish that each source was current. Some records are deliberately withheld. For example, [Hermes](../../apps/mnemo/lib/echo-sources/hermes.mjs) excludes scoped Gmail, [Hestia](../../apps/hestia/server/echo.js) excludes unsent drafts and tool transcripts, and device-local attachments may be represented only by metadata. A reader needs to distinguish unavailable material from evidence that something never happened.

@@ -28,4 +28,6 @@ Open Echo with a folder map and short reading instructions. The AI can choose wh
 
 This is why ordinary Markdown, usable relative links and clear distinctions between current knowledge and source records matter. An AI reading an old conversation should be able to tell when a later decision supersedes it.
 
+Follow the [Echo layout](../../docs/architecture/data-layout.md#echo) for content, timing and privacy. Code builds links from recorded relationships. AI review can update knowledge independently.
+
 See the [interaction map](../../docs/architecture/interactions.md#keeping-knowledge-useful-beyond-atlas) for the implementation, gaps and offline test.
