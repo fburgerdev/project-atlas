@@ -18,7 +18,7 @@ test('every API branch has a documented consumer and operation',async () => {
 
 test('Agora maps service and directory operations and keeps personal records inside the local boundary',async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'agora-test-'));
-  const server = createServer({brain:root,directory:path.join(root,'traffic')});
+  const server = createServer({brain:root,ownerLogin:'owner@example.test',directory:path.join(root,'traffic')});
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
@@ -42,6 +42,11 @@ test('Agora maps service and directory operations and keeps personal records ins
   assert.equal(listing.nodes.find(n=>n.type==='person').parentIds.length,2);
   assert.doesNotMatch(JSON.stringify(listing),/secret|aliases|phones|emails/);
   assert.equal((await get('/directory.css')).status,200);
+  const paired = {forwarded:'for=unknown','tailscale-user-login':'owner@example.test'};
+  assert.deepEqual(await (await get('/api/directory',paired)).json(),listing);
+  assert.equal((await get('/api/directory',{...paired,'tailscale-user-login':'other@example.test'})).status,403);
+  assert.equal((await get('/api/directory',{...paired,origin:'https://remote.test'})).status,403);
+  assert.equal((await get('/api/hierarchy',paired)).status,403);
   assert.match(await (await get('/inspector')).text(), /id="inspector"/);
   const json = async route => (await get('/api/inspector/'+route)).json();
   assert.deepEqual((await json('catalog')).operations.map(o=>o.route).sort(),['/api/directory','/api/health','/api/hierarchy']);
@@ -57,11 +62,11 @@ test('Agora maps service and directory operations and keeps personal records ins
   await fs.rm(dir,{recursive:true});
   assert.equal((await get('/api/hierarchy')).status,503);
   const {rows} = await json('exchanges?operation=hierarchy');
-  assert.deepEqual(rows.map(row=>row.status),[503,403,403,200]);
+  assert.deepEqual(rows.map(row=>row.status),[503,403,403,403,200]);
   assert.deepEqual(rows.at(-1).response,{nodes:{items:3}});
   assert.deepEqual(rows[0].response,{error:'text'});
   assert.doesNotMatch(JSON.stringify(rows),/secret|Example|private=query/);
   const traffic = await json('exchanges');
-  assert.equal(traffic.rows.length,9);
+  assert.equal(traffic.rows.length,13);
   assert.doesNotMatch(JSON.stringify(traffic),/secret|Example/);
 });

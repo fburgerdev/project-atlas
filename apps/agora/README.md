@@ -2,7 +2,7 @@
 
 The local app lists people by name. Select a group or search within it to see
 memberships. A person in several groups appears once in All people. The local
-operator route `GET /api/directory` uses the same access checks as the hierarchy,
+operator route `GET /api/directory` also accepts an authenticated same-owner Atlas relay,
 reads only the index and filenames, and returns names, IDs, types and group
 relationships. Contact fields remain in the inspector and service hierarchy.
 

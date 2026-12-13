@@ -6,7 +6,7 @@ const contracts = new Map([
     files:/^(consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/,
     directories:/^(trees|workflows)$/ }],
   ['lyra', { lifecycle:'lyra-ipc-v1', dataEnv:'MUSIC_DATA', entry:'server/index.js', publication:true }],
-  ['agora', { dataEnv:'AGORA_DATA' }],
+  ['agora', { dataEnv:'AGORA_DATA', loginEnv:'AGORA_OWNER_LOGIN' }],
   ['chronos', { dataEnv:'CHRONOS_DATA', files:/^(calendar|entries|calendar-sync|consumer)\.json$/ }],
   ['deadalus', { loginEnv:'DAEDALUS_OWNER_LOGIN', files:/^((consumer|echo-publication|threads)\.json|Artifacts\/(?:[^/]+\/)*[^/]+\.md)$/,
     directories:/^Artifacts(?:\/[^/]+)*$/,

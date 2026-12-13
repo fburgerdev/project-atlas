@@ -1,3 +1,4 @@
+import { privateRequest } from '../atlas/client/private-request.mjs';
 import { supervise } from '../atlas/client/supervise.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -22,7 +23,7 @@ const assets = new Map([
   ['/packages/lib-ui/tokens.css', ['../../packages/lib-ui/tokens.css', 'text/css']],
 ]);
 
-export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MNEMO_VAULT || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain'),
+export function createServer({ ownerLogin = process.env.AGORA_OWNER_LOGIN, brain = process.env.AGORA_BRAIN || process.env.MNEMO_VAULT || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain'),
   directory = process.env.AGORA_DATA || path.join(os.homedir(), '.local','share','agora') } = {}) {
   const inspector = createInspector({ catalog, directory, children: async parent => {
     const nodes = await peopleIndex(brain);
@@ -46,7 +47,8 @@ export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MN
       if (route === '/api/hierarchy' || route === '/api/directory') {
         const port = req.socket.localPort;
         if (!['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port].includes(req.headers.host) ||
-            req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return json(403, { error: 'Local clients only' });
+            req.headers.origin || !privateRequest(req,route === '/api/directory' ? ownerLogin : undefined))
+          return json(403, { error: 'Private access required' });
         if (route === '/api/directory') {
           // A directory view needs no contact fields, aliases or note bodies.
           const nodes = await peopleIndex(brain);

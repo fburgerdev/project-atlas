@@ -286,7 +286,7 @@ async function prepareAccess(name, peer) {
   if (variable && !process.env[variable]) {
     const status = await run('tailscale',['status','--json']);
     const login = status.ok && sameAccountLogin(JSON.parse(status.out),peer);
-    if (!login && name === 'athena') return; // Local dashboard only on unverified networks.
+    if (!login && ['athena','agora'].includes(name)) return; // Local dashboard only on unverified networks.
     if (!login) throw new Error('Set ' + variable + ' on the destination to allow private access');
     transferredEnv.set(name, { [variable]: login });
   }
