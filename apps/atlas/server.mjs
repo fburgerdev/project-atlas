@@ -1514,12 +1514,12 @@ const github = cached(10 * 60_000, async () => {
 });
 
 // Two tries before "down": the first request after a start can be slow (DNS, TLS over Tailscale).
-async function probe(url) {
+async function probe(url, expectedRelay = null) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'manual' });
       await res.body?.cancel();
-      if (res.headers.has('x-atlas-loopback')) return 'down';
+      if (res.headers.get('x-atlas-loopback') !== expectedRelay) return 'down';
       if (res.status < 500) return 'up';
     } catch {}
   }
@@ -1655,8 +1655,22 @@ async function checkContracts() {
   if (contractState.running) return contractState.running;
   contractState.running = (async () => {
     const [reg, doc, live] = await Promise.all([readRegistry(), readContracts(), liveState()]);
-    const contracts = allContracts(reg, doc.contracts);
-    const facts = { manifests: {}, paths: {}, checks: live.checks, probes: live.probes };
+    // A completed transfer changes the active endpoint, not the saved
+    // installation inventory. Verify the same route the local client uses.
+    const moves = new Map(), routes = {}, records = transfers.records();
+    await Promise.all(reg.apps.map(async app => {
+      const name = folderOf(app), record = records[name];
+      if (!runnerReady || !record || !['here','away'].includes(record.phase)) return;
+      const remote = record.phase === 'away';
+      if ((remote ? record.from : record.to) !== live.selfDevice) return;
+      moves.set(app.id,record);
+      const port = remote ? proxyOwner(name) === record.to && relays.port(name) :
+        ownsRunningApp(name) && runner.list().find(row=>row.name===name)?.port;
+      const up = !!port && await probe(localUrl(port),remote ? name : null) === 'up';
+      routes[app.id] = {owner:record.to,up};
+    }));
+    const contracts = allContracts(reg, doc.contracts, moves);
+    const facts = { routes, manifests: {}, paths: {}, checks: live.checks, probes: live.probes };
     await Promise.all([
       ...[...new Map(contracts.filter((c) => c.kind === 'manifest').map((c) => [manifestKey(c.repo, c.path), c])).entries()].map(async ([key, c]) => { facts.manifests[key] = await readManifestFact(c.repo, c.path); }),
       ...contracts.filter((c) => c.kind === 'path').map(async (c) => {

@@ -71,7 +71,7 @@ const shortRepo = (repo, p = '') => {
 };
 
 // Every contract, implied and written, in one list. Each: { id, kind, from, to, intent, written, ... }.
-export function allContracts(reg, written = []) {
+export function allContracts(reg, written = [], moves = new Map()) {
   const out = [];
   for (const app of reg.apps || []) {
     if (app.repo) out.push({
@@ -86,11 +86,17 @@ export function allContracts(reg, written = []) {
         intent: `${app.name} ${required ? 'needs' : 'uses, if there,'} a working connection for ${(CAPABILITIES[cap] || cap).toLowerCase()}.`,
       });
     }
-    for (const i of app.installs || []) {
+    const move = moves.get(app.id);
+    const installs = [...(app.installs || [])];
+    if (move && !installs.some(i => i.device === move.to)) installs.push({device:move.to});
+    for (const i of installs) {
+      const owner = move && [move.from,move.to].includes(i.device) ? move.to : null;
       out.push({
         id: `device-${app.id}-${i.device}`, kind: 'device', app: app.id, device: i.device, url: i.url || '',
         from: node.app(app.id), to: node.device(i.device),
-        intent: i.url ? `${app.name} runs on ${i.device} and answers at ${i.url}.` : `${app.name} runs on ${i.device}.`,
+        ...(owner && {owner}),
+        intent: owner ? (i.device === owner ? app.name+' answers through Atlas on '+owner+'.' :
+          app.name+' is on standby here after handover to '+owner+'.') : i.url ? `${app.name} runs on ${i.device} and answers at ${i.url}.` : `${app.name} runs on ${i.device}.`,
       });
     }
   }
@@ -124,6 +130,13 @@ export function evaluate(c, reg, facts = {}) {
     return c.required ? { state: 'broken', detail: 'no working connection' } : { state: 'idle', detail: 'optional, none working' };
   }
   if (c.kind === 'device') {
+    if (c.owner) {
+      if (c.device !== c.owner) return {state:'idle',detail:'handed over to '+c.owner};
+      const route = facts.routes?.[c.app];
+      if (!route || route.owner !== c.owner) return {state:'unknown',detail:'owner route not checked'};
+      return route.up ? {state:'holds',detail:'active owner answered through Atlas'} :
+        {state:'broken',detail:'cannot reach the active owner through Atlas'};
+    }
     if (!c.url) return { state: 'unknown', detail: 'recorded without an address, so not checked' };
     const p = facts.probes?.[installKey(c.app, c.device)];
     if (p === 'up') return { state: 'holds', detail: 'answers' };
@@ -168,6 +181,7 @@ export function buildGraph(reg, contracts, results = {}, live = {}) {
       const n = nodes.get(c.from); if (n) n.manifest = { contract: c.id, state: r.state };
       continue;
     }
+    if (c.kind === 'device') add(c.to, { col:0, label:devName(c.device), kind:'device', ref:c.device });
     if (c.kind === 'path') add(c.to, { col: 2, label: `${c.path}/`, kind: 'path', sub: shortRepo(c.repo, c.path), repo: c.repo, path: c.path });
     edges.push({ contract: c.id, from: c.from, to: c.to, state: r.state });
   }

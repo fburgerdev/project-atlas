@@ -50,3 +50,11 @@ test('already migrated registry keeps every field and its ordering', () => {
   migrated.apps.reverse();
   assert.deepEqual(reconcileCatalogue(structuredClone(migrated), seed.apps), migrated);
 });
+
+test('upgrade only the old Daedalus spelling on its registered path', () => {
+  const prior = seed.apps.find(a=>a.id==='deadalus');
+  for (const name of ['Deadalus','Custom']) {
+    const saved = {apps:[{...prior,name}]};
+    assert.equal(reconcileCatalogue(saved,seed.apps).apps[0].name,name==='Custom' ? name : 'Daedalus');
+  }
+});

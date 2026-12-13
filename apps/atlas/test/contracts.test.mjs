@@ -127,3 +127,18 @@ test('with brain: "mnemo", contracts stored on the old brain repo are read as ap
   assert.equal(doc.contracts[0].repo, 'fburgerdev/brain', 'the stored doc is not changed');
   assert.ok(validContracts(out));
 });
+
+test('a completed handover checks the owner even without a saved installation', () => {
+  const moves = new Map([['dot',{from:'laptop',to:'hub'}]]);
+  const rows = allContracts(reg,[],moves);
+  const target = rows.find(c=>c.id==='device-dot-hub');
+  const standby = rows.find(c=>c.id==='device-dot-laptop');
+  const check = (owner,up) => evaluate(target,reg,{routes:{dot:{owner,up}}}).state;
+  assert.equal(check('hub',true),'holds');
+  assert.equal(check('hub',false),'broken');
+  assert.equal(check('other',true),'unknown');
+  assert.equal(evaluate(standby,reg).state,'idle');
+  assert.equal(evaluate(rows.find(c=>c.id==='device-dot-pi'),reg,{probes:{'dot@pi':'down'}}).state,'broken');
+  assert.equal(reg.apps[1].installs.length,2);
+  assert.ok(buildGraph(reg,rows,{},{}).nodes.some(n=>n.ref==='hub'));
+});

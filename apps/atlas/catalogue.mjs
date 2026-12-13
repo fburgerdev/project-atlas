@@ -18,6 +18,8 @@ export function reconcileCatalogue(registry, shippedApps) {
   const saved = new Map(registry.apps.map(app => [app.id, app]));
   for (const shipped of shippedApps) {
     const app = saved.get(shipped.id);
+    if (app?.id === 'deadalus' && app.name === 'Deadalus' && app.path === shipped.path)
+      app.name = shipped.name;
     if (!app) {
       registry.apps.push(structuredClone(shipped));
     } else if (app.about == null || previousDescriptions[app.id]?.includes(app.about)) {
