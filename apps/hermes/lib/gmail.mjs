@@ -103,10 +103,20 @@ export function stripQuoted(text) {
 }
 
 // Mail Florian sent after a moment (seconds), oldest first.
-export async function sentIds({ afterSec, max = 50 }) {
-  const q = new URLSearchParams({ q: `in:sent after:${Math.floor(afterSec)}`, maxResults: String(max) });
-  const list = await api(`/messages?${q}`);
-  return (list.messages || []).map((m) => m.id).reverse();
+export async function sentIds({ afterSec }, read = api) {
+  // Gmail returns newest first. After a long outage the oldest unreviewed
+  // message may be on a later page. Fetch IDs only, then process oldest first.
+  const q = new URLSearchParams({ q: `in:sent after:${Math.floor(afterSec)}`, maxResults: '100' });
+  const ids = [];
+  const pages = new Set();
+  for (;;) {
+    const list = await read(`/messages?${q}`);
+    for (const m of list.messages || []) ids.push(m.id);
+    if (!list.nextPageToken) return ids.reverse();
+    if (pages.has(list.nextPageToken)) throw Error('Gmail repeated a sent mail page');
+    pages.add(list.nextPageToken);
+    q.set('pageToken', list.nextPageToken);
+  }
 }
 
 export const markRead =(id) => api(`/messages/${encodeURIComponent(id)}/modify`, { method: 'POST', body: { removeLabelIds: ['UNREAD'] } });

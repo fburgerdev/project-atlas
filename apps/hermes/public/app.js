@@ -74,6 +74,11 @@ function render() {
 
   const c = state.connected;
   const warn = [!c.google && 'Personal Gmail sync is unavailable. Check Personal Gmail settings.', !c.ai && 'No Claude connection: sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
+  if (state.classification) {
+    const { error, retryAt } = state.classification;
+    const when = retryAt > Date.now() ? ' after ' + new Date(retryAt).toLocaleTimeString() : '';
+    warn.push(`${error} Pending work will retry on the next sorting cycle${when}.`);
+  }
   $('#warn').hidden = !warn.length;
   $('#warn').innerHTML = warn.map(esc).join('<br>');
 
