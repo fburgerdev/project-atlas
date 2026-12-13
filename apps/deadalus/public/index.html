@@ -14,12 +14,13 @@
     header, .heading, button, li a { display:flex; align-items:center; gap:12px }
     header { border-bottom:var(--hairline); padding:22px 0; font:500 22px var(--serif) }
     header button { margin-left:auto; border:var(--hairline) }
-    h1 { font:500 clamp(26px,4vw,36px)/1.25 var(--serif); margin:0 }
+    h1 { font:inherit; margin:0 }
+    h2 { font:500 clamp(26px,4vw,36px)/1.25 var(--serif); margin:0 }
     p { margin:6px 0 0; color:var(--muted) }
     .heading { justify-content:space-between; margin:38px 0 28px; flex-wrap:wrap }
     .library { display:grid; grid-template-columns:196px minmax(0,1fr); gap:32px }
-    h2, #result, .version { font:12px/1.5 var(--mono); color:var(--muted) }
-    h2 { font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin:0 0 12px }
+    h3, #result, .version { font:12px/1.5 var(--mono); color:var(--muted) }
+    h3 { font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin:0 0 12px }
     button, input { color:inherit; font:inherit; font-size:14px; padding:9px 13px; border-radius:var(--radius); background:none; border:1px solid transparent }
     input { width:min(100%,290px); background:var(--sunken); border:var(--hairline) }
     input::placeholder { color:var(--muted) }
@@ -51,13 +52,13 @@
 </head>
 <body>
   <main>
-    <header><img src="icon.svg" width="36" height="36" alt="">Daedalus<button id="refresh">Refresh</button></header>
+    <header><img src="icon.svg" width="36" height="36" alt=""><h1>Daedalus</h1><button id="refresh">Refresh</button></header>
     <div class="heading">
-      <div><h1>Example library</h1><p>Open a working file in Hestia to review it.</p></div>
+      <div><h2>Example library</h2><p>Open a working file in Hestia to review it.</p></div>
       <input id="search" type="search" aria-label="Search files and conversations" placeholder="Find a file or conversation">
     </div>
     <div class="library">
-      <aside><h2>File types</h2><nav aria-label="File types"></nav></aside>
+      <aside><h3>File types</h3><nav aria-label="File types"></nav></aside>
       <section><p id="result" role="status">Loading examples…</p><ul id="artifacts"></ul></section>
     </div>
   </main>
