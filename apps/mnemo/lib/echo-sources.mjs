@@ -1,3 +1,4 @@
+import privacy from '../../odysseus/src/main/privacy.js';
 import { reader, date } from './echo-sources/io.mjs';
 import { createHash } from 'node:crypto';
 import { collectHermes } from './echo-sources/hermes.mjs';
@@ -65,6 +66,7 @@ async function athena(io, out) {
 }
 
 function page(row) {
+  if (!privacy.visible(row)) return '';
   try {
     const url = new URL(row.url);
     if (!['http:', 'https:'].includes(url.protocol)) return '';

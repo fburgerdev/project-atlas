@@ -56,7 +56,7 @@ function withVaultAuthority(holderId, work) {
 export const vaultRoot = () => config.vaultRoot || config.brainDir;
 export const vaultPrefix = () => (config.vaultAtlas ? config.vaultPrefix : '');
 export const vaultOnAtlas = () => atlasMode();
-// Whether the vault has git history here (days.js, stats.js): its .git may be above it.
+// Whether the vault has git history here (stats.js): its .git may be above it.
 export const hasHistory = () => Boolean(config?.brainDir) && fs.existsSync(path.join(vaultRoot(), '.git'));
 // Pathspec limiting a step to the vault's folder; nothing in the default mode, so every
 // command there is exactly what it was.

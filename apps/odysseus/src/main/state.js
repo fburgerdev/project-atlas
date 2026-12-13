@@ -1,4 +1,5 @@
 'use strict';
+const {visible}=require('./privacy');
 // The browser's model: spaces, their pinned and normal tabs, the archive and
 // the settings. Pure data, no Electron, so it can be tested with node --test.
 // Every function changes the state in place.
@@ -304,7 +305,18 @@ function visibleTabs(state) {
 // ---- saving ----
 
 function serialize(state) {
-  return JSON.parse(JSON.stringify(state));
+  const copy=JSON.parse(JSON.stringify(state));
+  for (const [id,tab] of Object.entries(copy.tabs)) if (!visible(tab)) {
+    const space=spaceOfTab(copy,id);
+    if(space){
+      leaveTab(space,id);
+      space.tabs=space.tabs.filter(key=>key!==id);
+      space.pinned=space.pinned.filter(key=>key!==id);
+    }
+    delete copy.tabs[id];
+  }
+  copy.archive=copy.archive.filter(visible);
+  return copy;
 }
 
 // Reads a saved state, repairing anything missing or broken.
@@ -316,7 +328,7 @@ function loadState(raw) {
     activeSpaceId: raw.activeSpaceId,
     previousSpaceId: raw.previousSpaceId || null,
     tabs: {},
-    archive: Array.isArray(raw.archive) ? raw.archive.filter((a) => a && typeof a.url === 'string').slice(0, ARCHIVE_LIMIT) : [],
+    archive: Array.isArray(raw.archive) ? raw.archive.filter((a) => visible(a) && typeof a.url === 'string').slice(0, ARCHIVE_LIMIT) : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
     window: raw.window || null,
   };
@@ -324,7 +336,7 @@ function loadState(raw) {
   const seen = new Set();
   const keepTab = (id) => {
     const t = rawTabs[id];
-    if (!t || typeof t.url !== 'string' || seen.has(id)) return false;
+    if (!visible(t) || typeof t.url !== 'string' || seen.has(id)) return false;
     seen.add(id);
     state.tabs[id] = { ...t, id };
     return true;
@@ -392,6 +404,7 @@ function loadState(raw) {
 const DEVICE_SETTINGS = ['ageKey', 'atlasUrl', 'sidebarWidth', 'sidebarHidden'];
 
 function splitState(state) {
+  state=serialize(state);
   const items = {};
   state.spaces.forEach((s, order) => {
     items[`space/${s.id}`] = {

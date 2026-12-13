@@ -1,3 +1,4 @@
+import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
 import {segment,json,digest} from '../record-files.mjs';
 import {reviewGtd} from '../athena/lib/gtd-review.mjs';
@@ -222,7 +223,7 @@ async function history({names,read,put,title}) {
     if(device) {
       const days=new Map();
       for(const row of await read(file)) {
-        if (row.private || row.incognito || row.sensitive || !row.lastVisit) continue;
+        if (!privacy.visible(row) || !row.lastVisit) continue;
         let url;
         try {url=new URL(row.url);} catch {continue;}
         if (!['http:','https:'].includes(url.protocol)) continue;

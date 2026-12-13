@@ -22,6 +22,10 @@ export async function layoutPlan(dir,tree,git) {
   try {
     const previous=JSON.parse(await text(marker) ?? 'null');
     if (previous && previous.version!==1) throw Error('Unsupported workspace layout version');
+    // An empty install or standalone media library has no workspace data
+    // to migrate. Do not write main during initial peer adoption.
+    if (!previous && ![...files.keys()].some(file=>/^apps\/(?:athena\/trees\/|chronos\/calendar\.json|mnemo\/Core\/|hermes\/items\.json|hestia\/threads\/|deadalus\/Artifacts\/|ktesios\/Catalogue\/)/.test(file)))
+      return {changes:[],initial:true,count:0};
     const before=new Map(Object.entries(previous?.generated||{}));
     const planned=await planWorkspace({names:new Set(files.keys()),text});
     const desired=new Map(),changes=[];

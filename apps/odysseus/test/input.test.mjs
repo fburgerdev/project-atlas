@@ -87,3 +87,23 @@ test('space keys: Ctrl+Space back to the last space, Alt and a number as in Dot'
   assert.equal(k('4', { alt: true }), 'space4');
   assert.equal(k('9', { control: true }), 'space9');
 });
+
+test('private visits and local sensitive matches stay out of history and portable state',()=>{
+  const {sensitive,forget}=require('../src/main/privacy.js');
+  const S=require('../src/main/state.js');
+  const state=S.createState(),history=[];
+  const url='https://www.tinder.com/app/';
+  assert.ok(sensitive(url));
+  assert.equal(sensitive('https://tinder.com.example.org'),false);
+  H.addVisit(history,url,'Hidden');
+  S.openTab(state,url);
+  state.archive=[{url},{url:'https://example.org/',private:true}];
+  assert.deepEqual(history,[]);
+  for (const saved of [S.serialize(state),S.splitState(state)]) assert.doesNotMatch(JSON.stringify(saved),/tinder|example\.org/);
+  const other='https://example.net/';
+  H.addVisit(history,other,'Other');
+  state.archive.push({url:other});
+  forget(history,state.archive,other);
+  assert.deepEqual(history,[]);
+  assert.equal(state.archive.some(r=>r.url===other),false);
+});

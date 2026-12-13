@@ -8,6 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const S = require('./state');
 const H = require('./history');
+const {sensitive,forget}=require('./privacy');
 const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
@@ -381,6 +382,13 @@ function wireContents(tabId, wc) {
     S.updateTab(state, tabId, { favicon: icon });
     changed();
   });
+  const protect=(event,url,...args)=>{
+    if (!isCurrent() || !sensitive(url) || (args.length && args[1]===false)) return;
+    event.preventDefault();
+    if (!ownedByHestia(tabId)) privateWindow(url);
+  };
+  wc.on('will-navigate',protect);
+  wc.on('will-redirect',protect);
   const navigated = (url) => {
     if (!isCurrent() || url.startsWith('data:')) return;
     S.updateTab(state, tabId, { url });
@@ -450,7 +458,20 @@ function errorPage(url, description) {
 
 // ---------- commands ----------
 
+const privateWindows=new Set();
+function privateWindow(url) {
+  if (!/^https?:\/\//i.test(url)) return;
+  const popup=new BrowserWindow({title:'Private browsing',autoHideMenuBar:true,
+    webPreferences:{partition:'private-'+require('node:crypto').randomUUID(),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  privateWindows.add(popup);
+  popup.on('closed',()=>privateWindows.delete(popup));
+  popup.on('page-title-updated',e=>e.preventDefault());
+  popup.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  popup.webContents.session.setPermissionRequestHandler((_wc,_permission,done)=>done(false));
+  popup.loadURL(url).catch(()=>popup.setTitle('Private page unavailable'));
+}
 function openTab(url, opts = {}) {
+  if (sensitive(url)) {privateWindow(url);return;}
   const tab = S.openTab(state, url, opts);
   if (!opts.background) {
     ensureView(tab.id);
@@ -661,6 +682,7 @@ function chooseSuggestion(item, target) {
   if (item.kind === 'tab' && item.tabId && state.tabs[item.tabId]) return activateTab(item.tabId);
   if (item.kind === 'space' && item.spaceId) return switchSpace(item.spaceId);
   const wc = activeContents();
+  if (sensitive(item.url)) return privateWindow(item.url);
   if (target === 'current' && wc) {
     wc.loadURL(item.url).catch(() => {});
     return;
@@ -682,6 +704,7 @@ function pageMenu(tabId, wc, p) {
     items.push({ label: 'Open link in new tab', click: () => openTab(p.linkURL, { background: true, afterTabId: tabId }) });
     items.push({ label: 'Open link in split view', click: () => {
       const tab = openTab(p.linkURL, { background: true, afterTabId: tabId });
+      if (!tab) return;
       S.setSplit(state, tabId, tab.id);
       afterSwitch();
     } });
@@ -734,6 +757,15 @@ function tabMenu(tabId) {
   const items = [
     { label: pinned ? 'Unpin' : 'Pin', click: () => { pinned ? S.unpinTab(state, tabId) : S.pinTab(state, tabId); changed(); } },
   ];
+  if (/^https?:/i.test(tab.url)) items.push({label:'Move to private window and forget this visit',click:()=>{
+    if (!state.tabs[tabId] || ownedByHestia(tabId)) return;
+    const url=tab.url;
+    privateWindow(url);
+    if (pinned && tab.pinnedUrl===url) S.unpinTab(state,tabId);
+    closeTab(tabId);
+    forget(history,state.archive,url);
+    saveNow();
+  }});
   if (inSplit) items.push({ label: 'Leave split view', click: () => { S.clearSplit(state, space.id); afterSwitch(); } });
   else if (space.activeTabId && space.activeTabId !== tabId) {
     items.push({ label: 'Split with current tab', click: () => { S.setSplit(state, space.activeTabId, tabId); afterSwitch(); } });

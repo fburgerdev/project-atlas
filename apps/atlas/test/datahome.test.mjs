@@ -414,3 +414,14 @@ test('migration remains pending until remote backup succeeds',async t=>{
   assert.equal(home.status.layout.error,undefined);
   assert.equal(g(bare,'ls-tree','-r','--name-only','main','--','apps/chronos/Calendars').split('\n').length,2);
 });
+
+test('standalone media setup creates no workspace migration commits',async t=>{
+  const {root,bare}=remote();
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const home=createDataHome({dir:path.join(root,'home'),repo:bare,stateFile:path.join(root,'state.json'),layout:true});
+  await home.init();
+  writeFileSync(path.join(home.folderFor('atlas'),'registry.json'),'{}');
+  await home.tick();
+  assert.equal(count(bare),1);
+  assert.equal(home.status.layout,undefined);
+});
