@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import {calendarService} from '../lib/service.mjs';
+import {calendarPeer} from '../lib/owners.mjs';
+import {googleProvider} from '../lib/google.mjs';
+import {hash} from '../lib/calendar.mjs';
+import {treeStore,workflowDirectory} from '../../athena/lib/tree.mjs';
+import {workCalendar} from '../../athena/lib/calendar.mjs';
+import {waitingServer} from '../../athena/lib/http.mjs';
+import {collectEchoSources} from '../../mnemo/lib/echo-sources.mjs';
+
+const dated={start:'2027-01-03',end:'2027-01-04',allDay:true,kind:'commitment',title:'Meeting'};
+const now=()=>new Date('2026-12-13T10:00:00Z');
+async function fixture(t) {
+  const root=await mkdtemp(path.join(tmpdir(),'two-calendars-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=path.join(root,'apps/chronos'),home=path.join(root,'apps/athena');
+  await mkdir(dir,{recursive:true});
+  await mkdir(home,{recursive:true});
+  const trees=treeStore(path.join(home,'trees'),workflowDirectory(home));
+  const project=trees.apply('gtd',{op:'add',revision:0,type:'project',title:'Pilot'}).id;
+  const calendar=workCalendar(home,trees,async (_,data)=>({choices:data.events.map(e=>({id:e.id,
+    decision:e.title==='Client'?'work':e.title==='Dentist'?'private':'ask',target:project}))}));
+  async function listen(server) {
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>new Promise(resolve=>server.close(resolve)));
+    return 'http://127.0.0.1:'+server.address().port;
+  }
+  const athena=await listen(waitingServer({calendar},trees));
+  const atlas=await listen(http.createServer((req,res)=>res.end(JSON.stringify({apps:{athena}}))));
+  let offline=false,lose=false;
+  const peer=calendarPeer(atlas,async (op,url,init)=>{
+    if (offline) throw Error('Disconnected');
+    const result=await fetch(url,init);
+    if (lose && op==='save-work') {lose=false; throw Error('Lost reply');}
+    return result;
+  });
+  const calls=[];
+  const provider={connected:()=>true,account:()=> 'fixture',write:async (...args)=>{calls.push(args);return {id:args[0]};}};
+  const lookups=async()=>({athena:{enabled:true,nodes:[...trees.read('gtd').nodes,
+    {id:'w',title:'Chase',state:'waiting',type:'waiting-for',details:{chaseBy:'2027-01-10'}}]}});
+  const open=()=>calendarService({dir,core:dir,provider,peer,lookups,now});
+  return {dir,root,calendar,project,open,calls,provider,disconnect:b=>offline=b,lose:()=>lose=true};
+}
+
+test('migration removes only imported rows locally, routes both owners and never pulls or exports chases',async t=>{
+  const {root,dir,calendar,project,open,calls}=await fixture(t);
+  const old={...dated,id:'uuid',source:{google:'external'}};
+  const seed={entries:[old,{...old,id:'google-'+hash('in').slice(0,32),source:{google:'in'}},
+    {...dated,id:'p',project:'Pilot'}, {...dated,id:'c',title:'Client',kind:'landscape'},
+    {...dated,id:'d',title:'Dentist'}, {...dated,id:'x',start:'2025-01-01',end:'2025-01-02'},
+    {...dated,id:'y',start:'',end:'',when:'spring'}]};
+  await writeFile(path.join(dir,'calendar.json'),JSON.stringify(seed));
+  await writeFile(path.join(dir,'entries.json'),JSON.stringify({entries:[old]}));
+  const service=open();
+  await service.refresh();
+  await service.reviewed();
+  const rows=await service.entries(true);
+  assert.equal(rows.length,6);
+  assert.equal(rows.filter(e=>e.readOnly).length,1);
+  assert.deepEqual(calendar.read().entries.map(e=>e.id).sort(),['c','p']);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir,'calendar.json'))).entries.map(e=>e.id),['d','x','y']);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir,'calendar-before-outbound.json'))).calendar,seed);
+  assert.equal(calls.length,3);
+  assert.equal(calls.filter(c=>c[1].tentative).length,1);
+  assert.ok(calls.every(c=>c[3] && !c[4].guests));
+  const keys=rows.filter(e=>e.reviewKey).map(e=>e.reviewKey);
+  assert.equal(keys.length,2);
+  assert.deepEqual(await service.assign({keys,target:project}),{assigned:2});
+  await assert.rejects(service.assign({keys,target:null}),/changed/);
+  const restarted=open();
+  await restarted.refresh();
+  assert.equal(calls.length,3);
+  assert.equal((await restarted.entries()).filter(e=>e.owner==='athena').length,4);
+  const echo=await collectEchoSources({dataRoot:root});
+  assert.equal(echo.ownerRecords.filter(e=>e.kind==='calendar-entry').length,5);
+});
+
+test('a lost cross-device commit is idempotent and an unavailable owner cannot imply cancellation',async t=>{
+  const {calendar,project,open,lose,disconnect,calls}=await fixture(t);
+  lose();
+  const req={op:'create',requestId:'verified',changes:{...dated,assignments:{athena:project}}};
+  await assert.rejects(open().mutate(req),/Lost reply/);
+  assert.equal(calendar.read().entries.length,1);
+  const restored=open();
+  assert.equal((await restored.mutate(req)).replayed,true);
+  await restored.refresh();
+  assert.equal(calls.length,1);
+  disconnect(true);
+  await assert.rejects(restored.refresh(),/Disconnected/);
+  assert.equal(calls.length,1);
+  disconnect(false);
+  const [event]=await restored.entries();
+  await restored.mutate({op:'update',id:event.id,requestId:'rename',changes:{title:'Later'}});
+  assert.equal(calls[1][0],calls[0][0]);
+  assert.equal(calls[1][3],false);
+  await restored.mutate({op:'delete',requestId:'cancel',id:event.id});
+  assert.equal(calls[2][1],null);
+  assert.equal(calendar.read().entries.length,0);
+});
+
+test('tentative Google copy remains available and missing invitation receipt blocks automatic resends',async t=>{
+  const calls=[];
+  const google=googleProvider(async (url,init)=>{calls.push(init);return Response.json({});},async()=>'test');
+  await google.write('id',{title:'Possible',tentative:true},null,true,{outbound:true});
+  const body=JSON.parse(calls[0].body);
+  assert.equal(body.status,'tentative');
+  assert.equal(body.transparency,'transparent');
+  assert.equal(body.attendees,undefined);
+  const {provider,open}=await fixture(t);
+  let attempts=0;
+  provider.write=async()=>{attempts++;throw Error('delivery uncertain');};
+  const req={op:'create',google:true,guests:['guest@example.test'],requestId:'invite',changes:dated};
+  await assert.rejects(open().mutate(req),/uncertain/);
+  await open().refresh();
+  assert.equal((await open().mutate(req)).conflict.fields[0],'delivery');
+  assert.equal(attempts,1);
+});

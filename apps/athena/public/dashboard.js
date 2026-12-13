@@ -47,7 +47,7 @@ function search() {
   el.replaceChildren();
   el.hidden = !query;
   if (!query) return;
-  const results = [...index.values()].filter(n => n.title.toLowerCase().includes(query));
+  const results = [...index.values()].filter(n => [n.title,n.details?.instruction,n.details?.waitingOn,n.details?.trigger].some(text=>text?.toLowerCase().includes(query)));
   el.append(document.createTextNode(results.length + (results.length === 1 ? ' match' : ' matches')));
   const list = document.createElement('div');
   for (const n of results.slice(matchPage * 8, matchPage * 8 + 8)) {

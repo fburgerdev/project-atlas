@@ -16,14 +16,14 @@ test('calendar handlers and peer clients have directed map operations',()=>{
   group('hestia','chronos','GET','/api/entries /api/conflicts /api/events');
   group('hestia','chronos','POST','/api/refresh /api/mutate');
   group('atlas','chronos','GET','/api/health');
-  group('calendar','chronos','POST','/api/view/refresh');
+  group('calendar','chronos','POST','/api/view/refresh /api/view/assign');
   group('chronos','hermes','GET','/api/hierarchy');
-  group('chronos','athena','GET','/api/trees /api/trees/:workflow');
+  group('chronos','athena','GET','/api/trees /api/trees/:workflow /api/calendar');
+  group('chronos','athena','POST','/api/calendar /api/calendar/classify');
   group('chronos','atlas','GET','/api/discovery');
   group('chronos','agora','GET','/api/hierarchy');
   group('chronos','google','POST','/token');
   const events='/calendar/v3/calendars/primary/events';
-  group('chronos','google','GET',events+' '+events+'/:id');
   group('chronos','google','POST',events);
   for(const method of ['PATCH','DELETE']) group('chronos','google',method,events+'/:id');
   assertOperationCoverage(catalog,inventory);

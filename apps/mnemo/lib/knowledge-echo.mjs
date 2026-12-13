@@ -9,7 +9,7 @@ export function ownerContext(row) {
   const shared = { source:row.source, kind:row.kind, author:'system', id:row.id, title:short(row.title) };
   if (row.source === 'athena' && row.kind === 'workflow-node')
     return { ...shared, parentId:short(row.parentId), type:short(row.type), state:short(row.state), archived:!!row.archived };
-  if (row.source === 'chronos' && row.kind === 'calendar-entry')
+  if (['chronos','athena'].includes(row.source) && row.kind === 'calendar-entry')
     return { ...shared, start:short(row.start), end:short(row.end), eventKind:short(row.eventKind) };
 }
 

@@ -10,6 +10,7 @@ import { dashboardService } from './lib/dashboard.mjs';
 import { codex } from './lib/evidence.mjs';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, dataChildren, observedFetch } from './lib/inspector.mjs';
+import { workCalendar } from './lib/calendar.mjs';
 import { compactImport } from './lib/gtd-storage.mjs';
 import { readGtdGraph } from './lib/gtd-graph.mjs';
 
@@ -50,14 +51,12 @@ if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
 }
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model,stop:stop.signal});
+const calendar = workCalendar(dir,trees,model);
 const service = gtdOwner({ trees, ...echo, pollHermes, importGraph, stop:stop.signal });
-async function readCalendar() {
-  const base = env.CHRONOS_URL || (await get(atlasUrl, '/api/discovery/chronos')).url;
-  return get(base.replace(/\/?$/, '/'), 'api/entries');
-}
+const readCalendar=calendar.read;
 const dashboard = dashboardService({ dir, trees, service, readCalendar,
   echoMinutes:Number(env.ATHENA_INTERVAL_MINUTES ?? consumers.athena.minutes), settingsUrl: new URL('/#connections', atlasUrl).href });
-const server = waitingServer(service, trees, dashboard, inspector);
+const server = waitingServer({...service,calendar}, trees, dashboard, inspector);
 const automatic = consumer('athena', dir, async () => {
   const checks = await dashboard.round();
   try { await compactImport(trees,dir,importGraph,stop.signal); }

@@ -129,3 +129,8 @@ dd { margin: 0; white-space: pre-wrap; min-width: 0 }
   nav a[aria-current] { text-decoration: underline }
   .entry { border: 1px solid ButtonText }
 }
+#assignment-review { margin: 1rem 0; }
+#assignment-review summary { cursor:pointer; font-weight:600; }
+#assignment-review fieldset { margin:1rem 0; border:1px solid var(--faint); min-width:0; border-radius:12px; }
+#assignment-review label { display:flex; gap:.6rem; padding:.45rem; overflow-wrap:anywhere; }
+#assignment-review select { max-width:100%; margin:.7rem; }

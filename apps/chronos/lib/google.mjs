@@ -85,12 +85,15 @@ export function googleProvider(fetchFn = fetch, token = () => accessToken('googl
       }
     },
     async write(id, patch, etag, create = false, request = {}) {
-      if (!create && !etag) throw new Error('Missing Google etag');
+      if (!create && !etag && !request.outbound) throw new Error('Missing Google etag');
       const target = '/' + encodeURIComponent(id);
       if (!patch) return call(target, 'DELETE', null, etag);
       const body = create ? { id, colorId: '6' } : {};
       for (const [key, value] of Object.entries(patch)) {
-        if (key === 'schedule') {
+        if (key==='tentative') {
+          body.status=value?'tentative':'confirmed';
+          body.transparency=value?'transparent':'opaque';
+        } else if (key === 'schedule') {
           const field = value.allDay ? 'date' : 'dateTime';
           body.start = { [field]: value.start };
           body.end = { [field]: value.end };

@@ -76,7 +76,7 @@ function workTree(graph, scope, query, mode, root) {
     panel.append(details);
     return panel;
   }
-  const show = n => (!filters[scope] || filters[scope][1](n)) && (n.type!=='calendar' || mode==='calendar');
+  const show = n => (!filters[scope] || filters[scope][1](n));
   function group(key,title,items,expanded=true) {
     if (!items.length) return;
     const panel = disclosure(key,'work-area',expanded);
@@ -92,11 +92,12 @@ function workTree(graph, scope, query, mode, root) {
     const panel = disclosure('project/'+p.id,'work-project',p.state==='active' || !!filters[scope] || !!query);
     const actions = children.filter(n=>n.type==='next-action');
     const pending = children.filter(n=>n.type==='waiting-for');
-    const status = [p.state==='paused' && 'Paused',actions.length && actions.length+' next',pending.length && pending.length+' waiting'].filter(Boolean).join(' · ');
+    const events = children.filter(n=>n.type==='calendar');
+    const status = [p.state==='paused' && 'Paused',actions.length && actions.length+' next',pending.length && pending.length+' waiting',events.length && events.length+' dates'].filter(Boolean).join(' · ');
     panel.firstChild.append(el('span',null,p.title),el('small',p.state,status));
     if (p.condition) panel.append(el('p','condition',p.condition));
     else if (p.state==='paused') panel.append(el('p','condition','Return condition missing'));
-    for (const n of [...actions,...pending]) panel.append(leaf(n,p.id));
+    for (const n of [...actions,...pending,...events]) panel.append(leaf(n,p.id));
     if (p.details?.path) panel.append(el('small','source-path','Mnemo · '+p.details.path));
     return panel;
   }

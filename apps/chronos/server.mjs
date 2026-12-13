@@ -8,6 +8,7 @@ import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypt
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { calendarPeer } from './lib/owners.mjs';
 import { calendarService, fail } from './lib/service.mjs';
 import { googleProvider } from './lib/google.mjs';
 import { atlasBase, atlasSources, sourceNames } from './lib/sources.mjs';
@@ -73,6 +74,7 @@ export function createServer(opts = {}) {
       return tracedFetch(id,url,init);
     },()=>accessToken('google',(url,init)=>tracedFetch('renew',url,init))),
     writeCalendar: opts.writeCalendar,
+    peer:opts.peer || (atlas!=='off' ? calendarPeer(atlas,tracedFetch) : undefined),
     atlas,
     lookups: opts.lookups || atlasSources(atlas,tracedFetch),
   });
@@ -90,7 +92,7 @@ export function createServer(opts = {}) {
       const operation = incomingOperation(req.method,p);
       if (operation) inspector.incoming(operation,res,payload);
       if (p === '/api/health') return send(200, { ok: true, app: 'chronos' });
-      if (p === '/api/view/refresh' && req.method === 'POST') {
+      if (['/api/view/refresh','/api/view/assign'].includes(p) && req.method === 'POST') {
         const host = req.headers.host, port = req.socket.localPort;
         const origin = req.headers.origin;
         const loopback = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -101,6 +103,18 @@ export function createServer(opts = {}) {
           (loopback && configured && origin === configured && new URL(configured).host === host);
         if (!trusted || req.headers.authorization || req.headers['sec-fetch-site'] === 'cross-site')
           throw fail(403, 'Chronos UI origin required');
+        if (p==='/api/view/assign') {
+          if (!service.assign || req.headers['content-type']?.split(';')[0]!=='application/json') throw fail(415,'JSON required');
+          let raw='';
+          req.setEncoding('utf8');
+          for await (const chunk of req) {
+            raw+=chunk;
+            if (raw.length>65536) throw fail(413,'Request too large');
+          }
+          let body;
+          try {body=JSON.parse(raw);} catch {throw fail(400,'Invalid JSON');}
+          return send(200,await service.assign(body || {}));
+        }
         return send(200, await service.refresh());
       }
       if (['/api/refresh', '/api/mutate', '/api/conflicts'].includes(p)) {
@@ -158,7 +172,7 @@ export function createServer(opts = {}) {
           .slice(0, Math.max(1, Math.min(250, Number(url.searchParams.get('max')) || 100)))
           .map((e) => ({
             id: e.source?.google || e.id,
-            chronosId: e.id,
+            chronosId: e.id, kind:e.kind, tentative:e.kind==='landscape',
             title: e.title,
             start: e.start,
             end: e.end,
@@ -195,12 +209,25 @@ export function createServer(opts = {}) {
       send(e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.message });
     }
   });
-  server.flushInspector = inspector.flush;
+  server.flushInspector = async ()=>{
+    await service.drain?.();
+    await inspector.flush();
+  };
+  if (opts.scheduled) {
+    let timer;
+    async function tick() {
+      try { await service.refresh(); await service.reviewed?.(); }
+      catch (error) { console.error('Chronos update:',error.message); }
+      if (server.listening) timer=setTimeout(tick,180000).unref();
+    }
+    server.once('listening',()=>{timer=setTimeout(tick,5000).unref();});
+    server.once('close',()=>clearTimeout(timer));
+  }
   return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await provisionKey();
-  const server = createServer();
+  const server = createServer({scheduled:true});
   supervise(server, server.flushInspector).listen(
     Number(process.env.CHRONOS_PORT || process.env.PORT) || 4720,
     process.env.HOST || '127.0.0.1',

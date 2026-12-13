@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const layers = ['Agent', 'Archive', 'Artifacts', 'Brain', 'Browsing', 'Claude', 'Contacts', 'Core', 'Files', 'Messages', 'Threads', 'Work'];
 const sources = {
-  athena: [], chronos: ['entries.json','calendar.json'], deadalus: [],
+  athena: ['calendar.json'], chronos: ['entries.json','calendar.json'], deadalus: [],
   hermes: ['items.json','messages.json','contacts.json'], hestia: [], odysseus: [],
 };
 

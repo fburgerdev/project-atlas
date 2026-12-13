@@ -9,13 +9,15 @@ const routes = [
   ['wake-action','hestia','POST','/api/next-actions/wake','Wake an action','Consume a sleeping action.'],
   ['defer-action','hestia','POST','/api/next-actions/defer','Defer a thread','Place a confirmed next action into the tree.'],
   ['echo-wake','atlas','POST','/api/echo/wake','Acknowledge Echo notification','Athena checks Echo on its own schedule or on dashboard refresh. This response only acknowledges the notification.'],
+  ['read-work','chronos','GET','/api/calendar','Read work events','Read only productivity entries and the owner revision.'],
+  ['save-work','chronos','POST','/api/calendar','Store work events','Compare the calendar revision before replacing linked entries.'],
+  ['classify','chronos','POST','/api/calendar/classify','Assess event ownership','Suggest area or project links without modifying events.'],
   ['workflows','chronos','GET','/api/trees','List workflows','Chronos enumerates workflows before reading their trees.'],
   ['tree','chronos','GET','/api/trees/:workflow','Read a workflow tree','Chronos reads ordered nodes with their definition and revision.'],
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],
 ];
 const reads = [
   ['discover','atlas','/api/discovery/:name','Locate peer service','Resolve the current service address through Atlas.'],
-  ['calendar','chronos','/api/entries','Read current calendar','Display live calendar entries in the dashboard.'],
   ['hermes-changes','hermes','/api/mail/changes','Read inbox changes','Consume each authorized provider cursor.'],
   ['hermes-original','hermes','/api/mail/evidence','Read original message','Resolve an exact scoped message for an incoming wait.'],
   ['hermes-waiting','hermes','/api/mail/waiting','Read outgoing requests','Read open outgoing requests for this account.'],

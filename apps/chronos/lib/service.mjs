@@ -1,3 +1,4 @@
+import { outbound } from './outbound.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -109,7 +110,10 @@ const applied = (e, v) => {
   return out;
 };
 
-export function calendarService({ dir, core, provider, writeCalendar, lookups = async () => ({}), atlas = atlasBase() }) {
+export function calendarService({ dir, core, provider, writeCalendar, lookups = async () => ({}), atlas = atlasBase(),peer,now }) {
+  // The explicitly injected vault writer supports the older integration fixtures.
+  // Installed instances use the split stores and the outbound-only publisher.
+  if (!writeCalendar) return outbound({dir,core,provider,lookups,atlas,peer,now},desired);
   const seed = path.join(core, 'Calendar.md');
   const file = writeCalendar ? seed : path.join(dir,'calendar.json'),
     journal = path.join(dir, 'calendar-sync.json');

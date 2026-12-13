@@ -111,15 +111,15 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
         const { entries } = await readCalendar();
         const ids = new Set(graph.nodes.map(node => node.id));
         const calendar = entries.map(entry => ({
-          id: 'chronos/' + entry.id, type: 'calendar', state: entry.kind,
+          id: 'chronos/' + entry.id, type: 'calendar', state: entry.kind==='landscape'?'Tentative':entry.kind, start:entry.start,
           title: [entry.when || entry.start, entry.title].filter(Boolean).join(' — '),
-          parent: ids.has(entry.assignments?.athena) ? entry.assignments.athena : null
+          parent: [entry.assignments?.athena].flat().find(id=>ids.has(id)) || null
         }));
         // The dashboard history tracks Athena's own tree. Dates are read live.
         graph = {...graph, nodes:[...graph.nodes, ...calendar]};
-        connections.push({name:'Chronos',status:'Calendar loaded'});
+        connections.push({name:'Work calendar',status:'Calendar loaded'});
       } catch {
-        errors.push('Could not read the current calendar from Chronos');
+        errors.push('Could not read the Athena work calendar');
       }
     }
     if (current) errors.push(...current.filter(c=>c.status==='Check failed').map(c=>c.name+' check failed'));

@@ -113,7 +113,7 @@ test('portable files round trip by contract, leaving device-local data in place'
     await fs.writeFile(file,text);
   }
   for (const [app,files] of Object.entries({
-    chronos:['entries.json','calendar-sync.json'], hermes:['items.json','inbox-feed/123.json','contacts.json','consumer.json'],
+    chronos:['entries.json','calendar-sync.json','calendar.json','calendar-transfer.json'], hermes:['items.json','inbox-feed/123.json','contacts.json','consumer.json'],
     deadalus:['Artifacts/Notes and lists/Idea.md','threads.json','echo-publication.json'],
     agora:[], dio:[], ktesios:[], mnemo:[], talos:[],
   })) {

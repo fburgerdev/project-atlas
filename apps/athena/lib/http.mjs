@@ -90,18 +90,21 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         const {definition,nodes,revision} = trees.read(tree[1]);
         return json(200,{definition,nodes,revision});
       }
+      const calendar=service.calendar && ['/api/calendar','/api/calendar/classify'].includes(pathname);
+      if (calendar && pathname==='/api/calendar' && req.method==='GET') return json(200,service.calendar.read());
       const action = pathname.match(/^\/api\/next-actions\/(wake|defer)$/);
       const instruction = pathname === '/api/instructions';
-      if (req.method === 'POST' && (tree || action || instruction || pathname === '/api/waiting/applied')) {
+      if (req.method === 'POST' && (calendar || tree || action || instruction || pathname === '/api/waiting/applied')) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { error: 'JSON required' });
         req.setEncoding('utf8');
         let body = '';
         for await (const chunk of req) {
           body += chunk;
-          if (body.length > 4096) return json(413, { error: 'Body too large' });
+          if (body.length > (calendar ? 8000000 : 4096)) return json(413, { error: 'Body too large' });
         }
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
+        if (calendar) return json(200,pathname.endsWith('/classify') ? await service.calendar.classify(receipt) : service.calendar.save(receipt));
         payload.request = receipt;
         if (instruction) return json(200, await service.instruct(receipt));
         if (action) {

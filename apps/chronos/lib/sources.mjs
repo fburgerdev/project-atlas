@@ -161,7 +161,7 @@ export function assignEntries(rows, lookups, filters = {}) {
   return rows.map(entry => {
     const assignments = { ...(entry.assignments || {}) };
     for (const name of sourceNames) {
-      if (Object.hasOwn(assignments, name)) continue;
+      if (Object.hasOwn(assignments, name) || (name==='athena' && entry.owner==='chronos')) continue;
       const derived = trees[name]?.match(entry, name);
       if (derived) assignments[name] = derived;
     }

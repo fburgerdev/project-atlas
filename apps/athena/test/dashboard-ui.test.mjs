@@ -43,6 +43,8 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       check(get('work').querySelectorAll('.work-project').length===1200,'project tree');
       check(get('work').querySelector('[data-key="project/p1"]').textContent.includes('Review draft'),'linked wait in project');
       check(get('work').querySelector('[data-key="waiting"]').textContent.includes('Renew'),'unlinked waits');
+      get('views').querySelector('[data-mode="calendar"]').click();
+      check(get('work').textContent.includes('Lunch') && !get('work').textContent.includes('Renew'),'calendar contains dates only');
       get('views').querySelector('[data-mode="graph"]').click();
       check(points.size===1203 && links.length===1201,'entire hierarchy');
       check(get('checks').textContent.includes('Last success') && get('sync').dataset.error==='true','failed with previous success');

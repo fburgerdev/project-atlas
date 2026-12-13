@@ -69,7 +69,7 @@ export function googleStatus() {
 }
 
 export const googleConnected = () => googleStatus().connected;
-export const calendarConnected = () => chronos.enabled() || googleConnected();
+export const calendarConnected = () => chronos.enabled();
 
 // Whether mail can be read: through Hermes when config.json says `"mail": "hermes"`,
 // else with this app's own Google sign-in. Drafts, Send and the calendar always need the latter.
@@ -452,29 +452,9 @@ export async function gmailSince(sinceMs, account) {
 
 const meetLink = (e) => e.hangoutLink || (e.conferenceData?.entryPoints || []).find((p) => p.entryPointType === 'video')?.uri || '';
 
-const eventLine = (e) => ({
-  id: e.id,
-  title: e.summary || '(no title)',
-  start: e.start?.dateTime || e.start?.date,
-  end: e.end?.dateTime || e.end?.date,
-  location: e.location || undefined,
-  description: e.description ? e.description.slice(0, 500) : undefined,
-  with: (e.attendees || []).map((a) => a.email).slice(0, 12),
-  meet: meetLink(e) || undefined,
-});
-
 export async function calendarList({ from, to, query, max = 50 }) {
-  if (chronos.enabled()) return chronos.events({ from, to, query, max });
-  const params = new URLSearchParams({
-    timeMin: new Date(from).toISOString(),
-    timeMax: new Date(to).toISOString(),
-    singleEvents: 'true',
-    orderBy: 'startTime',
-    maxResults: String(Math.min(Math.max(Number(max) || 50, 1), 100)),
-  });
-  if (query) params.set('q', query);
-  const data = await api(`${CALENDAR}/calendars/primary/events?${params}`);
-  return (data.items || []).map(eventLine);
+  if (!chronos.enabled()) throw Error('Chronos is unavailable. Google Calendar is an outbound copy only.');
+  return chronos.events({ from, to, query, max });
 }
 
 // Entries Claude makes are Pumpkin (orange) in Google Calendar, so Florian can tell them
@@ -592,7 +572,7 @@ async function chronosTools(z, guarded, context = {}) {
   });
   const tools = [
     defineTool('calendar_entries', 'Read canonical calendar rows, including tasks and flexible dates. Use their Chronos id to update or delete.', {}, guarded(chronos.entries)),
-    defineTool('calendar_file', 'File an authorized calendar row, update its changed fields or delete a specific confirmed row. Creates a vault-only row. Bound Google events sync automatically. Use calendar_create for a new Google event. Check calendar_entries first to avoid filing a date twice.',
+    defineTool('calendar_file', 'File an authorized calendar row, update its changed fields or delete a specific confirmed row. Upcoming events, including tentative ones, publish to Google automatically. Use calendar_create only for explicitly approved invitations or Meet. Never file follow-up reminders. Check calendar_entries first to avoid filing a date twice.',
       { op: z.enum(['create', 'update', 'delete']), id: z.string().optional(), changes: changes.optional(),
         source: z.string().describe('Stable source message id or thread and decision date for this request') },
       guarded(async ({ source, op, id, changes: edits }) => {

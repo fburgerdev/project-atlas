@@ -137,7 +137,7 @@ function details(id) {
     if (trees[s].enabled) fields.push([names[s], trees[s].assigned(e,s).map(id => trees[s].pathLabel(id) || id).join('\n')]);
   }
   fields.push(['Location', e.location], ['Guests', e.guests?.join(', ')], ['Notes', e.notes],
-    ['Source', kindOf(e) === 'follow-up' ? 'Waiting For' : e.source?.google ? 'Google Calendar' : e.legacy ? 'Legacy Chronos' : 'Calendar.md']);
+    ['Source', kindOf(e) === 'follow-up' ? 'Waiting For' : e.owner==='athena' ? 'Athena' : 'Chronos']);
   $('detail-data').innerHTML = fields.filter(([, value]) => value).map(([k,v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
   for (const [label, url] of [['Join meeting', e.meet], ['Open in Google Calendar', e.link]]) {
     if (!url || !/^https:\/\//i.test(url)) continue;
@@ -166,7 +166,7 @@ function stamp(value) {
 function connections() {
   const status = state.status || {};
   const labels = [
-    ['mnemo', 'Vault calendar', 'Available', 'Unavailable'],
+    ['mnemo', 'Private calendar', 'Available', 'Unavailable'],
     ['waitingFor', 'Waiting For', 'Available', 'Unavailable'],
     ['google', 'Google Calendar', 'Connected', 'Disconnected'],
     ...sources.map(id => [id, names[id], 'Enabled', 'Disabled']),
@@ -222,6 +222,7 @@ async function load(refresh) {
     } else failures.push(key + ' · ' + result.reason.message);
   }
   controls();
+  reviewAssignments();
   calendar();
   connections();
   const messages = [error, ...failures].filter(Boolean);
@@ -237,6 +238,9 @@ async function load(refresh) {
     if (state.entries.some(e => e.id === $('details').dataset.entry)) details($('details').dataset.entry);
     else $('details').close();
   }
+  if (state.status?.reviewing) setTimeout(()=>{
+    if (!state.busy && !$('assignment-review').open && !document.hidden) void load(false);
+  },5000);
   if (refresh && messages.length) throw new Error(messages.join(' / '));
 }
 
@@ -297,3 +301,54 @@ route();
 controls();
 calendar();
 load(false);
+
+function reviewAssignments() {
+  const panel=$('assignment-review');
+  const pending=state.entries.filter(e=>e.reviewKey);
+  panel.hidden=!pending.length;
+  panel.querySelector('summary').textContent='Where do these events belong? · '+pending.length;
+  const list=panel.querySelector('div');
+  list.replaceChildren();
+  const candidates=(state.lookups.athena?.nodes || []).filter(n=>['area','project'].includes(n.type));
+  const groups=new Map();
+  for (const e of pending) {
+    const key=e.suggestion || e.project || 'No project label';
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(e);
+  }
+  for (const [label,rows] of groups) {
+    const group=document.createElement('fieldset');
+    const legend=document.createElement('legend');
+    legend.textContent=(candidates.find(n=>n.id===label)?.title || label)+' · '+rows.length;
+    group.append(legend);
+    const checks=rows.map(e=>{
+      const line=document.createElement('label');
+      const box=document.createElement('input');
+      box.type='checkbox';
+      box.checked=true;
+      line.append(box,document.createTextNode([e.when||e.start,e.title].filter(Boolean).join(' · ')));
+      group.append(line);
+      return box;
+    });
+    const target=document.createElement('select');
+    target.setAttribute('aria-label','Owner for selected events');
+    options(target,[['','Choose a destination'],['private','Keep private in Chronos'],
+      ...candidates.map(n=>[n.id,trees.athena.pathLabel(n.id)])],rows[0].suggestion || '');
+    const apply=document.createElement('button');
+    apply.textContent='Apply to checked events';
+    apply.onclick=async()=>{
+      const keys=rows.filter((_,i)=>checks[i].checked).map(e=>e.reviewKey);
+      if (!target.value || !keys.length) { $('notice').textContent='Select events and a destination.'; return; }
+      apply.disabled=true;
+      try {
+        const response=await fetch('/api/view/assign',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({keys,target:target.value==='private'?null:target.value})});
+        if (!response.ok) throw Error((await response.json()).error);
+        await load(false);
+      } catch (error) { $('notice').textContent=error.message; }
+      finally {apply.disabled=false;}
+    };
+    group.append(target,apply);
+    list.append(group);
+  }
+}

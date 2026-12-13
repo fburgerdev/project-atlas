@@ -27,6 +27,8 @@ function valid(method, path) {
 // both ends validate the method, exact target and media type. Browser and
 // unmarked traffic always retain forwarding metadata.
 function serviceOperation(client, app, method, path, headers) {
+  if (client==='chronos' && app==='athena' && ['/api/calendar','/api/calendar/classify'].includes(path))
+    return method==='GET' && path==='/api/calendar' || method==='POST' && headers['content-type']?.split(';')[0]==='application/json';
   if (client === 'chronos' && method === 'GET') {
     if (app === 'athena') return /^\/api\/trees(?:\/[a-z0-9-]+)?$/.test(path);
     return ['hermes','agora'].includes(app) && path === '/api/hierarchy';

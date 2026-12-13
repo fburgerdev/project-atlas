@@ -5,18 +5,20 @@ import { collectHestia } from './echo-sources/hestia.mjs';
 
 async function chronos(io, out) {
   const store = await io.json('apps/chronos/calendar.json') ?? await io.json('apps/chronos/entries.json');
-  if (!store) return;
+  if (store) calendarRows(store,out,'chronos','Core/Calendar.md');
+}
+function calendarRows(store,out,source,path) {
   for (const entry of store.entries) {
     if (!entry.id || !entry.title) continue;
-    const id = 'chronos:' + createHash('sha256').update(String(entry.id)).digest('hex');
-    out.ownerRecords.push({ source:'chronos', kind:'calendar-entry', id, author:'system',
+    const id = (source==='chronos'?'chronos:':'athena:calendar:') + createHash('sha256').update(String(entry.id)).digest('hex');
+    out.ownerRecords.push({ source, kind:'calendar-entry', id, author:'system',
       title:entry.title, start:entry.start || entry.when, end:entry.end, eventKind:entry.kind });
   }
   const time = e => Date.parse(e.start);
   const rows = [...store.entries].sort((a,b) => time(a) - time(b) || a.id.localeCompare(b.id));
   const entries = rows.map(e => ['## ' + e.title, e.start ? e.start + ' – ' + e.end : e.when + (e.allDay ? ' (all day, end exclusive)' : ''),
     e.project, e.kind, e.location, e.notes, e.guests?.join(', ')].filter(Boolean).join('\n\n'));
-  out.files.push({ path: 'Core/Calendar.md', content: ['# Calendar', ...entries].join('\n\n') + '\n' });
+  out.files.push({ path, content: ['# Calendar', ...entries].join('\n\n') + '\n' });
 }
 
 // Workflow titles are prose. Preserve them in the Markdown heading while
@@ -39,6 +41,8 @@ function workflowNames(nodes) {
 }
 
 async function athena(io, out) {
+  const events=await io.json('apps/athena/calendar.json');
+  if (events) calendarRows(events,out,'athena','Core/Athena/Calendar.md');
   for (const filename of await io.names('apps/athena/workflows')) {
     if (!/^[a-z0-9][a-z0-9-]*\.json$/.test(filename)) continue;
     const workflow = filename.slice(0, -5);
@@ -54,7 +58,7 @@ async function athena(io, out) {
         parentId:parentId && 'athena:' + parentId, title:n.title, type:n.type, state:n.state, archived:n.archived });
       out.nodes.push({ id, parentId,
         title: n.title, terminal: !containers.has(n.type), archived: n.archived === true,
-        content: ['# ' + n.title, n.type, n.state, n.condition].filter(Boolean).join('\n\n') + '\n' });
+        content: ['# ' + n.title, n.type, n.state, n.condition,n.details?.instruction,n.details?.waitingOn,n.details?.item,n.details?.trigger].filter(Boolean).join('\n\n') + '\n' });
     }
   }
 }
