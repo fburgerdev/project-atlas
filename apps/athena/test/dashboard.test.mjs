@@ -186,3 +186,27 @@ test('the verified Hub owner can view the dashboard without remote tree command 
   headers['tailscale-user-login'] = 'other@example.test';
   assert.equal((await fetch(url+'/api/dashboard',{headers})).status,403);
 });
+
+test('show Hermes results during a slow Echo review without claiming a completed pass', async t => {
+  const {trees, options} = await fixture(t);
+  let release;
+  const gate = new Promise(resolve=>{ release=resolve; });
+  const service = gtdOwner({trees,boundary:async()=>'base',importGraph:async()=>({nodes:[]}),
+    changes:async cursor=>{ await gate; return {cursor,records:[]}; },
+    pollHermes:async()=>({gmailAllowed:true})});
+  const dashboard = dashboardService({...options,service});
+  const run = dashboard.round();
+  await new Promise(resolve=>setImmediate(resolve));
+  const during = (await dashboard.read()).connections;
+  const echo = during.find(c=>c.name==='Echo'), hermes = during.find(c=>c.name==='Hermes');
+  release();
+  await run;
+  assert.equal(echo.status,'Checking');
+  assert.equal(echo.checkedAt,undefined);
+  assert.equal(hermes.status,'Last check succeeded');
+  assert.ok(hermes.checkedAt);
+  assert.equal(service.progress(),undefined);
+  const after = (await dashboard.read()).connections;
+  assert.equal(after.find(c=>c.name==='Hermes').lastSuccess,hermes.checkedAt);
+  assert.equal(after.find(c=>c.name==='Echo').status,'Last check succeeded');
+});

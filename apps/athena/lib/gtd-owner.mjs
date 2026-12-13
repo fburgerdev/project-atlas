@@ -281,18 +281,31 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       if (page.nextCursor == null) return;
     }
   }
+  let progress;
   async function checkSources() {
     await ready();
-    const results = await Promise.allSettled([reconcile(), pollHermes?.()]);
-    const checks = results.map((result,index)=>({name:index===0?'Echo':'Hermes',
-      status:result.status==='fulfilled'?'Last check succeeded':'Check failed',
-      ...(result.status==='rejected' && {help:checkHelp(result.reason)}),
-      ...(index === 1 && result.value?.gmailAllowed === false && {help:'Gmail withheld. Check the Hermes inbox-sync grant on its device.'})}));
+    const checks = ['Echo','Hermes'].map(name=>({name,status:'Checking'}));
+    progress = checks;
+    const results = await Promise.allSettled([reconcile,pollHermes].map(async (run,index)=>{
+      const check = checks[index];
+      try {
+        const value = await run?.();
+        check.status = 'Last check succeeded';
+        if (index === 1 && value?.gmailAllowed === false)
+          check.help = 'Gmail withheld. Check the Hermes inbox-sync grant on its device.';
+      } catch (error) {
+        check.status = 'Check failed';
+        check.help = checkHelp(error);
+        throw error;
+      } finally {
+        check.checkedAt = new Date().toISOString();
+      }
+    }));
     const failure = results.find(result=>result.status==='rejected');
     if (failure) throw Object.assign(new Error(failure.reason.message,{cause:failure.reason}),{checks});
     return checks;
   }
-  const round = () => running ??= checkSources().finally(() => { running = undefined; });
+  const round = () => running ??= checkSources().finally(() => { running = progress = undefined; });
   function actions() {
     const { nodes } = read();
     return { actions:nodes.filter(n => n.type === 'next-action' && n.state === 'active').map(n => ({
@@ -354,5 +367,5 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (affected.size) children.push({id:parent+'/missing',title:'Items no longer in the tree · '+affected.size,hasChildren:false});
     return children;
   }
-  return { ready, round, actions, act, work, instruct, evidenceChildren };
+  return { ready, round, progress:()=>progress, actions, act, work, instruct, evidenceChildren };
 }

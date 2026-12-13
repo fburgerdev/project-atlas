@@ -79,7 +79,7 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
       checkedAt = new Date().toISOString();
       const lastSuccess = { ...state.lastSuccess };
       for (const check of checks) {
-        if (check.status === 'Last check succeeded') lastSuccess[check.name] = checkedAt;
+        if (check.status === 'Last check succeeded') lastSuccess[check.name] = check.checkedAt || checkedAt;
       }
       persist({ ...state, lastSuccess });
     }
@@ -92,8 +92,10 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
       errors.push('Could not read the current GTD graph from Athena');
       return { source:'Athena', nodes:[] };
     });
-    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks.map(check => ({
-      ...check, checkedAt, lastSuccess:state.lastSuccess?.[check.name], minutes:echoMinutes,
+    const current = service.progress?.();
+    const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...(current || checks).map(check => ({
+      ...check, checkedAt:check.checkedAt || (current ? undefined : checkedAt),
+      lastSuccess:check.status === 'Last check succeeded' && check.checkedAt || state.lastSuccess?.[check.name], minutes:echoMinutes,
       ...(check.name === 'Echo' && !check.help && check.status === 'Check failed' && {help}),
     }))];
     if (readCalendar) {
@@ -112,7 +114,8 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
         errors.push('Could not read the current calendar from Chronos');
       }
     }
-    errors.push(...roundErrors);
+    if (current) errors.push(...current.filter(c=>c.status==='Check failed').map(c=>c.name+' check failed'));
+    else errors.push(...roundErrors);
     if (refresh) record(errors.length ? 'Refresh incomplete: ' + errors.join('. ') : 'Refreshed GTD, checked the feed and reconsidered answers');
     const instructions = { app: '', workflow: '' };
     try { instructions.app = readFileSync(appFile, 'utf8').trim(); }
