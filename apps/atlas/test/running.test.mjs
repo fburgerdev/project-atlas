@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
-import { collectInstances, inspectService, serviceUrl } from '../running.mjs';
+import { collectInstances, inspectService, serviceUrl, withWorkers } from '../running.mjs';
 
 test('each install keeps its device identity and peer loopback stays on its owner', async () => {
   const installs = ['here', 'pi', 'offline'].map(device => ({ device, url: 'http://127.0.0.1:1234' }));
@@ -61,4 +61,20 @@ test('a failed proxy is not a running app and a current peer route wins over sta
     request:async()=>({}),inspect:async()=>({up:true}),
   });
   assert.equal(row.openUrl,'https://hub.example/athena/');
+});
+
+test('a transferred worker missing from installs reports the running checkout on either device', async () => {
+  const registry = { apps: [{id:'dot',path:'apps/hestia',installs:[{device:'laptop'}]}, {id:'dio',path:'apps/dio'}] };
+  const updated = withWorkers(registry,'hub',[{name:'hestia',pid:12,port:4317},{name:'dio',pid:null}]);
+  assert.equal(registry.apps[0].installs.length,1);
+  assert.equal(updated.apps[1].installs,undefined);
+  const revision = 'a'.repeat(40);
+  const report = { appId:'dot', status:'running', revision };
+  const options = { services:{}, inspectLocal:()=>({...report,up:true}), inspect:()=>({}) };
+  const hub = await collectInstances({...options,registry:updated,here:'hub',peers:[]});
+  assert.equal(hub[1].openUrl,'http://127.0.0.1:4317/');
+  assert.equal(hub[1].revision,revision);
+  const laptop = await collectInstances({...options,registry,here:'laptop',peers:['hub'],request:async()=>({'dot@hub':report})});
+  assert.equal(laptop[1].revision,revision);
+  assert.equal(laptop[1].openUrl,null);
 });

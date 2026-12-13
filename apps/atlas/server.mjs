@@ -21,7 +21,7 @@ import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validRegistry, installKey } from './public/model.js';
-import { collectInstances, inspectService, serviceUrl } from './running.mjs';
+import { collectInstances, inspectService, serviceUrl, withWorkers } from './running.mjs';
 import { createStore } from './datarepo.mjs';
 import { reconcileCatalogue } from './catalogue.mjs';
 import { createDataHome } from './datahome.mjs';
@@ -1528,12 +1528,13 @@ async function inspectLocal(app, install) {
   const exe = install.desktop && localManifest(app)?.local?.installed;
   const active = service.up || process?.pid || (exe && await isRunning(expandEnv(exe)));
   const status = active ? 'running' : exe || process || install.url ? 'stopped' : 'unverified';
-  return { ...service, status };
+  return { ...service, status, revision: app.id === 'atlas' ? runner?.status.revision : process?.revision };
 }
 
+const activeWorkers = () => [{name:'atlas',pid:process.pid,port:server.address().port}, ...(runner?.list() || [])];
 const localInstances = cached(5000, async () => {
   const [reg, here] = await Promise.all([readRegistry(), selfDevice()]);
-  const entries = reg.apps.flatMap(app => (app.installs || []).filter(i => i.device === here)
+  const entries = withWorkers(reg,here,activeWorkers()).apps.flatMap(app => (app.installs || []).filter(i => i.device === here)
     .map(async i => [installKey(app.id, here), { ...await inspectLocal(app, i), appId: app.id,
       name: app.name, native: !!i.desktop, url: serviceUrl(i.url, true) }]));
   return Object.fromEntries(await Promise.all(entries));
@@ -1542,7 +1543,7 @@ const localInstances = cached(5000, async () => {
 const rememberedInstalls = new Map();
 const dashboardInstances = cached(20000, async () => {
   const [registry, here, local] = await Promise.all([readRegistry(), selfDevice(), localInstances(true)]);
-  return collectInstances({ registry, here, peers: peerIds(), services: peerServices, autoPaired, remembered: rememberedInstalls,
+  return collectInstances({ registry:withWorkers(registry,here,activeWorkers()), here, peers: peerIds(), services: peerServices, autoPaired, remembered: rememberedInstalls,
     request: id => requestTransfer(id, 'instances', {}),
     inspectLocal: (app, i) => local[installKey(app.id, i.device)] });
 });

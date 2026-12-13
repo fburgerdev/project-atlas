@@ -219,9 +219,9 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     });
     fs.closeSync(out);
     a.child = child; a.state = 'starting'; a.since = Date.now(); a.error = null;
-    a.version = undefined;
-    Promise.all([versionOf(`apps/${name}`), versionOf(`apps/${name}/package-lock.json`), versionOf(`apps/${name}/package.json`)])
-      .then(([v, lock, pkg]) => { if (a.child === child) Object.assign(a, { version: v, lock, pkg }); });
+    a.version = a.revision = undefined;
+    Promise.all([versionOf(`apps/${name}`), versionOf(`apps/${name}/package-lock.json`), versionOf(`apps/${name}/package.json`), git(repo, ['rev-parse', 'HEAD'])])
+      .then(([v, lock, pkg, head]) => { if (a.child === child) Object.assign(a, { version: v, lock, pkg, revision: head.ok ? head.out : null }); });
     savePids();
     log(`run: ${name} started on ${a.port} (pid ${child.pid})`);
     child.on('error', (e) => {
@@ -318,6 +318,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     return (await git(repo, ['rev-parse', 'HEAD'])).ok ? '' : null;
   }
   const selfVersion = versionOf('apps/atlas');
+  git(repo, ['rev-parse', 'HEAD']).then(head => { if (head.ok) status.revision = head.out; });
 
   // Apps running on code older than the clone's, and whether their dependencies changed.
   async function stale() {
@@ -403,7 +404,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
   }
 
   function list() {
-    return [...apps.values()].map((a) => ({ name: a.name, port: a.port, state: a.state, since: a.since ? new Date(a.since).toISOString() : null, error: a.error, pid: a.child?.pid || null }));
+    return [...apps.values()].map((a) => ({ name: a.name, port: a.port, state: a.state, since: a.since ? new Date(a.since).toISOString() : null, error: a.error, revision: a.child?.pid ? a.revision : null, pid: a.child?.pid || null }));
   }
 
   function inspect(name) {

@@ -674,7 +674,7 @@ function showRunning(visible, delta = 0) {
   $('.running-nav', panel).hidden = rows.length < 2;
   $('.position', panel).textContent = (index + 1) + ' / ' + rows.length;
   const open = available && webUrl(row?.openUrl);
-  const details = row ? `<img alt="" src="${esc(webUrl(row.icon) || 'app-icon.svg')}"><div><strong>${esc(row.name)}</strong> · ${esc(row.deviceName || row.device)}<br><small>${esc(row.native ? 'Native app · ' : '')}${esc(row.status)} · ${row.checkedAt ? 'Checked ' + esc(new Date(row.checkedAt).toLocaleString()) : 'No check recorded'}</small></div>${open ? `<a href="${esc(open)}" target="_blank" rel="noopener">Open app ↗</a>` : ''}` : 'No running apps reported.';
+  const details = row ? `<img alt="" src="${esc(webUrl(row.icon) || 'app-icon.svg')}"><div><strong>${esc(row.name)}</strong> · ${esc(row.deviceName || row.device)}<br><small>${esc(row.native ? 'Native app · ' : '')}${esc(row.status)}${row.revision ? ' · Started at ' + esc(row.revision.slice(0,7)) : ''} · ${row.checkedAt ? 'Checked ' + esc(new Date(row.checkedAt).toLocaleString()) : 'No check recorded'}</small></div>${open ? `<a href="${esc(open)}" target="_blank" rel="noopener">Open app ↗</a>` : ''}` : 'No running apps reported.';
   const slide = $('.running-slide', panel);
   if (slide.dataset.markup !== details) { slide.innerHTML = details; slide.dataset.markup = details; }
   const host = $('.running-preview', panel);

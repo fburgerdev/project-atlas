@@ -22,6 +22,18 @@ export async function inspectService(url) {
   } catch { return {}; }
 }
 
+// Handover starts a worker without necessarily editing the registry.
+// Report the actual process, retaining legacy IDs and local-only URLs.
+export function withWorkers(registry, here, workers) {
+  const running = new Map(workers.filter(w => w.pid).map(w => ['apps/' + w.name, w]));
+  const apps = registry.apps.map(app => {
+    const worker = running.get(app.path);
+    if (!worker || app.installs?.some(i => i.device === here)) return app;
+    return { ...app, installs: [...(app.installs || []), { device:here, url:'http://127.0.0.1:' + worker.port + '/' }] };
+  });
+  return { ...registry, apps };
+}
+
 export async function collectInstances({ registry, here, peers, request, inspectLocal, inspect = inspectService, services, autoPaired = () => false, remembered = new Map() }) {
   const reports = new Map(await Promise.all(peers.filter(id => id !== here).map(async id => {
     try { return [id, await request(id)]; } catch { return [id, null]; }
@@ -53,7 +65,7 @@ export async function collectInstances({ registry, here, peers, request, inspect
       : report?.status === 'stopped' ? 'stopped' : 'unverified';
     const openUrl = service?.up ? url : null;
     return { key, appId: app.id, name: app.name, device, deviceName: registry.deviceNames?.[device] || device,
-      status, checkedAt: new Date().toISOString(), openUrl, previewUrl: app.id !== 'atlas' && service?.preview ? openUrl : null,
+      status, revision: status === 'running' && /^[a-f0-9]{40}$/.test(report?.revision) ? report.revision : null, checkedAt: new Date().toISOString(), openUrl, previewUrl: app.id !== 'atlas' && service?.preview ? openUrl : null,
       native: !!install.desktop, icon: '/api/icon/' + encodeURIComponent(app.id) };
   }));
 }
