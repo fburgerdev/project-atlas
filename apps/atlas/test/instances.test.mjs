@@ -76,7 +76,7 @@ test('named workspaces reserve offline ports, publish separately and restart ind
     const {apps} = await get(c,'discovery');
     assert.deepEqual(Object.keys(apps).sort(),['atlas','chronos','mnemo']);
     for (const [name,url] of Object.entries(apps)) assert.equal(url,'http://127.0.0.1:'+c.ports[name]+'/');
-    assert.equal(git('--git-dir',c.echoRepo,'show','main:Core/Workspace.md'),'# '+c.instance);
+    assert.equal(git('--git-dir',c.echoRepo,'show','main:Knowledge/Workspace.md'),'# '+c.instance);
     assert.equal(git('--git-dir',c.dataHome,'show','main:apps/mnemo/Core/Workspace.md'),'# '+c.instance);
   }
   const post = async (route,body) => {

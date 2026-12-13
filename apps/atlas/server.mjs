@@ -1937,7 +1937,7 @@ async function shutdown(code = 0, reason = '') {
   if (shuttingDown) return;
   shuttingDown = true;
   echo?.stop();
-  // Deployment and Echo both use five-minute timers. Let the active
+  // Deployment and Echo can overlap. Let the active
   // publication settle before taking its workers and relays offline.
   if (code === RESTART_CODE && echo?.status.running) {
     let timer;
@@ -2784,7 +2784,7 @@ async function startRunner() {
     }
   }
   await recordLocalInstalls().catch(e => log('installs:',e.message));
-  // Wait for the owner's listener before using the first five-minute Echo slot.
+  // Wait for the owner's listener before using the first Echo slot.
   if (instance && runner.has('hestia')) {
     for (let i = 0; i < 50 && !shuttingDown && !await runner.health('hestia'); i++)
       await new Promise(resolve => setTimeout(resolve,200));

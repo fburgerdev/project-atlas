@@ -78,7 +78,7 @@ test('Update Brain reads published app changes, retries the same failed batch an
   // The GTD status changed. The new calendar appointment's guest and notes
   // are not part of the knowledge review. No local conversation is needed.
   await change('paused');
-  await write('apps/chronos/entries.json',{entries:[{id:'meet',start:'2026-04-04',title:'Pilot review',guests:['OMIT'],notes:'OMIT'}]});
+  await write('apps/chronos/entries.json',{entries:[{id:'meet',start:new Date(Date.now()+86400000).toISOString(),title:'Pilot review',guests:['OMIT'],notes:'OMIT'}]});
   const paused = await publish();
   const first = await run();
   assert.equal(first.status,'updated',first.error);
