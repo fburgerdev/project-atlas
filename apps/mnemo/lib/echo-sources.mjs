@@ -99,8 +99,9 @@ const roots = {
   deadalus: ['Agent/', 'Artifacts/'], hestia: ['Threads/', 'Work/', 'Artifacts/Mails/'],
   athena: ['Core/', 'Agent/'], hermes: ['Contacts/'], odysseus: ['Browsing/'], chronos: ['Core/Calendar.md'],
 };
-async function published(io, out) {
+async function published(io, out, include = () => true) {
   for (const [app, allowed] of Object.entries(roots)) {
+    if (!include(app)) continue;
     const publication = await io.json('apps/' + app + '/echo-publication.json');
     if (!publication) continue;
     if (publication.version !== 1 || !Array.isArray(publication.files)) throw new Error('Unsupported Echo publication from ' + app);
@@ -116,17 +117,44 @@ async function published(io, out) {
   }
 }
 
+// Project only the fields used by Echo. Never send a raw tree, dashboard
+// history, consumer cursor or arbitrary files to the paired publisher.
+export async function ownerProjection(dataRoot, app) {
+  const io = reader(dataRoot);
+  const out = { app, files:[], nodes:[], ownerRecords:[] };
+  if (app === 'athena') await athena(io,out);
+  else if (app === 'chronos') await chronos(io,out);
+  else if (app !== 'deadalus') throw Error('Unsupported Echo owner');
+  await published(io,out,name => name === app);
+  return out;
+}
+
+function appendOwner(out, app, snapshot) {
+  if (snapshot?.app !== app || !Array.isArray(snapshot.files) || !Array.isArray(snapshot.nodes) ||
+      !Array.isArray(snapshot.ownerRecords) || (app !== 'athena' && snapshot.nodes.length) ||
+      snapshot.ownerRecords.some(row => row?.source !== app || row.author !== 'system') ||
+      snapshot.files.some(file => typeof file.content !== 'string' || typeof file.path !== 'string' ||
+        !roots[app].some(p => p.endsWith('/') ? file.path.startsWith(p) : file.path === p)))
+    throw Error('Invalid Echo projection from ' + app);
+  out.files.push(...snapshot.files);
+  out.nodes.push(...snapshot.nodes);
+  out.ownerRecords.push(...snapshot.ownerRecords);
+}
+
 // dataRoot is the checkout containing apps/ and devices/. Read fresh on every call.
-export async function collectEchoSources({ dataRoot, liveChats }) {
+export async function collectEchoSources({ dataRoot, liveChats, owners = {} }) {
   const out = { files: [], nodes: [], people: [], messages: [], chatRecords: [], ownerRecords: [] };
   if (!dataRoot) return out;
   const io = reader(dataRoot);
   await collectHermes(io, out, liveChats);
   await collectHestia(io, out);
-  await chronos(io, out);
-  await athena(io, out);
+  for (const app of ['chronos','athena','deadalus']) {
+    if (Object.hasOwn(owners,app)) appendOwner(out,app,owners[app]);
+    else if (app === 'chronos') await chronos(io,out);
+    else if (app === 'athena') await athena(io,out);
+  }
   workflowNames(out.nodes);
   await browsing(io, out);
-  await published(io, out);
+  await published(io, out, app => !Object.hasOwn(owners,app));
   return out;
 }

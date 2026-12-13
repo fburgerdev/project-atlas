@@ -201,7 +201,23 @@ async function remoteEchoSource(app) {
   if (transfer.phase !== 'away') throw Error('Echo is waiting for ' + app + ' handover');
   if (autoPaired(transfer.to)) return requestTransfer(transfer.to,'echo-source',{app,transfer:transfer.id});
 }
+const projectedOwners = ['athena','chronos','deadalus'];
+async function echoProjections() {
+  const snapshots = {};
+  for (const app of projectedOwners) {
+    const row = transfers.records()[app];
+    if (row?.phase === 'away' && autoPaired(row.to)) {
+      snapshots[app] = await remoteEchoSource(app);
+      if (transfers.records()[app]?.id !== row.id) throw Error('Echo owner changed during publication');
+    } else if (row && !['here','away','checking'].includes(row.phase)) throw Error('Echo waiting for ' + app);
+  }
+  return snapshots;
+}
 async function localEchoSource(app) {
+  if (projectedOwners.includes(app) && CONFIG.bootstrapStandby && !directorPeers.length) {
+    const {ownerProjection} = await import('../mnemo/lib/echo-sources.mjs');
+    return ownerProjection(DATA,app);
+  }
   if (app === 'hermes') {
     const {publishedChats} = await import('../mnemo/lib/echo-sources/hermes.mjs');
     const {reader} = await import('../mnemo/lib/echo-sources/io.mjs');
@@ -237,14 +253,16 @@ const echo = homeReady ? createEchoJob({
   publish: () => director.run(() => publishEcho(async output => renderDataHomeEcho(home.dir, output,
     instance && !runner.has('hestia') && !existsSync(path.join(HOME_DIR,'apps/hestia'))
       ? undefined : () => echoOwnerRequest('hestia', 'api/echo/export'),
-    await remoteEchoSource('hermes') ?? (ownsRunningApp('hermes') ? await localEchoSource('hermes') : undefined)), { cacheDir: echoCache, repo: CONFIG.echoRepo })),
+    await remoteEchoSource('hermes') ?? (ownsRunningApp('hermes') ? await localEchoSource('hermes') : undefined),
+    await echoProjections()), { cacheDir: echoCache, repo: CONFIG.echoRepo })),
   intervalMinutes: process.env.ATLAS_ECHO_INTERVAL_MINUTES ?? CONFIG.echoIntervalMinutes ?? 60,
   log,
 }) : null;
 // On a bootstrap Hub the publisher remains on the original device.
 const stopHubWatch = CONFIG.bootstrapStandby && !directorPeers.length ? watchEchoSources(DATA, () => {
-  if (ownsRunningApp('hermes') && transfers.records().hermes?.phase === 'here')
-    requestTransfer(CONFIG.bootstrapStandby,'echo-dirty',{app:'hermes',transfer:transfers.records().hermes.id}).catch(error => log('Hermes Echo:',error.message));
+  const app = ['hermes',...projectedOwners].find(name => ownsRunningApp(name) && transfers.records()[name]?.phase === 'here');
+  if (app) requestTransfer(CONFIG.bootstrapStandby,'echo-dirty',{app,transfer:transfers.records()[app].id})
+    .catch(error => log('Echo change notification:',error.message));
 }, log) : null;
 const stopEchoWatch = echo ? watchEchoSources(home.dir, () => { if (active()) echo.changed(); }, log) : null;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
@@ -1975,6 +1993,15 @@ async function shutdown(code = 0, reason = '') {
   if (shuttingDown) return;
   shuttingDown = true;
   echo?.stop();
+  // Deployment and Echo both use five-minute timers. Let the active
+  // publication settle before taking its workers and relays offline.
+  if (code === RESTART_CODE && echo?.status.running) {
+    let timer;
+    await Promise.race([echo.drain(), new Promise(resolve => {
+      timer = setTimeout(resolve, 240_000);
+    })]);
+    clearTimeout(timer);
+  }
   stopEchoWatch?.();
   stopHubWatch?.();
   for (const socket of workerSockets.keys()) socket.destroy();
@@ -2298,7 +2325,7 @@ async function handle(req, res) {
           if (!autoPaired(id) || !row || row.id !== transfer)
             return send(res,403,{error:'Current paired handover required'});
           if (peerRoute[1] === 'echo-source') {
-            if (row.from !== id || row.phase !== 'here' || !ownsRunningApp(app) || !['hestia','hermes'].includes(app))
+            if (row.from !== id || row.phase !== 'here' || !ownsRunningApp(app) || !['hestia','hermes',...projectedOwners].includes(app))
               return send(res,403,{error:'No active Echo source for this peer'});
             return send(res,200,await localEchoSource(app));
           }
@@ -2320,7 +2347,7 @@ async function handle(req, res) {
             }));
           }
           if (peerRoute[1] === 'echo-dirty') {
-            if (!['hestia','hermes'].includes(app)) return send(res,403,{error:'Unknown Echo source'});
+            if (!['hestia','hermes',...projectedOwners].includes(app)) return send(res,403,{error:'Unknown Echo source'});
             return send(res,202,echo.changed());
           }
           const query = new URL(message.url,'http://localhost');

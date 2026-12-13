@@ -2,12 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
-export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport, liveChats) {
+export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport, liveChats, owners) {
   const vaultRoot = path.join(dataRoot, 'apps', 'mnemo');
   if (!(await fs.stat(path.join(vaultRoot, 'Core'))).isDirectory()) throw new Error('Mnemo Core unavailable');
   const { collectEchoSources } = await import('./echo-sources.mjs');
   const { renderEcho } = await import('./echo-render.mjs');
-  const projection = await collectEchoSources({ dataRoot, liveChats });
+  const projection = await collectEchoSources({ dataRoot, liveChats, owners });
   if (ownerExport) {
     const snapshot = await ownerExport();
     if (!Array.isArray(snapshot?.records)) throw new Error('Invalid Hestia Echo export');
@@ -100,7 +100,9 @@ export function createEchoJob({ publish, wake = async () => {}, stateFile, now =
   function setIntervalMinutes(value) {
     minutes = status.intervalMinutes = value;
   }
-  return { start, run, changed, tick, status, setIntervalMinutes, stop() {
+  return { start, run, changed, tick, status, setIntervalMinutes, async drain() {
+    if (pending) await pending.catch(() => {}); // Failure is already recorded for retry.
+  }, stop() {
     clearInterval(timer); clearTimeout(manualTimer); timer = manualTimer = null;
   } };
 }

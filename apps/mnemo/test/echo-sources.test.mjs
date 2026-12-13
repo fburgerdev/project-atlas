@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { collectEchoSources } from '../lib/echo-sources.mjs';
+import { collectEchoSources, ownerProjection } from '../lib/echo-sources.mjs';
 
 async function fixture(t) {
   const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'echo-src-'));
   t.after(() => fs.rm(dataRoot, { recursive: true, force: true }));
   return {
-    read: () => collectEchoSources({ dataRoot }),
+    read: owners => collectEchoSources({ dataRoot, owners }),
+    owner: app => ownerProjection(dataRoot,app),
     async put(name, value) {
       const file = path.join(dataRoot, name);
       await fs.mkdir(path.dirname(file), { recursive: true });
@@ -122,4 +123,24 @@ test('Hestia publishes project documents and shown mail drafts; standalone guida
   assert.deepEqual(result.files.map(f => f.path).sort(), ['Agent/Guidance.md','Artifacts/Mails/Hestia/one/Draft.md','Work/Current/agenda.md']);
   await f.put('apps/deadalus/echo-publication.json',{version:1,files:[{path:'Agent/../secret.md',content:'invalid'}]});
   await assert.rejects(f.read(), /Invalid Echo publication path/);
+});
+
+test('current paired owners replace stale snapshots without sharing raw data or accepting another source', async t => {
+  const laptop = await fixture(t), hub = await fixture(t);
+  for (const [f,label] of [[laptop,'old'],[hub,'current']]) {
+    await f.put('apps/athena/workflows/demo.json',{types:{task:{parents:[null]}}});
+    await f.put('apps/athena/trees/demo.json',{nodes:[{id:'a',title:label,type:'task',state:'open'}],echo:{cursor:'PRIVATE'}});
+    await f.put('apps/chronos/entries.json',{entries:[{id:'b',title:label,internal:'PRIVATE'}]});
+    await f.put('apps/deadalus/echo-publication.json',{version:1,files:[{path:'Agent/Review.md',content:label}]});
+  }
+  const owners = {};
+  for (const app of ['chronos','athena','deadalus']) owners[app] = await hub.owner(app);
+  assert.doesNotMatch(JSON.stringify(owners),/PRIVATE/);
+  const out = await laptop.read(owners);
+  assert.deepEqual(out.ownerRecords.map(row=>row.title),['current','current']);
+  assert.deepEqual(out.nodes.map(n=>n.title),['current']);
+  assert.equal(out.files.find(f=>f.path==='Agent/Review.md').content,'current');
+  await assert.rejects(laptop.read({athena:owners.chronos}),/Invalid Echo projection/);
+  await assert.rejects(laptop.read({chronos:null}),/Invalid Echo projection/);
+  await assert.rejects(hub.owner('hermes'),/Unsupported Echo owner/);
 });
