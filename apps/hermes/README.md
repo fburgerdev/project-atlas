@@ -8,16 +8,17 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 
 - Every 5 minutes (`HERMES_EVERY_MIN`) it reads the unread mail in the inbox from the last 30 days, and the mail Florian sent since the last look.
 - **Rules** (`lib/classify.mjs`) catch login codes, and give the AI a first guess. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
-- **Claude Haiku decides** (`lib/ai.mjs`, `claude-haiku-5-5`, medium effort), for every mail but a login code and for every WhatsApp burst (Florian, 07-12-2026: it should actually think, not go by whether a known name appears). It gets the sender's lines from the brain, the projects and areas with their goals, the open Waiting For rows, and what Florian last wrote in the conversation. It gives the category, project, important, reply needed, a one-line reason shown on the item, a summary, a deadline, and which Waiting For rows the message answers. Without a Claude connection, the rules alone sort.
+- **The Atlas model selection** controls mail and WhatsApp sorting in `lib/ai.mjs`. ChatGPT uses Codex and Claude uses Claude Code. Hermes checks each CLI result against the classification schema. A failed request stays pending for the selected provider. Switching providers clears the previous cooldown. With no selection, Hermes uses the legacy Anthropic key if available or sorts by rules alone. Login codes always use local rules.
+- **Classification context** includes sender notes, project goals, open Waiting For rows and recent conversation history. The inspector records which provider ran. The inbox shows the assigned project, importance, reason, summary and deadline. Only clearly professional requests qualify for reply suggestions.
 - **Waiting For**. Athena checks incoming evidence against its waits. It also reads outgoing requests from `/api/mail/waiting` and acknowledges them after saving. See the [Athena reader](../athena/lib/hermes-waiting.mjs). Hermes never writes the brain.
 - **The brain** (`lib/brain.mjs`): projects and areas with their `goal:` lines, which Core file mentions a sender's address or domain (or a WhatsApp name), those files' field lines, and the rows of `Waiting For.md`. Read from the path Atlas passes as `{brain}` (`HERMES_BRAIN`). Never written.
-- **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail and chats for him with the reason Haiku gave, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists the Waiting For changes and what he finished, or what was read elsewhere, for 30 days.
+- **The view**: login codes on top (one button, Copy; the mail then goes to the bin), the mail and chats for him with the reason the model gave, the greyed ones with "Acknowledge all greyed". Acknowledging marks the mail read in Gmail. "What I read" lists the Waiting For changes and what he finished, or what was read elsewhere, for 30 days.
 
 ## WhatsApp (receive only)
 
 - Press "Link WhatsApp" in the rail, scan the QR code on the phone (Settings, Linked devices). Hermes then listens as a linked device (`lib/whatsapp.mjs`, Baileys) and starts again by itself at every launch. It never sends, never marks chats read and never shows him online.
 - Every message is kept in full (`lib/chats.mjs`, `messages.json`), his own too, also those that arrived while the laptop slept (the last three days).
-- An item is a burst of one chat: what comes in while it is open joins it. Once the chat has been quiet for 30 seconds (a group: 3 minutes, unless it mentions him), Haiku sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
+- An item is a burst of one chat: what comes in while it is open joins it. Once the chat has been quiet for 30 seconds (a group: 3 minutes, unless it mentions him), the selected model sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
 - Personal, uncertain and older unclassified chats stay available as context. Only an explicitly professional exchange can request a Hestia reply or create a new outgoing wait. See [reply eligibility](docs/inbox-feed.md#reply-eligibility) and the [handoff replay test](../hestia/test/whatsapp-privacy.test.mjs).
 - Acknowledging touches nothing on WhatsApp. The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch; Atlas's guard keeps it out of the data repo). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
 
@@ -34,7 +35,7 @@ All under `/api/mail/`, with `x-hermes-key` when `HERMES_KEY` is set: `since`, `
 
 ## Connections
 
-Open **Personal Gmail settings** for the Atlas grants. Start the updated local Atlas before Hermes, Athena and Hestia. Atlas adopts the existing Google handover on first startup. Hermes syncs and reclassifies unread mail under the opaque account ID. Old summaries, waiting events and feed entries without verified account identity stay hidden. Claude uses the Atlas handover in `lib/atlas-connect.mjs`. [Broker setup and credentials](../atlas/docs/gmail-access.md). The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
+Open **Personal Gmail settings** for the Atlas grants. Start the updated local Atlas before Hermes, Athena and Hestia. Atlas adopts the existing Google handover on first startup. Hermes syncs and reclassifies unread mail under the opaque account ID. Old summaries, waiting events and feed entries without verified account identity stay hidden. Legacy Anthropic API access uses the Atlas handover in `lib/atlas-connect.mjs`. [Broker setup and credentials](../atlas/docs/gmail-access.md). The look comes from lib-ui (`tokens.css`, fetched at start, bundled copy as fallback).
 
 ## Run
 
@@ -48,7 +49,7 @@ Installed by Atlas from `atlas.json` (port 4950, `npm ci --omit=dev`, `node serv
 | `lib/whatsapp.mjs` | the linked device |
 | `lib/gmail.mjs`, `lib/mailread.mjs` | the Gmail API calls; mail for Hestia |
 | `lib/classify.mjs` | the rules |
-| `lib/ai.mjs` | the Haiku calls: sorting, and whether a sent message asks for something |
+| `lib/ai.mjs` | model selection, sorting and outgoing request detection |
 | `lib/brain.mjs` | projects, senders and Waiting For from the vault |
 | `public/` | the page |
 

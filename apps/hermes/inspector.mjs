@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const peers = { chronos:'Chronos',hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',whatsapp:'WhatsApp',github:'GitHub' };
+const peers = { chronos:'Chronos',hermes:'Hermes',atlas:'Atlas',hestia:'Hestia',athena:'Athena',operator:'Local operator',microsoft:'Microsoft',anthropic:'Anthropic',codex:'ChatGPT (Codex)',claude:'Claude Code',whatsapp:'WhatsApp',github:'GitHub' };
 const operations = [];
 const routes = [];
 const workflows = {
@@ -44,6 +44,8 @@ for (const [id,to,method,route,title] of [
   ['wa-version','whatsapp','CALL','fetchLatestBaileysVersion','Resolve supported client version'],
   ['wa-group','whatsapp','CALL','groupMetadata','Resolve group name'],
   ['classify','anthropic','POST','/v1/messages','Classify mail and chat activity'],
+  ['classify-codex','codex','CALL','runModel','Classify mail and chat activity with ChatGPT'],
+  ['classify-claude','claude','CALL','runModel','Classify mail and chat activity with Claude'],
   ['wa-connect','whatsapp','CALL','makeWASocket','Connect linked device'],
   ['tokens','github','GET','/repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css','Refresh shared styles']
 ]) operations.push({id,from:'hermes',to,method,route,title,description:title+' during provider setup, synchronization or a requested read.'});
@@ -56,6 +58,7 @@ const previews = {
   delta:[['select'],['value']], message:[['select'],['hasAttachments','body','subject']], attachments:[['select'],['value']],
   'wa-version':[[],['version','isLatest']], 'wa-group':[['group'],['participants','subject']],
   'wa-connect':[['version','browser','syncFullHistory'],['ev']], classify:[['model','messages'],['content','usage']],
+  'classify-codex':[[],[]], 'classify-claude':[[],[]],
   tokens:[[],['bytes']], socket:[['fromMe','group','text'],['stored']]
 };
 for (const op of operations) {
@@ -78,7 +81,7 @@ for (const op of operations) {
   if (op.route === '/api/mail/evidence') op.inputs = 'provider, conversationId, messageId, mailbox for Outlook, account for scoped Gmail reads';
   if (op.id === 'oauth-code') op.inputs = 'Tenant, client_id and requested scope.';
   if (op.id === 'oauth-token') op.inputs = 'Tenant, client_id, grant_type and the matching device code or refresh token.';
-  if (op.from === 'hermes') op.access = {atlas:'Atlas broker; Gmail operations use the applicable account grant.',microsoft:op.id.startsWith('oauth-') ? 'Configured Microsoft OAuth client.' : 'Authorized Outlook mailbox.',whatsapp:'WhatsApp provider client.',anthropic:'Configured Anthropic API key.',github:'Repository contents access.'}[op.to];
+  if (op.from === 'hermes') op.access = {atlas:'Atlas broker; Gmail operations use the applicable account grant.',microsoft:op.id.startsWith('oauth-') ? 'Configured Microsoft OAuth client.' : 'Authorized Outlook mailbox.',whatsapp:'WhatsApp provider client.',anthropic:'Configured Anthropic API key.',codex:'Signed-in Codex CLI.',claude:'Signed-in Claude Code CLI.',github:'Repository contents access.'}[op.to];
   else if (op.from === 'athena') op.access = 'Athena service credential, Hermes key when configured, and the applicable source grant.';
   else if (op.from === 'hestia') op.access = 'Hermes key when configured. Gmail reads require the applicable account grant.';
   else if (op.from === 'whatsapp') op.access = 'Linked WhatsApp session.';

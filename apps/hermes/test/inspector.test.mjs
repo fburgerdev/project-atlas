@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { assertOperationCoverage } from '../../../packages/lib-ui/inspector-coverage.mjs';
 import { catalog, match } from '../inspector.mjs';
 import { inspectorRead, observe, outgoing } from '../inspector.mjs';
+import { aiSort } from '../lib/ai.mjs';
 import { createInspector } from '../../../packages/lib-ui/inspector-server.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,25 @@ test('inspection suppression stays inside one async task and provider previews s
   assert.ok(!JSON.stringify(rows).includes('private-'));
 });
 
+test('CLI classification records the selected provider without correspondence or model output', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(),'hermes-journal-'));
+  t.after(() => rm(directory,{recursive:true,force:true}));
+  const journal = createInspector({catalog,directory});
+  observe(journal);
+  t.after(() => observe(null));
+  const model = async () => JSON.stringify({
+    category:'personal', project:'', important:true, replyContext:'personal',
+    replyNeeded:true, summary:'private-summary', reason:'private-reason', answers:[], deadline:'',
+  });
+  for (const provider of ['claude','codex']) {
+    const item = await aiSort({text:'private-message'},{provider,model});
+    assert.equal(item.replyNeeded,false);
+  }
+  const rows = await journal.exchanges();
+  assert.deepEqual(rows.map(row => row.operation), ['classify-codex','classify-claude']);
+  assert.ok(!JSON.stringify(rows).includes('private-'));
+});
+
 test('all handler and client operations connect their map locations', () => {
   const inventory = [];
   function add(from,to,method,routes) {
@@ -52,6 +72,8 @@ test('all handler and client operations connect their map locations', () => {
   add('hermes','microsoft','POST','/:tenant/oauth2/v2.0/devicecode /:tenant/oauth2/v2.0/token');
   add('hermes','microsoft','GET','/v1.0/me /v1.0/:mailbox/mailFolders/inbox /v1.0/:mailbox/mailFolders/inbox/messages /v1.0/:mailbox/mailFolders/:folder/messages/delta /v1.0/:mailbox/messages/:id /v1.0/:mailbox/messages/:id/attachments');
   add('hermes','anthropic','POST','/v1/messages');
+  add('hermes','codex','CALL','runModel');
+  add('hermes','claude','CALL','runModel');
   add('hermes','github','GET','/repos/fburgerdev/project-atlas/contents/packages/lib-ui/tokens.css');
   add('hermes','whatsapp','CALL','makeWASocket fetchLatestBaileysVersion groupMetadata');
   add('whatsapp','hermes','CALL','messages.upsert');

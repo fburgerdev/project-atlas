@@ -84,7 +84,7 @@ test('one balance failure pauses both loops, preserves chat and unread mail and 
     if (++calls === 1) throw Object.assign(Error('credit balance too low: sensitive details'), {status:400});
     return { category:'personal', replyContext:'personal', replyNeeded:true, asks:false };
   };
-  const service = createClassifier({ now: () => time, sort: run, asks: run, log: text => logs.push(text) });
+  const service = createClassifier({ select:() => '', now: () => time, sort: run, asks: run, log: text => logs.push(text) });
   const deps = { ...service, gmail: fakeGmail(['a','b']), brain: buildIndex({}), now: NOW };
   for (const fromMe of [false,true]) addMessage(store, chats, { id:String(fromMe), chat:String(fromMe),
     fromMe, from:'Test', date:NOW - 180000, text:'Dinner?' }, NOW);

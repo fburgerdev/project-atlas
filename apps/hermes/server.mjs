@@ -14,7 +14,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
-import { createClassifier, aiAvailable } from './lib/ai.mjs';
+import { createClassifier, aiAvailable, classificationProvider } from './lib/ai.mjs';
 import { followEcho } from '../echo-consumers.mjs';
 import { directory, collectGmailHistory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
@@ -67,7 +67,8 @@ async function localMessage(id, action) {
 }
 const readOriginal = id => id.startsWith('outlook-m-') ? outlook.original(id) : localMessage(id, gmail.getMessage);
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-const classifier = createClassifier({ log });
+const classificationStop = new AbortController();
+const classifier = createClassifier({ log, signal:classificationStop.signal });
 const classification = () => aiAvailable() ? classifier : {};
 
 // WhatsApp, receive only; starts once he has linked it (button on the page). Every message
@@ -89,9 +90,10 @@ const whatsapp = createWhatsApp({
 
 let sortingChats = false;
 async function sortWhatsApp() {
-  if (sortingChats || !aiAvailable() || !classifier.ready()) return;
+  if (sortingChats) return;
   sortingChats = true;
   try {
+    if (!aiAvailable() || !classifier.ready()) return;
     await sortChats(store, chats, { ...classifier, brain: loadBrain(BRAIN, await contacts()) }, log);
   } catch (e) { log('whatsapp sorting failed:', e.message); }
   finally { sortingChats = false; }
@@ -197,6 +199,7 @@ export const server = http.createServer(async (req, res) => {
         spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
         whatsapp: whatsapp.state(),
         classification: classifier.status(),
+        classificationProvider: classificationProvider(),
         connected: { google: Boolean(allowed), ai: aiAvailable(), brain: existsSync(path.join(BRAIN, 'Core')) },
       });
     }
@@ -399,6 +402,7 @@ export const server = http.createServer(async (req, res) => {
 });
 
 let timer, stopEcho, initialContacts, sorting;
+server.once('close', () => classificationStop.abort());
 supervise(server, async () => {
   clearInterval(timer);
   whatsapp.stop();

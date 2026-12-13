@@ -58,6 +58,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   await once(atlas, 'listening');
   listeners.push(atlas);
   const env = {
+    ATLAS_MODEL_FILE:'', ANTHROPIC_API_KEY:'',
     PORT: '0', HOST: '127.0.0.1', HERMES_KEY: 'transport', HERMES_NO_SYNC: '1',
     HERMES_DATA: path.join(dir, 'data'), HERMES_BRAIN: dir, HERMES_OUTLOOK_CREDENTIAL_DIR: path.join(dir, 'outlook'),
     ATLAS_CONNECTIONS_DIR: connections, ATLAS_GMAIL_ACCESS_DIR: directory, ATLAS_URL: 'http://127.0.0.1:' + atlas.address().port,
