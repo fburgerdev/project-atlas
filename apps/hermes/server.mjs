@@ -1,3 +1,4 @@
+import {importPage,progress} from './lib/correspondence.mjs';
 import { supervise } from '../atlas/client/supervise.mjs';
 // Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
 // Atlas brokers Gmail requests and provides the sorting model connection.
@@ -12,7 +13,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
+import { verifyActive, currentAccount, readScope, syncScope, withGmail, check, denied, settingsURL } from './lib/gmail-access.mjs';
 import * as gmail from './lib/gmail.mjs';
 import { createClassifier, aiAvailable, classificationProvider } from './lib/ai.mjs';
 import { followEcho } from '../echo-consumers.mjs';
@@ -74,6 +75,7 @@ const classification = () => aiAvailable() ? classifier : {};
 // WhatsApp, receive only; starts once he has linked it (button on the page). Every message
 // goes to chats.mjs in full; the settled bursts are sorted by sortWhatsApp below.
 const whatsapp = createWhatsApp({
+  chats,
   dir: DATA,
   log,
   onMessage(rec) {
@@ -113,7 +115,12 @@ async function sync(reason) {
         try { await collectGmailHistory(store,gmail,account); }
         catch { log('Gmail correspondence page deferred'); }
         const scoped = await contacts.forAccount(account);
-        return syncOnce(store, { ...deps, account, brain:loadBrain(BRAIN,scoped) }, log);
+        const result=await syncOnce(store, { ...deps, account, brain:loadBrain(BRAIN,scoped) }, log);
+        try {
+          await importPage({root:DATA,provider:'Gmail',account,read:gmail.getMessage,
+            records:store.data.gmailHistory?.[account]?.messages || {},verify:verifyActive,save:()=>store.save()});
+        } catch { log('Gmail body import deferred. Will retry on next sync.'); }
+        return result;
       });
       else {
         store.data.lastSync = Date.now();
@@ -196,6 +203,8 @@ export const server = http.createServer(async (req, res) => {
       const allowed = account && await check(syncScope(account)).then(() => true, () => false);
       return send(res, 200, {
         ...view(store, item => visibleTo(item, allowed && account)),
+        ...(localUI && {history:progress([...Object.values(store.data.outlookHistory || {}),
+          ...Object.values(allowed && store.data.gmailHistory?.[account]?.messages || {})])}),
         spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
         whatsapp: whatsapp.state(),
         classification: classifier.status(),

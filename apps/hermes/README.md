@@ -24,6 +24,8 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 
 ## What it stores
 
+History sync reads a page of metadata and up to 16 missing originals per mailbox per pass. The inclusive cutoff is midnight on 1 September 2026 in Berlin. Login codes and suspected secrets are withheld. Missing originals and pending counts are visible separately. History never marks mail read or sends it to reply triage. The private Echo snapshot reads eligible original text by verified receipt.
+
 In `HERMES_DATA` (Atlas: the data home, `apps/hermes`):
 
 - `items.json`: per mail or chat burst the sender, subject, category, project, summary, reason and state; the Waiting For events. Never a mail's text (fetched live when opened) and never a login code (masked in the subject, read live when shown).

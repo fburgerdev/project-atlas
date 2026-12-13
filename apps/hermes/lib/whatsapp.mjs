@@ -72,7 +72,7 @@ export function toMessage(msg, { groupName = '', me = '', now = Date.now() } = {
 export const CATCH_UP_MS = 3 * 864e5;
 
 // The listener. status: off | connecting | qr | open | loggedOut
-export function createWhatsApp({ dir, onMessage, log = () => {} }) {
+export function createWhatsApp({ dir, onMessage, chats, log = () => {} }) {
   const authDir = path.join(dir, 'whatsapp-auth');
   const flag = path.join(dir, 'whatsapp.on');
   const st = { status: 'off', qr: '', since: 0, error: '' };
@@ -104,6 +104,12 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
     };
     sock = await outgoing('wa-connect', () => makeWASocket(options),options);
     if (stopped) { sock.end(undefined); return; }
+    const filter=chats && archiveFilter(chats);
+    if (filter) {
+      sock.ev.on('chats.update',filter.update);
+      sock.ev.on('chats.upsert',filter.update);
+      sock.ev.on('messaging-history.set',({chats})=>filter.update(chats || []));
+    }
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async (u) => {
       if (u.qr) { st.status = 'qr'; st.qr = await QR.toDataURL(u.qr, { margin: 1, width: 260 }); }
@@ -135,12 +141,13 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
           if (type === 'append' && Date.now() - date > CATCH_UP_MS) continue;
           let groupName = '';
           const jid = msg.key?.remoteJid || '';
+          if (filter && !filter.allow(jid,date)) continue;
           if (jid.endsWith('@g.us')) {
             if (!groups.has(jid)) groups.set(jid, (await outgoing('wa-group', () => sock.groupMetadata(jid),{group:jid}).catch(() => null))?.subject || '');
             groupName = groups.get(jid);
           }
           const rec = toMessage(msg, { groupName, me: sock.user?.id || '' });
-          if (rec) onMessage(rec);
+          if (rec && (!filter || filter.allow(jid,date))) onMessage(rec);
         } catch (e) { log('whatsapp message:', e.message); }
       }
     });
@@ -161,4 +168,26 @@ export function createWhatsApp({ dir, onMessage, log = () => {} }) {
     // Stops listening; the link stays, so it resumes at the next start. Unlinking is done on the phone.
     stop() { stopped = true; clearTimeout(reconnect); try { sock?.end(undefined); } catch {} },
   };
+}
+
+// An archive event is a collection boundary in both directions. Keep a
+// watermark on unarchive so reconnecting cannot import the hidden interval.
+export function archiveFilter(chats,now=Date.now) {
+  const state=chats.data.archiveState ??= {};
+  function update(rows) {
+    let changed=false;
+    for (const row of rows) {
+      const archived=row.archive ?? row.archived;
+      if (!row.id || !row.id.includes('@') || typeof archived!=='boolean') continue;
+      if (archived && !state[row.id]?.archived) {
+        state[row.id]={archived:true}; changed=true;
+      } else if (!archived && state[row.id]?.archived) {
+        state[row.id]={archived:false,after:now()}; changed=true;
+      }
+    }
+    if (changed) chats.save();
+  }
+  return {update,allow(jid,date) {
+    return !state[jid]?.archived && date>(state[jid]?.after || 0);
+  }};
 }

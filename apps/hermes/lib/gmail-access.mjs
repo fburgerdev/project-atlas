@@ -61,3 +61,5 @@ export function api(target, options = {}) {
   return call('/request', { path: target, method: options.method, body: options.body, account: scope.account,
     action: scope.action, revision: scope.revision }, scope);
 }
+
+export const verifyActive = () => check(active.getStore());

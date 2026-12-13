@@ -38,7 +38,7 @@ Gmail ──(Atlas token)──▶ Hermes ──HTTP──▶ Hestia
 - `GET /api/handoff`: items with `replyNeeded`, not yet taken, with `threadId`. `POST /api/handoff/:id/taken` sets a new state, `in-hestia`, which Hermes's view shows as "→ Hestia".
 - A shared key in a header (`x-atlas-key`, set by Atlas when it starts both apps), so the API isn't open the moment it is reachable through Tailscale.
 
-**Mail bodies stay out of the data repo.** Hermes doesn't store them; it fetches them when asked. `items.json`, which goes to `data-project-atlas`, keeps only what it holds now. This fits the guard that nothing sensitive reaches the data repo.
+**Historical correspondence.** Hermes imports received and sent originals from 1 September 2026 using the connected account's read access. The inbox carries receipts and summaries. Separate mail files hold the text. Echo publishes eligible correspondence as context. Provider operations still require the appropriate grant.
 
 **Hestia gets `server/mailsource.js`:**
 

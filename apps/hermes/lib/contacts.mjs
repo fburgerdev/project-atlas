@@ -1,3 +1,4 @@
+import {historyStart} from './correspondence.mjs';
 import { parseFrom } from './classify.mjs';
 import { codex } from '../../athena/lib/evidence.mjs';
 import fs from 'node:fs/promises';
@@ -114,8 +115,13 @@ export function reconcileContacts(imported, items, chats, account) {
 export async function collectGmailHistory(store, gmail, account, now = Date.now()) {
   const histories = store.data.gmailHistory ??= {};
   const history = histories[account] ??= {messages:{},since:0};
+  if (history.windowStart!==historyStart) {
+    history.cursor='';
+    history.started=history.since=0;
+    history.windowStart=historyStart;
+  }
   const query = new URLSearchParams({maxResults:'50',q:'-in:drafts -in:trash -in:spam' +
-    (history.since ? ' after:' + Math.floor(history.since/1000 - 60) : '')});
+    ' after:' + Math.max(historyStart/1000-1,Math.floor(history.since/1000-60))});
   if (history.cursor) query.set('pageToken',history.cursor);
   const started = history.started || now;
   let page;

@@ -17,7 +17,7 @@ const maxBytes = app => contractFor(app).maxBytes || limit;
 // Hestia has thousands of text files. Pack them before age encryption, and
 // bound both the expanded payload and the final Git blob. Keep v1 readable.
 async function pack(app, files) {
-  if (!contractFor(app).privateProfile) return {version:1,app,files};
+  if (!contractFor(app).privateProfile && !contractFor(app).compressed) return {version:1,app,files};
   const text = Object.fromEntries(Object.entries(files).map(([name,value]) => {
     const raw = Buffer.from(value,'base64');
     const decoded = raw.toString('utf8');
@@ -33,7 +33,7 @@ async function pack(app, files) {
 async function unpack(app, payload) {
   if (payload.app !== app) throw Error('Unexpected app snapshot');
   if (payload.version === 1) return payload.files;
-  if (payload.version !== 2 || !contractFor(app).privateProfile) throw Error('Unknown snapshot version');
+  if (payload.version !== 2 || (!contractFor(app).privateProfile && !contractFor(app).compressed)) throw Error('Unknown snapshot version');
   const raw = await promisify(gunzip)(Buffer.from(payload.archive,'base64'),{maxOutputLength:maxBytes(app)*2});
   const text = JSON.parse(raw.toString('utf8'));
   if (!text || typeof text !== 'object' || Array.isArray(text)) throw Error('Invalid conversation archive');
@@ -193,7 +193,7 @@ export function createTransferData({ repo, stateDir, dataFor, secrets, withExclu
         else if (ctx.saved.pending || (ctx.revision !== ctx.saved.revision && (!ctx.revision || !same(ctx.local, ctx.incoming)))) throw new Error('Source app data conflicts with remote transfer');
         else if (ctx.revision !== ctx.saved.revision) await atomic(ctx.receipt, JSON.stringify({revision: ctx.revision, hashes: ctx.local}));
         if (role === 'source') {
-          if (contractFor(app).privateProfile) await pack(app,ctx.files);
+          if (contractFor(app).privateProfile || contractFor(app).compressed) await pack(app,ctx.files);
           const tree = await ctx.git('write-tree');
           const probe = await ctx.git('commit-tree', tree, ...(ctx.revision ? ['-p', ctx.revision] : []), '-m', 'Check transfer access');
           await ctx.git('push', '--dry-run', remote, probe + ':' + ctx.ref);

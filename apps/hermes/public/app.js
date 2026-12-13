@@ -110,6 +110,10 @@ function render() {
   const c = state.connected;
   const provider = {codex:'ChatGPT', claude:'Claude', anthropic:'Anthropic API'}[state.classificationProvider];
   $('#sort-provider').textContent = provider ? 'Sorting with ' + provider : c.ai ? 'AI sorting' : 'Rules only';
+  if (state.history) {
+    const {stored,pending,unavailable,withheld}=state.history;
+    $('#status').textContent += ' · Since 1 Sep 2026 · '+stored+' saved · '+pending+' pending · '+withheld+' withheld · '+unavailable+' unavailable';
+  }
   if (provider) $('#status').textContent += ' \u00b7 ' + provider;
   const warn = [!c.google && 'Personal Gmail sync is unavailable. Check Personal Gmail settings.', !c.ai && 'No AI connection. Sorting by rules only.', !c.brain && 'No copy of the brain found: no projects to assign.', state.lastError && `Last sync failed: ${state.lastError}`].filter(Boolean);
   if (state.classification) {

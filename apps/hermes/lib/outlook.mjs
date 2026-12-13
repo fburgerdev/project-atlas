@@ -1,3 +1,4 @@
+import {historyStart,importPage} from './correspondence.mjs';
 import { outlookCredentials } from './outlook-credentials.mjs';
 import { jsonExchange } from '../inspector.mjs';
 import { classifyMail } from './sync.mjs';
@@ -182,9 +183,15 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     return message(parts[1],parts[2]);
   }
   async function historyPage(box,b) {
+    if (b.windowStart!==historyStart) {
+      delete b.historyCursor;
+      delete b.latest;
+      delete b.newest;
+      b.windowStart=historyStart;
+    }
     const query = new URLSearchParams({
       '$select':'id,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,isDraft',
-      '$top':'100', '$orderby':'receivedDateTime desc'
+      '$top':'100', '$orderby':'receivedDateTime desc', '$filter':'receivedDateTime ge '+new Date(historyStart).toISOString()
     });
     const first = graph + inbox(box) + '/messages?' + query;
     const page = await graphGet(b.historyCursor ? continuation(b.historyCursor,box,auth,'history') : first);
@@ -198,7 +205,7 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
       b.newest ||= id;
       const sent = address(message.from).toLowerCase() === own;
       const participants = sent ? [...message.toRecipients || [],...message.ccRecipients || []] : [message.from];
-      history[id] = {id,provider:'outlook',account:auth.id,mailbox:box,fromMe:sent,
+      history[id] = {...history[id],id,provider:'outlook',account:auth.id,mailbox:box,fromMe:sent,
         date:Date.parse(sent ? message.sentDateTime : message.receivedDateTime),
         participants:participants.filter(p => address(p)).map(p => ({email:address(p),name:p.emailAddress.name}))};
     }
@@ -207,6 +214,9 @@ export function createOutlook({ dir, credentialDir, store, clientId, request = f
     b.historyCursor = next && !reached ? continuation(next,box,auth,'history') : '';
     if (!b.historyCursor) { b.latest = b.newest; delete b.newest; }
     saveAuth(auth);
+    const records=Object.fromEntries(Object.entries(history).filter(([,m])=>m.account===auth.id && m.mailbox===box));
+    await importPage({root:dir,provider:'Outlook',account:own,records,
+      read:id=>original(id),save:()=>store.save()});
   }
   async function sync(deps) {
     if (!auth) return;

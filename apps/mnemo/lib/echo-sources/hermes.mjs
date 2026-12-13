@@ -1,3 +1,5 @@
+import {eligibleMessage,publishedMail} from '../../../hermes/lib/correspondence.mjs';
+import {parseFrom} from '../../../hermes/lib/classify.mjs';
 import { createHash } from 'node:crypto';
 import { extractCode } from '../../../hermes/lib/classify.mjs';
 import { whatsAppEchoId } from '../../../hermes/lib/chats.mjs';
@@ -82,9 +84,26 @@ export async function collectHermes(io, out, liveChats) {
     out.messages.push({ channel, id: safeId, title, content });
     if (identity && name) contact(channel, identity, name, group).events.push({ when: date(when), title, channel, id: safeId });
   }
+  const mail=liveChats ? liveChats.mail || [] : await publishedMail(io,'apps/hermes/');
+  for (const m of mail) {
+    if (!['Gmail','Outlook'].includes(m.provider) || !/^[a-f0-9]{64}$/.test(m.key) || !eligibleMessage(m))
+      throw Error('Invalid correspondence export');
+    const title=m.subject || 'Mail';
+    const channel=m.provider, id=key(channel+'/'+m.key);
+    out.messages.push({channel,id,title,content:[date(m.date),m.sent?'Sent':'Received',
+      'From '+m.from,'To '+m.to,m.cc && 'Cc '+m.cc,m.text].filter(Boolean).join('\n\n')});
+    const participants=m.sent ? [m.to,m.cc].filter(Boolean).join(', ') : m.from;
+    const seen=new Set();
+    for (const value of String(participants||'').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+      const {email,name}=parseFrom(value);
+      if (!email || seen.has(email)) continue;
+      seen.add(email);
+      contact(channel,email,name||email).events.push({when:date(m.date),title,channel,id});
+    }
+  }
   for (const m of Object.values(inbox?.items || {})) {
     // All legacy unscoped mail, as well as scoped Gmail, is withheld by Hermes.
-    if (!(m?.provider === 'outlook' || m?.source === 'outlook') || !m.id || m.category === 'code') continue;
+    if (inbox?.outlookHistory?.[m?.id]?.receipt || !(m?.provider === 'outlook' || m?.source === 'outlook') || !m.id || m.category === 'code') continue;
     const identity = normalize(m.fromEmail || '');
     record({ channel: 'Mails', id: m.id, title: m.subject || 'Outlook mail', name: m.fromName || identity,
       identity, when: m.date, content: [date(m.date), m.fromName, identity, m.summary && 'Hermes summary: ' + m.summary].filter(Boolean).join('\n\n') });

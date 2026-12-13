@@ -242,7 +242,9 @@ async function localEchoSource(app) {
     const {publishedChats} = await import('../mnemo/lib/echo-sources/hermes.mjs');
     const {reader} = await import('../mnemo/lib/echo-sources/io.mjs');
     const dir = appRuntimeFolder(DATA,app,runnerDataDir,{seed:false});
-    return publishedChats(await reader(dir).json('messages.json'));
+    const {publishedMail}=await import('../hermes/lib/correspondence.mjs');
+    const io=reader(dir);
+    return {...publishedChats(await io.json('messages.json')),mail:await publishedMail(io)};
   }
   if (app !== 'hestia') throw Error('Unknown Echo source');
   const port = runner.list().find(row => row.name === app)?.port;
