@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { extractCode, replyContextFor } from '../../hermes/lib/classify.mjs';
+import { extractCode, replyContextFor, stripQuoted } from '../../hermes/lib/classify.mjs';
 
 import { hermesHeaders } from './hermes-headers.mjs';
 
@@ -14,6 +14,8 @@ is primary. Distinguish the sender's words from quoted correspondence. Return a 
 each supplied row id. For a completely unrelated row return "unrelated". Otherwise return an object
 with outcome, concise reason, and question (empty unless clarifying). Unrelated rows and promises of
 future delivery stay open (keep). Close (fulfilled) only on actual delivery of what that row requests.
+The same sender or thread discussing another subject does not count. An older quoted reply,
+forwarded text, a subject line or a summary cannot establish a fresh confirmation.
 Attachment metadata can corroborate delivery but never establishes document contents. Inline logos
 are not deliverables. When partial delivery or uncertainty over scope matters, use clarify and a short,
 specific question for Florian. On reassessment use the relevant notes to resolve that ambiguity first.
@@ -199,8 +201,13 @@ export function createEvidence({ fetcher = fetch, model = codex, endpoint, sourc
       for (const {eligible,batch} of groups.values()) {
         if (containsCode(eligible) || eligible.some(m => extractCode(m.subject, m.text) ||
             /^\s*\d{3}[- ]?\d{3}\s*$/.test(m.text))) continue;
-        const evidence = { channel:item.source, messages:eligible,
-          ...(eligible.length === messages.length && {summary:item.summary}) };
+        const mail = ['mail','outlook','gmail'].includes(item.provider || item.source);
+        const current = mail ? eligible.map(m=>({...m,text:stripQuoted(m.text)})) : eligible;
+        const quoted = mail && current.some((m,i)=>m.text !== String(eligible[i].text || '').replace(/\r\n/g,'\n').trim());
+        // A generated summary can repeat the very quote we removed.
+        if (quoted && current.every(m=>!m.text)) continue;
+        const evidence = { channel:item.source, messages:current,
+          ...(!quoted && eligible.length === messages.length && {summary:item.summary}) };
         const first = checked(await ask(task, { ...evidence, rows:batch }), batch);
         for (let i = 0; i < first.length; i++) {
           if (first[i].outcome !== 'clarify') continue;
@@ -209,6 +216,16 @@ export function createEvidence({ fetcher = fetch, model = codex, endpoint, sourc
           const relevant = await context(row, item);
           if (!Array.isArray(relevant)) throw new Error('Invalid Mnemo evidence');
           [first[i]] = checked(await ask(task, { ...evidence, rows: [row], priorAssessment: first[i], notes: relevant }), [row]);
+        }
+        if (quoted) {
+          // Check a possible closure in isolation without the thread subject,
+          // batch decision, summaries or notes influencing the verdict.
+          for (let i = 0; i < first.length; i++) {
+            if (first[i].outcome !== 'fulfilled') continue;
+            const row = batch.find(r => r.id === first[i].rowId);
+            const messages = current.map(({from,text,date,attachments})=>({from,text,date,attachments}));
+            [first[i]] = checked(await ask(task,{channel:item.source,messages,rows:[row]}),[row]);
+          }
         }
         results.push(...first);
       }

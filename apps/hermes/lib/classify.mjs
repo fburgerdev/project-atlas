@@ -1,6 +1,18 @@
 // The rules part of sorting: pure functions, no network. What the rules cannot decide
 // (which project, whether a reply is needed, a one-line summary) is left to ai.mjs.
 
+// Keep the sender's current words separate from earlier correspondence.
+// Both sent-request detection and incoming delivery checks use this boundary.
+export function stripQuoted(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (/^\s*(On .{4,200} wrote:|Am .{4,200} schrieb.{0,200}|-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|Von:\s.+|From:\s.+@.+)\s*$/i.test(line)) break;
+    if (/^\s*>/.test(line)) continue;
+    out.push(line);
+  }
+  return out.join('\n').trim();
+}
+
 export const CATEGORIES = {
   code: { label: 'Login code', grey: false },
   reply: { label: 'Reply to you', grey: false },

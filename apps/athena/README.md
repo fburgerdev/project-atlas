@@ -86,6 +86,10 @@ Hermes withheld Gmail while other providers were readable.
 Athena assigns short, temporary keys to the waits in each Codex call.
 The response schema requires one decision per key. Athena restores the tree
 identities locally and rejects incomplete responses before writing a receipt.
+For Gmail and Outlook replies, Athena removes recognized quoted history and
+discards summaries that could repeat it. Before closing a wait on such a reply,
+Athena checks that wait alone against the current sender's words, without
+the conversation subject, notes or first assessment.
 For outgoing requests it consumes Hermes's open `asked` events and
 acknowledges each event after its tree receipt is durable. Trigger waits stay separate.
 Authentication codes are excluded from assessment. Scoped Gmail never passes through Echo.

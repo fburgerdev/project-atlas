@@ -3,6 +3,8 @@
 // Florian last wrote in it, the mail he sent, mark read, move to the bin.
 
 import { api } from './gmail-access.mjs';
+import { stripQuoted } from './classify.mjs';
+export { stripQuoted };
 export { api };
 
 const fromB64url = (s) => Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
@@ -89,17 +91,6 @@ export async function threadContext(threadId, beforeId) {
     if ((m.labelIds || []).includes('SENT')) last = m;
   }
   return { wroteBefore: Boolean(last), lastSent: last ? stripQuoted(bodyText(last.payload)).slice(0, 2000) : '' };
-}
-
-// A message's own text, without the quoted conversation below it.
-export function stripQuoted(text) {
-  const out = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
-    if (/^\s*(On .{4,200} wrote:|Am .{4,200} schrieb.{0,200}|-{2,}\s*(Original Message|Ursprüngliche Nachricht)\s*-{2,}|Von:\s.+|From:\s.+@.+)\s*$/i.test(line)) break;
-    if (/^\s*>/.test(line)) continue;
-    out.push(line);
-  }
-  return out.join('\n').trim();
 }
 
 // Mail Florian sent after a moment (seconds), oldest first.

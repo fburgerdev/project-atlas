@@ -69,6 +69,47 @@ test('only the ambiguous row gets targeted context and a second pass', async () 
   assert.deepEqual(seen, [['r1', 'other'], 'Sam', ['r1']]);
 });
 
+test('a different topic from the same sender cannot recycle a quoted delivery', async () => {
+  for (const quote of [
+    '> The signed plan arrived.\n>> The previous request.',
+    'On Wednesday, Sam wrote:\nThe signed plan arrived.',
+    'Am Mittwoch schrieb Sam:\nThe signed plan arrived.',
+    '-----Original Message-----\nThe signed plan arrived.',
+    'From: Sam <sam@example.test>\nSent: Wednesday\nThe signed plan arrived.',
+  ]) {
+    let calls = 0;
+    const adapter = createEvidence({
+      source:async()=>[{text:'New proposal attached.\r\n\r\n'+quote,subject:'Re: signed plan',from:'Sam'}],
+      model:async (_,data)=>{
+        assert.equal(data.messages[0].text,'New proposal attached.');
+        assert.equal(data.summary,undefined);
+        assert.equal(data.priorAssessment,undefined);
+        if (++calls===1) return [delivered];
+        assert.equal(data.messages[0].subject,undefined);
+        return [{rowId:'r1',outcome:'keep',reason:'Separate subject'}];
+      },
+    });
+    const [result] = await adapter.assessMessage({item,rows});
+    assert.equal(calls,2);
+    assert.equal(result.outcome,'keep');
+  }
+});
+
+test('a quote alone cannot satisfy a wait, a current confirmed delivery still can', async () => {
+  let text = '> Plan delivered', calls = 0;
+  const adapter = createEvidence({source:async()=>[{text}],model:async (_,data)=>{
+    calls++;
+    assert.equal(data.messages[0].text,'Here is the signed plan.');
+    return [delivered];
+  }});
+  const outlook = {...item,provider:'outlook'};
+  assert.deepEqual(await adapter.assessMessage({item:outlook,rows}),[]);
+  assert.equal(calls,0);
+  text = 'Here is the signed plan.\n> Which file?';
+  assert.deepEqual(await adapter.assessMessage({item:outlook,rows}),[delivered]);
+  assert.equal(calls,2);
+});
+
 test('WhatsApp reads only published burst IDs, in order, and checks chat membership', async () => {
   const chats = { data: { messages: Object.fromEntries(['a','b','c'].map(id => [id, { id, chat: 'group', from: 'Sam', text: id }])) } };
   assert.equal(exactMessage(chats, 'wrong', 'a'), null);
