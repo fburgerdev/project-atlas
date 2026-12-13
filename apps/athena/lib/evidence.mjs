@@ -181,7 +181,7 @@ export function createEvidence({ fetcher = fetch, model = codex, endpoint, sourc
     return model(instructions, data);
   }
   return {
-    async assessMessage({ item, rows, observed }) {
+    async assessMessage({ item, rows, observed, reviewed }) {
       if (!rows.length || item.category === 'code') return [];
       const messages = await source(item);
       if (!messages?.length) throw new Error('Missing message evidence');
@@ -228,6 +228,7 @@ export function createEvidence({ fetcher = fetch, model = codex, endpoint, sourc
             [first[i]] = checked(await ask(task,{channel:item.source,messages,rows:[row]}),[row]);
           }
         }
+        reviewed?.(eligible,batch);
         results.push(...first);
       }
       return results;

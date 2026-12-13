@@ -87,6 +87,11 @@ it reads the exact published messages and checks active person waits that predat
 the message. A WhatsApp conversation already open on first sync can receive new
 messages under the same item ID. Each wait sees only originals that arrived
 after Athena observed it. Missing originals leave the cursor available for retry.
+For incoming private WhatsApp messages, Echo can reuse a completed Hermes
+review when the message and chat identities, sender, timestamp, exact text
+and eligible wait rows match. Athena stores hashes for this check and writes
+a separate Echo receipt. Earlier Echo processing never suppresses a review
+of the original by Hermes. Both paths respect when each person wait was observed.
 The dashboard reports source-specific failures and identifies polls where
 Hermes withheld Gmail while other providers were readable.
 Athena assigns short, temporary keys to the waits in each Codex call.

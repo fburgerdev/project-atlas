@@ -5,6 +5,7 @@ import { mergeGtdImport } from './gtd-graph.mjs';
 import { askFirstAction, maintainProjects } from './gtd-projects.mjs';
 import { projectTitle } from './project-request.mjs';
 import { replyContextFor } from '../../hermes/lib/classify.mjs';
+import { eligibleDelivery, reviewedDelivery } from './hermes-waiting.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const requireInput = (ok, message) => { if (!ok) throw new CommandError(message); };
@@ -214,7 +215,10 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       }
       const title = standalone(record) && !prior.length && !record.replyTo && projectTitle(record.text);
       if (title) return createProject(record, title, cursor);
-      const data = { record, nodes: snapshot.nodes.map(({details,...node}) =>
+      const incoming = record.source === 'whatsapp' && contact(record);
+      const nodes = incoming ? snapshot.nodes.filter(n=>eligibleDelivery(snapshot,n,record.ts)) : snapshot.nodes;
+      const reviewed = incoming && privateChat(record) && reviewedDelivery(snapshot,record,nodes);
+      const data = { record, nodes: nodes.map(({details,...node}) =>
         ({...node, ...(details && {details:details.text !== undefined ? {path:details.path} : details})})), instructions: snapshot.definition.instructions,
         types: snapshot.definition.types, request, prior };
       const save = decision => trees.transaction('gtd', (tree, definition) => {
@@ -241,7 +245,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         return {};
       });
       try {
-        if (save(await decide(data))) return;
+        if (save(reviewed ? keep('Delivery already reviewed via Hermes') : await decide(data))) return;
       } catch (error) {
         // Invalid model commands cannot hold every later instruction hostage.
         // A failed transaction made no writes. Connection failures still retry.
