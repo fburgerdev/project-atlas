@@ -19,11 +19,16 @@
   <div class="heading"><div><p id="period" class="eyebrow"></p><h1 id="range" aria-live="polite"></h1></div>
     <div class="navigation"><button id="prev" aria-label="Previous period">‹</button><button id="today">Today</button><button id="next" aria-label="Next period">›</button></div></div>
   <div class="controls">
+    <div class="format" role="group" aria-label="Calendar layout">
+      <button id="grid-view" aria-pressed="true">Schedule</button>
+      <button id="agenda-view" aria-pressed="false">Agenda</button>
+    </div>
     <label id="athena-field" hidden>Athena <select id="athena"></select></label>
     <label id="agora-field" hidden>Agora <select id="agora"></select></label>
     <label id="color-field" hidden>Colour by <select id="color"></select></label>
     <label class="toggle"><input id="chase" type="checkbox"> Follow-ups</label>
   </div>
+  <div id="legend" aria-label="Entries in this period"></div>
   <div id="board"></div>
   <section id="loose" hidden aria-labelledby="loose-title"><h2 id="loose-title">Without an exact date</h2><div id="loose-list"></div></section>
 </section>

@@ -72,7 +72,8 @@ export function tint(entry, source, trees) {
   const key = source === 'athena' ? tree.branch(ids[0]) : ids[0];
   let hash = 0;
   for (const ch of key) hash = (Math.imul(31, hash) + ch.charCodeAt(0)) >>> 0;
-  return 'hsl(' + hash % 360 + ' 54% 73%)';
+  return ['var(--sea)','var(--lilac)','var(--moon)','color-mix(in srgb, var(--sea), var(--moon))',
+    'color-mix(in srgb, var(--lilac), var(--sea))'][hash % 5];
 }
 
 export function dayEntries(entries, day) {

@@ -1,5 +1,11 @@
 # Agora
 
+The local app lists people by name. Select a group or search within it to see
+memberships. A person in several groups appears once in All people. The local
+operator route `GET /api/directory` uses the same access checks as the hierarchy,
+reads only the index and filenames, and returns names, IDs, types and group
+relationships. Contact fields remain in the inspector and service hierarchy.
+
 The [vision](VISION.md) and [interaction map](../../docs/architecture/interactions.md#working-together-through-agora) describe the intended team workspace. Today this app is a read-only people directory. Installing it does **not** isolate employee inboxes, enforce role permissions or delegate work.
 
 [The server](server.mjs) serves the app on loopback. Atlas checks `GET /api/health`. [Chronos](../chronos/lib/sources.mjs) calls `GET /api/hierarchy` here to match participants when Atlas discovery lists Agora without Hermes. When both are available, Chronos reads the Hermes hierarchy using the existing `agora` assignment key. The hierarchy route checks Host, Origin and forwarding headers before reading the vault. Agora makes no outgoing service requests.

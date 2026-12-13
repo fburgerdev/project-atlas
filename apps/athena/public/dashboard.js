@@ -66,16 +66,50 @@ const ctx = canvas.getContext('2d');
 const points = new Map();
 let links = [], heat = 0, frame = 0, held = null, autoFit = true;
 const palette = getComputedStyle(document.documentElement);
-const color = (key, fallback) => palette.getPropertyValue('--'+key).trim() || fallback;
-const colors = {line:color('faint','#646780'),text:color('moon','#c9cde0'),hub:color('amber','#f5b75c'),branch:color('sea','#2fbfb0')};
+const color = key => palette.getPropertyValue('--'+key).trim();
+const colors = {line:color('faint'),text:color('moon'),hub:color('amber'),branch:color('sea'),paused:color('lilac'),back:color('sunken')};
+
+function outline(item) {
+  const list = $('branch-items');
+  const parent = item && !children.has(item.id) ? index.get(item.parent) : item;
+  const branch = children.get(parent?.id ?? null) || [];
+  $('branch').textContent = parent?.title || 'Top level';
+  $('branch-count').textContent = branch.length;
+  $('empty').hidden = index.size !== 0;
+  const previous = list.dataset.parent;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.node : null;
+  list.dataset.parent = parent?.id || '';
+  list.replaceChildren(...branch.map(n=>{
+    const row = button(n.title,()=>{
+      choose(n.id);
+      const current = list.querySelector('[aria-current=true]') || list.firstElementChild;
+      current?.focus({preventScroll:true});
+    });
+    const meta = document.createElement('small');
+    row.dataset.node = n.id;
+    const count = children.get(n.id)?.length;
+    meta.textContent = kind(n) + (count ? ' · '+count+(count===1?' item':' items') : '');
+    row.append(meta);
+    if (n.id === selected) row.setAttribute('aria-current','true');
+    if (n.state === 'paused') row.className = 'paused';
+    else if (count) row.className = 'parent';
+    return row;
+  }));
+  if (previous !== list.dataset.parent) list.scrollTop = 0;
+  if (focused) Array.from(list.children).find(row=>row.dataset.node===focused)?.focus({preventScroll:true});
+  const current = list.querySelector('[aria-current=true]');
+  if (current && (current.offsetTop < list.scrollTop || current.offsetTop+current.offsetHeight > list.scrollTop+list.clientHeight))
+    list.scrollTop = current.offsetTop;
+}
 
 function updateTrail() {
   const item = index.get(selected);
   $('selection').textContent = item ? [item.title, kind(item), item.condition].filter(Boolean).join(' · ') :
     index.size + ' items in this view';
   const trail = $('trail');
-  trail.replaceChildren(button('GTD brain', () => choose(null)));
+  trail.replaceChildren(button('All branches', () => choose(null)));
   for (const n of pathTo(selected)) trail.append('›', button(n.title, () => choose(n.id)));
+  outline(item);
 }
 function layout() {
   const previous = new Map(points);
@@ -164,22 +198,42 @@ function paint(){
   for(const [a,b] of links){ctx.moveTo(x+a.x*scale,y+a.y*scale);ctx.lineTo(x+b.x*scale,y+b.y*scale);}
   ctx.stroke();
   const labels=[];
+  const path = new Set(pathTo(selected).map(n=>n.id));
+  if (path.size) {
+    ctx.strokeStyle=colors.hub; ctx.lineWidth=2; ctx.beginPath();
+    for (const [a,b] of links) if (path.has(b.n.id)) {
+      ctx.moveTo(x+a.x*scale,y+a.y*scale); ctx.lineTo(x+b.x*scale,y+b.y*scale);
+    }
+    ctx.stroke(); ctx.lineWidth=1;
+  }
   for(const p of points.values()){
     const px=x+p.x*scale,py=y+p.y*scale;
     if(px<0||py<0||px>w||py>h)continue;
-    ctx.fillStyle=p.n.id===selected||!p.n.parent?colors.hub:p.hub?colors.branch:colors.text;
+    ctx.fillStyle=path.has(p.n.id)?colors.hub:p.n.state==='paused'?colors.paused:p.hub?colors.branch:colors.text;
     const r=Math.max(2,Math.min(14,p.r*Math.sqrt(scale)));
     ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();
-    if(p.n.id===selected||scale>1.3||p.hub)labels.push({p,px:px+r+3,py});
+    if(p.n.id===selected) {
+      ctx.beginPath();ctx.arc(px,py,r+4,0,Math.PI*2);ctx.stroke();
+    }
+    if(path.has(p.n.id)||scale>1.3||p.hub||!p.n.parent)labels.push({p,px,py,r});
   }
-  ctx.font='12px system-ui';ctx.textBaseline='middle';ctx.fillStyle=colors.text;
-  labels.sort((a,b)=>Number(b.p.n.id===selected)-Number(a.p.n.id===selected));
+  ctx.font='13px '+color('sans');ctx.textBaseline='middle';ctx.fillStyle=colors.text;
+  const rank = ({p})=>p.n.id===selected ? 3 : path.has(p.n.id) ? 2 : !p.n.parent ? 1 : 0;
+  labels.sort((a,b)=>rank(b)-rank(a));
   const used=[];
-  for(const {p,px,py} of labels){
+  for(const {p,px:cx,py,r} of labels){
     const title=p.n.title.length>32?p.n.title.slice(0,31)+'…':p.n.title;
-    const end=px+ctx.measureText(title).width;
-    if(used.some(l=>Math.abs(l.py-py)<14 && l.end>px && end>l.px))continue;
-    used.push({px,py,end});ctx.fillText(title,px,py);
+    const width=ctx.measureText(title).width, offset=r+7;
+    if(py<9 || py>h-9)continue;
+    const px=[cx+offset,cx-offset-width].find(left=>left>=4 && left+width<=w-4 &&
+      !used.some(l=>Math.abs(l.py-py)<18 && l.end+6>left && left+width+6>l.px));
+    if(px==null) continue;
+    const end=px+width;
+    used.push({px,py,end});
+    ctx.fillStyle=colors.back;
+    ctx.fillRect(px-2,py-8,width+4,16);
+    ctx.fillStyle=path.has(p.n.id)?colors.hub:colors.text;
+    ctx.fillText(title,px,py);
   }
 }
 function hit(cx,cy){
@@ -293,7 +347,6 @@ function render(data) {
   }
   if (!index.has(selected)) selected=null;
   $('source').textContent = data.graph.source + (Number.isInteger(data.graph.revision) ? ' · revision ' + data.graph.revision : '');
-  updateTrail();
   $('app').textContent = data.instructions.app;
   $('workflow').textContent = data.instructions.workflow;
   rows('changes',data.changes.map(c => c.at+' · '+c.summary),'No changes recorded.');

@@ -35,6 +35,26 @@ class InspectorTest(unittest.TestCase):
         cls.browser = driver.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
         cls.addClassCleanup(cls.browser.close)
 
+    def test_directory_filter_and_failed_refresh(self):
+        page = self.browser.new_page(viewport={"width": 320, "height": 700})
+        self.addCleanup(page.close)
+        with page.expect_response("**/api/directory") as response:
+            page.goto(self.base + "/?view=app")
+        self.assertNotIn("private@example.org", response.value.text())
+        expect(page.locator("#people strong")).to_have_text("Example")
+        page.locator("#people button").click()
+        expect(page.locator("#title")).to_have_text("Team")
+        page.locator("#search").fill("missing")
+        expect(page.locator("#people")).to_contain_text("No names match")
+        page.locator("#search").fill("exa")
+        expect(page.locator("#people strong")).to_have_text("Example")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.route("**/api/directory", lambda route: route.fulfill(status=403))
+        page.locator("#refresh").click()
+        expect(page.locator("#directory")).to_be_hidden()
+        expect(page.locator("#status")).to_contain_text("on its host")
+        expect(page.locator("#people")).to_be_empty()
+
     def test_talos_group_selects_one_forwarded_operation(self):
         app = Path(__file__).resolve().parents[3] / "apps" / "talos"
         with tempfile.TemporaryDirectory() as directory:
@@ -75,7 +95,8 @@ class InspectorTest(unittest.TestCase):
                 page.on("request", lambda r: requests.append(r.url))
                 page.goto(self.base + "/inspector")
                 locations = page.get_by_role("navigation", name="Map locations")
-                expect(locations.get_by_role("button")).to_have_count(3)
+                expect(locations.get_by_role("button")).to_have_count(4)
+                expect(locations.get_by_role("button", name="Local operator", exact=True)).to_be_visible()
                 expect(page.get_by_text("Team", exact=True)).to_be_visible()
                 self.assertFalse(any("parent=" in url for url in requests))
                 page.get_by_text("Team", exact=True).press("Enter")

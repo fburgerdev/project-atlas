@@ -13,6 +13,7 @@
 </head>
 <body>
   <header><img src="icon.svg" alt="" width="44" height="44"><h1>Athena</h1>
+    <div data-view-switch></div>
     <button id="refresh">Refresh</button></header>
   <main>
     <div id="status" role="status"></div>
@@ -31,12 +32,21 @@
       </div>
       <section id="matches" aria-label="Search results" hidden></section>
       <nav id="trail" aria-label="Hierarchy path"></nav>
-      <div id="viewport" role="region" tabindex="0" aria-label="GTD graph. Search to select any item. Arrow keys pan, plus and minus zoom, Home fits the whole graph.">
-        <canvas id="graph" aria-label="Full GTD hierarchy"></canvas>
+      <div class="workspace">
+        <aside id="outline" aria-labelledby="branch">
+          <div class="branch-heading"><h3 id="branch">Top level</h3><span id="branch-count"></span></div>
+          <div id="branch-items"></div>
+        </aside>
+        <div class="map">
+          <div id="viewport" role="region" tabindex="0" aria-label="GTD graph. Search to select any item. Arrow keys pan, plus and minus zoom, Home fits the whole graph.">
+            <canvas id="graph" aria-label="Full GTD hierarchy"></canvas>
+            <span id="empty" hidden>No items in this view</span>
+          </div>
+          <div class="controls"><div id="selection" aria-live="polite"></div><div class="zoom">
+            <button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button>
+          </div></div>
+        </div>
       </div>
-      <div class="controls"><div id="selection"></div><div class="zoom">
-        <button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button>
-      </div></div>
     </section>
     <details><summary>Instructions</summary><h3>App</h3><pre id="app"></pre><h3>Workflow</h3><pre id="workflow"></pre></details>
     <details><summary>Changelog</summary><ul id="changes"></ul></details>

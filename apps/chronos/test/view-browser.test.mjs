@@ -72,6 +72,8 @@ async function exercise() {
     document.body.dataset.view = document.querySelector('#frame-nav [aria-current=page]').hash.slice(1);
     check(document.documentElement.scrollWidth <= innerWidth, 'page overflows viewport');
     const phone = matchMedia('(max-width:700px)').matches;
+    if (!phone) check(by('board').getBoundingClientRect().left >= by('frame-nav').getBoundingClientRect().right,
+      'pinned navigation does not obscure the time axis');
     check(document.querySelector('#frame-nav [aria-current=page]').hash.slice(1) === (phone ? 'day' : 'week'), 'viewport default');
     for (const view of ['day','week',phone ? 'day' : 'week']) {
       if (phone) by('frame-logo').click();
@@ -83,6 +85,11 @@ async function exercise() {
     by('chase').click();
     check(by('board').querySelector('.cell [data-entry="chase-a"]'), 'follow-up lane');
     check(by('board').querySelector('.track [data-entry="meet"]'), 'meeting on schedule');
+    check(by('legend').textContent.includes('Confirmed · 1'), 'visible commitments');
+    by('agenda-view').click();
+    check(by('board').classList.contains('agenda') && by('board').querySelector('[data-entry="chase-a"]'),'agenda respects follow-ups');
+    check(by('agenda-view').getAttribute('aria-pressed')==='true','agenda layout active');
+    by('grid-view').click();
     check(by('loose-list').textContent.includes('early spring'), 'loose date');
     by('athena').value = 'a'; by('athena').dispatchEvent(new Event('change'));
     check(!by('loose-list').textContent && by('board').querySelector('[data-entry="meet"]'), 'descendant filter');

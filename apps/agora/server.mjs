@@ -12,6 +12,8 @@ import { catalog, dataChildren } from './inspector.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/directory.js', ['public/directory.js', 'text/javascript; charset=utf-8']],
+  ['/directory.css', ['public/directory.css', 'text/css']],
   ['/inspector', ['public/inspector.html', 'text/html; charset=utf-8']],
   ['/icon.svg', ['public/icon.svg', 'image/svg+xml']],
   ['/manifest.webmanifest', ['public/manifest.webmanifest', 'application/manifest+json']],
@@ -41,10 +43,15 @@ export function createServer({ brain = process.env.AGORA_BRAIN || process.env.MN
     if (req.method !== 'GET') return json(405, { error: 'GET required' });
     if (route === '/api/health') return json(200, { ok: true, app: 'agora' });
     try {
-      if (route === '/api/hierarchy') {
+      if (route === '/api/hierarchy' || route === '/api/directory') {
         const port = req.socket.localPort;
         if (!['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port].includes(req.headers.host) ||
             req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return json(403, { error: 'Local clients only' });
+        if (route === '/api/directory') {
+          // A directory view needs no contact fields, aliases or note bodies.
+          const nodes = await peopleIndex(brain);
+          return json(200,{nodes:nodes.map(({id,type,title,parentId,parentIds})=>({id,type,title,parentId,parentIds}))});
+        }
         return json(200, { nodes: await peopleHierarchy(brain) });
       }
       const asset = assets.get(route);
