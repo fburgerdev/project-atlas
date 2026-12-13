@@ -1,4 +1,5 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { replaceSnapshot } from './replace.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 // Manual and scheduled callers join the same run, including its answer pass.
@@ -25,7 +26,7 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     if (historyError) return;
     try {
       writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
-      renameSync(file + '.tmp', file);
+      replaceSnapshot(file);
       state = next;
       saveError = undefined;
     } catch { saveError = 'Cannot save dashboard history'; }

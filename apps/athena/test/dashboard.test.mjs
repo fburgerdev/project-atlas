@@ -210,3 +210,21 @@ test('show Hermes results during a slow Echo review without claiming a completed
   assert.equal(after.find(c=>c.name==='Hermes').lastSuccess,hermes.checkedAt);
   assert.equal(after.find(c=>c.name==='Echo').status,'Last check succeeded');
 });
+
+test('a transient Windows file lock retries the identical atomic replacement and propagates permanent errors', async () => {
+  const {replaceSnapshot} = await import('../lib/replace.mjs');
+  const busy = Object.assign(new Error('busy'),{code:'EPERM'});
+  let calls = 0;
+  replaceSnapshot('gtd.json',(from,to)=>{
+    assert.equal(from,'gtd.json.tmp');
+    assert.equal(to,'gtd.json');
+    if (!calls++) throw busy;
+  },'win32');
+  assert.equal(calls,2);
+  calls = 0;
+  assert.throws(()=>replaceSnapshot('gtd.json',()=>{ calls++; throw busy; },'win32'),busy);
+  assert.equal(calls,6);
+  calls = 0;
+  assert.throws(()=>replaceSnapshot('gtd.json',()=>{ calls++; throw busy; },'linux'),busy);
+  assert.equal(calls,1);
+});

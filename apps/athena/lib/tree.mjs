@@ -1,7 +1,8 @@
+import { replaceSnapshot } from './replace.mjs';
 import { maintainProjects } from './gtd-projects.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export class CommandError extends Error {
@@ -123,7 +124,7 @@ export function workflowDirectory(dataHome, override) {
     delete active.types.calendar;
     for (const type of missing) active.types[type] = defaults.types[type];
     writeFileSync(file+'.tmp',JSON.stringify(active,null,2)+'\n',{flush:true});
-    renameSync(file+'.tmp',file);
+    replaceSnapshot(file);
   }
   return directory;
 }
@@ -168,7 +169,7 @@ export function treeStore(directory, definitions = bundled) {
     const file = path.join(directory, workflow + '.json');
     mkdirSync(directory, { recursive: true });
     writeFileSync(file + '.tmp', JSON.stringify(snapshot), { mode: 0o600, flush: true });
-    renameSync(file + '.tmp', file);
+    replaceSnapshot(file);
     return { ...result, revision: snapshot.revision };
   }
   return {

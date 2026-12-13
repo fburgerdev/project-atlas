@@ -1,5 +1,6 @@
+import { replaceSnapshot } from './replace.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -63,7 +64,7 @@ export function waitingService({ dir, note, changes, answers, assessMessage, ass
       const json = JSON.stringify(draft);
       if (json !== JSON.stringify(state)) {
         writeFileSync(file + '.tmp', json, { mode: 0o600, flush: true });
-        renameSync(file + '.tmp', file);
+        replaceSnapshot(file);
         state = draft;
       }
       return result;
