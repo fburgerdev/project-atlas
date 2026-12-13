@@ -220,8 +220,20 @@ async function remoteEchoSource(app) {
   if (transfer.phase !== 'away') throw Error('Echo is waiting for ' + app + ' handover');
   if (autoPaired(transfer.to)) return requestTransfer(transfer.to,'echo-source',{app,transfer:transfer.id});
 }
+// Ktesios keeps its file bytes on the serving machine. Persist only the
+// approved catalogue in the director's data home.
+async function updateCatalogue() {
+  const row=transfers.records().ktesios;
+  const snapshot=row?.phase==='away' ? await remoteEchoSource('ktesios') :
+    ownsRunningApp('ktesios') ? await localEchoSource('ktesios') : null;
+  if (!snapshot || transfers.records().ktesios?.id!==row?.id) return;
+  const {saveCatalogue}=await import('../ktesios/catalogue.mjs');
+  await home.withExclusive(()=>saveCatalogue(home.folderFor('ktesios'),snapshot));
+}
 const projectedOwners = ['athena','chronos','deadalus'];
 async function echoProjections() {
+  await updateCatalogue().catch(()=>log('Ktesios catalogue unavailable. Keeping the last snapshot.'));
+
   const snapshots = {};
   for (const app of projectedOwners) {
     const row = transfers.records()[app];
@@ -234,6 +246,10 @@ async function echoProjections() {
   return snapshots;
 }
 async function localEchoSource(app) {
+  if (app==='ktesios') {
+    const {catalogue}=await import('../ktesios/catalogue.mjs');
+    return catalogue(process.env.KTESIOS_DATA || path.join(os.homedir(),'.local','share','ktesios'),directorDevice);
+  }
   if (projectedOwners.includes(app) && (CONFIG.bootstrapStandby || directorPeers.length)) {
     const {ownerProjection} = await import('../mnemo/lib/echo-sources.mjs');
     return ownerProjection(DATA,app,{paired:!!directorPeers.length});
@@ -2308,7 +2324,7 @@ async function handle(req, res) {
           if (!autoPaired(id) || !row || row.id !== transfer)
             return send(res,403,{error:'Current paired handover required'});
           if (peerRoute[1] === 'echo-source') {
-            if (row.from !== id || row.phase !== 'here' || !ownsRunningApp(app) || !['hestia','hermes',...projectedOwners].includes(app))
+            if (row.from !== id || row.phase !== 'here' || !ownsRunningApp(app) || !['hestia','hermes','ktesios',...projectedOwners].includes(app))
               return send(res,403,{error:'No active Echo source for this peer'});
             return send(res,200,await localEchoSource(app));
           }
@@ -2330,7 +2346,7 @@ async function handle(req, res) {
             }));
           }
           if (peerRoute[1] === 'echo-dirty') {
-            if (!['hestia','hermes',...projectedOwners].includes(app)) return send(res,403,{error:'Unknown Echo source'});
+            if (!['hestia','hermes','ktesios',...projectedOwners].includes(app)) return send(res,403,{error:'Unknown Echo source'});
             return send(res,202,echo.changed());
           }
           const query = new URL(message.url,'http://localhost');

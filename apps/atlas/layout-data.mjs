@@ -1,3 +1,4 @@
+import {catalogueEntries} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
 import {segment,json,digest} from '../record-files.mjs';
@@ -83,12 +84,12 @@ export async function planWorkspace({names,text}) {
       const n=nodes.find(n=>n.type===kind);
       if (n) put(gt+file,n.details?.text || '# '+n.title+'\n',note(n));
     }
-    let position=0;
     for(const type of ['area','project']) for(const n of active.filter(n=>n.type===type)) {
       let parent=owners.get(n.parent)||'';
       if (type==='area') {
         const labels=[n.title,n.details?.path?.split('/').pop()].map(alias);
-        parent=ranked.some(x=>x && labels.includes(x)) ? (position++)+'. ' : 'Unordered/';
+        const position=ranked.findIndex(x=>x && labels.includes(x));
+        parent=position>=0 ? position+'. ' : 'Unordered/';
       }
       const suffix='/'+type+'.json';
       const dest=title(gt+parent,n.title,suffix,n.id);
@@ -134,6 +135,10 @@ export async function planWorkspace({names,text}) {
     }
   }
   if (review.length) put('apps/athena/System/Review.json',review);
+  const catalogue=await read('apps/ktesios/System/catalogue.json');
+  for (const {file,record} of catalogueEntries(catalogue)) put('apps/ktesios/'+file,record);
+  if (catalogue && !names.has('apps/ktesios/destinations.json'))
+    put('apps/ktesios/destinations.json',{primary:{device:catalogue.device,folder:catalogue.folder},copies:[]});
   await communications({names,read,put,title});
   await history({names,read,put,title});
   return planned;

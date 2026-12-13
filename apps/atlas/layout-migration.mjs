@@ -7,7 +7,7 @@ import {planWorkspace} from './layout-data.mjs';
 
 const marker='apps/atlas/System/layout-v1.json';
 const blob=content=>createHash('sha1').update('blob '+Buffer.byteLength(content)+'\0').update(content).digest('hex');
-const managed=/^(?:apps\/(?:atlas\/(?:Workspace\.json$|(?:Apps|Devices|Connections)\/)|athena\/(?:trees\/GTD\/|System\/Review\.json$)|chronos\/Calendars\/|mnemo\/Trees\/GTD\/|hermes\/(?:Contacts|Conversations\/WhatsApp)\/|hestia\/(?:threads\/(?:\d{4}|Undated)\/|Recovered\/)|deadalus\/Hestia\/)|devices\/[^/]+\/odysseus\/History\/)/;
+const managed=/^(?:apps\/(?:ktesios\/Catalogue\/|atlas\/(?:Workspace\.json$|(?:Apps|Devices|Connections)\/)|athena\/(?:trees\/GTD\/|System\/Review\.json$)|chronos\/Calendars\/|mnemo\/Trees\/GTD\/|hermes\/(?:Contacts|Conversations\/WhatsApp)\/|hestia\/(?:threads\/(?:\d{4}|Undated)\/|Recovered\/)|deadalus\/Hestia\/)|devices\/[^/]+\/odysseus\/History\/)/;
 
 // Read exactly the staged, guarded tree. A runtime may replace its files
 // during a checkpoint. Only records in this immutable revision are inputs.
@@ -24,7 +24,7 @@ export async function layoutPlan(dir,tree,git) {
     if (previous && previous.version!==1) throw Error('Unsupported workspace layout version');
     // An empty install or standalone media library has no workspace data
     // to migrate. Do not write main during initial peer adoption.
-    if (!previous && ![...files.keys()].some(file=>/^apps\/(?:athena\/trees\/|chronos\/calendar\.json|mnemo\/Core\/|hermes\/items\.json|hestia\/threads\/|deadalus\/Artifacts\/|ktesios\/Catalogue\/)/.test(file)))
+    if (!previous && ![...files.keys()].some(file=>/^apps\/(?:athena\/trees\/|chronos\/calendar\.json|mnemo\/Core\/|hermes\/items\.json|hestia\/threads\/|deadalus\/Artifacts\/|ktesios\/System\/catalogue\.json)/.test(file)))
       return {changes:[],initial:true,count:0};
     const before=new Map(Object.entries(previous?.generated||{}));
     const planned=await planWorkspace({names:new Set(files.keys()),text});
@@ -34,7 +34,7 @@ export async function layoutPlan(dir,tree,git) {
       if (item.source && !files.has(item.source)) throw Error('Missing layout source');
       const hash=item.source?files.get(item.source):blob(item.content);
       // Guides are user-editable after their initial creation.
-      if (!file.endsWith('/AGENT.md')) {
+      if (!file.endsWith('/AGENT.md') && file!=='apps/ktesios/destinations.json') {
         if (!managed.test(file)) throw Error('Unexpected layout destination');
         desired.set(file,hash);
       }

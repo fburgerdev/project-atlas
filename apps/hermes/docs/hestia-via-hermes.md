@@ -43,7 +43,7 @@ Gmail ──(Atlas token)──▶ Hermes ──HTTP──▶ Hestia
 **Hestia gets `server/mailsource.js`:**
 
 - The same functions with the same results as today (`mailSince`, `mailSearch`, `mailReadThread`, `mailAttachment`), backed by Hermes. The URL comes from `config.hermes`, else `http://127.0.0.1:4950`, the pattern of `atlaslease.js`.
-- `extract.js`, `runner.js`, `mailhistory.js` and `days.js` call `mailsource` instead of `google`. The MCP tools keep their names, so threads and cards notice nothing.
+- `extract.js`, `runner.js`, and `mailhistory.js` call `mailsource` instead of `google`. The MCP tools keep their names, so threads and cards notice nothing.
 - `config.mail: "hermes" | "gmail"` as a switch for the transition: `gmail` is today's path, and the switch is removed once Hermes has run reliably.
 - If Hermes can't be reached: the brain update holds the mail part, keeps `mailLevel` unchanged and says "Hermes not reachable". The rest of the update runs. There is no silent fallback to Gmail.
 
