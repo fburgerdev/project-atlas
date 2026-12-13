@@ -5453,7 +5453,7 @@ function fillReview(body,token) {
       if(!rows.length) {section.append(h('p',{class:'panel-note'},'Nothing to review.'));return;}
       const list=h('div',{class:'organize-list'});
       const selected=new Set();
-      const options=kind==='calendar'?[['private','Personal calendar'],...targets.map(t=>[t.id,t.title])]:
+      const options=kind==='calendar'?[['private','Personal calendar'],[':work','Work calendar without a project'],...targets.map(t=>[t.id,t.title])]:
         [['personal','Add as personal'],['work','Add as work'],['later','Suggest again in 30 days']];
       const pick=h('select',{class:'select','aria-label':heading+' decision',onchange:changed},
         h('option',{value:''},'Choose a decision…'),options.map(([value,name])=>h('option',{value},name)));

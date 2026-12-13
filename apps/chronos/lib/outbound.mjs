@@ -244,15 +244,15 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     reviewed:()=>reviewing,
     drain:async()=>{await chain; await reviewing; await chain;},
     mutate:req=>serial(state=>mutate(state,req)),
-    assign:({keys,target})=>serial(async state=>{
-      if (!Array.isArray(keys) || !keys.length || keys.length>500 || target!==null && typeof target!=='string')
+    assign:({keys,target,calendar})=>serial(async state=>{
+      if ((calendar!==undefined && (calendar!=='work' || target!==null)) || !Array.isArray(keys) || !keys.length || keys.length>500 || target!==null && typeof target!=='string')
         throw fail(400,'Choose events and a destination');
       const rows=state.entries.filter(e=>e.ownership==='review' && keys.includes(reviewKey(e)));
       if (rows.length!==keys.length) throw fail(409,'Events changed. Reload the calendar.');
-      if (target!==null && !(await lookups()).athena?.nodes.some(n=>n.id===target && ['area','project'].includes(n.type)))
+      if (target!==null && !(await lookups()).athena?.nodes.some(n=>n.id===target && !n.archived && ['area','project'].includes(n.type)))
         throw fail(409,'Choose an available area or project');
       for (const e of rows) {
-        e.ownership=target?'manual':'private';
+        e.ownership=target?'manual':calendar || 'private';
         delete e.suggestion;
         if (target) e.assignments={...e.assignments,athena:target};
       }

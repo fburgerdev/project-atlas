@@ -160,3 +160,15 @@ test('Berlin wall times cross the clock change, skip exceptions and invalid mont
   const monthly={allDay:true,start:'2026-01-31',end:'2026-02-01',recurrence:{frequency:'monthly'}};
   assert.equal(instances(monthly,Date.parse('2026-02-04')).future[0].start,'2026-03-31');
 });
+
+test('independent work events stay in Chronos on a review decision and restart',async t=>{
+  const {dir,open,calendar}=await fixture(t);
+  await writeFile(path.join(dir,'calendar.json'),JSON.stringify({entries:[{...dated,id:'unlinked',ownership:'review'}]}));
+  const service=open();
+  const [{reviewKey}]=await service.entries();
+  await service.assign({keys:[reviewKey],target:null,calendar:'work'});
+  const [event]=await open().entries();
+  assert.equal(event.ownership,'work');
+  assert.equal(event.owner,'chronos');
+  assert.equal(calendar.read().entries.length,0);
+});

@@ -40,3 +40,20 @@ test('only promoted identities seed an editable Mnemo note and subsequent checkp
   files.set(notes[0],'Edited manually');
   assert.equal((await plan()).has(notes[0]),false);
 });
+
+test('the Hermes contact index links only a filed part of the corresponding message',async()=>{
+  const key='c'.repeat(64),file='Conversations/Gmail/me/2026/a.mail';
+  const files=new Map([
+    ['apps/hermes/items.json',JSON.stringify({gmailHistory:{me:{messages:{a:{participants:[{email:'contact@example.org'}],
+      receipt:{file,parts:[{key,part:'4'},{key:'other',part:'3'}]}}}}}})],
+    ['apps/hermes/'+file,'{}'],
+    ['apps/ktesios/System/catalogue.json',JSON.stringify({device:'hub',folder:'/files',
+      files:[{id:'one',revision:'v1',path:'Hermes/file.pdf',mailKey:key}]})]
+  ]);
+  const plan=await planWorkspace({names:new Set(files.keys()),text:name=>files.get(name)});
+  const contact=[...plan.keys()].find(p=>p.endsWith('.contact'));
+  const {attachments}=JSON.parse(plan.get(contact).content).messages[0];
+  assert.equal(attachments.length,1);
+  assert.equal(attachments[0].part,'4');
+  assert.equal(attachments[0].ktesios.id,'one');
+});

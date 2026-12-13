@@ -25,7 +25,7 @@ export async function catalogue(directory,device) {
     const latest=f.versions.find(v=>v.revision===f.revision);
     const summary=job?.receipt.revision===f.revision ? job.file?.summary : undefined;
     files.push({id:f.id,path:f.path,revision:f.revision,at:latest?.at,size:latest?.size,summary,
-      threadId:job?.threadId,attachmentId:job?.file?.id});
+      threadId:job?.threadId,attachmentId:job?.file?.id,mailKey:job?.file?.mailKey});
   }
   const destinations=await io.json('destinations.json');
   return sanitize({device,folder:state.folder,files,copies:destinations?.copies});
@@ -41,6 +41,7 @@ function sanitize(snapshot) {
     if (/(?:passwords?|credentials?|private[-_ ]?keys?|secrets?|tokens?|\.(?:age|pem|key|env|kdbx)$)/i.test(f.path)) continue;
     const item={id:f.id,path:f.path,revision:f.revision,size:Number.isSafeInteger(f.size)?f.size:undefined,
       at:typeof f.at==='string'?f.at:undefined,summary:typeof f.summary==='string'?f.summary.slice(0,2000):undefined,
+      mailKey:/^[a-f0-9]{64}$/.test(f.mailKey)?f.mailKey:undefined,
       threadId:safeId(f.threadId)?f.threadId:undefined,attachmentId:safeId(f.attachmentId)?f.attachmentId:undefined};
     if (!inspectText(json(item))) current.push(item);
   }
@@ -66,6 +67,6 @@ export function catalogueEntries(snapshot) {
       'Device '+device,'Folder '+folder,'Relative path '+f.path,
       ...copies.filter(c=>c.mode==='mirror' && (!c.prefix || f.path.startsWith(c.prefix+'/')))
         .map(c=>'Copy destination '+c.folder+(c.available?'':' (unavailable)')),
-      f.summary,f.threadId && 'Source [[Threads/'+f.threadId+']]'].filter(Boolean).join('\n\n')+'\n'}
+      f.summary,f.mailKey && 'Hermes attachment '+f.mailKey,f.threadId && 'Source [[Threads/'+f.threadId+']]'].filter(Boolean).join('\n\n')+'\n'}
   }));
 }

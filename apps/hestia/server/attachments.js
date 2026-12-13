@@ -51,12 +51,25 @@ export function registerAttachments(app,json,store) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return res.sendStatus(400);
     const {threadId,hash,device:source,receipt} = req.body;
     if (action !== 'fetch' && (!/^[a-f0-9-]{36}$/.test(receipt?.fileId) || !/^[a-f0-9-]{36}$/.test(receipt?.revision))) return res.sendStatus(400);
+    const thread = store.getThread(threadId);
+    const mail=thread?.mailFiles?.find(f=>f.filing?.id===id)?.filing;
     if (action === 'locate') {
-      const thread = store.getThread(threadId);
-      const ref = thread && store.readMessages(threadId).flatMap(m => m.files || []).find(f => f.id === id);
+      const ref = mail || thread && store.readMessages(threadId).flatMap(m => m.files || []).find(f => f.id === id);
       if (!ref || ref.hash !== hash || ref.device !== source || !receipt?.fileId || !receipt.revision || receipt.hash !== hash) return res.sendStatus(409);
       store.updateThread(threadId,{filed:{...thread.filed,[id]:receipt}});
       return res.sendStatus(200);
+    }
+    if(mail) {
+      if(source!==device || mail.device!==device || mail.hash!==hash) return res.sendStatus(409);
+      // The workbench copy may still be open in this thread. Keep it
+      // until the workbench itself is removed.
+      if(action==='cleanup' && receipt?.hash===hash) return res.sendStatus(200);
+      const file=store.mailFilePath(threadId,mail.name);
+      if(action!=='fetch' || !file || !fs.lstatSync(file).isFile()) return res.sendStatus(404);
+      const bytes=fs.readFileSync(file);
+      if(digest(bytes)!==hash) return res.sendStatus(409);
+      res.set('Cache-Control','no-store');
+      return res.send(bytes);
     }
     const index = path.join(privateRoot,id+'.json');
     if (source !== device || !fs.existsSync(index)) return res.sendStatus(404);

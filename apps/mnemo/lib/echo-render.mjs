@@ -194,7 +194,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (row) attributed(row);
   }
   for (const raw of projection.records ?? []) {
-    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact'].includes(raw.kind) ||
+    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact','mail-attachment'].includes(raw.kind) ||
         !['user', 'assistant', 'system'].includes(raw.author) || typeof raw.text !== 'string' ||
         typeof raw.id !== 'string' || !raw.id || typeof raw.threadId !== 'string' || !raw.threadId)
       throw new Error('Invalid attributed Hestia record');
@@ -206,7 +206,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (raw.kind==='artifact' && Array.isArray(raw.versions))
       row.versions=raw.versions.map(({v,ts,author,text,excerpt})=>({v,ts,author,text,excerpt}));
     if (Array.isArray(raw.attachments)) row.attachments = raw.attachments.map(file => Object.fromEntries(
-      ['id','name','type','size','hash','device','summary','summaryStatus','fileId','revision']
+      ['id','name','type','size','mailKey','hash','device','summary','summaryStatus','fileId','revision']
         .filter(k => typeof file[k] === 'string' || (k === 'size' && Number.isSafeInteger(file[k]))).map(k => [k,file[k]])));
     if (Number.isFinite(raw.ts)) row.ts = raw.ts;
     for (const flag of ['automated', 'generated', 'artifactThread', 'codingThread', 'closed']) if (raw[flag] === true) row[flag] = true;

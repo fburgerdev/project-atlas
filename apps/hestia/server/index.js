@@ -841,7 +841,7 @@ app.post('/api/organize/:kind',async(req,res)=>{
   if(!Array.isArray(ids) || !ids.length || ids.length>50 || !ids.every(id=>typeof id==='string') ||
       typeof decision!=='string' || !decision) return res.sendStatus(400);
   try {
-    if(req.params.kind==='calendar') return res.json(await chronos.assignBatch({keys:ids,target:decision==='private'?null:decision}));
+    if(req.params.kind==='calendar') return res.json(await chronos.assignBatch({keys:ids,target:['private',':work'].includes(decision)?null:decision,calendar:decision===':work'?'work':undefined}));
     if(req.params.kind==='contacts') {await contactReview({ids,decision}); return res.json({ok:true});}
     res.sendStatus(404);
   } catch {res.status(409).json({error:'Review changed or unavailable. Refresh before deciding again.'});}

@@ -45,6 +45,23 @@ export async function unreadIds({ days = 30, max = 300 } = {}) {
   return { ids: ids.slice(0, max), complete: !pageToken };
 }
 
+// The files a message carries, by part id (stable for a message; Gmail's attachment ids are not).
+export function attachmentsOf(payload) {
+  const out = [];
+  walk(payload, (part) => {
+    if (!part.filename || !(part.body?.attachmentId || part.body?.data)) return;
+    const disposition = (part.headers || []).find((h) => h.name.toLowerCase() === 'content-disposition')?.value || '';
+    out.push({
+      part: String(part.partId ?? ''),
+      name: part.filename,
+      type: part.mimeType || 'application/octet-stream',
+      size: part.body.size || 0,
+      ...(/^\s*inline/i.test(disposition) ? { inline: true } : {}),
+    });
+  });
+  return out;
+}
+
 export async function getMessage(id) {
   const m = await api(`/messages/${encodeURIComponent(id)}?format=full`);
   const headers = m.payload?.headers || [];
@@ -68,6 +85,7 @@ export async function getMessage(id) {
     text: bodyText(m.payload),
     hasCalendar,
     files,
+    attachments:attachmentsOf(m.payload),
   };
 }
 

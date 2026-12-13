@@ -3,7 +3,7 @@
 // folder (and with it the data repo). The shapes are the ones Hestia's google.js returned, so
 // Hestia's callers and the agent's tools see no difference.
 
-import { api as gmailApi } from './gmail.mjs';
+import { api as gmailApi, attachmentsOf } from './gmail.mjs';
 
 let api = gmailApi;
 export const setApi = (fn) => { api = fn; }; // tests
@@ -39,22 +39,7 @@ function bodyText(payload) {
 
 const cut = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}\n[cut: the message is longer]` : text);
 
-// The files a message carries, by part id (stable for a message; Gmail's attachment ids are not).
-export function attachmentsOf(payload) {
-  const out = [];
-  walk(payload, (part) => {
-    if (!part.filename || !(part.body?.attachmentId || part.body?.data)) return;
-    const disposition = (part.headers || []).find((h) => h.name.toLowerCase() === 'content-disposition')?.value || '';
-    out.push({
-      part: String(part.partId ?? ''),
-      name: part.filename,
-      type: part.mimeType || 'application/octet-stream',
-      size: part.body.size || 0,
-      ...(/^\s*inline/i.test(disposition) ? { inline: true } : {}),
-    });
-  });
-  return out;
-}
+export {attachmentsOf};
 
 // Automated mail: no person wrote it and nobody answers it. Judged from the headers alone.
 const AUTOMATED_FROM = /(^|[<\s"])(no-?reply|do-?not-?reply|donotreply|notifications?|notify|mailer-daemon|postmaster|bounces?)[^@\s]*@/i;

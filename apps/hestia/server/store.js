@@ -367,7 +367,7 @@ export function mailFilePath(id, name) {
 }
 
 // Saves one downloaded attachment. The same one asked for again is not stored twice.
-export function saveMailFile(id, { name, data, mail = {} }, { messageId, part, account }) {
+export function saveMailFile(id, { name, data, mail = {}, workMail }, { messageId, part, account }) {
   if (!threads.has(id)) throw new Error('This thread is gone.');
   const list = threads.get(id).mailFiles || [];
   const known = list.find((f) => f.messageId === messageId && f.part === String(part) && f.account === account);
@@ -383,6 +383,12 @@ export function saveMailFile(id, { name, data, mail = {} }, { messageId, part, a
   }
   fs.writeFileSync(path.join(mailDir(id), final), data);
   const entry = { name: final, ...(account ? { account } : {}), messageId, part: String(part), subject: mail.subject || '', from: mail.from || '', date: mail.date || '', at: Date.now() };
+  if(workMail===true && account && /\.(?:pdf|docx?|xlsx?|pptx?|csv|odt|ods)$/i.test(final)) {
+    const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+    const messageKey=hash(JSON.stringify(['Gmail',account,messageId]));
+    entry.filing={id:crypto.randomUUID(),hash:hash(data),device,name:final,size:data.length,
+      mailKey:hash(JSON.stringify([messageKey,String(part)]))};
+  }
   updateThread(id, { mailFiles: [...list.filter((f) => f !== known), entry] });
   return { file: path.join(mailDir(id), final), entry, again: false };
 }

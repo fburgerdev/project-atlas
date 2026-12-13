@@ -44,6 +44,13 @@ export function committedRecords() {
     const artifacts = store.listArtifacts(thread.id);
     const ownEdit = v => v.by === 'you' && (!thread.spunFrom || v.ts >= thread.createdAt);
     if (!messages.some(visibleUserTurn) && !thread.notes?.text && !artifacts.some(a => a.versions.some(ownEdit))) continue;
+    for(const entry of thread.mailFiles || []) {
+      const file=entry.filing;
+      if(!file || thread.spunFrom || redact(file.name)!==file.name || inspectText(file.name)) continue;
+      const {id,hash,device,name,size,mailKey}=file;
+      add('mail-file:'+id,'mail-attachment','system',name,entry.at,{
+        attachments:[{id,hash,device,name,size,mailKey,fileId:thread.filed?.[id]?.fileId}]});
+    }
     for (const artifact of artifacts) {
       const version = artifact.versions.at(-1);
       if (!version || (thread.spunFrom && version.ts < thread.createdAt)) continue;
@@ -132,7 +139,7 @@ export function observeSaves(config) {
   };
   store.events.on('message', signal);
   store.events.on('artifacts', signal);
-  const marker = t => String(t.state === 'done') + JSON.stringify(t.filed || {}) + String(t.notes?.ts || '') + '/' + (t.card?.answer ? t.doneAt : '');
+  const marker = t => String(t.mailFiles?.length || 0) + '/' + String(t.state === 'done') + JSON.stringify(t.filed || {}) + String(t.notes?.ts || '') + '/' + (t.card?.answer ? t.doneAt : '');
   const markers = new Map(store.listThreads().map(t => [t.id, marker(t)]));
   store.events.on('thread', t => {
     const next = marker(t);

@@ -159,3 +159,31 @@ test('WhatsApp for the brain update: one section per chat, his own messages mark
   assert.match(text, /## Jivan\n\n- SENT by Florian, 2026-12-07T11:00:00.000Z: Kommst du \/ morgen\?\n- Jivan, /);
   assert.match(text, /## Group: Juso HSG/);
 });
+
+test('only a scoped work document can be offered for filing, preserving attribution without exposing its contents',async()=>{
+  const {committedRecords}=await import('../server/echo.js');
+  const {registerAttachments}=await import('../server/attachments.js');
+  const {attachmentKey}=await import('../../attachment-access.mjs');
+  const {randomUUID}=await import('node:crypto');
+  process.env.ATLAS_PRIVATE_DIR=path.join(root,'private');
+  const t=store.createThread({title:'Project'});
+  store.appendMessage(t.id,{id:'work',ts:Date.now(),role:'user',text:'Review'});
+  const data=Buffer.from('Confidential content');
+  const where={messageId:'M3',part:'3',account:'account'};
+  store.saveMailFile(t.id,{name:'Personal.pdf',data},where);
+  const {entry}=store.saveMailFile(t.id,{name:'Proposal.pdf',data,workMail:true},{...where,part:'4'});
+  const out=committedRecords().filter(r=>r.threadId===t.id && r.kind==='mail-attachment');
+  assert.equal(out.length,1);
+  assert.doesNotMatch(JSON.stringify(out),/Personal|Confidential|account/);
+  const {id,device,hash,mailKey}=entry.filing;
+  assert.equal(out[0].attachments[0].mailKey,mailKey);
+  let request;
+  registerAttachments({post:(route,json,fn)=>{request=fn;}},null,store);
+  const receipt={fileId:randomUUID(),revision:randomUUID(),hash};
+  const action=name=>request({params:{id,action:name},headers:{authorization:'Bearer '+attachmentKey()},
+    body:{threadId:t.id,device,hash,receipt}},{sendStatus:s=>s,send:b=>b,set(){}});
+  assert.deepEqual(action('fetch'),data);
+  assert.equal(action('locate'),200);
+  assert.equal(action('cleanup'),200);
+  assert.deepEqual(store.getThread(t.id).filed[id],receipt);
+});

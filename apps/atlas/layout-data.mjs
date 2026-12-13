@@ -137,12 +137,17 @@ export async function planWorkspace({names,text}) {
   for (const {file,record} of catalogueEntries(catalogue)) put('apps/ktesios/'+file,record);
   if (catalogue && !names.has('apps/ktesios/destinations.json'))
     put('apps/ktesios/destinations.json',{primary:{device:catalogue.device,folder:catalogue.folder},copies:[]});
-  await communications({names,read,put,title});
+  await communications({names,read,put,title,catalogue});
   await history({names,read,text,put,title});
   return planned;
 }
 
-async function communications({names,read,put,title}) {
+async function communications({names,read,put,title,catalogue}) {
+  const receipts=new Map();
+  for(const {record} of catalogueEntries(catalogue)) if(record.mailKey) {
+    const {mailKey,id,revision,path,device}=record;
+    receipts.set(mailKey,{id,revision,path,device});
+  }
   const root='apps/hermes/';
   const directory=await read(root+'contacts.json');
   const people=directory?.imported ?? directory?.nodes ?? [];
@@ -167,7 +172,7 @@ async function communications({names,read,put,title}) {
       if (key) addresses.set(key,addresses.has(key)?null:record);
     }
   }
-  function attach(address,file,when,sent,key) {
+  function attach(address,file,when,sent,key,attachments) {
     const identity=alias(address);
     if (!identity) return;
     let contact=addresses.get(identity);
@@ -175,13 +180,15 @@ async function communications({names,read,put,title}) {
       if (!unconfirmed.has(identity)) unconfirmed.set(identity,{identity,messages:[]});
       contact=unconfirmed.get(identity);
     }
-    contact.messages.push({file:file.slice(root.length),date:when,sent,key});
+    contact.messages.push({file:file.slice(root.length),date:when,sent,key,attachments});
   }
   function add(row) {
     const file=row.receipt?.file;
     if (!file?.startsWith('Conversations/') || !names.has(root+file)) return;
+    const references=row.receipt.parts?.filter(a=>receipts.has(a.key))
+      .map(a=>({part:a.part,ktesios:receipts.get(a.key)}));
     for(const address of new Set((row.participants || []).map(p=>p.email)))
-      attach(address,root+file,row.date,!!(row.sent||row.fromMe));
+      attach(address,root+file,row.date,!!(row.sent||row.fromMe),undefined,references?.length?references:undefined);
   }
   for(const history of Object.values(store?.gmailHistory||{}))
     for(const mail of Object.values(history.messages||{})) add(mail);

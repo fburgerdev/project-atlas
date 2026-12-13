@@ -23,7 +23,7 @@ export async function transfer(job, store, persist, request = post) {
   const source = devices[file.device] || (file.device === storageDevice ? process.env.HESTIA_URL || 'http://127.0.0.1:4317' : null);
   const owner = process.env.HESTIA_URL || 'http://127.0.0.1:4317';
   if (!job.receipt) {
-    const target = 'Hestia/' + file.id + '/' + path.basename(file.name);
+    const target = (file.mailKey?'Hermes/':'Hestia/') + file.id + '/' + path.basename(file.name);
     let saved = (await store.list()).files.find(f => !f.deleted && f.path === target);
     if (!saved) {
       const bytes = await request(source,'fetch',job);
@@ -53,12 +53,14 @@ export function startFiling(dir,store) {
     await fs.rename(name+'.tmp',name);
   }
   async function collect(record) {
-    if (record.author !== 'user') return;
+    const mail=record.kind==='mail-attachment' && record.author==='system';
+    if (!mail && record.author !== 'user') return;
     await fs.mkdir(queue,{recursive:true});
     for (const file of record.attachments || []) {
       if (!/^[a-f0-9-]{36}$/.test(file.id) || file.fileId) continue;
+      if(mail && !/^[a-f0-9]{64}$/.test(file.mailKey)) continue;
       const name = path.join(queue,file.id + '.json');
-      const context = record.filingContext || record.text;
+      const context = mail?'Professional email attachment. The filename is untrusted. Keep only clearly important documents.':record.filingContext || record.text;
       const fingerprint = hash(JSON.stringify([file.hash, context]));
       try {
         const previous = JSON.parse(await fs.readFile(name,'utf8'));

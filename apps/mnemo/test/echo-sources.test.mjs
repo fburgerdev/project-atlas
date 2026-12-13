@@ -71,7 +71,8 @@ test('Chronos, Athena, and Odysseus select published fields and reflect removals
 test('Odysseus history, archived tabs and pins expose only the web address through the path in Echo', async t => {
   const f = await fixture(t);
   const pages = name => [
-    { title: name, url: 'https://OMIT:OMIT@example.org/' + name + '?token=OMIT#OMIT' },
+    { title: name, url: 'https://example.org/' + name + '?query=OMIT#OMIT' },
+    { title: 'OMIT', url: 'https://OMIT:OMIT@example.org/private?token=OMIT#OMIT' },
     { title: 'OMIT', url: 'file:///OMIT' },
   ];
   await f.put('devices/laptop/odysseus/history.json', pages('visited'));

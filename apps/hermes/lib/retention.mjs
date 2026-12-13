@@ -22,6 +22,9 @@ export async function expireMail(root,store,home,now=Date.now()) {
   if(!Array.isArray(directory.imported)) return;
   const keep=new Set(directory.imported.flatMap(p=>p.emails || []).map(email=>address({email})));
   const linked=new Set([...Object.values(data.items||{}).map(i=>i.id),...(data.waiting||[]).map(w=>w.ref)]);
+  for(const item of Object.values(data.items||{})) if(item.messageId) linked.add(item.messageId);
+  for(const [account,history] of Object.entries(data.gmailHistory||{}))
+    for(const id of Object.keys(history.messages||{})) if(linked.has('gmail-'+account+'-'+id)) linked.add(id);
   for(const [id,row] of mail) {
     if(linked.has(id) || !Number.isFinite(row.date) || berlin.format(row.date)>=cutoff)
       for(const participant of row.participants||[]) keep.add(address(participant));

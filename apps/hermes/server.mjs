@@ -22,7 +22,7 @@ import { directory, collectGmailHistory } from './lib/contacts.mjs';
 import { loadBrain } from './lib/brain.mjs';
 import { openStore, syncOnce, sortChats, acknowledge, view, handoffList, markHanded, waitingOpen, waitingDone } from './lib/sync.mjs';
 import { openChats, addMessage, burstText, conversationText, exactMessage, since as chatsSince } from './lib/chats.mjs';
-import { allowsReply, extractCode, CATEGORIES } from './lib/classify.mjs';
+import { replyContextFor, allowsReply, extractCode, CATEGORIES } from './lib/classify.mjs';
 import { connection } from './lib/atlas-connect.mjs';
 import { createWhatsApp } from './lib/whatsapp.mjs';
 import * as mail from './lib/mailread.mjs';
@@ -373,7 +373,14 @@ export const server = http.createServer(async (req, res) => {
         return send(res, 200, await managed(() => mail.readMessage(mm[1])));
       }
       mm = /^\/api\/mail\/attachment\/([\w-]+)\/([\w.-]+)$/.exec(p);
-      if (mm) return send(res, 200, await managed(() => mail.attachment({ messageId: mm[1], part: mm[2] })));
+      if (mm) {
+        const messageId=mm[1],part=mm[2];
+        const attachment=await managed(()=>mail.attachment({messageId,part}));
+        const item=store.data.items['gmail-'+scope.account+'-'+messageId];
+        if(item?.provider==='gmail' && item.account===scope.account && item.messageId===messageId &&
+          !item.classificationPending && replyContextFor(item)==='professional') attachment.workMail=true;
+        return send(res,200,attachment);
+      }
       return send(res, 404, { error: 'no such mail route' });
     }
     let m = /^\/api\/code\/([\w-]+)$/.exec(p);

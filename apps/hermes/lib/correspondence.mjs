@@ -48,10 +48,13 @@ export async function importPage({root,provider,account,records,read,verify=asyn
       const file=base+'/'+stamp+' '+segment(m.subject,48)+' '+key.slice(0,16)+'.mail';
       const row={key,provider,account,id,threadId:m.threadId,date,sent,category,from:m.from,to:m.to,
         cc:m.cc ?? m.headers?.find(h=>h.name.toLowerCase()==='cc')?.value,subject:m.subject,text:m.text};
+      if(m.attachments?.length) row.attachments=m.attachments.map(({part,name,type,size,inline})=>
+        ({part,name,type,size,inline,key:digest(JSON.stringify([key,part]))}));
       const bytes=json(row);
       if (inspectText(bytes)) {metadata.receipt={status:'withheld'};withheld++;continue;}
       await atomicText(root,file,bytes);
-      metadata.receipt={status:'stored',file,hash:digest(bytes)};
+      metadata.receipt={status:'stored',file,hash:digest(bytes),
+        ...(row.attachments && {parts:row.attachments.map(({key,part})=>({key,part}))})};
       imported++;
     }
   } finally { if (imported || withheld) save(); }
