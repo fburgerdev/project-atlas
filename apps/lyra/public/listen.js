@@ -8,6 +8,7 @@ let lib = store.get('echo.lib');      // { version, lists, tracks, hs: { series,
 const stacks = { music: [{ type: 'home', id: 'liked' }], audio: [{ type: 'home' }] };
 let needsLogin = false, editing = false, active = 'music';
 const PAGE = 150;
+const RAIN_URI = 'spotify:playlist:37i9dQZF1DX8ymr6UES7vc';
 const screen = tab => $(tab === 'music' ? 'screen-music' : 'screen-audio');
 
 /* ---------- the library ---------- */
@@ -151,6 +152,14 @@ function audioHome() {
     }).join('')}</div>` : ''}
     ${[...new Set(seriesList().map(s => s.group || s.name))].map(g => `<h3 class="sec">${esc(g)}</h3>
       ${seriesList().filter(s => (s.group || s.name) === g).map(s => `<button class="row" data-series="${s.key}"><div class="art tile-hs${s.key === 'ddf' ? ' tile-ddf' : ''}">${s.key === 'ddf' ? '<b>???</b>' : icon('book')}</div><div class="txt"><div class="t1">${esc(s.name)}</div><div class="t2">${counts(s.key) || '…'} ${s.unit === 'Folge' ? 'episodes' : 'cases'}${s.order === 'desc' ? ' · newest first' : ''}</div></div></button>`).join('')}`).join('')}
+    <h3 class="sec">Naturgeräusche</h3>
+    <button class="row" data-act="rain" aria-label="Regengeräusche abspielen">
+      <div class="art tile-disc"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path d="M5 14a4 4 0 0 1 1-8 6 6 0 0 1 11.5 1A3.5 3.5 0 0 1 19 14M8 13l-2 4m7-4-4 8m9-8-3 6"/>
+      </svg></div>
+      <div class="txt"><div class="t1">Regengeräusche</div><div class="t2">Spotify Playlist</div></div>
+      ${icon('play', true, 20)}
+    </button>
     <h3 class="sec">Podcasts</h3>
     ${shows.length ? shows.map(l => `<button class="row" data-list="${esc(l.id)}">${listTile(l)}<div class="txt"><div class="t1">${esc(l.name)}</div><div class="t2">${l.total} episodes</div></div></button>`).join('') : '<p class="muted small">Podcasts you follow on Spotify show up here.</p>'}
   </div>`;
@@ -279,7 +288,9 @@ player.onState(s => {
 });
 
 function markNow() {
-  const uri = player.current()?.item?.uri;
+  const state = player.current();
+  const uri = state?.item?.uri;
+  document.querySelector('[data-act="rain"]')?.classList.toggle('now', state?.context?.uri === RAIN_URI);
   for (const el of document.querySelectorAll('[data-uri]')) el.classList.toggle('now', el.dataset.uri === uri);
 }
 
@@ -349,6 +360,9 @@ function bind(tab) {
       [ids[i], ids[j]] = [ids[j], ids[i]];
       await savePrefs({ order: ids }); render(tab); return;
     }
+    if (b.dataset.act === 'rain') {
+      return player.play({ context_uri: RAIN_URI }, { title: 'Regengeräusche', sub: 'Spotify Playlist', context: 'Regengeräusche' });
+    }
     if (b.dataset.clear) return clearProgress(b.dataset.clear);
     if (b.dataset.list) return push(tab, { type: 'list', id: b.dataset.list });
     if (b.dataset.series) return push(tab, { type: 'series', key: b.dataset.series });
@@ -382,7 +396,13 @@ export async function init() {
   needsLogin = r?.needsLogin;
   player.setContextOpener(uri => {
     const [, kind, cid] = uri.split(':');
-    if (kind === 'album' && albumById(cid)) { window.echoShowTab?.('audio'); push('audio', { type: 'case', id: cid }); }
+    if (uri === RAIN_URI) {
+      stacks.audio.length = 1;
+      window.echoShowTab?.('audio');
+      render('audio');
+      screen('audio').querySelector('[data-act="rain"]').scrollIntoView({ block: 'center' });
+    }
+    else if (kind === 'album' && albumById(cid)) { window.echoShowTab?.('audio'); push('audio', { type: 'case', id: cid }); }
     else if (kind === 'show') { window.echoShowTab?.('audio'); push('audio', { type: 'list', id: `show:${cid}` }); }
     else if (kind === 'playlist') { window.echoShowTab?.('music'); push('music', { type: 'list', id: cid }); }
     else if (uri.endsWith(':collection')) { window.echoShowTab?.('music'); push('music', { type: 'list', id: 'liked' }); }
