@@ -1,6 +1,39 @@
 // Settings: Spotify, the daily Discovery playlist, mood, artists, and what ran lately.
 import { $, esc, icon, api, toast, getStatus, prefs, savePrefs } from './util.js';
 
+import { androidPhone } from './output.js';
+import { availablePhones, rememberPhone, savedPhone } from './player.js';
+
+async function phonePicker(panel) {
+  const saved = savedPhone();
+  panel.innerHTML = `<p class="small">Spotify app · ${esc(saved?.name || 'Automatic')}</p>
+    <p class="small muted">Open Spotify on this phone to make it visible, then refresh. Lyra uses the browser when the phone is unavailable.</p>
+    <div class="btns"><button class="btn">Refresh phones</button></div>`;
+  const buttons = panel.querySelector('.btns');
+  buttons.firstChild.onclick = () => phonePicker(panel);
+  function option(label, device) {
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.textContent = label;
+    button.onclick = () => {
+      rememberPhone(device);
+      toast('Saved for the next play on this device');
+      phonePicker(panel);
+    };
+    buttons.append(button);
+  }
+  if (saved) option('Forget phone', null);
+  try {
+    const list = await availablePhones();
+    for (const d of list) {
+      if (d.id !== saved?.id) option('Use ' + d.name, d);
+    }
+    if (!list.length || (saved && !list.some(d => d.id === saved.id))) {
+      buttons.after('Phone unavailable · browser fallback');
+    }
+  } catch { buttons.after('Could not check Spotify devices.'); }
+}
+
 const head = '<div class="topbar"><button class="back" data-act="settings-back" aria-label="Back">' + icon('back') + '</button><h2>Settings</h2><img src="/icon.svg" alt="" style="width:32px;height:32px;border-radius:9px"></div>';
 
 function runLine(r) {
@@ -28,6 +61,7 @@ export async function render() {
       <div class="btns"><button class="btn" id="st-redo"${s.running ? ' disabled' : ''}>${s.running ? 'Making one…' : 'Make a new one now'}</button>${sp.playlistUrl ? `<a class="btn" href="${esc(sp.playlistUrl)}" target="_blank" rel="noopener">Open in Spotify</a>` : ''}</div>
     </div>
     <div class="panel"><h4>Player</h4>
+      ${sp.connected && androidPhone() ? '<div id="st-phone"></div>' : ''}
       <div class="toggle"><span class="small">Shuffle button</span><button class="switch${prefs().shuffleButton ? ' on' : ''}" id="st-shuffle" aria-label="Shuffle button on or off"></button></div>
       <p class="small muted" style="margin:8px 0 0">Which lists show on the Music screen: tap the pencil there.</p></div>
     <div class="panel"><h4>Mood</h4><p class="small muted">The next artist suggestions use this mood.</p>
@@ -37,6 +71,7 @@ export async function render() {
     <div class="panel"><h4>Lately</h4><p class="small muted">Swipes: ${s.swipes.right} right, ${s.swipes.left} left · ${s.claude.provider === 'codex' ? 'ChatGPT' : 'Claude'} ${s.claude.enabled ? 'on' : 'off'}</p>
       <ol class="runs">${s.runs.map(r => `<li>${runLine(r)}</li>`).join('') || '<li>Nothing yet.</li>'}</ol></div>
   </div>`;
+  if ($('st-phone')) phonePicker($('st-phone'));
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   on('st-save-client', async () => { await api('/api/spotify/client', { clientId: $('st-client').value }); render(); });
   on('st-daily', async () => { await api('/api/pause', { paused: !s.paused }); toast(s.paused ? 'Daily playlist on' : 'Daily playlist paused'); render(); });

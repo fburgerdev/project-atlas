@@ -25,3 +25,19 @@ export async function switchOutput(role, resolve, transfer, store) {
   store.set('echo.out', role);
   return id;
 }
+
+export function androidPhone() {
+  return /Android/i.test(navigator.userAgent) && (navigator.userAgentData?.mobile || /Mobile/i.test(navigator.userAgent));
+}
+
+export function phones(devices, browserId, receiver) {
+  return devices.filter(d => d.type?.toLowerCase() === 'smartphone' && d.id && d.id !== browserId &&
+    d.name && d.name !== receiver && d.name !== 'Lyra' && !d.is_restricted && !d.is_private_session);
+}
+
+// Connect doesn't expose a link between a browser and the phone running it.
+// Once paired, never substitute another phone when the saved one goes offline.
+export function matchPhone(list, saved) {
+  if (!saved) return list.length === 1 ? list[0] : null;
+  return list.find(d => d.id === saved.id) || null;
+}

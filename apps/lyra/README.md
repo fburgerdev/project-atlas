@@ -54,6 +54,12 @@ do with them.
 
 Music, Hörspiele and the player sheet share the [output selector](public/player.js). The server advertises `playbackHost` in `GET /api/status` using its OS hostname as identity. A browser keeps either `local` or `host`. It refreshes the host when visible, when reopened and before resolving a remote play. An explicit host play checks for one available Connect receiver with the configured name, then calls `POST /api/host/speaker` with the expected host ID and receiver name before sending a Spotify command. A host change only updates the selector. Queue and listening progress stay with Lyra.
 
+### Android phone playback
+
+On Android phones, selecting This device or starting local playback prefers the native Spotify app via Spotify Connect. Open Spotify once on the same account to make the phone discoverable. Lyra cannot verify which Connect phone runs this browser. It remembers the sole eligible smartphone in browser storage, or you can choose one under Settings → Player. Use Refresh phones and select the phone again if Spotify changes its device ID. Forget phone restores automatic selection.
+
+When the saved phone is offline, the first choice is ambiguous, or Spotify rejects the device, Lyra uses its browser player. The output button shows Spotify app or Browser during local playback. A new play or switch back from the hub checks availability again. Lyra leaves the native app in charge of lock-screen audio. Desktop playback and explicit host selection retain their existing behavior.
+
 ### Set up the Debian Hub
 
 1. On the Hub, check `cat /etc/os-release` and `dpkg --print-architecture`. For Debian 13 stable, download the matching .deb from the [Raspotify releases](https://github.com/dtcooper/raspotify/releases). Install it with `sudo apt install ./raspotify-latest_amd64.deb alsa-utils` (substitute the actual filename). Check `command -v librespot aplay speaker-test`.

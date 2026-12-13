@@ -4,7 +4,7 @@
 // goes out as soon as the token and a speaker are ready.
 import { $, esc, mmss, icon, toast, store, getStatus, api, prefs } from './util.js';
 
-import { preferredOutput, resolveHost, switchOutput } from './output.js';
+import { androidPhone, phones, matchPhone, preferredOutput, resolveHost, switchOutput } from './output.js';
 
 const PLAYBACK_SCOPES = ['user-modify-playback-state', 'user-read-playback-state', 'streaming'];
 let token = store.get('echo.token');
@@ -127,17 +127,60 @@ function heal() {
   })();
 }
 
-async function chooseDevice(role = out()) {
-  if (role === 'host') {
-    return resolveHost(await refreshHost(), devicesNow, h => api('/api/host/speaker', { id: h.id, receiver: h.receiver }));
-  }
+const phoneKey = 'lyra.phone';
+let phone = androidPhone() ? store.get(phoneKey) : null;
+const native = id => Boolean(id && id === phone?.id);
+const onPhone = id => Boolean(id && (id === localId || native(id)));
+
+export function savedPhone() { return phone; }
+export function rememberPhone(device) {
+  phone = device ? { id: device.id, name: device.name } : null;
+  store.set(phoneKey, phone);
+  renderDevice();
+}
+export async function availablePhones() {
+  return phones(await devicesNow(), localId, host?.receiver);
+}
+
+async function browserDevice() {
   const id = await ensureLocal();
   if (!id) throw new Error('This device could not start its player. Reload Lyra and try again.');
   return id;
 }
 
+async function chooseDevice(role = out()) {
+  if (role === 'host') {
+    return resolveHost(await refreshHost(), devicesNow, h => api('/api/host/speaker', { id: h.id, receiver: h.receiver }));
+  }
+  if (androidPhone()) {
+    const list = await availablePhones().catch(() => []);
+    const match = matchPhone(list, phone);
+    if (match) {
+      rememberPhone(match);
+      return match.id;
+    }
+    if (!phone && list.length > 1) toast('Using browser. Choose your phone in Settings → Player.', 5000);
+  }
+  return browserDevice();
+}
+
+// Retry only explicit device failures. A timeout may already have started playback.
+async function withPhoneFallback(id, command) {
+  try { await command(id); }
+  catch (e) {
+    if (!native(id) || !(e.status === 404 || (e.status === 403 && /device|restricted/i.test(e.message)))) throw e;
+    id = await browserDevice();
+    await command(id);
+  }
+  if (native(id)) {
+    playingId = null;
+    media.release();
+  }
+  return id;
+}
+
 function selectedOutput() {
-  if (now?.device?.id && now.device.id === localId) return 'local';
+  if (onPhone(now?.device?.id)) return 'local';
   if (host && now?.device?.name === host.receiver) return 'host';
   if (now?.device) return 'other';
   return out();
@@ -152,15 +195,15 @@ export async function toggleOut() {
     await switchOutput(role, chooseDevice, async id => {
       const state = await sp('GET', '/me/player?additional_types=episode');
       if (state?.device) {
-        await sp('PUT', '/me/player', { device_ids: [id], play: Boolean(state.is_playing) });
+        id = await withPhoneFallback(id, target => sp('PUT', '/me/player', { device_ids: [target], play: Boolean(state.is_playing) }));
         nowAt = Date.now();
-        now = { ...state, device: { id, name: role === 'host' ? host.receiver : 'Lyra' } };
+        now = { ...state, device: { id, name: role === 'host' ? host.receiver : native(id) ? phone.name : 'Lyra' } };
       } else now = null;
     }, store);
-    playingId = role === 'local' && now?.is_playing ? now.device.id : null;
+    playingId = role === 'local' && now?.is_playing && now.device.id === localId ? now.device.id : null;
     if (playingId) { lastLocalPlay = Date.now(); userPaused = false; }
     renderDevice();
-    toast(`Playback output: ${role === 'host' ? host.label : 'This device'}`);
+    toast(`Playback output: ${role === 'host' ? host.label : localLabel()}`);
     setTimeout(poll, 600);
   } catch (e) { toast(e.message, 5000); }
   finally { switching = false; }
@@ -225,16 +268,21 @@ export async function play(body, meta = {}, { shuffle = false, fallback = null }
   try {
     userPaused = false;
     const id = await chooseDevice();
-    await sp('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${id}`).catch(() => {});
-    try { await send(id, body); }
-    catch (e) { if (fallback && (e.status === 400 || e.status === 404 || e.status === 403)) await send(id, fallback); else throw e; }
+    await withPhoneFallback(id, async target => {
+      await sp('PUT', `/me/player/shuffle?state=${shuffle}&device_id=${target}`).catch(() => {});
+      try { await send(target, body); }
+      catch (e) {
+        if (!fallback || ![400, 403, 404].includes(e.status) || (native(target) && e.status === 404)) throw e;
+        await send(target, fallback);
+      }
+    });
   } catch (e) { pending = null; render(); toast(e.message); }
 }
 
 async function send(id, body) {
   try { await sp('PUT', `/me/player/play?device_id=${id}`, body); }
   catch (e) {
-    if (e.status !== 404) throw e;
+    if (e.status !== 404 || native(id)) throw e;
     if (id === localId || out() === 'local') {
       const fresh = await ensureLocal(true);
       if (!fresh) throw new Error('This phone\'s player didn\'t come back. Reload Lyra and try again.');
@@ -264,7 +312,10 @@ export async function control(action) {
       else {
         userPaused = false;
         if (now) { now.is_playing = true; nowAt = Date.now(); render(); }
-        try { await sp('PUT', '/me/player/play'); }
+        if (androidPhone() && selectedOutput() === 'local') {
+          const id = await chooseDevice('local');
+          await withPhoneFallback(id, target => sp('PUT', '/me/player', { device_ids: [target], play: true }));
+        } else try { await sp('PUT', '/me/player/play'); }
         catch (e) {
           // Nothing active any more (this phone's player was dropped): bring it back here.
           if (e.status !== 404 || out() !== 'local') throw e;
@@ -288,7 +339,7 @@ export async function control(action) {
 }
 
 export async function pauseIfLocal() {
-  if (now?.is_playing && now.device?.id === localId) { userPaused = true; try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
+  if (now?.is_playing && onPhone(now.device?.id)) { userPaused = true; try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
 }
 
 export async function poll() {
@@ -386,18 +437,25 @@ const media = (() => {
     el.setAttribute('playsinline', '');
     return el;
   }
-  const remote = () => Boolean(now?.device && now.device.id !== localId);
+  const remote = () => Boolean(now?.device && !onPhone(now.device.id));
   function handlers() {
     if (!ms) return;
     const on = (a, fn) => { try { ms.setActionHandler(a, fn); } catch { /* not supported here */ } };
-    on('play', () => { silent().play().catch(() => {}); control('play'); });
+    on('play', () => { if (remote()) silent().play().catch(() => {}); control('play'); });
     on('pause', () => control('pause'));
     on('previoustrack', () => control('prev'));
     on('nexttrack', () => control('next'));
     on('seekto', d => seek(Math.round(d.seekTime * 1000)));
   }
+  function release() {
+    if (!ms) return;
+    if (el && !el.paused) el.pause();
+    ms.playbackState = 'none';
+    lastKey = '';
+  }
   function update(v) {
     if (!ms) return;
+    if (native(now?.device?.id)) return release();
     if (!v) {
       ms.playbackState = 'none';
       if (el && !el.paused) el.pause();
@@ -421,7 +479,7 @@ const media = (() => {
   }
   return {
     arm() { if (armed || !ms) return; armed = true; handlers(); if (now?.is_playing && remote()) silent().play().catch(() => {}); },
-    update,
+    update, release,
     active: () => Boolean(el && !el.paused),
   };
 })();
@@ -438,7 +496,7 @@ const vol = (() => {
   const TOL = 3, MAX = 4, WAIT = 2500;
   let target = null, state = 'idle', attempts = 0, sentAt = 0, devId = null, timer = 0, failTimer = 0;
   let railDrag = null, rangeDrag = false;
-  const remoteVol = () => Boolean(now?.device && now.device.id !== localId && now.device.supports_volume !== false);
+  const remoteVol = () => Boolean(now?.device && !onPhone(now.device.id) && now.device.supports_volume !== false);
   const value = () => target ?? now?.device?.volume_percent ?? 60;
 
   function set(v) {
@@ -607,16 +665,20 @@ const wave = (() => {
     },
   };
 })();
+function localLabel() {
+  if (!androidPhone() || !now?.device) return 'This device';
+  return native(now.device.id) ? 'Spotify app' : 'Browser';
+}
 function deviceLabel() {
   const d = now?.device;
   if (!d) return null;
-  return d.id === localId ? 'This device' : d.name;
+  return onPhone(d.id) ? localLabel() : d.name;
 }
 export function renderDevice() {
   // The button shows where it plays (or will play); a tap moves it to the other one.
   const selected = selectedOutput();
   const remote = selected === 'host';
-  const active = selected === 'other' ? now.device.name : remote ? host?.label : 'This device';
+  const active = selected === 'other' ? now.device.name : remote ? host?.label : localLabel();
   const label = host?.label || 'Lyra host';
   for (const el of document.querySelectorAll('[data-out]')) {
     el.innerHTML = `${icon(remote ? 'pi' : 'phone', false, 16)}<span>${esc(active || label)}</span>`;
