@@ -19,6 +19,36 @@ function route() {
   catch { return ['Invalid file address']; }
 }
 
+function filterNotes() {
+  const term = el('find').value.trim().toLowerCase();
+  const matches = el('matches');
+  matches.hidden = !term;
+  el('tree').hidden = !!term;
+  matches.replaceChildren();
+  if (!term) {
+    el('count').textContent = files.size.toLocaleString();
+    return;
+  }
+  const paths = [...files].filter(path => path.toLowerCase().includes(term));
+  el('count').textContent = paths.length > 100 ? '100 of ' + paths.length.toLocaleString() : paths.length.toLocaleString();
+  if (!paths.length) matches.textContent = 'No matching notes.';
+  const [active] = route();
+  for (const path of paths.slice(0, 100)) {
+    const link = document.createElement('a');
+    link.href = address(path);
+    if (path === active) link.setAttribute('aria-current', 'page');
+    const parts = path.split('/');
+    link.textContent = parts.pop();
+    if (parts.length) {
+      const parent = document.createElement('small');
+      parent.textContent = parts.join(' / ');
+      link.append(parent);
+    }
+    matches.append(link);
+  }
+}
+el('find').addEventListener('input', filterNotes);
+
 function tree() {
   const expanded = new Set([...el('tree').querySelectorAll('details[open]')].map(d => d.dataset.path));
   const root = { dirs: new Map(), leaves: [] };
@@ -60,6 +90,7 @@ async function openFile() {
   link?.setAttribute('aria-current', 'page');
   for (let folder = link?.closest('details'); folder; folder = folder.parentElement.closest('details')) folder.open = true;
   el('path').textContent = path || '';
+  filterNotes();
   if (!files.size || !link) {
     el('note').textContent = files.size ? 'This file is unavailable in the published Echo.' : 'The published Echo contains no Markdown files.';
     return;
@@ -86,6 +117,7 @@ async function loadTree() {
   }
   tree();
   sha = data.sha;
+  el('revision').textContent = sha ? 'Echo · ' + sha.slice(0, 8) : '';
   await openFile();
 }
 

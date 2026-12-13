@@ -1,44 +1,117 @@
 <!doctype html>
 <html lang="en">
 <head>
-<link rel="manifest" href="manifest.webmanifest">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Daedalus</title>
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="../../../packages/lib-ui/tokens.css">
+  <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
   <style>
-    body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: var(--sunken); color: var(--text); }
-    main { text-align: center; }
-    img { display: block; margin: auto; }
-    h1 { margin: 1rem 0 0; font: 500 2rem var(--serif); }
-    ul { list-style:none; padding:0; text-align:left; max-width:42rem; }
-    li { padding:1rem; border-bottom:1px solid currentColor; }
-    a { color:inherit; }
-    small { display:block; margin-top:.4rem; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--ground); color:var(--text); font:15px/1.5 var(--sans) }
+    main { width:min(1100px,100%); margin:auto; padding:0 clamp(18px,5vw,56px) 48px }
+    header, .heading, button, li a { display:flex; align-items:center; gap:12px }
+    header { border-bottom:var(--hairline); padding:22px 0; font:500 22px var(--serif) }
+    header button { margin-left:auto; border:var(--hairline) }
+    h1 { font:500 clamp(26px,4vw,36px)/1.25 var(--serif); margin:0 }
+    p { margin:6px 0 0; color:var(--muted) }
+    .heading { justify-content:space-between; margin:38px 0 28px; flex-wrap:wrap }
+    .library { display:grid; grid-template-columns:196px minmax(0,1fr); gap:32px }
+    h2, #result, .version { font:12px/1.5 var(--mono); color:var(--muted) }
+    h2 { font-size:11px; text-transform:uppercase; letter-spacing:.09em; margin:0 0 12px }
+    button, input { color:inherit; font:inherit; font-size:14px; padding:9px 13px; border-radius:var(--radius); background:none; border:1px solid transparent }
+    input { width:min(100%,290px); background:var(--sunken); border:var(--hairline) }
+    input::placeholder { color:var(--muted) }
+    button { cursor:pointer; justify-content:space-between }
+    button:hover, li a:hover { background:var(--panel) }
+    button[aria-pressed=true] { color:var(--amber); border:var(--hairline); background:var(--panel) }
+    :focus-visible { outline:2px solid var(--sea); outline-offset:-2px }
+    nav button { width:100%; margin-bottom:4px }
+    nav span { color:var(--moon); font:12px var(--mono) }
+    ul { list-style:none; margin:12px 0 0; padding:0; border:var(--hairline); border-radius:var(--radius-panel); overflow:hidden }
+    ul:empty { display:none }
+    li + li { border-top:var(--hairline) }
+    li a { padding:18px; text-decoration:none; color:inherit }
+    li a::after { content:'↗'; color:var(--sea); font:18px var(--sans) }
+    .description { min-width:0; flex:1; overflow-wrap:anywhere; font-weight:550 }
+    small { display:block; font-size:13px; color:var(--muted); font-weight:400; margin-top:3px }
+    .version { border:var(--hairline); border-radius:var(--radius); padding:2px 7px; color:var(--moon) }
+    #result { margin:0 }
+    @media (max-width:680px) {
+      header { padding:14px 0 }
+      .heading { margin:24px 0 20px }
+      input { width:100% }
+      .library { grid-template-columns:100%; gap:14px }
+      nav { display:flex; flex-wrap:wrap; gap:4px }
+      nav button { width:auto; white-space:nowrap; border:var(--hairline) }
+      li a { padding:14px; gap:8px }
+    }
   </style>
 </head>
 <body>
   <main>
-    <img src="icon.svg" alt="" width="96" height="96">
-    <h1>Daedalus</h1>
-    <ul id="artifacts"></ul>
+    <header><img src="icon.svg" width="36" height="36" alt="">Daedalus<button id="refresh">Refresh</button></header>
+    <div class="heading">
+      <div><h1>Example library</h1><p>Open a working file in Hestia to review it.</p></div>
+      <input id="search" type="search" aria-label="Search files and conversations" placeholder="Find a file or conversation">
+    </div>
+    <div class="library">
+      <aside><h2>File types</h2><nav aria-label="File types"></nav></aside>
+      <section><p id="result" role="status">Loading examples…</p><ul id="artifacts"></ul></section>
+    </div>
   </main>
   <script>
-    const list = document.querySelector('#artifacts');
-    fetch('api/artifacts').then(response => response.json()).then(artifacts => {
-      for (const artifact of artifacts) {
-        const row = document.createElement('li');
-        const link = document.createElement('a');
-        link.textContent = artifact.name;
-        link.href = artifact.working;
-        const detail = document.createElement('small');
-        detail.textContent = artifact.title + ' · v' + artifact.version;
-        row.append(link,detail);
-        list.append(row);
-      }
-      if (!artifacts.length) list.textContent = 'No Hestia artifacts yet.';
-    }).catch(() => { list.textContent = 'Could not load artifacts.'; });
+    const list = document.querySelector('#artifacts'), filters = document.querySelector('nav');
+    const result = document.querySelector('#result'), search = document.querySelector('#search');
+    const refresh = document.querySelector('#refresh');
+    const types = { Documents: /^(md|txt|docx?|odt|pdf|rtf)$/i, Spreadsheets: /^(xlsx?|csv|ods|tsv)$/i,
+      Presentations: /^(pptx?|odp|key)$/i, Images: /^(png|jpe?g|gif|webp|svg)$/i, Code: /^(html?|css|[mc]?js|tsx?|jsx|py|sh|json)$/i };
+    const typeOf = item => Object.keys(types).find(type => types[type].test(item.name.split('.').at(-1))) || 'Other';
+    const node = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent:text, className:cls });
+    let items = [], selected = 'All files', problem = '';
+    function render() {
+      const term = search.value.trim().toLowerCase();
+      const shown = items.filter(item => (selected === 'All files' || typeOf(item) === selected) &&
+        (item.name + ' ' + item.title).toLowerCase().includes(term));
+      for (const button of filters.children) button.setAttribute('aria-pressed', button.dataset.type === selected);
+      result.textContent = problem || (!items.length ? 'No Hestia artifacts yet.' : !shown.length ? 'No files match this search.' :
+        shown.length + (shown.length === 1 ? ' file' : ' files') + (selected === 'All files' ? '' : ' · ' + selected));
+      list.replaceChildren(...shown.map(item => {
+        const row = document.createElement('li'), link = document.createElement('a');
+        const label = node('span', item.name, 'description');
+        label.append(node('small', item.title));
+        link.href = item.working;
+        link.append(label, node('span', 'v' + item.version, 'version'));
+        row.append(link);
+        return row;
+      }));
+    }
+    async function load() {
+      refresh.disabled = true;
+      try {
+        const response = await fetch('api/artifacts', {cache:'no-store'});
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!Array.isArray(data)) throw Error();
+        items = data.sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+        problem = '';
+        const counts = new Map([['All files', items.length]]);
+        for (const item of items) counts.set(typeOf(item), (counts.get(typeOf(item)) || 0) + 1);
+        if (!counts.has(selected)) selected = 'All files';
+        filters.replaceChildren(...Array.from(counts, ([type,count]) => {
+          const button = node('button', type);
+          button.append(node('span', count));
+          button.dataset.type = type;
+          button.onclick = () => { selected = type; render(); };
+          return button;
+        }));
+      } catch { problem = items.length ? 'Refresh failed. Showing the previous list.' : 'Could not load artifacts. Try Refresh.'; }
+      finally { render(); refresh.disabled = false; }
+    }
+    search.oninput = render;
+    refresh.onclick = load;
+    load();
   </script>
 </body>
 </html>

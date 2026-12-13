@@ -1,43 +1,67 @@
-* { box-sizing: border-box }
-body { margin: 0; display: flex; flex-direction: column; height: 100dvh; background: var(--ground); color: var(--text); font: 15px var(--sans) }
-.workspace { display: grid; flex: 1; min-height: 0; grid-template-columns: clamp(235px, 26vw, 350px) minmax(0, 1fr) }
-aside { min-height: 0; display: flex; flex-direction: column; background: var(--rail); border-right: var(--hairline) }
-header { display: flex; gap: 12px; align-items: center; padding: 20px; font: 24px var(--serif) }
-aside h2 { margin: 4px 20px 10px; font-size: 13px; color: var(--muted) }
-nav { overflow: auto; flex: 1; padding: 0 12px 12px; font-size: 14px }
-nav details { margin-left: 12px }
-nav > details { margin-left: 0 }
-nav summary, nav a { padding: 5px 8px; cursor: pointer; border-radius: var(--radius); overflow-wrap: anywhere }
-nav a { display: block; color: var(--moon); text-decoration: none }
-details > a { margin-left: 12px }
-nav :is(a,summary):hover, button:hover { background: var(--panel) }
-a[aria-current] { color: var(--amber); background: var(--raised) }
-footer { padding: 14px 18px; border-top: var(--hairline) }
-button, input { font: inherit; background: var(--sunken); color: var(--text); border: var(--hairline); padding: 7px 12px; border-radius: var(--radius) }
-button { cursor: pointer }
-button:disabled { opacity: .6; cursor: default }
-#update, #save { color: var(--amber) }
-#status, #path, #feedback { color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
-#status { margin: 8px 0 0 }
-main { overflow: auto; min-width: 0; padding: clamp(18px,4vw,60px) }
-#path { margin-bottom: 12px }
-article { max-width: 80ch; color: var(--read); line-height: 1.65; overflow-wrap: anywhere }
-article h1, article h2, article h3, dialog h2 { font-family: var(--serif); font-weight: 500; line-height: 1.25 }
-article > :first-child { margin-top: 0 }
-article a { color: var(--sea) }
-pre, code { font-family: var(--mono); background: var(--sunken); border-radius: 4px }
-pre { padding: 14px; overflow: auto }
-blockquote { border-left: 2px solid var(--line); margin-left: 0; padding-left: 14px }
-.table { overflow-x: auto }
-table { border-collapse: collapse }
-td, th { border: var(--hairline); padding: 5px 10px; text-align: left }
-dialog { width: min(340px,90vw); border: var(--hairline); border-radius: var(--radius-panel); background: var(--panel); color: var(--text); padding: 22px }
-dialog::backdrop { background: #0009 }
-dialog input { display: block; width: 100%; margin-top: 8px }
-@media (max-width: 650px) {
-  .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr) }
-  aside { border: 0; border-bottom: var(--hairline) }
-  header { padding: 8px 16px; font-size: 18px }
-  nav { max-height: 20dvh }
-  footer { padding: 6px 16px }
+* { box-sizing:border-box }
+body { margin:0; height:100dvh; background:var(--ground); color:var(--text); font:15px/1.5 var(--sans) }
+.workspace { display:grid; height:100%; grid-template-columns:clamp(256px,24vw,340px) minmax(0,1fr) }
+aside { min-height:0; display:flex; flex-direction:column; background:var(--rail); border-right:var(--hairline) }
+header { display:flex; gap:12px; align-items:center; padding:22px; font:22px var(--serif) }
+header strong { font-weight:500 }
+.search { margin:0 18px }
+.search input { width:100%; min-width:0 }
+input::placeholder { color:var(--muted) }
+aside h2 { display:flex; justify-content:space-between; margin:24px 22px 10px; font:11px var(--mono); text-transform:uppercase; letter-spacing:.08em; color:var(--muted) }
+aside nav { overflow:auto; flex:1; padding:0 12px 12px; font-size:14px; color:var(--muted) }
+aside details { margin-left:12px }
+aside nav > details { margin-left:0 }
+aside summary, aside a { padding:7px 10px; cursor:pointer; border-radius:var(--radius); overflow-wrap:anywhere; color:var(--moon) }
+aside summary::marker { color:var(--muted) }
+aside details[open] > summary { color:var(--text) }
+aside a { display:block; text-decoration:none }
+aside small { display:block; color:var(--muted) }
+aside details > a { margin-left:16px }
+aside :is(a,summary):hover, button:hover { background:var(--panel) }
+aside a[aria-current] { color:var(--amber); background:var(--panel) }
+footer { padding:18px; border-top:var(--hairline) }
+footer div { display:flex; gap:8px }
+button, input { font:14px var(--sans); background:var(--sunken); color:var(--text); border:var(--hairline); padding:9px 12px; border-radius:var(--radius) }
+button { cursor:pointer; background:transparent }
+button:disabled { opacity:.6; cursor:default }
+:focus-visible { outline:2px solid var(--sea); outline-offset:-2px }
+#update, #save { color:var(--amber) }
+#status, #path, #feedback, #revision { color:var(--muted); font-size:13px; overflow-wrap:anywhere }
+#status { margin:10px 0 0 }
+main { overflow:auto; min-width:0 }
+.tools { padding:16px clamp(18px,4vw,48px); border-bottom:var(--hairline); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap }
+.tools nav.utility-view-switch { margin:0 }
+#revision { font:12px var(--mono) }
+.reader { max-width:860px; padding:clamp(20px,4vw,52px); margin:auto }
+#path { margin-bottom:18px; font:12px/1.6 var(--mono) }
+article { color:var(--read); font:16px/1.75 var(--sans); overflow-wrap:anywhere }
+article h1, article h2, article h3, dialog h2 { color:var(--text); font-family:var(--serif); font-weight:500; line-height:1.28 }
+article h1 { font-size:clamp(28px,3vw,38px) }
+article h2 { margin:1.5em 0 .4em; font-size:24px }
+article > :first-child { margin-top:0 }
+article a { color:var(--sea); text-underline-offset:3px }
+article li + li { margin-top:6px }
+hr { border:none; border-top:var(--hairline); margin:28px 0 }
+pre, code { font:14px/1.65 var(--mono); background:var(--sunken); border-radius:4px }
+pre { padding:14px; overflow:auto }
+blockquote { border-left:2px solid var(--sea); margin-left:0; padding-left:18px; color:var(--moon) }
+.table { overflow-x:auto }
+table { border-collapse:collapse; width:100%; font-size:15px }
+td, th { border-bottom:var(--hairline); padding:9px 12px; text-align:left }
+th { background:var(--panel) }
+dialog { width:min(340px,90vw); border:var(--hairline); border-radius:var(--radius-panel); background:var(--panel); color:var(--text); padding:22px }
+dialog::backdrop { background:color-mix(in srgb,var(--sunken) 72%,transparent) }
+dialog input { display:block; width:100%; margin-top:8px }
+@media (max-width:700px) {
+  .workspace { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
+  aside { border:0; border-bottom:var(--hairline); display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center }
+  header { padding:10px 12px; font-size:18px; gap:5px }
+  .search { margin:0 12px 0 0 }
+  aside h2 { display:none }
+  aside nav { grid-column:1/-1; max-height:18dvh; padding:0 8px 6px }
+  footer { grid-column:1/-1; padding:8px 12px; display:flex; align-items:center; gap:8px }
+  footer button { white-space:nowrap; padding:7px 9px }
+  #status { margin:0; font-size:11px; max-height:3.2em; overflow:auto }
+  .tools { padding:10px 16px }
+  #revision { font-size:11px }
 }

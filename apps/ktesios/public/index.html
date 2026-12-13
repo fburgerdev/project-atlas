@@ -1,8 +1,41 @@
 <!doctype html>
 <html lang="en"><head>
-<link rel="manifest" href="manifest.webmanifest"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ktesios · Files</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/components.css"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
-<body class="ui"><main><header><img src="/icon.svg" width="56" height="56" alt=""><div><h1>Ktesios</h1><span>Only on this server</span></div></header>
-<details id="settings"><summary>Storage folder</summary><form id="folderForm"><label for="folder">Existing private folder on this server</label><input id="folder" required placeholder="Absolute folder path"><button>Use folder</button></form></details>
-<p id="location"></p><p id="status" role="status"></p><section><div class="toolbar"><h2>Files</h2><button id="refresh">Rescan</button><button id="upload" class="ui-primary">Upload files</button><input id="picker" type="file" multiple hidden></div>
-<nav id="crumbs" aria-label="Current directory"></nav><div id="rows"></div></section><details id="bin"><summary>Deleted files</summary><div id="deleted"></div></details>
-<dialog id="rename"><form id="renameForm"><label for="newPath">New relative path</label><input id="newPath" required><button>Rename</button><button type="button" id="cancel">Cancel</button></form></dialog></main></body></html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ktesios · Files</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/components.css">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body class="ui">
+<main>
+  <header>
+    <img src="/icon.svg" width="36" height="36" alt=""><span>Ktesios</span>
+    <button id="refresh">Rescan</button>
+    <button id="upload" class="ui-primary" disabled>Upload files</button>
+    <input id="picker" type="file" multiple hidden>
+  </header>
+  <div class="toolbar">
+    <div><h1>Files</h1><p id="count" role="status">Loading collection…</p></div>
+    <input id="find" type="search" aria-label="Find files in this folder and subfolders" placeholder="Find files in this folder">
+  </div>
+  <section aria-label="File explorer">
+    <nav id="crumbs" aria-label="Current directory"></nav>
+    <div id="rows"></div>
+  </section>
+  <p id="status" role="status"></p>
+  <details id="bin"><summary>Deleted files <span id="bin-count"></span></summary><div id="deleted"></div></details>
+  <details id="settings"><summary>Storage folder <span id="location"></span></summary>
+    <form id="folderForm"><label for="folder">Existing private folder on this server</label>
+      <input id="folder" required placeholder="Absolute folder path"><button>Use folder</button>
+    </form>
+  </details>
+  <dialog id="rename"><form id="renameForm">
+    <label for="newPath">New relative path</label><input id="newPath" required>
+    <button>Rename</button><button type="button" id="cancel">Cancel</button>
+  </form></dialog>
+</main>
+</body></html>

@@ -14,12 +14,15 @@
 <div class="workspace">
 <aside>
 <header><img src="/icon.svg" alt="" width="32" height="32"><strong>Mnemo</strong></header>
-<h2>Atlas Echo</h2>
+<label class="search"><input id="find" type="search" placeholder="Find a note" aria-label="Find a note by name or folder"></label>
+<h2>Atlas Echo <span id="count" role="status"></span></h2>
+<nav id="matches" aria-label="Matching notes" hidden></nav>
 <nav id="tree" aria-label="Published Markdown files">Loading files…</nav>
-<footer><div><button id="update">Update</button> <button id="settings">Settings</button></div>
+<footer><div><button id="update">Update Echo</button> <button id="settings">Settings</button></div>
 <p role="status" id="status"></p></footer>
 </aside>
-<main><div id="path"></div><article id="note">Loading Atlas Echo…</article></main>
+<main><div class="tools" data-view-switch><span id="revision"></span></div>
+<div class="reader"><div id="path"></div><article id="note">Loading Atlas Echo…</article></div></main>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title">
 <form id="preferences"><h2 id="dialog-title">Echo settings</h2>
