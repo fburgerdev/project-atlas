@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEvidence } from '../lib/evidence.mjs';
+import { assessmentFormat, createEvidence } from '../lib/evidence.mjs';
 import { exactMessage } from '../../hermes/lib/chats.mjs';
 import { readEvidence } from '../../hermes/lib/evidence.mjs';
 
@@ -10,6 +10,24 @@ const source = async () => [{ messageId: 'a', text: 'Plan attached', attachments
 const ambiguous = { rowId: 'r1', outcome: 'clarify', reason: 'Signature unclear', question: 'Was the plan signed?' };
 const delivered = { rowId: 'r1', outcome: 'fulfilled', reason: 'The requested plan arrived.' };
 const reply = (data, status = 200) => Response.json(data, { status });
+
+test('a full review binds compact response keys to their own rows and rejects gaps', () => {
+  const rows = Array.from({length:52},(_,i)=>({id:'opaque-tree-id-'+i,person:'Supplier '+i}));
+  const {input,schema,decode} = assessmentFormat({rows});
+  assert.deepEqual(input.rows.map(r=>r.id),schema.required);
+  assert.equal(JSON.stringify(input).includes('opaque-tree-id'),false);
+  const result = Object.fromEntries([...schema.required].reverse().map(k=>[k,'unrelated']));
+  result.w27 = {outcome:'fulfilled',reason:'The requested file arrived',question:''};
+  const decisions = decode(result);
+  assert.deepEqual(decisions.map(d=>d.rowId),rows.map(r=>r.id));
+  assert.deepEqual(decisions.filter(d=>d.outcome==='fulfilled').map(d=>d.rowId),[rows[26].id]);
+  delete result.w10;
+  assert.throws(()=>decode(result),/Incomplete/);
+  assert.throws(()=>decode({...result,wrong:'unrelated'}),/Incomplete/);
+  const retry = assessmentFormat({rows:[rows[26]],priorAssessment:decisions[26]});
+  assert.equal(retry.input.priorAssessment.rowId,'w1');
+  assert.equal(retry.decode({w1:'unrelated'})[0].rowId,rows[26].id);
+});
 
 test('exact mail, authenticated via discovered Hermes, metadata available on first pass', async () => {
   const prior = process.env.HERMES_KEY;

@@ -83,6 +83,9 @@ messages under the same item ID. Each wait sees only originals that arrived
 after Athena observed it. Missing originals leave the cursor available for retry.
 The dashboard reports source-specific failures and identifies polls where
 Hermes withheld Gmail while other providers were readable.
+Athena assigns short, temporary keys to the waits in each Codex call.
+The response schema requires one decision per key. Athena restores the tree
+identities locally and rejects incomplete responses before writing a receipt.
 For outgoing requests it consumes Hermes's open `asked` events and
 acknowledges each event after its tree receipt is durable. Trigger waits stay separate.
 Authentication codes are excluded from assessment. Scoped Gmail never passes through Echo.
@@ -118,6 +121,11 @@ The default is `~/.local/share/athena`. Startup supplies missing bundled definit
 in `workflows/` and adds missing GTD types to older definitions. `ATHENA_WORKFLOWS`
 selects an external definition directory. Service endpoints use `ATLAS_URL` (default
 port 4700) and `MNEMO_URL` (default port 4730).
+
+An unmodified first-release GTD workflow permits actions and waits only at the
+root or under projects. Startup verifies a device-local copy in
+`gtd-before-area-parents.json` before enabling the current area parent for
+both types. This upgrade skips customized and external workflow definitions.
 
 Run the service as the user signed in to Codex. Athena checks `ATHENA_CODEX_BIN`,
 `APP_AI_CODEX_BIN`, Hestia's installed Codex CLI and then `codex` on PATH.

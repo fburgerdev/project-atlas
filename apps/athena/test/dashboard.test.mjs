@@ -7,6 +7,7 @@ import path from 'node:path';
 import { waitingServer } from '../lib/http.mjs';
 import { treeStore, workflowDirectory } from '../lib/tree.mjs';
 import { dashboardService } from '../lib/dashboard.mjs';
+import { gtdOwner } from '../lib/gtd-owner.mjs';
 
 async function fixture(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'athena-dashboard-'));
@@ -102,6 +103,36 @@ test('active definition edits survive startup alongside existing trees and overr
   assert.equal(workflowDirectory(dir, 'custom-directory'), 'custom-directory');
   assert.equal(trees.read('gtd').nodes.length, 1);
   assert.equal((await dashboard.read()).instructions.workflow, definition.instructions);
+});
+
+test('upgrade only the old bundled GTD definition, then retry an area defer once', async t => {
+  const { dir, directory, trees } = await fixture(t);
+  const file = path.join(directory,'gtd.json');
+  const backup = path.join(dir,'gtd-before-area-parents.json');
+  const legacy = JSON.parse(readFileSync(file,'utf8'));
+  for (const type of ['next-action','waiting-for']) legacy.types[type].parents = [null,'project'];
+  writeFileSync(file,JSON.stringify({...legacy,instructions:'Local rules'}));
+  workflowDirectory(dir);
+  assert.deepEqual(trees.readDefinition('gtd').types['waiting-for'].parents,[null,'project']);
+  const original = JSON.stringify(legacy);
+  writeFileSync(file,original);
+  const owner = gtdOwner({trees,boundary:async()=>'base',importGraph:async()=>({nodes:[
+    {id:'area',type:'area',title:'Sales',parent:null},
+  ]})});
+  await owner.ready();
+  const command = {threadId:'demo',operationId:'legacy-1',project:'Sales',text:'Review the figures'};
+  assert.throws(()=>owner.act('defer',command),/Invalid parent/);
+  workflowDirectory(dir);
+  assert.equal(readFileSync(backup,'utf8'),original);
+  assert.deepEqual(trees.readDefinition('gtd').types['waiting-for'].parents,[null,'area','project']);
+  const receipt = owner.act('defer',command);
+  workflowDirectory(dir);
+  assert.deepEqual(owner.act('defer',command),receipt);
+  assert.deepEqual(owner.actions().actions.map(a=>a.project),['Sales']);
+  writeFileSync(file,original);
+  writeFileSync(backup,'{}');
+  assert.throws(()=>workflowDirectory(dir),/verify/);
+  assert.equal(readFileSync(file,'utf8'),original);
 });
 
 test('the verified Hub owner can view the dashboard without remote tree command access',async t => {
