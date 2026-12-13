@@ -180,3 +180,33 @@ test('a command that cannot spawn never leaves a phantom running process', async
   assert.equal(runner.list()[0].pid,null);
   assert.match(runner.list()[0].error,/ENOENT/);
 });
+
+test('a failed same-owner deploy retries after the previous worker exits', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-deploy-'));
+  const work = path.join(root,'origin');
+  const repo = path.join(root,'clone');
+  const dir = path.join(work,'apps','hermes');
+  mkdirSync(dir,{recursive:true});
+  g(work,'init','-q','-b','main');
+  writeFileSync(path.join(dir,'package.json'),'{}');
+  writeFileSync(path.join(dir,'atlas.json'), JSON.stringify({name:'Hermes',port:await freePort(),
+    local:{start:['node','server.mjs']},transfer:{lifecycle:'http-ipc-v1'}}));
+  const app = path.join(dir,'server.mjs');
+  writeFileSync(app,"process.on('message',()=>process.exit(1));process.send({atlas:'ready'});");
+  g(work,'add','.');
+  g(work,'commit','-qm','initial');
+  g(root,'clone','-q',work,repo);
+  const runner = createRunner({repo,names:['hermes'],dataFor:()=>root,brain:root,
+    logDir:root,stateFile:path.join(root,'timers.json')});
+  t.after(()=>runner.stopAll());
+  await runner.init();
+  assert.ok(await waitFor(()=>runner.list()[0].revision));
+  writeFileSync(app,"process.on('message',()=>process.send({atlas:'drained'},()=>process.disconnect()));process.send({atlas:'ready'});");
+  g(work,'commit','-qam','updated');
+  await assert.rejects(runner.deploy(), /clean drain receipt/);
+  assert.match(runner.status.deploy.error,/restart hermes/);
+  assert.equal(runner.list()[0].pid,null);
+  assert.equal(await runner.deploy(),'deployed');
+  assert.ok(await waitFor(()=>runner.list()[0].revision===g(work,'rev-parse','HEAD')));
+  assert.equal(runner.status.deploy.error,null);
+});
