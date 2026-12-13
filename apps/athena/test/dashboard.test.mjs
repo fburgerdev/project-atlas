@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { request } from 'node:http';
 import path from 'node:path';
 import { waitingServer } from '../lib/http.mjs';
-import { treeStore, workflowDirectory } from '../lib/tree.mjs';
+import { editTree, treeStore, workflowDirectory } from '../lib/tree.mjs';
 import { dashboardService } from '../lib/dashboard.mjs';
 import { gtdOwner } from '../lib/gtd-owner.mjs';
 
@@ -110,6 +110,7 @@ test('upgrade only the old bundled GTD definition, then retry an area defer once
   const file = path.join(directory,'gtd.json');
   const backup = path.join(dir,'gtd-before-area-parents.json');
   const legacy = JSON.parse(readFileSync(file,'utf8'));
+  delete legacy.types['waiting-for'].manualTransitions;
   for (const type of ['next-action','waiting-for']) legacy.types[type].parents = [null,'project'];
   writeFileSync(file,JSON.stringify({...legacy,instructions:'Local rules'}));
   workflowDirectory(dir);
@@ -133,6 +134,47 @@ test('upgrade only the old bundled GTD definition, then retry an area defer once
   writeFileSync(backup,'{}');
   assert.throws(()=>workflowDirectory(dir),/verify/);
   assert.equal(readFileSync(file,'utf8'),original);
+});
+
+test('only a manual correction can reopen a resolved wait and older evidence cannot close it again',async t=>{
+  const { dir,directory,trees,url } = await fixture(t);
+  const file = path.join(directory,'gtd.json');
+  const prior = JSON.parse(readFileSync(file,'utf8'));
+  delete prior.types['waiting-for'].manualTransitions;
+  const backup = path.join(dir,'gtd-before-wait-correction.json');
+  writeFileSync(file,JSON.stringify({...prior,instructions:'Local rules'}));
+  workflowDirectory(dir);
+  assert.equal(trees.readDefinition('gtd').types['waiting-for'].manualTransitions,undefined);
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  workflowDirectory(dir);
+  assert.equal(readFileSync(backup,'utf8'),original);
+  let version = 'one', ts = 1;
+  const owner = gtdOwner({trees,boundary:async()=>'base',
+    importGraph:async()=>({nodes:[{id:'w',title:'Shipment',type:'waiting-for',parent:null}]}),
+    changes:async()=>({cursor:version,records:[{source:'whatsapp',kind:'message',author:'contact',
+      text:'Delivered',id:version,version,ts}]}),
+    assess:async()=>({outcome:'apply',reason:'Delivery',commands:[{op:'transition',id:'w',state:'resolved'}]})});
+  await owner.round();
+  const {nodes,definition,revision,echo} = trees.read('gtd');
+  assert.equal(nodes[0].state,'resolved');
+  const command = {revision,op:'transition',id:'w',state:'waiting',manual:true};
+  assert.throws(()=>editTree(nodes,definition,command),/Invalid state transition/);
+  const response = await fetch(url+'/api/trees/gtd',{method:'POST',
+    headers:{'content-type':'application/json'},body:JSON.stringify(command)});
+  assert.equal(response.status,200);
+  const reopened = trees.read('gtd');
+  assert.deepEqual(reopened.nodes,[{...nodes[0],state:'waiting'}]);
+  assert.deepEqual(reopened.echo.evidence,echo.evidence);
+  assert.ok(reopened.waitReopenedAt.w > 1);
+  assert.throws(()=>trees.apply('gtd',command),/latest revision/);
+  version = 'two';
+  await owner.round();
+  assert.equal(trees.read('gtd').nodes[0].state,'waiting');
+  version = 'three';
+  ts = reopened.waitReopenedAt.w+1;
+  await owner.round();
+  assert.equal(trees.read('gtd').nodes[0].state,'resolved');
 });
 
 test('the verified Hub owner can view the dashboard without remote tree command access',async t => {

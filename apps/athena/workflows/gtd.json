@@ -106,7 +106,8 @@
           "resolved"
         ],
         "resolved": []
-      }
+      },
+      "manualTransitions": {"resolved":["waiting"]}
     }
   }
 }

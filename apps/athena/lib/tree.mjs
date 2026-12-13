@@ -17,7 +17,7 @@ function label(value, field) {
 }
 
 // Commands edit a fresh snapshot. A failed operation never reaches disk.
-export function editTree(nodes, definition, command) {
+export function editTree(nodes, definition, command, {manual = false} = {}) {
   const { op, id } = command;
   const find = key => {
     const node = nodes.find(n => n.id === key);
@@ -49,6 +49,7 @@ export function editTree(nodes, definition, command) {
     // or given a different, explicit pause condition by the user.
     const automatic = node.type === 'project' && node.pausedForAction && node.state === 'paused';
     const allowed = spec.transitions[node.state]?.includes(state) ||
+      (manual && spec.manualTransitions?.[node.state]?.includes(state)) ||
       (automatic && spec.transitions.active?.includes(state));
     requireValue(allowed, 'Invalid state transition');
     if (spec.requiresCondition?.includes(state)) node.condition = label(condition, 'Reactivation condition');
@@ -102,16 +103,20 @@ export function workflowDirectory(dataHome, override) {
   // The first shipped definition allowed actions and waits only at the
   // root or under projects. Some installs later acquired the someday type.
   // Upgrade only those exact defaults, never a customized workflow.
-  const legacy = structuredClone(defaults);
+  const previous = structuredClone(defaults);
+  delete previous.types['waiting-for'].manualTransitions;
+  const legacy = structuredClone(previous);
   if (!Object.hasOwn(active.types,'someday')) delete legacy.types.someday;
   for (const type of ['next-action','waiting-for']) legacy.types[type].parents = [null,'project'];
-  const upgrade = isDeepStrictEqual(active,legacy);
+  const initial = isDeepStrictEqual(active,legacy);
+  const upgrade = initial || isDeepStrictEqual(active,previous);
   if (upgrade) {
-    const backup = path.join(dataHome,'gtd-before-area-parents.json');
+    const backup = path.join(dataHome,initial ? 'gtd-before-area-parents.json' : 'gtd-before-wait-correction.json');
     try { writeFileSync(backup,original,{flag:'wx',mode:0o600,flush:true}); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     if (readFileSync(backup,'utf8') !== original) throw Error('Cannot verify the original GTD workflow backup');
     for (const type of ['next-action','waiting-for']) active.types[type].parents = defaults.types[type].parents;
+    active.types['waiting-for'].manualTransitions = defaults.types['waiting-for'].manualTransitions;
   }
   const missing = Object.keys(defaults.types).filter(type => !Object.hasOwn(active.types,type));
   if (upgrade || missing.length || Object.hasOwn(active.types, 'calendar')) {
@@ -174,9 +179,16 @@ export function treeStore(directory, definitions = bundled) {
     read,
     readDefinition,
     apply(workflow, command) {
-      return transaction(workflow, ({ nodes, revision }, definition) => {
+      return transaction(workflow, (tree, definition) => {
+        const {nodes,revision} = tree;
         if (command?.revision !== revision) throw new CommandError('Read the latest revision before editing', 409);
-        return { id: editTree(nodes, definition, command) };
+        // Only this local, revision-checked command path may manually reopen
+        // a resolved wait. A model-supplied "manual" field grants nothing.
+        const correction = workflow === 'gtd' && command.op === 'transition' && command.state === 'waiting' &&
+          nodes.some(n=>n.id===command.id && n.type==='waiting-for' && n.state==='resolved');
+        const id = editTree(nodes,definition,command,{manual:correction});
+        if (correction) (tree.waitReopenedAt ||= {})[id] = Date.now();
+        return {id};
       });
     },
   };

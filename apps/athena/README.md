@@ -111,6 +111,10 @@ other source catches up. See the [two arrival orders](test/chat-review.test.mjs)
   revision and nodes in sibling order. POST to the same URL with the current revision
   and a command. A stale revision yields HTTP 409. Commands are add, move, rename,
   remove and transition. State rules are defined in the workflow JSON.
+  To correct an incorrect resolution, use a local transition command with
+  the wait's ID, current revision and state "waiting". Only manual tree
+  commands can reopen a resolved GTD wait. The original evidence stays
+  visible and the correction time prevents older evidence closing it again.
 - `GET /api/next-actions` returns available actions with id, text, show and project.
   `POST /api/next-actions/wake` accepts id and threadId. `POST /api/next-actions/defer`
   accepts threadId, text, project and optional operationId. A retry of the same operation
@@ -130,6 +134,9 @@ An unmodified first-release GTD workflow permits actions and waits only at the
 root or under projects. Startup verifies a device-local copy in
 `gtd-before-area-parents.json` before enabling the current area parent for
 both types. This upgrade skips customized and external workflow definitions.
+An exact copy of the subsequent bundled workflow receives the manual wait
+correction rule after verification of a local backup in
+`gtd-before-wait-correction.json`.
 
 Run the service as the user signed in to Codex. Athena checks `ATHENA_CODEX_BIN`,
 `APP_AI_CODEX_BIN`, Hestia's installed Codex CLI and then `codex` on PATH.

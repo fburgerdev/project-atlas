@@ -37,7 +37,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       const rows = tree.nodes.map(n => personRow(n,tree.nodes)).filter(Boolean);
       const observed = Object.fromEntries(rows.map(row => {
         const key = hash(row);
-        return [key,state.observed[key] ?? now()];
+        return [key,Math.max(state.observed[key] ?? now(),tree.waitReopenedAt?.[row.id] ?? 0)];
       }));
       if (tree.hermes.since !== null && JSON.stringify(observed) === JSON.stringify(state.observed)) return;
       state.observed = observed;

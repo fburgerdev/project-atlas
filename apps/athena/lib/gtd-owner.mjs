@@ -49,6 +49,9 @@ function applyCommands(tree, definition, commands, record, request) {
   for (const raw of commands) {
     requireInput(raw && typeof raw === 'object', 'Invalid tree command');
     const command = {...raw};
+    if (command.op === 'transition' && command.state === 'resolved' && tree.waitReopenedAt?.[command.id]) {
+      requireInput(record.ts > tree.waitReopenedAt[command.id],'Evidence predates the manual correction');
+    }
     if (request?.rowId) requireInput(commands.length === 1 && command.id === request.rowId &&
       resolvesWait(tree.nodes, command), 'Answer must address its own wait');
     if (command.parent === '$project') {
