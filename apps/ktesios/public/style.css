@@ -1,1 +1,53 @@
-main{max-width:60rem;margin:auto;padding:clamp(1rem,4vw,3rem)}header,.toolbar,nav,form,.actions,.version{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}header{margin-bottom:2rem}h1,h2,p{margin:.4rem 0}header span,#location,small{color:var(--moon)}#location,.name{overflow-wrap:anywhere}#status{color:var(--amber)}section{margin:2rem 0}h2{margin-right:auto}.row,#bin,#settings{border-top:1px solid var(--line);padding:.8rem 0}.name{font-weight:600}.actions,.version,form,nav{margin:.7rem 0}button,a,summary{cursor:pointer}a{color:var(--sea)}input:not([type=file]){min-width:0;flex:1}nav button{font-size:.9rem}summary{width:fit-content}.version{margin-left:1rem}dialog{max-width:90vw}
+body { margin:0 }
+main { width:min(1100px,100%); margin:auto; padding:0 clamp(16px,5vw,56px) 48px }
+header,.toolbar,nav,form,.actions,.version { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header { padding:22px 0; border-bottom:var(--hairline); font:500 22px var(--serif) }
+header span { margin-right:auto }
+h1 { margin:0; font:500 clamp(28px,4vw,36px)/1.25 var(--serif) }
+.toolbar { margin:36px 0 24px; justify-content:space-between }
+#find { width:min(100%,290px); background:var(--sunken); padding:10px 12px }
+#count, #status, #location, #bin-count, small { color:var(--muted) }
+#count { margin:6px 0 0 }
+#status:not(:empty) { padding:14px; border:var(--hairline); border-radius:var(--radius); color:var(--moon) }
+#location, .name, .version, #status { overflow-wrap:anywhere }
+summary { cursor:pointer; padding:14px 0; color:var(--moon) }
+summary::marker { color:var(--muted) }
+summary span { margin-left:12px; font:12px var(--mono) }
+section { border:var(--hairline); border-radius:var(--radius-panel); overflow:hidden; margin-bottom:22px }
+section:has(#crumbs:empty) { display:none }
+nav { background:var(--panel); padding:12px; gap:4px; color:var(--muted) }
+.ui nav button, .ui .folder button { white-space:normal; overflow-wrap:anywhere; text-align:left; border:none; font-size:14px }
+.ui nav button:last-child { color:var(--text); font-weight:600 }
+.ui nav button:not(:last-child) { color:var(--muted) }
+.row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 16px; padding:16px 22px; border-top:var(--hairline); align-items:center }
+.name { font-weight:600; font-size:15px }
+.row small, .row summary { font-size:12px; color:var(--muted) }
+.row .actions { grid-column:2; grid-row:1 / span 2; font-size:13px }
+.row details { grid-column:1/-1 }
+.row summary { display:list-item; width:fit-content; padding:3px 0 }
+.row summary:hover { color:var(--moon) }
+.version { padding:12px; margin-top:8px; background:var(--rail); border-radius:var(--radius) }
+.version small { margin-right:auto }
+.folder { padding-block:8px }
+.ui .folder button { background:transparent; color:var(--moon); justify-content:flex-start; padding:8px 0; gap:12px; min-width:0 }
+.folder button::before { content:""; display:block; flex:none; width:19px; height:15px; background:var(--sea); clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%) }
+.folder:hover { background:var(--panel) }
+#rows p { margin:0; padding:38px 20px; color:var(--muted); text-align:center }
+#settings, #bin { border-top:var(--hairline) }
+.ui button.remove { border:0; color:var(--soft-red) }
+form { margin:10px 0 }
+form label { flex-basis:100% }
+form input { min-width:0; flex:1 }
+dialog { max-width:90vw }
+:focus-visible { outline:2px solid var(--sea); outline-offset:-2px }
+@media (max-width:640px) {
+  header { gap:6px; font-size:18px; padding:14px 0 }
+  .ui header button { padding:8px }
+  .toolbar { margin:24px 0 16px }
+  #find { width:100% }
+  .row { padding:14px }
+  .row:not(.folder) { grid-template-columns:100% }
+  .row .actions { grid-column:1; grid-row:auto; margin:4px 0; gap:8px }
+  .version { align-items:flex-start; flex-direction:column }
+  #location { display:block; margin-top:6px }
+}

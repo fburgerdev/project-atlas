@@ -23,29 +23,60 @@ function when(ms) {
 const ago = (ms) => { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+function channelOf(item) {
+  if (item.source === 'whatsapp') return 'whatsapp';
+  return item.provider === 'outlook' ? 'outlook' : 'gmail';
+}
+
+function filterMessages() {
+  const term = $('#find').value.trim().toLowerCase();
+  const channel = $('#channel').value;
+  const filtering = !!(term || channel);
+  let count = 0;
+  const scope = tab === 'log' ? '#log' : '#open, #grey, #codes';
+  for (const section of document.querySelectorAll(scope)) {
+    for (const item of section.querySelectorAll('.row, .code, .wait')) {
+      const match = (!channel || item.dataset.channel === channel) &&
+        (!term || item.textContent.toLowerCase().includes(term));
+      item.hidden = !match;
+      if (match) count++;
+    }
+    for (const block of section.querySelectorAll('.list,.waits')) {
+      block.hidden = !block.querySelector(':scope > :not([hidden])');
+      if (block.previousElementSibling?.classList.contains('section-head'))
+        block.previousElementSibling.hidden = block.hidden;
+    }
+    for (const button of section.querySelectorAll('[data-ackall], .empty')) button.hidden = filtering;
+  }
+  $('#matched').hidden = !filtering;
+  $('#matched').textContent = count ? plural(count, 'match', 'matches') : 'No matches in this view.';
+}
+
 function row(i, { log = false } = {}) {
   const cat = state.categories[i.category]?.label || i.category;
-  const wants = !log && (i.replyNeeded || i.category === 'reply');
+  const contextOnly = i.source === 'whatsapp' && i.replyContext !== 'professional';
+  const wants = !log && !contextOnly && (i.replyNeeded || i.category === 'reply');
   const chips = [
-    i.provider === 'outlook' ? '<span class="chip">Outlook · ' + esc(i.mailbox === 'me' ? 'Primary Inbox' : i.mailbox) + '</span>' : '',
-    i.source === 'whatsapp' && !i.unsorted && i.replyContext !== 'professional'
+    i.provider === 'outlook' ? '<span class="chip">Outlook' + (i.mailbox ? ' · ' + esc(i.mailbox === 'me' ? 'Primary Inbox' : i.mailbox) : '') + '</span>' : '',
+    i.source === 'whatsapp' ? '<span class="chip">WhatsApp</span>' : i.provider === 'outlook' ? '' : '<span class="chip">Gmail</span>',
+    contextOnly && !i.unsorted
       ? '<span class="chip" title="No automatic reply draft in Hestia">' + (i.replyContext === 'personal' ? 'Personal' : 'Unclassified') + ' · context only</span>' : '',
-    i.replyNeeded ? (i.handedAt ? '<span class="chip wants" title="Hestia has a thread with a drafted reply">→ Hestia</span>' : '<span class="chip wants">reply needed</span>') : '',
+    !contextOnly && i.replyNeeded ? (i.handedAt ? '<span class="chip wants" title="Hestia has a thread with a drafted reply">→ Hestia</span>' : '<span class="chip wants">reply needed</span>') : '',
     i.answers?.length ? `<span class="chip wants" title="${esc(i.answers.map((a) => `${a.person}: ${a.waitingOn}`).join(' · '))}">answers Waiting For</span>` : '',
     i.mentionsMe ? '<span class="chip">mentions you</span>' : '',
     i.project ? `<span class="chip project">${esc(i.project)}</span>` : '',
-    `<span class="chip">${esc(cat)}</span>`,
+    (contextOnly || i.replyNeeded) && i.category === 'reply' ? '' : `<span class="chip">${esc(cat)}</span>`,
     i.deadline ? `<span class="chip">due ${esc(i.deadline)}</span>` : '',
     i.knownAs?.length && !i.project ? `<span class="chip" title="In your notes">${esc(i.knownAs[0])}</span>` : '',
     i.files?.length ? `<span class="chip">${plural(i.files.length, 'file', 'files')}</span>` : '',
     log ? `<span class="chip done">${i.state === 'acknowledged' ? 'acknowledged' : i.state === 'answered' ? 'answered on the phone' : 'read elsewhere'} · ${when(i.doneAt)}</span>` : '',
   ].join('');
-  return `<div class="row${wants ? ' wants' : ''}" data-id="${esc(i.id)}">
-    <div class="top" data-open><span class="from">${esc(i.fromName)}</span><span class="subject">${esc(i.subject)}</span></div>
+  return `<div class="row${wants ? ' wants' : ''}" data-id="${esc(i.id)}" data-channel="${channelOf(i)}">
+    <button class="top" data-open aria-expanded="${openText.has(i.id)}"><span class="from">${esc(i.fromName)}</span><span class="subject">${esc(i.subject)}</span></button>
     <div class="summary" data-open>${esc(i.summary)}</div>
     ${i.reason ? `<div class="reason">${esc(i.reason)}</div>` : ''}
     <div class="meta">${chips}</div>
-    <div class="side"><span class="when">${when(i.date)}</span>${log ? '' : '<button class="ack" title="Acknowledge">✓</button>'}</div>
+    <div class="side"><span class="when">${when(i.date)}</span>${log ? '' : '<button class="ack" aria-label="Acknowledge" title="Acknowledge">✓</button>'}</div>
     ${openText.has(i.id) ? '<div class="text">Loading…</div>' : ''}
   </div>`;
 }
@@ -55,7 +86,7 @@ async function loadCode(el, id) {
     const { code } = await api(`/api/code/${id}`);
     el.querySelector('.digits').textContent = code || '—';
     el.dataset.code = code;
-    if (code) el.querySelector('button').focus();
+    if (code && document.activeElement === document.body) el.querySelector('button').focus();
   } catch (e) { el.querySelector('.digits').textContent = '—'; toast(e.message); }
 }
 
@@ -65,9 +96,13 @@ function render() {
   const main = state.open.filter((i) => i.category !== 'code' && !i.grey)
     .sort((a, b) => (b.replyNeeded - a.replyNeeded) || (b.important - a.important) || b.date - a.date);
   const grey = state.open.filter((i) => i.category !== 'code' && i.grey);
-  const wants = main.filter((i) => i.replyNeeded).length;
+  const wants = main.filter(i => i.replyNeeded && (i.source !== 'whatsapp' || i.replyContext === 'professional')).length;
 
-  document.querySelectorAll('.rail nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  document.querySelectorAll('.rail nav a').forEach(a => {
+    a.classList.toggle('on', a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
   $('#n-open').textContent = state.open.length || '';
   $('#n-log').textContent = state.log.length || '';
   $('#status').textContent = state.syncing ? 'syncing…' : `synced ${ago(state.lastSync)}${state.spam ? ` · ${state.spam} spam this week` : ''}`;
@@ -102,7 +137,7 @@ function render() {
 
   const shown = [...document.querySelectorAll('.code')].map((e) => e.dataset.id).join();
   if (codes.map((i) => i.id).join() !== shown) {
-    $('#codes').innerHTML = codes.map((i) => `<div class="code" data-id="${esc(i.id)}"><span class="digits">···</span><span class="who"><b>${esc(i.fromName)}</b>${esc(i.subject)}</span><button class="primary">Copy</button></div>`).join('');
+    $('#codes').innerHTML = codes.map((i) => `<div class="code" data-channel="${channelOf(i)}" data-id="${esc(i.id)}"><span class="digits">···</span><span class="who"><b>${esc(i.fromName)}</b>${esc(i.subject)}</span><button class="primary">Copy</button></div>`).join('');
     document.querySelectorAll('.code').forEach((el) => loadCode(el, el.dataset.id));
   }
 
@@ -116,6 +151,7 @@ function render() {
   const waitLine = (e) => `<div class="wait"><span class="chip${e.state === 'open' ? ' wants' : ' done'}">${e.kind === 'answered' ? 'answered' : 'asked'} · ${e.state === 'open' ? 'Hestia files it' : esc(e.result || 'filed')}</span> <b>${esc(e.person)}</b> ${esc(e.waitingOn)}${e.chaseBy ? ` <span class="when">chase by ${esc(e.chaseBy.replace(/\\\*$/, ''))}</span>` : ''}</div>`;
   $('#log').innerHTML = (waits.length ? `<div class="section-head"><p class="label">Waiting For, kept by Hermes</p></div><div class="waits">${waits.map(waitLine).join('')}</div>` : '')
     + (state.log.length ? `<div class="list">${state.log.map((i) => row(i, { log: true })).join('')}</div>` : '<div class="empty">Nothing finished yet.</div>');
+  filterMessages();
   for (const id of openText) fillText(id);
 }
 
@@ -149,6 +185,7 @@ document.addEventListener('click', async (e) => {
   if (t.matches('.ack')) return ack([t.closest('.row').dataset.id]);
   if (t.matches('[data-toggle-grey]')) { showGrey = !showGrey; render(); return; }
   if (t.dataset.ackall) {
+    if ($('#find').value.trim() || $('#channel').value) return;
     const list = t.dataset.ackall === 'grey' ? state.open.filter((i) => i.grey && i.category !== 'code') : state.open.filter((i) => !i.grey && i.category !== 'code');
     return ack(list.map((i) => i.id));
   }
@@ -163,5 +200,8 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+$('#find').oninput = filterMessages;
+$('#channel').onchange = filterMessages;
+$('.rail-foot').open = window.matchMedia('(min-width: 721px)').matches;
 refresh();
 setInterval(refresh, 30_000);

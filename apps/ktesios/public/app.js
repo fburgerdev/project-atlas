@@ -6,7 +6,7 @@ function button(label, fn) {
   b.onclick = () => Promise.resolve().then(fn).catch(report);
   return b;
 }
-function report(error) { el('status').textContent = error.message; }
+function report(error) { el('status').textContent = error.message; if (!state) el('count').textContent = 'Collection unavailable'; }
 async function request(url, options) {
   const r = await fetch(url, options);
   const data = await r.json();
@@ -30,12 +30,21 @@ function download(label, url) {
   link.href = url;
   return link;
 }
-function go(path) { dir = path; render(); }
+function go(path) { dir = path; el('find').value = ''; render(); }
+el('find').oninput = () => { if (state) render(); };
+function size(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
 function row(file, deleted) {
   const wrap = node('div', '', 'row');
   const url = '/files/' + encodeURIComponent(file.id);
   const action = '/api' + url + '/';
-  wrap.append(node('div', deleted ? file.path : file.path.slice(dir.length), 'name'), node('small', 'Revision ' + file.revision));
+  const latest = file.versions.find(v => v.revision === file.revision);
+  const info = ['Revision ' + file.revision];
+  if (latest) info.push(size(latest.size), new Date(latest.at).toLocaleDateString());
+  wrap.append(node('div', deleted ? file.path : file.path.slice(dir.length), 'name'), node('small', info.join(' · ')));
   const actions = node('div', '', 'actions');
   if (deleted) actions.append(button('Restore', () => post(action + 'restore')));
   else {
@@ -45,6 +54,7 @@ function row(file, deleted) {
       el('rename').showModal();
     }), button('Delete', () => post(action + 'trash')));
   }
+  if (!deleted) actions.lastElementChild.className = 'remove';
   wrap.append(actions);
   const history = node('details', '');
   history.append(node('summary', 'Versions (' + file.versions.length + ')'));
@@ -74,19 +84,30 @@ function render() {
     crumbs.append(node('span', '/'), button(part, () => go(next)));
     prefix = next;
   }
-  const visible = live.filter(f => f.path.startsWith(dir));
-  const folders = new Set(visible.map(f => f.path.slice(dir.length)).filter(p => p.includes('/')).map(p => p.split('/')[0]));
+  const term = el('find').value.trim().toLowerCase();
+  const visible = live.filter(f => f.path.startsWith(dir) && f.path.slice(dir.length).toLowerCase().includes(term));
+  el('count').textContent = visible.length.toLocaleString() + (visible.length === 1 ? ' file' : ' files') +
+    (term ? ' found' : ' including subfolders');
+  const folders = new Map();
+  if (!term) for (const file of visible) {
+    const path = file.path.slice(dir.length);
+    if (!path.includes('/')) continue;
+    const name = path.split('/')[0];
+    folders.set(name, (folders.get(name) || 0) + 1);
+  }
   const rows = el('rows');
   rows.replaceChildren();
-  for (const name of [...folders].sort()) {
-    const group = node('div', '', 'row');
-    group.append(button(name + '/', () => go(dir + name + '/')));
+  for (const name of [...folders.keys()].sort()) {
+    const group = node('div', '', 'row folder');
+    const count = folders.get(name);
+    group.append(button(name, () => go(dir + name + '/')), node('small', count + (count === 1 ? ' file' : ' files')));
     rows.append(group);
   }
-  for (const f of visible.filter(f => !f.path.slice(dir.length).includes('/')).sort((a,b) => a.path.localeCompare(b.path))) rows.append(row(f, false));
-  if (!visible.length && available) rows.append(node('p', 'This folder is empty.'));
+  for (const f of visible.filter(f => term || !f.path.slice(dir.length).includes('/')).sort((a,b) => a.path.localeCompare(b.path))) rows.append(row(f, false));
+  if (!visible.length && available) rows.append(node('p', term ? 'No matching files in this folder.' : 'This folder is empty.'));
   const deleted = files.filter(f => f.deleted);
   el('deleted').replaceChildren(...deleted.map(f => row(f, true)));
+  el('bin-count').textContent = deleted.length.toLocaleString();
   el('bin').hidden = !deleted.length;
 }
 el('refresh').onclick = () => post('/api/scan').catch(report);

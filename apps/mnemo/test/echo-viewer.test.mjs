@@ -36,6 +36,18 @@ async function exercise() {
     by('note').querySelector('a').click();
     await until(() => by('note').querySelector('h1')?.textContent === 'First');
     if (by('note').querySelector('img,script, a[href^="javascript"]')) throw Error('unsafe content');
+    const search = term => {
+      by('find').value = term;
+      by('find').dispatchEvent(new Event('input'));
+    };
+    search('cOrE/');
+    if (!by('tree').hidden || by('matches').querySelectorAll('a').length !== 1 ||
+        by('matches').querySelector('a').hash !== '#Core/Note.md') throw Error('folder search failed');
+    search('not-a-match');
+    if (by('matches').querySelector('a')) throw Error('stale search result');
+    search('');
+    if (by('tree').hidden || !by('matches').hidden || by('path').textContent !== 'Core/Note.md')
+      throw Error('clearing search lost the reader position');
     history.back();
     await until(() => by('path').textContent === 'README.md' && by('note').querySelector('a'));
     by('note').querySelector('a').click();
