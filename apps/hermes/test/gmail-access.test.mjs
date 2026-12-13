@@ -17,7 +17,15 @@ import { treeStore } from '../../athena/lib/tree.mjs';
 
 test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under grant changes', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-hermes-auth-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Node runs after hooks in registration order. Shut both servers down
+  // before deleting their store, including on an assertion failure.
+  const listeners = [];
+  t.after(async () => {
+    for (const listener of listeners.reverse()) {
+      if (listener.listening) await new Promise(resolve => listener.close(resolve));
+    }
+    await fs.promises.rm(dir, {recursive:true, force:true, maxRetries:5, retryDelay:100});
+  });
   const connections = path.join(dir, 'connections'), directory = path.join(dir, 'private');
   fs.mkdirSync(connections);
   const connect = refresh_token => fs.writeFileSync(path.join(connections, 'google.json'), JSON.stringify({
@@ -48,7 +56,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     (r, status, body) => r.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))));
   atlas.listen(0, '127.0.0.1');
   await once(atlas, 'listening');
-  t.after(() => new Promise(resolve => atlas.close(resolve)));
+  listeners.push(atlas);
   const env = {
     PORT: '0', HOST: '127.0.0.1', HERMES_KEY: 'transport', HERMES_NO_SYNC: '1',
     HERMES_DATA: path.join(dir, 'data'), HERMES_BRAIN: dir, HERMES_OUTLOOK_CREDENTIAL_DIR: path.join(dir, 'outlook'),
@@ -72,7 +80,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   store.save();
   const { server } = await import('../server.mjs');
   if (!server.listening) await once(server, 'listening');
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  listeners.push(server);
   const ui = { 'x-hermes-ui': '1' };
   const transport = { 'x-hermes-key': 'transport' };
   const key = name => fs.readFileSync(path.join(directory, name + '.key'), 'utf8').trim();
