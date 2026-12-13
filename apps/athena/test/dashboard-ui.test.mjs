@@ -40,6 +40,11 @@ test('headless hierarchy navigation, search, zoom, settings and refresh', {skip:
       const scope = value => {get('scope').value=value; get('scope').dispatchEvent(new Event('change'));};
       scope('paused');
       check(index.size===2 && index.has('area') && index.has('p0'),'paused with parent');
+      get('branch-items').querySelector('button').click();
+      check(get('branch').textContent==='Advocacy' && get('branch-count').textContent==='1','browse paused branch');
+      get('branch-items').querySelector('button').click();
+      check(get('selection').textContent.includes('paused') && get('branch-items').querySelector('[aria-current=true]'),'selected paused project');
+      get('trail').querySelector('button').click();
       scope('all');
       check(index.size===1203 && index.has('meeting') && index.has('complete'),'everything');
       scope('current');

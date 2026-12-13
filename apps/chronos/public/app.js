@@ -4,11 +4,11 @@ import { dayEntries, hierarchy, kindOf, matches, readable, relationLabel, source
 
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-const names = { commitment: 'Commitment', landscape: 'Landscape', task: 'Task', 'follow-up': 'Follow-up', athena: 'Athena', agora: 'Agora' };
+const names = { commitment: 'Confirmed', landscape: 'Tentative', task: 'Task', 'follow-up': 'Follow-up', athena: 'Athena', agora: 'Agora' };
 const mobile = matchMedia('(max-width: 700px)');
 const state = {
   anchor: new Date(), view: mobile.matches ? 'day' : 'week', filters: {}, color: '', chase: false,
-  entries: [], lookups: {}, status: null, busy: false, viewRefreshedAt: null,
+  entries: [], lookups: {}, status: null, busy: false, viewRefreshedAt: null, agenda: false,
 };
 let trees = {};
 const fmt = (date, options) => date.toLocaleDateString('en-GB', options);
@@ -39,6 +39,38 @@ function card(e, caption, position = '') {
     '<span class="entry-meta">' + esc(caption) + '</span><strong>' + esc(title) + '</strong></button>';
 }
 
+function summarize(groups) {
+  const counts = new Map(), seen = new Set();
+  for (const g of groups) {
+    for (const e of [...g.allDay,...g.tasks,...g.timed.map(p=>p.entry)]) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      const key = kindOf(e);
+      counts.set(key,(counts.get(key)||0)+1);
+    }
+  }
+  const legend = $('legend');
+  legend.replaceChildren();
+  for (const kind of ['commitment','task','landscape','follow-up']) {
+    if (!counts.has(kind)) continue;
+    const item = document.createElement('span');
+    if (!state.color) item.className = kind;
+    item.textContent = names[kind] + ' · ' + counts.get(kind);
+    legend.append(item);
+  }
+  if (!seen.size) legend.textContent = 'No dated entries in this view';
+}
+
+function agenda(groups, days) {
+  return groups.map((group,i)=>{
+    const entries = [...group.allDay,...group.tasks,...group.timed.map(p=>p.entry)];
+    entries.sort((a,b)=>Number(b.allDay)-Number(a.allDay) || Date.parse(a.start)-Date.parse(b.start));
+    const day = fmt(days[i],{weekday:'long',day:'numeric',month:'short'});
+    const items = entries.map(e=>card(e, (names[kindOf(e)] || 'Entry') + ' · ' + whenLabel(e))).join('');
+    return '<section><h2>'+esc(day)+'</h2><div>'+(items || '<p>No entries</p>')+'</div></section>';
+  }).join('');
+}
+
 function calendar() {
   const ds = visibleDays(state.anchor, state.view), first = ds[0], last = ds.at(-1), now = new Date();
   const dayView = state.view === 'day';
@@ -48,16 +80,31 @@ function calendar() {
   const entries = state.entries.filter(e => matches(e, trees, state.filters, state.chase));
   const groups = ds.map(d => dayEntries(entries, d));
   const board = $('board');
+  summarize(groups);
+  board.classList.toggle('agenda',state.agenda);
+  $('grid-view').setAttribute('aria-pressed',String(!state.agenda));
+  $('agenda-view').setAttribute('aria-pressed',String(state.agenda));
+  const loose = entries.filter(e => !e.start);
+  $('loose').hidden = !loose.length;
+  $('loose-list').innerHTML = loose.map(e => card(e, (names[kindOf(e)] || 'Entry') + ' · ' + whenLabel(e))).join('');
+  if (state.agenda) {
+    board.innerHTML = agenda(groups,ds);
+    return;
+  }
   board.style.setProperty('--days', ds.length);
   const pieces = groups.flatMap(g => g.timed);
   const begin = pieces.reduce((h, p) => Math.min(h, Math.floor(p.from / 60)), 8);
   const end = pieces.reduce((h, p) => Math.max(h, Math.ceil(p.to / 60)), 19);
-  const heads = ds.map(d => '<div class="day-head' + (ymd(d) === ymd(now) ? ' current' : '') + '">' +
-    fmt(d, { weekday: 'short' }) + ' <b>' + d.getDate() + '</b></div>').join('');
+  const heads = ds.map((d,i) => {
+    const tag = dayView ? 'div' : 'button';
+    const action = dayView ? '' : ' data-day="'+i+'" aria-label="Show '+fmt(d,{weekday:'long',day:'numeric',month:'long'})+'"';
+    return '<'+tag+action+' class="day-head'+(ymd(d)===ymd(now)?' current':'')+'">'+
+      fmt(d,{weekday:'short'})+' <b>'+d.getDate()+'</b></'+tag+'>';
+  }).join('');
   const lane = (label, key, caption) => '<div class="row"><div class="axis lane">' + label + '</div>' +
     groups.map(g => '<div class="cell">' + g[key].map(e => card(e, caption(e))).join('') + '</div>').join('') + '</div>';
-  const allDay = lane('All day', 'allDay', e => names[kindOf(e)]);
-  const tasks = lane('Tasks', 'tasks', e => relationLabel(e) + (e.allDay ? '' : ' ' + hm(new Date(e.start))));
+  const allDay = groups.some(g=>g.allDay.length) ? lane('All day', 'allDay', e => names[kindOf(e)]) : '';
+  const tasks = groups.some(g=>g.tasks.length) ? lane('Tasks', 'tasks', e => relationLabel(e) + (e.allDay ? '' : ' ' + hm(new Date(e.start)))) : '';
   const hours = Array.from({ length: end - begin }, (_, i) => '<div>' + pad(begin + i) + ':00</div>').join('');
   const timeline = groups.map((g, i) => {
     // Reserve room for a readable title and a pointer target even for a five-minute call.
@@ -68,7 +115,7 @@ function calendar() {
     })).map(p => {
       const width = 100 / p.cols;
       const style = 'top:calc(' + ((p.from / 60) - begin) + ' * var(--hour));height:calc(' + ((p.to - p.from) / 60) + ' * var(--hour));left:' + (p.col * width) + '%;width:' + width + '%';
-      const caption = (kindOf(p.entry) === 'landscape' ? 'Landscape · ' : '') + (p.from === 0 && ymd(new Date(p.entry.start)) !== ymd(ds[i]) ? 'Continues' : hm(new Date(p.entry.start)));
+      const caption = (kindOf(p.entry) === 'landscape' ? 'Tentative · ' : '') + (p.from === 0 && ymd(new Date(p.entry.start)) !== ymd(ds[i]) ? 'Continues' : hm(new Date(p.entry.start)));
       return card(p.entry, caption, style + (p.short ? ';--meta-display:none' : ''));
     }).join('');
     const clock = now.getHours() + now.getMinutes() / 60;
@@ -78,9 +125,6 @@ function calendar() {
   }).join('');
   board.innerHTML = '<div class="row heads"><div class="axis">Local</div>' + heads + '</div>' + allDay + tasks +
     '<div class="row timeline"><div class="axis hours">' + hours + '</div>' + timeline + '</div>';
-  const loose = entries.filter(e => !e.start);
-  $('loose').hidden = !loose.length;
-  $('loose-list').innerHTML = loose.map(e => card(e, (names[kindOf(e)] || 'Entry') + ' · ' + whenLabel(e))).join('');
 }
 
 function details(id) {
@@ -231,6 +275,15 @@ $('calendar').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.entry) { opener = button; return details(button.dataset.entry); }
+  if (button.dataset.day != null) {
+    state.anchor = visibleDays(state.anchor,state.view)[Number(button.dataset.day)];
+    location.hash = 'day';
+    return;
+  }
+  if (button.id === 'agenda-view' || button.id === 'grid-view') {
+    state.agenda = button.id === 'agenda-view';
+    return calendar();
+  }
   if (button.id === 'today') state.anchor = new Date();
   else if (['prev', 'next'].includes(button.id)) state.anchor = addDaysLocal(state.anchor, (button.id === 'next' ? 1 : -1) * (state.view === 'week' ? 7 : 1));
   else return;

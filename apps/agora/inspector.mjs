@@ -2,6 +2,7 @@ export const catalog = {
   app: 'agora',
   nodes: [
     {id:'agora',title:'Agora'}, {id:'atlas',title:'Atlas'}, {id:'chronos',title:'Chronos'},
+    {id:'operator',title:'Local operator'},
   ],
   operations: [
     {id:'health',from:'atlas',to:'agora',method:'GET',route:'/api/health',title:'Check availability',
@@ -9,6 +10,8 @@ export const catalog = {
       responsePolicy:{ok:'boolean',app:{enum:['agora']}}},
     {id:'hierarchy',from:'chronos',to:'agora',method:'GET',route:'/api/hierarchy',title:'Read people and groups',
       description:'Chronos reads the local hierarchy to match calendar participants to people and groups.',responseFields:['nodes','error']},
+    {id:'directory',from:'operator',to:'agora',method:'GET',route:'/api/directory',title:'Browse the directory',
+      description:'The local page lists indexed names and group relationships without reading contact notes.',responseFields:['nodes','error']},
   ],
 };
 

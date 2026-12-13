@@ -11,7 +11,9 @@ button,summary { cursor: pointer }
 button:hover { border-color: var(--muted) }
 :focus-visible { outline: 3px solid var(--sea); outline-offset: 2px }
 button:disabled { opacity: .5; cursor: default }
-#refresh { margin-left: auto }
+header [data-view-switch] { margin-left:auto; display:flex }
+header nav.utility-view-switch { margin:0 }
+header { flex-wrap:wrap }
 main { max-width: 1540px; margin: auto; padding-block: 24px 48px }
 #status,small,label { color: var(--muted); font-size: .85rem }
 #status[data-error=true] { color: var(--soft-red) }
@@ -21,7 +23,7 @@ input { width: min(18rem,100%); font-size: 1rem }
 #trail { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 14px 0 }
 #trail button { border: 0; background: transparent; padding: 4px; font-size: .9rem }
 #trail button:last-child { color: var(--amber) }
-#viewport { overflow: hidden; position: relative; height: clamp(330px,58vh,680px); border: var(--hairline); border-radius: var(--radius-panel); background: radial-gradient(circle,var(--line) 1px, transparent 1px) 0 0/24px 24px,var(--sunken); touch-action: none; cursor: grab }
+#viewport { overflow: hidden; position: relative; height: var(--map-height); background:var(--sunken); touch-action: none; cursor: grab }
 #viewport:active { cursor: grabbing }
 .controls { margin: 8px 0 22px; justify-content: space-between }
 #graph { display:block; width:100%; height:100% }
@@ -35,7 +37,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .95rem/1.6 var(--san
 ul { padding-left: 1.4rem }
 a { color: var(--sea) }
 @media(max-width:600px) { label,input,select { width: 100% } #viewport { height: 54svh; min-height: 340px } }
-#sync { border-left: 3px solid var(--sea); padding: 6px 14px; margin-bottom: 20px; font-size: .9rem; background: var(--rail); overflow-wrap: anywhere }
+#sync { border:var(--hairline); border-radius:var(--radius-panel); padding: 12px 16px; margin-bottom: 20px; font-size: .9rem; background: var(--rail); overflow-wrap: anywhere }
 #sync[data-error=true] { border-color: var(--soft-red) }
 #checks { display: flex; flex-wrap: wrap; gap: 2px 24px }
 #latest, #selection { color: var(--muted); font-size: .88rem; overflow-wrap: anywhere }
@@ -43,3 +45,33 @@ a { color: var(--sea) }
 #changes { overflow-wrap: anywhere }
 select { min-width: 0; max-width: 100% }
 .toolbar > div { margin-right: auto }
+.workspace { --map-height:clamp(330px,55vh,650px); display:grid; grid-template-columns:clamp(235px,24%,320px) minmax(0,1fr); margin-bottom:26px; border:var(--hairline); border-radius:var(--radius-panel); overflow:hidden; background:var(--panel) }
+#outline { min-width:0; border-right:var(--hairline); display:flex; flex-direction:column; height:calc(var(--map-height) + 60px) }
+.branch-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:var(--hairline) }
+#branch { margin:0; overflow-wrap:anywhere; font-size:1.04rem; max-height:5em; overflow:auto }
+#branch-count { color:var(--muted); font:500 .83rem var(--mono) }
+#branch-items { position:relative; overflow:auto; padding:6px; flex:1 }
+#branch-items button { display:block; text-align:left; width:100%; overflow-wrap:anywhere; background:transparent; font-size:.94rem; border:0; padding:10px 12px 10px 28px; position:relative }
+#branch-items button::before { content:''; position:absolute; width:8px; height:8px; top:18px; left:9px; border-radius:50%; background:var(--moon) }
+#branch-items .parent::before { background:var(--sea) }
+#branch-items .paused::before { background:var(--lilac) }
+#branch-items button[aria-current]::before { background:var(--amber) }
+#branch-items button:hover,#branch-items button[aria-current] { background:var(--raised) }
+#branch-items small { display:block; margin-top:3px; font:500 .72rem/1.5 var(--mono); color:var(--muted) }
+#viewport:focus-visible { outline-offset:-3px }
+#empty { position:absolute; top:45%; left:0; width:100%; text-align:center; color:var(--muted) }
+.controls { border-top:var(--hairline); padding:10px 14px; margin:0 }
+#trail button { overflow-wrap:anywhere; text-align:left }
+#latest:not(:empty) { margin-top:6px }
+#checks { font:500 .8rem/1.6 var(--mono) }
+#status:not(:empty) { margin-bottom:12px }
+@media(max-width:800px) {
+  .workspace { grid-template-columns:minmax(0,1fr) }
+  #outline { height:auto; border-right:0; border-top:var(--hairline); order:1 }
+  #branch-items { max-height:250px; flex:auto }
+  #viewport { height:42svh; min-height:285px }
+}
+@media(max-width:510px) {
+  header [data-view-switch] { order:1; width:100% }
+  #refresh { margin-left:auto }
+}
