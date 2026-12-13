@@ -1,3 +1,4 @@
+import {rule,instances,googleRule} from './series.mjs';
 import {hash,chaseSchedule} from './calendar.mjs';
 import {ownedStore,googleId} from './owned-store.mjs';
 import {routeEvents,version} from './owners.mjs';
@@ -8,7 +9,7 @@ const fail=(status,message)=>Object.assign(Error(message),{status});
 const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin'});
 const permitted=e=>!!e?.start && !!e.end && !e.readOnly && !e.id.startsWith('chase-') &&
   ['landscape','commitment','task'].includes(e.kind) && !['waiting-for','chase'].includes(e.type);
-const upcoming=(e,now)=>e.allDay ? e.start>=day.format(now) : Date.parse(e.start)>=now.getTime();
+const upcoming=(e,now)=>e.recurrence ? instances(e,now).future.length>0 : e.allDay ? e.start>=day.format(now) : Date.parse(e.start)>=now.getTime();
 const reviewKey=e=>version([e.id,e.title,e.project,e.when,e.start,e.notes,e.suggestion]);
 const requestHash=req=>hash(JSON.stringify(req,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
@@ -24,7 +25,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
   }
   async function entries(state,chase,filters) {
     const sources=await lookups();
-    const rows=state.entries.map(e=>({...e,owner:e.assignments?.athena?'athena':'chronos',
+    const rows=state.entries.map(e=>({...e,...(e.recurrence && !e.closedSeries && instances(e,now()).future[0]),owner:e.assignments?.athena?'athena':'chronos',
       ...(e.ownership==='review' && {reviewKey:reviewKey(e)})}));
     if (chase) for (const n of sources.athena?.nodes || []) {
       const when=n.details?.chaseBy;
@@ -35,8 +36,9 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     return assignEntries(rows,sources,filters);
   }
   function queue(s,e,request={}) {
-    if (!permitted(e) || !upcoming(e,now()) || s.conflicts[e.id]) return;
+    if (!permitted(e) || !(upcoming(e,now()) || e.closedSeries && s.bases[e.id]) || s.conflicts[e.id]) return;
     const prev=s.bases[e.id],value={...projection(e),tentative:e.kind==='landscape'};
+    if(e.recurrence || prev?.value.recurrence?.length) value.recurrence=googleRule(e);
     if ((prev && prev.google!==googleId(e.id)) || (e.source?.google && e.source.google!==googleId(e.id))) return;
     if (prev && version(prev.value)===version(value)) return;
     s.pending[e.id]={value,google:googleId(e.id),create:!prev,
@@ -52,7 +54,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     for (const [id,job] of Object.entries(s.pending)) {
       if (only && id!==only || s.conflicts[id]) continue;
       const e=state.entries.find(row=>row.id===id);
-      if (job.value && (!permitted(e) || !upcoming(e,now()))) {
+      if (job.value && (!permitted(e) || !upcoming(e,now()) && !e.closedSeries)) {
         if (job.guests?.length || job.meet) s.conflicts[id]={id,fields:['delivery'],local:e,request:{op:'create'}};
         else delete s.pending[id];
         continue;
@@ -149,7 +151,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
   async function mutate(state,req) {
     if (!valid(req?.requestId) || !['create','update','delete','resolve'].includes(req.op)) throw fail(400,'Invalid calendar request');
     const s=state.sync;
-    const id=req.id || (req.op==='create' && 'entry-'+hash(req.requestId).slice(0,32));
+    let id=req.id || (req.op==='create' && 'entry-'+hash(req.requestId).slice(0,32));
     if (!valid(id) || id.startsWith('chase-')) throw fail(404,'Entry unavailable');
     const done=s.done[req.requestId];
     if (done) {
@@ -157,7 +159,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       return {id:done.id,queued:!!s.pending[done.id],conflict:s.conflicts[done.id],replayed:true};
     }
     const fingerprint=requestHash(req);
-    const old=state.entries.find(e=>e.id===id);
+    let old=state.entries.find(e=>e.id===id);
     if (req.op==='resolve') {
       const conflict=s.conflicts[id];
       if (!conflict || req.expectedConflictHash && req.expectedConflictHash!==hash(JSON.stringify(conflict))) throw fail(409,'Conflict changed');
@@ -171,11 +173,40 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     if (req.op==='create'?old:!old) throw fail(old?409:404,'Entry unavailable');
     if (req.guests!==undefined && (!Array.isArray(req.guests) || req.guests.length>20 ||
         req.guests.some(g=>typeof g!=='string' || !/^\S+@\S+\.\S+$/.test(g)))) throw fail(400,'Invalid invite list');
-    const next=desired(old,req,id);
+    if (old?.closedSeries) throw fail(409,'This series version has ended');
+    let next=desired(old,req,id);
+    if(next?.recurrence) {
+      next.recurrence=rule(next);
+      next.seriesId=old?.seriesId || id;
+    }
+    const change=old?.recurrence && (!next || next.start!==old.start || next.end!==old.end ||
+      JSON.stringify(rule(old))!==JSON.stringify(next.recurrence));
+    let closed;
+    if(change) {
+      const {previous}=instances(old,now());
+      if(previous) {
+        const last=old.allDay?previous.start:day.format(Date.parse(previous.start));
+        if(next && (!req.changes?.start || (next.allDay?next.start:day.format(Date.parse(next.start)))<=last))
+          throw fail(400,'Date the new version after the last occurrence');
+        closed={...old,closedSeries:true,lastOccurrence:last,recurrence:{...rule(old),until:last}};
+        state.entries[state.entries.indexOf(old)]=closed;
+        delete s.pending[id];
+        queue(s,closed);
+        if(next) {
+          id='entry-'+hash('successor:'+req.requestId).slice(0,32);
+          if(state.entries.some(e=>e.id===id)) throw fail(409,'Duplicate series successor');
+          next={...next,id,seriesId:old.seriesId || old.id};
+          delete next.source;
+          delete next.link;
+          delete next.meet;
+          old=undefined;
+        }
+      }
+    }
     if ((req.guests?.length || req.meet) && (req.op!=='create' || req.google!==true || !permitted(next) || !upcoming(next,now())))
       throw fail(400,'Invitations require an explicit new dated Google event');
     if (req.google && next && !next.start) throw fail(400,'Google requires an exact date');
-    delete s.pending[id];
+    if(!closed || next) delete s.pending[id];
     if (next) {
       if (Object.hasOwn(req.changes?.assignments || {},'athena')) next.ownership=next.assignments.athena?'manual':'private';
       else if (Object.hasOwn(req.changes || {},'project') && next.project!==old?.project) {
@@ -185,20 +216,21 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       const a=(await lookups()).athena;
       if (next.assignments?.athena) {
         const ids=[next.assignments.athena].flat();
-        if (!peer || !a?.enabled || a.error || ids.some(id=>!a.nodes.some(n=>n.id===id)))
+        if (ids.length!==1 || !peer || !a?.enabled || a.error || ids.some(id=>!a.nodes.some(n=>n.id===id)))
           throw fail(409,'Verify the Athena attachment before saving');
       }
       if (peer && a?.enabled && !a.error) routeEvents([next],a.nodes);
       if (old) state.entries[state.entries.indexOf(old)]=next;
       else state.entries.push(next);
       queue(s,next,req);
-    } else {
+    } else if(!closed) {
       state.entries.splice(state.entries.indexOf(old),1);
       if (s.bases[id]?.google===googleId(id) && upcoming(old,now()))
         s.pending[id]={google:googleId(id),create:false,value:null};
     }
     s.done[req.requestId]={id,fingerprint};
     await store.commit(state);
+    if(closed && next) await publish(state,closed.id);
     await publish(state,id);
     return {id,entry:next,queued:!!s.pending[id],pending:Object.keys(s.pending).length,conflict:s.conflicts[id]};
   }

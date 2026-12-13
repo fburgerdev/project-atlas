@@ -3381,6 +3381,7 @@ function openSettings(tab = S.settingsTab) {
   if (tab === 'general') return fillGeneral(els.settingsBody);
   if (tab === 'queue') return fillQueue(els.settingsBody, token);
   if (tab === 'keys') return fillKeys(els.settingsBody);
+  if (tab === 'review') return fillReview(els.settingsBody, token);
   if (tab === 'stats') return fillStats(els.settingsBody, token);
   if (tab === 'layout') return fillLayout(els.settingsBody);
   if (tab === 'system') return fillSystem(els.settingsBody, token);
@@ -5427,3 +5428,56 @@ if (['localhost', '127.0.0.1'].includes(location.hostname)) {
 }
 
 boot();
+
+// Both owners recheck the selected identities on submit. No row starts selected.
+function fillReview(body,token) {
+  body.append(h('h3',{class:'window-head'},'Review suggestions'),
+    h('p',{class:'panel-note'},'Select related items and apply one decision to the group. Everything else stays open.'));
+  for(const kind of ['calendar','contacts']) {
+    const section=h('section',{class:'organize-batch'});
+    body.append(section);
+    const heading=kind==='calendar'?'Calendar assignments':'Suggested contacts';
+    async function refresh() {
+      const url='/api/organize/'+kind;
+      section.replaceChildren(h('h4',{},heading),h('p',{class:'panel-note'},'Checking…'));
+      let result;
+      try {result=await api('GET',url);}
+      catch(error) {
+        section.replaceChildren(h('h4',{},heading),h('p',{class:'panel-note is-error'},error.message),
+          h('button',{class:'btn',onclick:refresh},'Retry'));
+        return;
+      }
+      if(token!==settingsToken) return;
+      const {rows,targets=[]}=result;
+      section.replaceChildren(h('h4',{},heading+' · '+(result.total??rows.length)));
+      if(!rows.length) {section.append(h('p',{class:'panel-note'},'Nothing to review.'));return;}
+      const list=h('div',{class:'organize-list'});
+      const selected=new Set();
+      const options=kind==='calendar'?[['private','Personal calendar'],...targets.map(t=>[t.id,t.title])]:
+        [['personal','Add as personal'],['work','Add as work'],['later','Suggest again in 30 days']];
+      const pick=h('select',{class:'select','aria-label':heading+' decision',onchange:changed},
+        h('option',{value:''},'Choose a decision…'),options.map(([value,name])=>h('option',{value},name)));
+      const apply=h('button',{class:'btn',disabled:true,onclick:async()=>{
+        apply.disabled=true;
+        try {
+          await api('POST',url,{ids:[...selected],decision:pick.value});
+          await refresh();
+        } catch(error) {toast(error.message);await refresh();}
+      }},'Apply');
+      function changed() {
+        apply.textContent='Apply to '+selected.size;
+        apply.disabled=!pick.value || !selected.size || selected.size>50;
+      }
+      for(const row of rows) {
+        const target=targets.find(t=>t.id===row.suggestion);
+        const info=kind==='calendar'?[row.start,target && 'Suggested '+target.title]:[row.identity,row.count+' messages'];
+        list.append(h('label',{},h('input',{type:'checkbox',onchange:e=>{
+          if(e.target.checked) selected.add(row.id); else selected.delete(row.id);
+          changed();
+        }}),h('span',{},row.title,h('small',{},info.filter(Boolean).join(' · ')))));
+      }
+      section.append(list,h('div',{class:'organize-controls'},pick,apply));
+    }
+    refresh();
+  }
+}

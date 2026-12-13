@@ -1,0 +1,35 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {treeStore} from '../lib/tree.mjs';
+import {workCalendar} from '../lib/calendar.mjs';
+import {ownerRecords} from '../lib/record-store.mjs';
+
+test('paired tree, calendar and restart use the same project files and protect manual edits',t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'record-tree-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const home=path.join(root,'paired-apps/athena');
+  const dir=path.join(home,'trees');
+  fs.mkdirSync(dir,{recursive:true});
+  const trees=treeStore(dir);
+  const add=(type,title,parent)=>trees.apply('gtd',{op:'add',type,title,parent,revision:trees.read('gtd').revision}).id;
+  const area=add('area','Design'),project=add('project','Trial',area);
+  add('next-action','Draft',project);
+  const cal=workCalendar(home,trees);
+  cal.save({expected:cal.read().version,entries:[{id:'e',title:'Review',start:'2027-01-02',assignments:{athena:project}}]});
+  const folder='GTD/Unordered/Design/';
+  const record=path.join(dir,folder,'Trial/Draft.action');
+  assert.equal(JSON.parse(fs.readFileSync(record)).parent,project);
+  trees.apply('gtd',{op:'rename',title:'Revised',id:project,revision:3});
+  assert.equal(fs.existsSync(record),false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,folder,'Revised/2027-01-02 Review.calendar'))).id,'e');
+  assert.equal(treeStore(dir).read('gtd').nodes.length,3);
+  const other=path.join(root,'destination/paired-apps/athena');
+  fs.mkdirSync(path.join(other,'trees'),{recursive:true});
+  for (const f of ['trees/gtd.json','calendar.json']) fs.copyFileSync(path.join(home,f),path.join(other,f));
+  assert.deepEqual(ownerRecords(other,'athena'),ownerRecords(home,'athena'));
+  fs.writeFileSync(path.join(dir,folder,'Revised/Draft.action'),'{}');
+  assert.throws(()=>treeStore(dir).read('gtd'),/changed or missing/i);
+});

@@ -168,9 +168,11 @@ export function directory(dir, brain, store, chats) {
       try { imported = await peopleHierarchy(brain,true); }
       catch (error) {
         if (error.code !== 'ENOENT') throw error;
-        return reconcileContacts([], Object.values(store.data.items), chats.data);
+        imported=[];
       }
     }
+    for(const contact of Object.values(store.data.approvedContacts || {}))
+      if(!imported.some(person=>person.id===contact.id)) imported.push(contact);
     const corrections = JSON.parse(await fs.readFile(changes,'utf8').catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return '{}';

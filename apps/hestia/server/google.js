@@ -566,13 +566,15 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
 
 async function chronosTools(z, guarded, context = {}) {
   const changes = z.object({
+    recurrence:z.object({frequency:z.enum(['daily','weekly','monthly','yearly']),interval:z.number().int().optional(),
+      until:z.string().optional(),except:z.array(z.string()).optional()}).nullable().optional(),
     title: z.string().optional(), start: z.string().optional(), end: z.string().optional(), allDay: z.boolean().optional(),
     when: z.string().optional(), kind: z.enum(['task', 'commitment', 'landscape']).optional(),
     relation: z.enum(['on', 'by', 'from']).optional(), project: z.string().optional(), location: z.string().optional(), notes: z.string().optional(),
   });
   const tools = [
     defineTool('calendar_entries', 'Read canonical calendar rows, including tasks and flexible dates. Use their Chronos id to update or delete.', {}, guarded(chronos.entries)),
-    defineTool('calendar_file', 'File an authorized calendar row, update its changed fields or delete a specific confirmed row. Upcoming events, including tentative ones, publish to Google automatically. Use calendar_create only for explicitly approved invitations or Meet. Never file follow-up reminders. Check calendar_entries first to avoid filing a date twice.',
+    defineTool('calendar_file', 'For a series use recurrence with a frequency, optional interval, until and except dates in YYYY-MM-DD. When replacing an existing rule include the first new start and end. File an authorized calendar row, update its changed fields or delete a specific confirmed row. Upcoming events, including tentative ones, publish to Google automatically. Use calendar_create only for explicitly approved invitations or Meet. Never file follow-up reminders. Check calendar_entries first to avoid filing a date twice.',
       { op: z.enum(['create', 'update', 'delete']), id: z.string().optional(), changes: changes.optional(),
         source: z.string().describe('Stable source message id or thread and decision date for this request') },
       guarded(async ({ source, op, id, changes: edits }) => {

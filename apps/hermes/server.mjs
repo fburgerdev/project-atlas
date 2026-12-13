@@ -1,3 +1,4 @@
+import {suggestedContacts,decideContacts} from './lib/contact-review.mjs';
 import {importPage,progress} from './lib/correspondence.mjs';
 import { supervise } from '../atlas/client/supervise.mjs';
 // Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
@@ -255,6 +256,19 @@ export const server = http.createServer(async (req, res) => {
         res.setHeader('X-Atlas-Gmail-Read', account ? 'allowed' : 'denied');
         return { allowed: Boolean(account), account: account || null };
       };
+      if (p === '/api/mail/contact-review') {
+        if (!['GET','POST'].includes(req.method) || athenaKey!==undefined) throw denied();
+        await check(scope);
+        const input=req.method==='POST'?await readJson(req):null;
+        await contacts();
+        const {imported}=JSON.parse(await readFile(path.join(DATA,'contacts.json'),'utf8'));
+        await check(scope);
+        const rows=suggestedContacts(store.data,chats.data,imported,scope.account);
+        if(req.method==='GET') return send(res,200,{rows:rows.slice(0,50),total:rows.length});
+        try {decideContacts(store,rows,input);} catch {return send(res,409,{error:'Reload the contact suggestions.'});}
+        await contacts();
+        return send(res,200,{ok:true});
+      }
       if (p === '/api/mail/evidence') {
         if (req.method !== 'GET') return send(res, 405, { error: 'GET required' });
         return send(res, 200, await readEvidence(q, {

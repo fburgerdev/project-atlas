@@ -158,3 +158,11 @@ On paired devices only state actually present in the director's checkpoint is re
 The compatibility release does not purge old stores, expire unconfirmed contacts or automate file deletion. Verify the permanent backups and check outstanding ambiguous links before removing a legacy store.
 
 Echo moves explicitly referenced GTD notes into `Knowledge/Trees/GTD/` and adds links in both directions between those notes and the corresponding productivity folders. Unlinked knowledge stays at its current relative path. A missing relative source is labelled unavailable. Guide-only trees use the same discovery rules in Athena and Echo.
+
+### Paired owner rollout
+
+In a paired runtime Athena and Chronos open indexed individual records. Their System indexes preserve ordering, processing metadata and items outside the active view. The complete JSON envelope remains the recovery and encrypted handover representation. A received envelope changes the expected generation. The app verifies the reconstructed payload before publishing its index and checks the previous hash before retiring any managed record. A conflicting direct edit requires recovery. Use the owning app for mutations. Unpaired apps sharing a Git checkout retain the original reader to avoid two writers managing the same folders.
+
+Chronos accepts daily, weekly, monthly and yearly recurrence with an interval, an inclusive end date and excluded dates. Berlin local times survive daylight saving changes. Echo shows the next or ongoing occurrence. A dated replacement after an occurrence closes the old rule and keeps its last actual date and series ID. A new Google entry requires its own identity. Guest invitations are never inferred from an old series.
+
+**Hestia → Settings → Review** groups open calendar assignments and contact proposals. Choose related rows and make a single decision. Chronos verifies calendar review keys and Athena targets. Hermes requires the authorized Gmail account for the combined contact list, keeps the correspondence in place and can suggest a deferred identity again after 30 days.

@@ -135,3 +135,28 @@ test('tentative Google copy remains available and missing invitation receipt blo
   assert.equal((await open().mutate(req)).conflict.fields[0],'delivery');
   assert.equal(attempts,1);
 });
+
+test('series retain the last real occurrence when revised and never replay a request',async t=>{
+  const {open,calls}=await fixture(t);
+  const service=open();
+  const first=await service.mutate({op:'create',requestId:'A',changes:{...dated,start:'2026-11-30',end:'2026-12-01',
+    recurrence:{frequency:'weekly',except:['2026-12-07']}}});
+  assert.equal((await service.entries())[0].start,'2026-12-14');
+  const req={op:'update',requestId:'B',id:first.id,changes:{start:'2026-12-15',end:'2026-12-16',recurrence:{frequency:'monthly'}}};
+  const next=await service.mutate(req);
+  assert.notEqual(first.id,next.id);
+  assert.equal(next.entry.seriesId,first.id);
+  assert.equal((await open().mutate(req)).id,next.id);
+  const past=(await service.entries()).find(e=>e.id===first.id);
+  assert.equal(past.lastOccurrence,'2026-11-30');
+  assert.match(calls[1][1].recurrence[0],/UNTIL=20261130/);
+  assert.equal(calls.length,3);
+});
+
+test('Berlin wall times cross the clock change, skip exceptions and invalid month days',async()=>{
+  const {instances}=await import('../lib/series.mjs');
+  const event={start:'2026-03-22T09:00:00+01:00',end:'2026-03-22T10:00:00+01:00',recurrence:{frequency:'weekly'}};
+  assert.equal(instances(event,Date.parse('2026-03-24')).future[0].start,'2026-03-29T07:00:00.000Z');
+  const monthly={allDay:true,start:'2026-01-31',end:'2026-02-01',recurrence:{frequency:'monthly'}};
+  assert.equal(instances(monthly,Date.parse('2026-02-04')).future[0].start,'2026-03-31');
+});

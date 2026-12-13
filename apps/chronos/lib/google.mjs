@@ -90,13 +90,15 @@ export function googleProvider(fetchFn = fetch, token = () => accessToken('googl
       if (!patch) return call(target, 'DELETE', null, etag);
       const body = create ? { id, colorId: '6' } : {};
       for (const [key, value] of Object.entries(patch)) {
-        if (key==='tentative') {
+        if (key==='recurrence') body.recurrence=value;
+        else if (key==='tentative') {
           body.status=value?'tentative':'confirmed';
           body.transparency=value?'transparent':'opaque';
         } else if (key === 'schedule') {
           const field = value.allDay ? 'date' : 'dateTime';
           body.start = { [field]: value.start };
           body.end = { [field]: value.end };
+          if (!value.allDay && patch.recurrence?.length) body.start.timeZone=body.end.timeZone='Europe/Berlin';
         } else body[{ title: 'summary', location: 'location', notes: 'description' }[key]] = value;
       }
       const query = new URLSearchParams();

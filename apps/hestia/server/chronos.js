@@ -116,3 +116,12 @@ export async function drain(onRejected) {
   }
 }
 export const filingPrompt = 'Calendar.md is managed by Chronos. For confirmed calendar rows and dates fixed in mail, read calendar_entries first, match existing entries and use calendar_file for additions, changes or deletions. Skip requests already filed. Use the original mail/message id as source. Never edit Calendar.md directly. Chronos coordinates private and Athena events. Upcoming confirmed and tentative events publish to Google. Never file chases or waits as events. Report queued work accurately.';
+
+export const assignBatch=body=>call('/api/assign',{method:'POST',body,trusted:true});
+export async function assignmentReview() {
+  const [rows,lookups]=await Promise.all([entries(),call('/api/lookups')]);
+  const targets=(lookups.athena?.nodes || []).filter(n=>!n.archived && ['area','project'].includes(n.type))
+    .map(({id,title})=>({id,title}));
+  return {targets,rows:rows.filter(r=>r.reviewKey).map(({reviewKey,title,start,when,suggestion})=>
+    ({id:reviewKey,title,start:start || when,suggestion}))};
+}

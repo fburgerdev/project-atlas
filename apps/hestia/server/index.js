@@ -1,3 +1,4 @@
+import {contactReview} from './hermes.js';
 import { atlasControl } from './atlas-control.js';
 import * as gtd from './gtd.js';
 // The local server: serves the interface and the API it talks to.
@@ -826,6 +827,24 @@ app.post('/api/events/:id/open', (req, res) => {
 });
 app.post('/api/next-actions/wake', async (req, res) => {
   try { res.json({ thread: await nextActions.wake({ id: req.body?.id, project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
+});
+app.get('/api/organize/:kind',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try {
+    if(req.params.kind==='calendar') return res.json(await chronos.assignmentReview());
+    if(req.params.kind==='contacts') return res.json(await contactReview());
+    res.sendStatus(404);
+  } catch {res.status(503).json({error:'Check the app connection and account permissions in Atlas.'});}
+});
+app.post('/api/organize/:kind',async(req,res)=>{
+  const {ids,decision}=req.body || {};
+  if(!Array.isArray(ids) || !ids.length || ids.length>50 || !ids.every(id=>typeof id==='string') ||
+      typeof decision!=='string' || !decision) return res.sendStatus(400);
+  try {
+    if(req.params.kind==='calendar') return res.json(await chronos.assignBatch({keys:ids,target:decision==='private'?null:decision}));
+    if(req.params.kind==='contacts') {await contactReview({ids,decision}); return res.json({ok:true});}
+    res.sendStatus(404);
+  } catch {res.status(409).json({error:'Review changed or unavailable. Refresh before deciding again.'});}
 });
 app.get('/api/usage', (req, res) => res.json(usageOverview()));
 // How much of the plan's five-hour and weekly limits is used (server/plan.js); null when unknown.

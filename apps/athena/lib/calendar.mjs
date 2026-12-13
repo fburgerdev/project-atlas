@@ -1,3 +1,4 @@
+import {ownerRecords,paired} from './record-store.mjs';
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
@@ -9,7 +10,8 @@ export function workCalendar(dir, trees, model) {
   const file=path.join(dir,'calendar.json');
   function read() {
     try {
-      const data=JSON.parse(readFileSync(file,'utf8'));
+      const data=paired(dir)?ownerRecords(dir,'athena').calendar:JSON.parse(readFileSync(file,'utf8'));
+      if(!data) return {entries:[],version:version([])};
       if (!Array.isArray(data.entries) || version(data.entries)!==data.version) throw Error('Invalid work calendar');
       return data;
     } catch (error) {
@@ -35,6 +37,7 @@ export function workCalendar(dir, trees, model) {
     mkdirSync(dir,{recursive:true});
     writeFileSync(file+'.tmp',JSON.stringify(next),{mode:0o600,flush:true});
     replaceSnapshot(file);
+    if(paired(dir)) ownerRecords(dir,'athena');
     return {version:next.version};
   }
   async function classify({events}) {

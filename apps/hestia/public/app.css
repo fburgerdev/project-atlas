@@ -2210,3 +2210,10 @@ html.is-arranging .out-folded-list { max-height: 60vh; overflow: auto; }
   border-radius: .5rem;
 }
 .ktesios-dialog input { display: block; width: 100%; box-sizing: border-box; margin-top: .4rem; }
+
+.organize-batch { margin: 22px 0; }
+.organize-list { max-height: 34vh; overflow-y: auto; margin: 10px 0; }
+.organize-list label { display: flex; align-items: center; gap: 12px; padding: 9px 5px; cursor: pointer; overflow-wrap: anywhere; }
+.organize-list small { display: block; opacity: .76; margin-top: 3px; }
+.organize-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.organize-controls select { min-width: 0; max-width: 100%; }

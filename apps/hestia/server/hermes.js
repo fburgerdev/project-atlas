@@ -158,3 +158,5 @@ export async function attachment({ messageId, part, account }) {
   const r = await gmailGet(`/api/mail/attachment/${encodeURIComponent(messageId)}/${encodeURIComponent(part)}`, account, 5 * 60_000);
   return { ...r, data: Buffer.from(r.data || '', 'base64') };
 }
+
+export const contactReview=body=>request('/api/mail/contact-review',{gmail:true,body});

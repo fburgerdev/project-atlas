@@ -1,3 +1,4 @@
+import {ownerRecords,paired} from '../../athena/lib/record-store.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -29,6 +30,7 @@ export function ownedStore(dir,core,peer) {
       if (result.version!==intent.local.workVersion) throw Error('Athena did not confirm the event list');
     }
     await write('calendar',intent.local);
+    if(paired(dir)) ownerRecords(dir,'chronos');
     await write('calendar-sync',intent.sync);
     await fs.unlink(file('calendar-transfer'));
   }
@@ -82,7 +84,7 @@ export function ownedStore(dir,core,peer) {
     const intent=await read('calendar-transfer');
     if (intent) await finish(intent);
     const sync=await read('calendar-sync') || {bases:{},pending:{},conflicts:{},done:{}};
-    const local=await read('calendar');
+    const local=paired(dir)?ownerRecords(dir,'chronos').calendar:await read('calendar');
     if (local?.format!==2) return migrate(local,sync);
     let work=[];
     if (local.workVersion!==emptyVersion) {

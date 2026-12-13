@@ -41,6 +41,14 @@ export async function assembleSnapshot(dataRoot,projection,now=Date.now()) {
   projection.guides=guides;
   projection.thematic=true;
   const events=[];
+  if (projection.ownerRecords.some(row=>row.kind==='calendar-entry' && row.recurrence)) {
+    const {instances}=await import('../../chronos/lib/series.mjs');
+    projection.ownerRecords=projection.ownerRecords.flatMap(row=>{
+      if(row.kind!=='calendar-entry' || !row.recurrence) return [row];
+      const next=instances(row,now).future[0];
+      return next?[{...row,...next}]:[];
+    });
+  }
   projection.ownerRecords=projection.ownerRecords.filter(row=>{
     if (row.kind!=='calendar-entry') return true;
     if (!upcoming(row,now)) return false;
@@ -49,7 +57,7 @@ export async function assembleSnapshot(dataRoot,projection,now=Date.now()) {
   });
   events.sort((a,b)=>Date.parse(a.start)-Date.parse(b.start) || a.id.localeCompare(b.id));
   const calendar=events.map(e=>['## '+e.title,[e.start,e.end].filter(Boolean).join(' – '),
-    e.eventKind,e.description].filter(Boolean).join('\n\n'));
+    e.eventKind,e.recurrence && 'Repeats '+e.recurrence.frequency+' every '+e.recurrence.interval+' interval(s)',e.description].filter(Boolean).join('\n\n'));
   projection.files=projection.files.filter(f=>!['Core/Calendar.md','Core/Athena/Calendar.md'].includes(f.path));
   projection.files.push({path:'Core/Calendar.md',content:['# Upcoming and ongoing',...calendar].join('\n\n')+'\n'});
 }

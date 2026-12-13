@@ -117,14 +117,14 @@ export function createServer(opts = {}) {
         }
         return send(200, await service.refresh());
       }
-      if (['/api/refresh', '/api/mutate', '/api/conflicts'].includes(p)) {
+      if (['/api/refresh', '/api/mutate', '/api/assign', '/api/conflicts'].includes(p)) {
         const token = await secret();
         if (!token || !timingSafeEqual(digest(req.headers.authorization || ''), digest('Bearer ' + token)))
           return send(403, { error: 'Trusted service required' });
         if (req.method === 'GET' && p === '/api/conflicts')
           return send(200, { conflicts: await service.conflicts() });
         if (req.method === 'POST' && p === '/api/refresh') return send(200, await service.refresh());
-        if (req.method === 'POST' && p === '/api/mutate') {
+        if (req.method === 'POST' && ['/api/mutate','/api/assign'].includes(p)) {
           const chunks = [];
           let size = 0;
           for await (const chunk of req) {
@@ -139,6 +139,7 @@ export function createServer(opts = {}) {
             throw fail(400, 'Invalid JSON');
           }
           payload.request = reqBody;
+          if(p==='/api/assign') return send(200,await service.assign(reqBody));
           const result = await service.mutate(reqBody);
           return send(result.conflict ? 409 : result.queued ? 202 : 200, result);
         }

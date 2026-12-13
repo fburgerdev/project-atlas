@@ -144,7 +144,8 @@ export async function planWorkspace({names,text}) {
 
 async function communications({names,read,put,title}) {
   const root='apps/hermes/';
-  const people=(await read(root+'contacts.json'))?.nodes || [];
+  const directory=await read(root+'contacts.json');
+  const people=directory?.imported ?? directory?.nodes ?? [];
   const addresses=new Map(),index=new Map(),unconfirmed=new Map();
   for(const person of people) {
     const org=person.type!=='person';

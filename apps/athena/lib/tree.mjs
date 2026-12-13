@@ -1,3 +1,4 @@
+import {ownerRecords,paired} from './record-store.mjs';
 import { guidedTree,treeKey } from './tree-guides.mjs';
 import { replaceSnapshot } from './replace.mjs';
 import { maintainProjects } from './gtd-projects.mjs';
@@ -134,6 +135,8 @@ export function workflowDirectory(dataHome, override) {
 }
 
 export function treeStore(directory, definitions = bundled) {
+  const root=path.dirname(directory);
+  const native=path.basename(directory)==='trees' && paired(root);
   function guideFiles() {
     const guides=new Map();
     if (!lstatSync(directory,{throwIfNoEntry:false})?.isDirectory()) return guides;
@@ -173,7 +176,10 @@ export function treeStore(directory, definitions = bundled) {
     const definition = readDefinition(workflow);
     const filename = workflow + '.json';
     let tree;
-    try { tree = JSON.parse(readFileSync(path.join(directory, filename), 'utf8')); }
+    try {
+      tree = native && workflow==='gtd' ? ownerRecords(root,'athena').tree ?? {revision:0,nodes:[]} :
+        JSON.parse(readFileSync(path.join(directory, filename), 'utf8'));
+    }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
       tree = { revision: 0, nodes: [] };
@@ -191,6 +197,7 @@ export function treeStore(directory, definitions = bundled) {
     mkdirSync(directory, { recursive: true });
     writeFileSync(file + '.tmp', JSON.stringify(snapshot), { mode: 0o600, flush: true });
     replaceSnapshot(file);
+    if(native && workflow==='gtd') ownerRecords(root,'athena');
     return { ...result, revision: snapshot.revision };
   }
   return {

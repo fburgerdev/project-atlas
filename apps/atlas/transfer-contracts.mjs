@@ -35,7 +35,7 @@ const contracts = new Map([
 // They never override a live owner's records during a handover.
 const generated = {
   athena:/^(trees\/GTD|System)$/,
-  chronos:/^Calendars$/,
+  chronos:/^(Calendars|System)$/,
   hermes:/^(Contacts|Conversations\/WhatsApp)$/,
   deadalus:/^Hestia$/,
   hestia:/^(threads\/\d{4}|Recovered)$/

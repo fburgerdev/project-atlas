@@ -31,6 +31,7 @@ function merge(base, local, remote) {
   return { value, fields };
 }
 const allowed = [
+  'recurrence',
   'title',
   'start',
   'end',
