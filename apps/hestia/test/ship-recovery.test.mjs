@@ -44,6 +44,7 @@ test('a new device can publish a pushed branch and keeps missing work pending', 
     repo, repoBranch, repoMain: 'main', repoShip: [repo], state: 'ready',
   } });
   const thread = saved(branch);
+  assert.equal((await repos.status(thread.id)).unavailableBranch, branch);
   await ship.afterTurn(thread.id);
   assert.equal((await git(remote, ['rev-parse', 'main'])).trim(), sha);
   assert.ok(!store.getThread(thread.id).repoBranch);
@@ -53,5 +54,64 @@ test('a new device can publish a pushed branch and keeps missing work pending', 
   await ship.afterTurn(pending.id);
   assert.deepEqual(store.getThread(pending.id).repoShip, [repo]);
   assert.match(store.readMessages(pending.id).at(-1).text, /previous device/);
+  assert.equal((await repos.status(pending.id)).unavailableBranch, pending.repoBranch);
+  await repos.acquire(repo, pending.id);
+  try {
+    await assert.rejects(repos.openFor(pending.id, repo), /previous device/);
+  } finally { repos.release(repo, pending.id); }
   assert.equal((await git(remote, ['rev-parse', 'main'])).trim(), sha);
+
+  // The receiving device still has an old branch that is already in main.
+  // Shipping must fetch and test the newer work instead of dropping the queue.
+  const dir = repos.dirOf(repo);
+  const resumed = saved('claude/resumed');
+  await git(dir, ['branch', resumed.repoBranch, sha]);
+  await fs.writeFile(path.join(seed, 'next.md'), 'Second turn on laptop\n');
+  await commit('Second turn');
+  await git(seed, ['push', remote, 'HEAD:refs/heads/' + resumed.repoBranch]);
+  const next = (await git(seed, ['rev-parse', 'HEAD'])).trim();
+  await fs.writeFile(path.join(hub, repo + '.checks.json'), JSON.stringify({ sha: next, conclusion: 'success' }));
+  // A stale local branch cannot prove publication while origin is offline.
+  await git(dir, ['remote', 'set-url', 'origin', path.join(temp, 'offline.git')]);
+  await ship.afterTurn(resumed.id);
+  assert.deepEqual(store.getThread(resumed.id).repoShip, [repo]);
+  await git(dir, ['remote', 'set-url', 'origin', remote]);
+  await assert.rejects(repos.merge(resumed.id), /pushed branch has changes/);
+  assert.equal((await git(remote, ['rev-parse', resumed.repoBranch])).trim(), next);
+  await ship.afterTurn(resumed.id);
+  assert.equal((await git(remote, ['rev-parse', 'main'])).trim(), next);
+  assert.deepEqual(store.getThread(resumed.id).repoShip, []);
+
+  // Neither copy contains the other. Keep both, along with the pending turn.
+  const conflict = saved('claude/conflict');
+  await git(dir, ['branch', conflict.repoBranch, next]);
+  await git(seed, ['checkout', '-b', 'independent', sha]);
+  await fs.writeFile(path.join(seed, 'other.md'), 'Concurrent change\n');
+  await commit('Independent work');
+  await git(seed, ['push', remote, 'HEAD:refs/heads/' + conflict.repoBranch]);
+  const other = (await git(seed, ['rev-parse', 'HEAD'])).trim();
+  await ship.afterTurn(conflict.id);
+  assert.equal((await git(dir, ['rev-parse', conflict.repoBranch])).trim(), next);
+  assert.equal((await git(remote, ['rev-parse', conflict.repoBranch])).trim(), other);
+  assert.deepEqual(store.getThread(conflict.id).repoShip, [repo]);
+  assert.match(store.readMessages(conflict.id).at(-1).text, /diverged/);
+
+  // A directory left over from an interrupted checkout can be the only copy.
+  const orphan = store.createThread({ title: 'Orphan', fields: { repo } });
+  const wt = repos.worktreeOf(repo, orphan.id);
+  await fs.mkdir(wt, { recursive: true });
+  await fs.writeFile(path.join(wt, '.git'), 'gitdir: missing\n');
+  await fs.writeFile(path.join(wt, 'local.txt'), 'unsaved');
+  await repos.acquire(repo, orphan.id);
+  try { await assert.rejects(repos.openFor(orphan.id, repo), /unregistered worktree/); }
+  finally { repos.release(repo, orphan.id); }
+  await assert.rejects(repos.dropWorktree(repo, orphan.id), /unregistered worktree/);
+  assert.equal(await fs.readFile(path.join(wt, 'local.txt'), 'utf8'), 'unsaved');
+
+  const brokenRepo = 'fburgerdev/interrupted';
+  await fs.mkdir(repos.dirOf(brokenRepo), { recursive: true });
+  const draft = path.join(repos.dirOf(brokenRepo), 'draft.txt');
+  await fs.writeFile(draft, 'only copy');
+  await assert.rejects(repos.ensure(brokenRepo));
+  assert.equal(await fs.readFile(draft, 'utf8'), 'only copy');
 });

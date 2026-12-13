@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { log } from './config.js';
-import { git, gitOk } from './git.js';
+import { git } from './git.js';
 import * as repos from './repos.js';
 import * as store from './store.js';
 import { dateTimeDMY } from './util.js';
@@ -335,16 +335,14 @@ async function shipOne(threadId, full, { repair, note, approved }) {
     // A handover can bring the thread metadata before this device has a
     // checkout. Check the pushed branch too. A missing ref proves nothing
     // about whether the work reached main.
-    const { dir, base } = await repos.ensure(full);
+    const { dir, base } = await repos.ensure(full, undefined, { requireFetch: true });
     const main = thread.stackBase || (current && thread.repoMain) || base;
-    let source = `refs/heads/${branch}`;
-    if (!await gitOk(dir, ['show-ref', '--verify', '--quiet', source])) {
-      source = `refs/remotes/origin/${branch}`;
-      if (!await gitOk(dir, ['show-ref', '--verify', '--quiet', source])) {
-        note(`The app could not find ${branch} of ${full} here or on origin. Check the previous device for unpushed work before retrying. Publication is still pending.`);
-        return {};
-      }
+    const saved = await repos.savedBranch(dir, branch);
+    if (!saved) {
+      note(`The app could not find ${branch} of ${full} here or on origin. Check the previous device for unpushed work before retrying. Publication is still pending.`);
+      return {};
     }
+    const { source } = saved;
     const ahead = Number((await git(dir, ['rev-list', '--count', `refs/remotes/origin/${main}..${source}`])).trim());
     if (!ahead) {
       if (thread.talosPlan) store.updateThread(threadId, { talosStop: 'No unmerged branch commit found. Verify target ancestry and the last tested candidate.' });
