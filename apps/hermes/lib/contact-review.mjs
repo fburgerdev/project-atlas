@@ -1,4 +1,4 @@
-import {digest} from '../../record-files.mjs';
+import {digest,segment} from '../../record-files.mjs';
 
 const canonical=s=>String(s||'').trim().normalize('NFC').toLowerCase();
 const tel=s=>s.replace(/\D/g,'').replace(/^00/,'');
@@ -38,7 +38,7 @@ export function decideContacts(store,candidates,{ids,decision},now=Date.now()) {
     if(decision==='later') (data.contactLater??={})[row.id]=now+30*86400000;
     else (data.approvedContacts??={})[row.id]={id:'person-'+row.id.slice(0,32),type:'person',
       title:row.title || row.identity,emails:row.phone?[]:[row.identity],phones:row.phone?[row.identity]:[],
-      classification:decision,aliases:[],parentId:null};
+      classification:decision,aliases:[segment(row.title || row.identity,48)+' ('+row.id.slice(0,12)+')'],parentId:null};
   }
   store.save();
 }

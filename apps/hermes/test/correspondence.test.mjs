@@ -47,3 +47,43 @@ test('archived WhatsApp traffic cannot return on reconnect',async()=>{
   assert.equal(archiveFilter(chats).allow(id,199),false);
   assert.equal(archiveFilter(chats).allow(id,201),true);
 });
+
+test('retirement requires matching permanent Git blobs, preserves promoted, active and referenced mail and changed reports',async t=>{
+  const {execFileSync}=await import('node:child_process');
+  const {retireReports}=await import('../../retirement.mjs');
+  const {expireMail}=await import('../lib/retention.mjs');
+  const home=await fs.mkdtemp(path.join(os.tmpdir(),'verified-'));
+  t.after(()=>fs.rm(home,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-C',home,...args]);
+  const root=path.join(home,'apps/hermes'), hestia=path.join(home,'apps/hestia');
+  await fs.mkdir(root,{recursive:true});
+  await fs.mkdir(path.join(hestia,'reports'),{recursive:true});
+  for(const name of ['old','new']) await fs.writeFile(path.join(hestia,'reports',name+'.md'),'report');
+  await fs.writeFile(path.join(root,'contacts.json'),JSON.stringify({imported:[{emails:['known@example.org']}]}));
+  const messages={};
+  for(const id of ['old','known','live','unknown','wait','active','recent'])
+    messages[id]={date:id==='recent'?Date.parse('2026-12-01'):historyStart,
+      participants:[{email:(id==='recent'?'active':id)+'@example.org'}]};
+  const data={gmailHistory:{me:{messages}},waiting:[{ref:'wait'}],items:{live:{id:'live'}}};
+  const store={data,save(){}};
+  await importPage({root,provider:'Gmail',account:'me',records:messages,save:store.save,
+    read:async id=>({id,subject:'Request',text:'Hello',from:'Sender',to:'Me'})});
+  const old=path.join(root,messages.old.receipt.file);
+  git('init','-q');
+  git('add','.');
+  git('-c','user.name=Atlas','-c','user.email=test@example.org','commit','-qm','Initial');
+  const expire=()=>expireMail(root,store,home,Date.parse('2027-01-03T10:00:00Z'));
+  await assert.rejects(expire());
+  await fs.access(old);
+  git('update-ref','refs/atlas/publication-main','HEAD');
+  await fs.appendFile(path.join(root,messages.unknown.receipt.file),' ');
+  await fs.appendFile(path.join(hestia,'reports/new.md'),' edited');
+  await retireReports(hestia,home);
+  await fs.access(path.join(hestia,'reports/new.md'));
+  await assert.rejects(fs.access(path.join(hestia,'reports/old.md')));
+  await expire();
+  assert.equal(messages.old.receipt.status,'expired');
+  await assert.rejects(fs.access(old));
+  for(const id of ['known','live','unknown','wait','active','recent']) assert.equal(messages[id].receipt.status,'stored');
+  await expire();
+});

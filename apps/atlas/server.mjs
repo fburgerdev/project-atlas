@@ -369,6 +369,7 @@ const runner = PROJECT_REPO ? createRunner({
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
     ATLAS_DEVICE_ID: directorDevice, ...transferredEnv.get(name),
+    ...(['hermes','hestia'].includes(name) && HOME_REPO && {ATLAS_RETIREMENT_HOME:HOME_DIR}),
     ...(name==='hestia' && directorPeers.length && checkpoints.hestia?.portable && {ATLAS_THREAD_RECORDS:'1'}),
     ...(!process.env.ATLAS_URL && {ATLAS_URL:'http://127.0.0.1:' + server.address().port}),
     ...(name === 'athena' && CONFIG.bootstrapStandby && BRAIN && {ATHENA_CONTEXT_VAULT:BRAIN, ATHENA_DIRECTOR_CONTEXT:!directorPeers.length ? "1" : ""}),

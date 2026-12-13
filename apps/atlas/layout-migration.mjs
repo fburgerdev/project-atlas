@@ -34,7 +34,8 @@ export async function layoutPlan(dir,tree,git) {
       if (item.source && !files.has(item.source)) throw Error('Missing layout source');
       const hash=item.source?files.get(item.source):blob(item.content);
       // Guides are user-editable after their initial creation.
-      if (!file.endsWith('/AGENT.md') && file!=='apps/ktesios/destinations.json') {
+      if (!file.endsWith('/AGENT.md') && file!=='apps/ktesios/destinations.json' &&
+          !/^apps\/mnemo\/Core\/People\/[^/]+ \([a-f0-9]{12}\)\.md$/.test(file)) {
         if (!managed.test(file)) throw Error('Unexpected layout destination');
         desired.set(file,hash);
       }

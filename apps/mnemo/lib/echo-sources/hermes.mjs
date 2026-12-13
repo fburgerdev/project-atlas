@@ -68,6 +68,11 @@ export async function collectHermes(io, out, liveChats) {
   const inbox = await io.json('apps/hermes/items.json');
   const chats = liveChats ?? await io.json('apps/hermes/messages.json');
   if (!inbox && !chats) return;
+  for(const person of Object.values(inbox?.approvedContacts || {})) {
+    if(!/^person-[a-f0-9]{32}$/.test(person.id) || !person.title) continue;
+    out.ownerRecords.push({source:'hermes',kind:'approved-contact',author:'system',id:'hermes/'+person.id,
+      title:person.title,note:person.aliases?.[0]});
+  }
   const { match, lastRecorded } = await matchingNotes(io);
   const contacts = new Map();
   function contact(channel, identity, name, group) {

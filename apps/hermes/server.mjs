@@ -129,6 +129,11 @@ async function sync(reason) {
         store.save();
       }
       await contacts();
+      if(process.env.ATLAS_RETIREMENT_HOME) {
+        const {expireMail}=await import('./lib/retention.mjs');
+        await expireMail(DATA,store,process.env.ATLAS_RETIREMENT_HOME)
+          .catch(()=>log('Mail retention deferred until backup verification.'));
+      }
       log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
     } catch (e) {
       store.data.lastError = e.message;

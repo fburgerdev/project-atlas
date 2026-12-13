@@ -1436,6 +1436,10 @@ brain.ensureClone().then(() => brain.refresh({ force: true })).then(() => store.
   .then(() => recountStats().catch(() => {}));
 
 attachVoice(server, config, allowedHosts);
+if(process.env.ATLAS_RETIREMENT_HOME && !config.fake) {
+  const {retireReports}=await import('../../retirement.mjs');
+  await retireReports(DATA_DIR,process.env.ATLAS_RETIREMENT_HOME).catch(()=>log('Daily report retirement deferred until backup verification.'));
+}
 datasync.startDataSync();
 startSelfUpdate(config, { busy: () => Boolean(isBusy()) });
 initRepair(config, { send: runner.sendMessage, mayRun: link.mayRunBackground });

@@ -22,3 +22,21 @@ test('dated conversations keep stable message positions, separate tools, drafts 
   assert.equal(JSON.parse(data('usage.jsonl')).messageId,'c');
   assert.equal(JSON.parse(data('references.json'))[0].files[0],'receipt');
 });
+
+test('only promoted identities seed an editable Mnemo note and subsequent checkpoints leave it alone',async()=>{
+  const {decideContacts}=await import('../../hermes/lib/contact-review.mjs');
+  const data={},id='c'.repeat(64);
+  decideContacts({data,save(){}},[{id,title:'Anna',identity:'anna@example.org'}],{ids:[id],decision:'work'});
+  const files=new Map([
+    ['apps/hermes/items.json',JSON.stringify(data)],
+    ['apps/hermes/contacts.json',JSON.stringify({imported:[data.approvedContacts[id],
+      {id:'other',type:'person',title:'Bob',aliases:['Bob']} ]})]
+  ]);
+  const plan=()=>planWorkspace({names:new Set(files.keys()),text:name=>files.get(name)});
+  const first=await plan();
+  const notes=[...first.keys()].filter(f=>f.startsWith('apps/mnemo/Core/People/'));
+  assert.equal(notes.length,1);
+  assert.match(first.get(notes[0]).content,/Anna/);
+  files.set(notes[0],'Edited manually');
+  assert.equal((await plan()).has(notes[0]),false);
+});

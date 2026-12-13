@@ -146,11 +146,21 @@ async function communications({names,read,put,title}) {
   const root='apps/hermes/';
   const directory=await read(root+'contacts.json');
   const people=directory?.imported ?? directory?.nodes ?? [];
+  const store=await read(root+'items.json');
+  const approved=new Map(Object.values(store?.approvedContacts||{}).map(p=>[p.id,p]));
   const addresses=new Map(),index=new Map(),unconfirmed=new Map();
   for(const person of people) {
     const org=person.type!=='person';
     const dest=title(root+'Contacts/'+(org?'Organizations/':'People/'),person.title,org?'.org':'.contact',person.id);
     const record={...person,messages:[]};
+    const aliasName=approved.get(person.id)?.aliases?.[0];
+    if(!org && aliasName && aliasName===segment(aliasName,80) && / \([a-f0-9]{12}\)$/.test(aliasName) &&
+        /^person-[a-f0-9]{32}$/.test(person.id)) {
+      const file='apps/mnemo/Core/People/'+aliasName+'.md';
+      record.note=file;
+      const name=segment(person.title).replace(/[\[\]#`*_]/g,' ');
+      if(!names.has(file)) put(file,'# '+name+'\n\nHermes contact '+person.id+'\n');
+    }
     index.set(dest,record);
     for(const a of [...(person.emails||[]),...(person.phones||[]).map(n=>n.replace(/\D/g,''))]) {
       const key=alias(a);
@@ -167,7 +177,6 @@ async function communications({names,read,put,title}) {
     }
     contact.messages.push({file:file.slice(root.length),date:when,sent,key});
   }
-  const store=await read(root+'items.json');
   function add(row) {
     const file=row.receipt?.file;
     if (!file?.startsWith('Conversations/') || !names.has(root+file)) return;

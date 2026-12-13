@@ -8,7 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const S = require('./state');
 const H = require('./history');
-const {sensitive,forget}=require('./privacy');
+const {sensitive,forget,portableHistory}=require('./privacy');
 const { resolveInput, searchUrl } = require('./url');
 const { suggest } = require('./suggest');
 const { shortcutFor } = require('./shortcuts');
@@ -151,7 +151,7 @@ function sharedItems() {
 }
 
 function deviceFiles() {
-  return { 'session.json': S.splitState(state).session, 'history.json': history };
+  return { 'session.json': S.splitState(state).session, 'history.json': portableHistory(history) };
 }
 
 // Versions from Atlas that won: spaces and settings go into the model, the logins onto disk.

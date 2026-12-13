@@ -177,7 +177,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       evidence.push(entry);
       if (row.source === 'hestia' && row.kind === 'clarification-answer' && row.author === 'user')
         knowledge.push(entry);
-    } else if (row.source === 'athena' || row.source === 'chronos') {
+    } else if (row.source === 'athena' || row.source === 'chronos' || row.kind === 'approved-contact') {
       knowledge.push({id,hash:createHash('sha256').update(content).digest('hex'),ts:0});
     }
   }

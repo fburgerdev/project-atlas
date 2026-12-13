@@ -60,7 +60,10 @@ export async function importPage({root,provider,account,records,read,verify=asyn
 
 export function progress(rows) {
   const result={stored:0,withheld:0,unavailable:0,pending:0};
-  for (const m of rows) if (m.date>=historyStart) result[m.receipt?.status || 'pending']++;
+  for (const m of rows) if (m.date>=historyStart) {
+    const key=m.receipt?.status || 'pending';
+    result[key]=(result[key] || 0)+1;
+  }
   return result;
 }
 

@@ -107,3 +107,21 @@ test('private visits and local sensitive matches stay out of history and portabl
   assert.deepEqual(history,[]);
   assert.equal(state.archive.some(r=>r.url===other),false);
 });
+
+test('login redirects finish locally but never become history, pins or restored sessions',()=>{
+  const {portableHistory,sensitive}=require('../src/main/privacy.js');
+  const history=[];
+  for(const url of ['https://user:pass@example.org/','https://example.org/cb?%63ode=unsafe',
+    'https://example.org/#access_token=unsafe','https://example.org/#/cb?token=unsafe']) {
+    assert.equal(sensitive(url),false);
+    H.addVisit(history,url,'Hidden');
+    assert.deepEqual(H.loadHistory([{url}]),[]);
+    assert.deepEqual(portableHistory([{url}]),[]);
+  }
+  assert.deepEqual(history,[]);
+  const url='https://example.org/path?term=test#section';
+  H.addVisit(history,url,url);
+  assert.equal(history[0].url,url);
+  assert.equal(portableHistory(history)[0].url,'https://example.org/path');
+  assert.doesNotMatch(JSON.stringify(portableHistory(history)),/term|section/);
+});
