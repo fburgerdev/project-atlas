@@ -12,6 +12,7 @@ const incoming = [
   ['assign','calendar','POST','/api/view/assign','Decide ownership','Apply the chosen destination to reviewed events.'],
   ['view-refresh','calendar','POST','/api/view/refresh','Refresh from the calendar','An origin-checked request starts a shared synchronization job.'],
   ['refresh','hestia','POST','/api/refresh','Refresh sources','A trusted caller requests reconciliation and receives the sync result.'],
+  ['assign-batch','hestia','POST','/api/assign','Assign reviewed dates','Hestia sends selected calendar review keys and one destination.'],
   ['mutate','hestia','POST','/api/mutate','File calendar changes','Hestia submits a change. Chronos applies it or reports a queued change or conflict.'],
   ['conflicts','hestia','GET','/api/conflicts','Inspect conflicts','Hestia reads pending conflicts before submitting a resolution.'],
 ];
@@ -36,8 +37,8 @@ const operations = (rows,inbound) => rows.map(([id,peer,method,route,title,descr
 export const catalog = {app:'chronos',nodes:Object.entries({chronos:'Chronos',atlas:'Atlas',calendar:'Calendar readers',google:'Google',hestia:'Hestia',athena:'Athena',agora:'Agora',hermes:'Hermes'}).map(([id,title])=>({id,title})),
   operations:[...operations(incoming,true),...operations(outgoing,false)]};
 for (const op of catalog.operations) {
-  op.inputs = {events:'from and to timestamps, optional query and max',entries:'Optional from, to, chase, athena and agora filters',entry:'Chronos entry ID',feed:'Optional chase flag',mutate:'JSON calendar mutation',tree:'Workflow name',renew:'OAuth client and refresh grant',list:'Calendar list query and page cursor',read:'Google event ID',create:'Google event JSON',update:'Google event ID and JSON changes',delete:'Google event ID'}[op.id] || 'No parameters.';
-  op.access = ['refresh','mutate','conflicts'].includes(op.id) ? 'Trusted service bearer credential.' :
+  op.inputs = {'assign-batch':'Review keys and an Athena target or null',events:'from and to timestamps, optional query and max',entries:'Optional from, to, chase, athena and agora filters',entry:'Chronos entry ID',feed:'Optional chase flag',mutate:'JSON calendar mutation',tree:'Workflow name',renew:'OAuth client and refresh grant',list:'Calendar list query and page cursor',read:'Google event ID',create:'Google event JSON',update:'Google event ID and JSON changes',delete:'Google event ID'}[op.id] || 'No parameters.';
+  op.access = ['refresh','mutate','conflicts','assign-batch'].includes(op.id) ? 'Trusted service bearer credential.' :
     ['view-refresh','assign'].includes(op.id) ? 'Trusted Chronos UI origin.' :
     op.to === 'google' ? (op.id === 'renew' ? 'Configured Google OAuth credentials.' : 'Authorized Google Calendar account.') :
     op.to === 'hermes' || op.to === 'agora' || op.to === 'athena' ? 'Local service request.' : 'Read access to the service.';

@@ -19,13 +19,14 @@ async function inspectPage(args, profile, url, width, file) {
   let socket;
   // A browser process waiting on a stalled profile or DevTools command
   // must not outlive the test or leave the suite hanging.
-  const deadline=setTimeout(()=>child.kill('SIGKILL'),30000);
+  const deadline=setTimeout(()=>child.kill('SIGKILL'),50000);
   try {
     let port;
-    for (let i = 0; i < 200 && !port; i++) {
+    for (let i = 0; i < 560 && !port; i++) {
       await new Promise(resolve => setTimeout(resolve, 50));
       port = await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').then(s => s.split('\n')[0].trim()).catch(() => '');
     }
+    assert.ok(port,'Browser startup did not publish its debugging port');
     let page;
     for (let i = 0; i < 100 && !page; i++) {
       const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();

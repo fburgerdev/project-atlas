@@ -32,3 +32,27 @@ export async function atomicText(root,relative,content) {
   try { await fs.rename(tmp,file); }
   catch(e) { await fs.unlink(tmp).catch(()=>{}); throw e; }
 }
+
+export function conversation(folder,raw,put) {
+  const streams={messages:[],events:[],tools:[],usage:[]};
+  const files=[];
+  for (const [index,line] of raw.split('\n').entries()) {
+    if (!line.trim()) continue;
+    const {parts,durationMs,tier,...message}=JSON.parse(line);
+    const ref={messageId:message.id,index,ts:message.ts};
+    if (Array.isArray(parts)) {
+      message.parts=[];
+      for (const [position,part] of parts.entries()) {
+        if (part.type==='tool') streams.tools.push({...ref,position,part});
+        else message.parts.push(part);
+      }
+    } else if (parts!==undefined) message.parts=parts;
+    if (tier!==undefined || durationMs!==undefined) streams.usage.push({...ref,durationMs,tier});
+    if (message.files?.length) files.push({...ref,files:message.files});
+    streams[message.event?'events':'messages'].push({...message,index});
+  }
+  for(const [name,rows] of Object.entries(streams)) {
+    if (rows.length) put(folder+name+'.jsonl',rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  }
+  if (files.length) put(folder+'references.json',files);
+}

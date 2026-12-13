@@ -1,7 +1,7 @@
 import {catalogueEntries} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
-import {segment,json,digest} from '../record-files.mjs';
+import {segment,json,digest,conversation} from '../record-files.mjs';
 import {areaRanks,reviewGtd} from '../athena/lib/gtd-review.mjs';
 import {publishedChats} from '../mnemo/lib/echo-sources/hermes.mjs';
 
@@ -196,30 +196,6 @@ async function communications({names,read,put,title}) {
     if (person.type==='group') person.people=people.filter(p=>p.parentIds?.includes(person.id) || p.parentId===person.id).map(p=>p.id);
     put(file,person);
   }
-}
-
-function conversation(folder,raw,put) {
-  const streams={messages:[],events:[],tools:[],usage:[]};
-  const files=[];
-  for (const [index,line] of raw.split('\n').entries()) {
-    if (!line.trim()) continue;
-    const {parts,durationMs,tier,...message}=JSON.parse(line);
-    const ref={messageId:message.id,index,ts:message.ts};
-    if (Array.isArray(parts)) {
-      message.parts=[];
-      for (const [position,part] of parts.entries()) {
-        if (part.type==='tool') streams.tools.push({...ref,position,part});
-        else message.parts.push(part);
-      }
-    } else if (parts!==undefined) message.parts=parts;
-    if (tier!==undefined || durationMs!==undefined) streams.usage.push({...ref,durationMs,tier});
-    if (message.files?.length) files.push({...ref,files:message.files});
-    streams[message.event?'events':'messages'].push({...message,index});
-  }
-  for(const [name,rows] of Object.entries(streams)) {
-    if (rows.length) put(folder+name+'.jsonl',rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
-  }
-  if (files.length) put(folder+'references.json',files);
 }
 
 async function history({names,read,text,put,title}) {

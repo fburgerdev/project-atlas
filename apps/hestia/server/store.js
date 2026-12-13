@@ -1,3 +1,4 @@
+import {readConversation,forgetConversation} from './conversation.js';
 // Threads, their messages and their artifacts, kept as plain files in the app's data
 // folder so they can be inspected and backed up without any tool:
 //
@@ -25,6 +26,15 @@ events.setMaxListeners(100);
 
 /** @type {Map<string, object>} */
 const threads = new Map();
+const dated=process.env.ATLAS_THREAD_RECORDS==='1';
+function conversationRows(id,raw) {
+  const meta=threads.get(id);
+  if(dated && meta && Number.isFinite(meta.createdAt)) {
+    try {return readConversation(THREADS_DIR,meta,raw);}
+    catch(e) {log('Conversation directory needs attention for '+id+'. Reading the portable copy.');}
+  }
+  return raw.split('\n').filter(Boolean).map(line=>{try{return JSON.parse(line);}catch{return null;}});
+}
 
 const threadDir = (id) => path.join(THREADS_DIR, id);
 const metaFile = (id) => path.join(threadDir(id), 'thread.json');
@@ -381,6 +391,7 @@ export function saveMailFile(id, { name, data, mail = {} }, { messageId, part, a
 // brain update has already filed from it stays in the brain.
 export function deleteThread(id) {
   if (!threads.has(id)) return false;
+  if(dated) forgetConversation(THREADS_DIR,threads.get(id));
   threads.delete(id);
   fs.rmSync(uploadsDir(id), { recursive:true, force:true });
   fs.rmSync(threadDir(id), { recursive: true, force: true });
@@ -477,6 +488,8 @@ export function updateThread(id, patch, { quiet = false } = {}) {
     const blocked = stackClosureError(meta);
     if (blocked) throw new Error(blocked);
   }
+  if (dated && patch.title && patch.title!==meta.title && Number.isFinite(meta.createdAt))
+    forgetConversation(THREADS_DIR,meta);
   Object.assign(meta, patch);
   // When this state was last changed, on whichever computer: tells two copies of a thread apart (datasync.pickThread).
   meta.changedAt = Date.now();
@@ -495,6 +508,7 @@ export function appendMessage(id, message) {
   if (!meta) return null;
   const full = { id: newId(), ts: Date.now(), ...message };
   fs.appendFileSync(messagesFile(id), JSON.stringify(full) + '\n');
+  if(dated) conversationRows(id,fs.readFileSync(messagesFile(id),'utf8'));
   meta.messageCount += 1;
   meta.updatedAt = full.ts;
   meta.changedAt = full.ts;
@@ -508,13 +522,10 @@ export function appendMessage(id, message) {
 
 export function readMessages(id) {
   if (!fs.existsSync(messagesFile(id))) return [];
-  return fs
-    .readFileSync(messagesFile(id), 'utf8')
-    .split('\n')
+  return conversationRows(id,fs.readFileSync(messagesFile(id),'utf8'))
     .filter(Boolean)
-    .map((line) => {
+    .map((message) => {
       try {
-        const message = JSON.parse(line);
         for (const f of message.files || []) {
           if (!f.id) continue;
           f.location = threads.get(id)?.filed?.[f.id];

@@ -1,3 +1,5 @@
+import {inspectText} from '../../atlas/guard.mjs';
+import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import * as store from './store.js';
 import { redact, ensureExportRedaction } from './secrets.js';
@@ -7,6 +9,23 @@ const visibleUserTurn = message => message.role === 'user' && (!message.auto || 
 
 // Project only persisted, user-visible material. Drafts, model inputs, tools,
 // copied spin-off history and worker threads never cross this boundary.
+function examples(thread,artifact) {
+  if(!/\.(?:md|txt)$/i.test(artifact.name)) return;
+  const visible=artifact.versions.filter(v=>!thread.spunFrom || v.ts>=thread.createdAt);
+  return visible.map(v=>{
+    const author=v.by==='you'?'user':'assistant';
+    const item={v:v.v,ts:v.ts,author};
+    if(!Number.isSafeInteger(v.v) || !Number.isFinite(v.ts)) return null;
+    const file=store.artifactPath(thread.id,artifact.name,v.v);
+    const stat=file && fs.lstatSync(file,{throwIfNoEntry:false});
+    if(!stat?.isFile() || stat.nlink!==1 || stat.size>512000) return item;
+    const text=redact(fs.readFileSync(file,'utf8'));
+    if(inspectText(text) || text.includes('\0')) return item;
+    const limit=Math.max(128,Math.min(24000,Math.floor(60000/visible.length)));
+    return {...item,text:text.slice(0,limit),excerpt:text.length>limit};
+  }).filter(Boolean);
+}
+
 export function committedRecords() {
   const records = [];
   for (const thread of store.listThreads()) {
@@ -31,7 +50,7 @@ export function committedRecords() {
       const name = redact(artifact.name);
       if (name !== artifact.name) continue;
       add('artifact:' + createHash('sha256').update(name).digest('hex'), 'artifact', 'system', name, version.ts, {
-        name, version:version.v, working:'/api/threads/' + thread.id + '/artifact?' + new URLSearchParams({name})
+        name, version:version.v, versions:examples(thread,artifact), working:'/api/threads/' + thread.id + '/artifact?' + new URLSearchParams({name})
       });
     }
     let previousReply;

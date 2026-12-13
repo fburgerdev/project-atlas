@@ -12,10 +12,12 @@ const workflows = {
   operator:'The local inbox requests provider state or an action. Hermes checks the request, updates the source where needed and returns the result.'
 };
 function incoming(from, method, route, title) {
-  const id = from + '-' + route.replace(/^\//,'').replace(/[^a-z0-9]+/g,'-');
+  const id = from + '-' + (route==='/api/mail/contact-review'?method.toLowerCase()+'-':'') + route.replace(/^\//,'').replace(/[^a-z0-9]+/g,'-');
   operations.push({ id, from, to:'hermes', method, route, title, description:workflows[from], requestFields:['kind','ids','result','thread','mailbox','since','t','q','max'], responseFields:['ok','error','changes','done','failed','files','categories','connected'] });
   routes.push({ id, from, method, pattern:new RegExp('^' + route.replace(/:[a-z]+/g,'[^/]+') + '$') });
 }
+incoming('hestia','GET','/api/mail/contact-review','Review proposed identities');
+incoming('hestia','POST','/api/mail/contact-review','Promote or defer selected identities');
 incoming('chronos','GET','/api/hierarchy','Read contact hierarchy');
 incoming('atlas','GET','/api/health','Check availability');
 incoming('operator','GET','/settings/gmail','Open Atlas Gmail settings');
@@ -78,6 +80,11 @@ for (const op of operations) {
     '/api/outlook/add':'Mailbox address','/api/outlook/remove':'Mailbox address','/api/mail/waiting/:id/done':'JSON result',
     '/api/mail/handoff/:id/taken':'JSON thread'}[op.route];
   op.inputs = [...params,...(query ? [query] : []),...(previews[op.id]?.[0] || [])].join(', ') || 'No parameters.';
+  if(op.route==='/api/mail/contact-review') {
+    op.requestFields=[];
+    op.responseFields=['total','ok'];
+    op.inputs=op.method==='GET'?'Authorized account':'Contact IDs and personal, work or later decision';
+  }
   if (op.route === '/api/mail/evidence') op.inputs = 'provider, conversationId, messageId, mailbox for Outlook, account for scoped Gmail reads';
   if (op.id === 'oauth-code') op.inputs = 'Tenant, client_id and requested scope.';
   if (op.id === 'oauth-token') op.inputs = 'Tenant, client_id, grant_type and the matching device code or refresh token.';

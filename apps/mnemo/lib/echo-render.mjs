@@ -203,6 +203,8 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       if (typeof raw[field] === 'string') row[field] = raw[field];
     }
     if (raw.kind === 'artifact') Object.assign(row,{name:raw.name,version:raw.version,working:raw.working});
+    if (raw.kind==='artifact' && Array.isArray(raw.versions))
+      row.versions=raw.versions.map(({v,ts,author,text,excerpt})=>({v,ts,author,text,excerpt}));
     if (Array.isArray(raw.attachments)) row.attachments = raw.attachments.map(file => Object.fromEntries(
       ['id','name','type','size','hash','device','summary','summaryStatus','fileId','revision']
         .filter(k => typeof file[k] === 'string' || (k === 'size' && Number.isSafeInteger(file[k]))).map(k => [k,file[k]])));

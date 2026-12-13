@@ -77,3 +77,13 @@ test('open drafts keep distinct user feedback across revisions without treating 
     assert.doesNotMatch(JSON.stringify(threads), /Assistant suggestion|App notice|Recipient praise/);
   });
 });
+
+test('evidence keeps every text version even when the working file disappears',async t=>{
+  const versions=[1,2,3].map(v=>({v,author:v===3?'user':'assistant',ts:1788300000000+v,text:'Revision '+v}));
+  await replay(t,{create:[{record:{...record,versions},op:'add'}],remove:[{record,op:'delete'}]},(_,threads,files)=>{
+    const pages=files.filter(f=>f.path.startsWith('Artifacts/Documents/'));
+    assert.equal(pages.length,4);
+    assert.ok(pages.some(f=>f.content.includes('Revision 2')));
+    assert.ok(pages.some(f=>f.content.includes('Intermediate')));
+  });
+});
