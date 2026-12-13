@@ -1,3 +1,4 @@
+import {areaRanks} from '../../athena/lib/gtd-review.mjs';
 import { guidedTree,treeKey } from '../../athena/lib/tree-guides.mjs';
 import privacy from '../../odysseus/src/main/privacy.js';
 import { reader, date } from './echo-sources/io.mjs';
@@ -65,6 +66,7 @@ async function athena(io, out) {
     if (instructions) definition.instructions=instructions;
     if (definition.instructions) out.files.push({ path: 'Agent/Athena/' + workflow + '.md', content: definition.instructions + '\n' });
     const tree = await io.json('apps/athena/trees/' + filename);
+    const ranks=workflow==='gtd'?areaRanks(tree?.nodes || []):new Map();
     const containers = new Set(Object.values(definition.types).flatMap(type => type.parents));
     for (const n of tree?.nodes || []) {
       if (!Object.hasOwn(definition.types, n.type)) throw new Error('Unknown Athena node type in ' + filename);
@@ -72,7 +74,11 @@ async function athena(io, out) {
       const parentId = n.parent ? workflow + ':' + n.parent : null;
       out.ownerRecords.push({ source:'athena', kind:'workflow-node', author:'system', id:'athena:' + id,
         parentId:parentId && 'athena:' + parentId, title:n.title, type:n.type, state:n.state, archived:n.archived });
-      out.nodes.push({ id, parentId,
+      const note=n.details?.path;
+      const knowledge=workflow==='gtd' && ['area','project'].includes(n.type) &&
+        /^Core\/.+\.md$/i.test(note) && !['done','completed','cancelled'].includes(n.state)
+        ? {note,kind:n.type,rank:ranks.get(n.id)} : undefined;
+      out.nodes.push({ id, parentId,...(knowledge && {knowledge}),
         title: n.title, terminal: !containers.has(n.type), archived: n.archived === true,
         content: ['# ' + n.title, n.type, n.state, n.condition,n.details?.instruction,n.details?.waitingOn,n.details?.item,n.details?.trigger].filter(Boolean).join('\n\n') + '\n' });
     }

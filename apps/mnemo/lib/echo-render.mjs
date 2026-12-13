@@ -111,7 +111,7 @@ function renderNodes(nodes, put, directory) {
     if (!folders.has(old) || old === dest) folders.set(old, dest);
     else if (folders.get(old) !== old) folders.set(old, null);
   }
-  return folders;
+  return {folders,paths};
 }
 
 export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
@@ -125,7 +125,8 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
   if (inside(vault, output) || inside(output, vault)) throw Error('Vault and output overlap');
   if ((await fs.readdir(output)).length) throw Error('Staging directory must be empty');
 
-  const emit = projection.thematic ? publishedPath : name=>name;
+  const movedNotes=new Map();
+  const emit = projection.thematic ? name=>movedNotes.get(name) || publishedPath(name) : name=>name;
   const files = new Map(), slots = new Map(), explicit = new Set();
   function reserve(rel, kind) {
     const k = key(rel), previous = slots.get(k);
@@ -219,7 +220,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     entries.sort((a,b) => a.ts - b.ts || compare(a.id,b.id));
     record('Echo/' + app + '.json',{content:JSON.stringify(entries) + '\n'});
   }
-  const folders = renderNodes(projection.nodes ?? [], put, directory);
+  const {folders,paths} = renderNodes(projection.nodes ?? [], put, directory);
   function workPath(rel) {
     const match = /^((?:Archive\/)?Work\/[^/]+)(\/.*)?$/.exec(rel);
     return match && folders.get(match[1]) ? folders.get(match[1]) + (match[2] ?? '') : rel;
@@ -297,6 +298,32 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
   if (!files.has(index)) put(index, '# Contacts\n\n' + [...histories].sort(compare).map(h => '- ' + link(index,p.basename(p.dirname(h)),h)).join('\n') + '\n');
   directory('Core');
 
+  // The GTD import records the exact source note. Keep the logical path
+  // until link rewriting has finished, including links inside the moved note.
+  if (projection.thematic) {
+    const areas=new Map(),claimed=new Set();
+    for (const kind of ['area','project']) for (const n of projection.nodes ?? []) {
+      if (!n.id.startsWith('gtd:') || n.knowledge?.kind!==kind || n.terminal) continue;
+      const {rel,archived}=paths.get(n.id);
+      if (archived) continue;
+      const {note,rank}=n.knowledge;
+      const area=kind==='area';
+      const prefix=area ? (Number.isSafeInteger(rank) && rank>=0 ? rank+'. ' : 'Unordered/') : areas.get(n.parentId) || '';
+      const stem=prefix+segment(n.title);
+      if (area) areas.set(n.id,stem+'/');
+      const target='Knowledge/Trees/GTD/'+stem+(area?'/Area.md':'.md');
+      const source=files.get(note);
+      if (!note?.startsWith('Core/') || !isMarkdown(note) || typeof source?.content!=='string' ||
+          movedNotes.has(note) || claimed.has(key(target)) || restricted(target)) continue;
+      const overview='Work/'+rel+'/Overview.md';
+      if (slots.has(key(overview))) continue;
+      put(overview,n.content.trimEnd()+'\n\n'+link(overview,'Knowledge and decisions',note)+'\n');
+      movedNotes.set(note,target);
+      claimed.add(key(target));
+      source.content=source.content.trimEnd()+'\n\n'+link(note,'Productivity tree',overview)+'\n';
+    }
+  }
+
   // Resolve by source-relative path, thread id, or a unique name (current Core wins).
   const names = new Map(), threads = new Map();
   for (const [rel, entry] of files) {
@@ -334,7 +361,10 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
         const relativeTarget = workPath(sourceTarget.replace(/^(Brain|Claude)\//, (_, old) => legacy.get(old) + '/'));
         if (relativeTarget === '..' || relativeTarget.startsWith('../')) return label.replace(/^!?\[|\]$/g,'');
         const dest = files.has(relativeTarget) ? relativeTarget : resolve(rel, target);
-        return dest ? label + '(' + href(emit(rel),emit(dest)) + fragment + ')' : original;
+        if (dest) return label + '(' + href(emit(rel),emit(dest)) + fragment + ')';
+        if (projection.thematic && /^\.{1,2}\//.test(target))
+          return label.replace(/^!?\[|\]$/g,'')+' (source unavailable in Echo)';
+        return original;
       });
       return portable.replace(/\[\[([^\]\n]+)\]\]/g, (_, raw) => {
         const [reference, alias] = raw.split('|'), [target, anchor] = reference.split('#');
@@ -394,7 +424,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
   }
   for (const [rel, entry] of files) {
     const full = path.join(output, emit(rel));
-    if (projection.thematic && rel==='Core/Calendar.md') await fs.mkdir(path.dirname(full),{recursive:true});
+    if (movedNotes.has(rel) || projection.thematic && rel==='Core/Calendar.md') await fs.mkdir(path.dirname(full),{recursive:true});
     if (entry.source) await fs.copyFile(entry.source, full, fs.constants.COPYFILE_EXCL);
     else await fs.writeFile(full, entry.content, { flag: 'wx' });
   }

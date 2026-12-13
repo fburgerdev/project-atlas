@@ -17,7 +17,16 @@ const dated={start:'2027-01-03',end:'2027-01-04',allDay:true,kind:'commitment',t
 const now=()=>new Date('2026-12-13T10:00:00Z');
 async function fixture(t) {
   const root=await mkdtemp(path.join(tmpdir(),'two-calendars-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
+  const services=[],servers=[];
+  t.after(async()=>{
+    // Assignment may still be saving after refresh returns. Drain it before
+    // closing the peer servers and removing their shared fixture directory.
+    try { await Promise.all(services.map(service=>service.drain())); }
+    finally {
+      await Promise.all(servers.map(server=>server.drain?.() ?? new Promise(resolve=>server.close(resolve))));
+      await rm(root,{recursive:true,force:true,maxRetries:3});
+    }
+  });
   const dir=path.join(root,'apps/chronos'),home=path.join(root,'apps/athena');
   await mkdir(dir,{recursive:true});
   await mkdir(home,{recursive:true});
@@ -27,7 +36,7 @@ async function fixture(t) {
     decision:e.title==='Client'?'work':e.title==='Dentist'?'private':'ask',target:project}))}));
   async function listen(server) {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-    t.after(()=>new Promise(resolve=>server.close(resolve)));
+    servers.push(server);
     return 'http://127.0.0.1:'+server.address().port;
   }
   const athena=await listen(waitingServer({calendar},trees));
@@ -43,7 +52,11 @@ async function fixture(t) {
   const provider={connected:()=>true,account:()=> 'fixture',write:async (...args)=>{calls.push(args);return {id:args[0]};}};
   const lookups=async()=>({athena:{enabled:true,nodes:[...trees.read('gtd').nodes,
     {id:'w',title:'Chase',state:'waiting',type:'waiting-for',details:{chaseBy:'2027-01-10'}}]}});
-  const open=()=>calendarService({dir,core:dir,provider,peer,lookups,now});
+  const open=()=>{
+    const service=calendarService({dir,core:dir,provider,peer,lookups,now});
+    services.push(service);
+    return service;
+  };
   return {dir,root,calendar,project,open,calls,provider,disconnect:b=>offline=b,lose:()=>lose=true};
 }
 
@@ -116,7 +129,9 @@ test('tentative Google copy remains available and missing invitation receipt blo
   provider.write=async()=>{attempts++;throw Error('delivery uncertain');};
   const req={op:'create',google:true,guests:['guest@example.test'],requestId:'invite',changes:dated};
   await assert.rejects(open().mutate(req),/uncertain/);
-  await open().refresh();
+  const restarted=open();
+  await restarted.refresh();
+  await restarted.drain();
   assert.equal((await open().mutate(req)).conflict.fields[0],'delivery');
   assert.equal(attempts,1);
 });

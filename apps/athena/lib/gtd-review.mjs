@@ -98,3 +98,16 @@ export function organizeImportedWaits(tree,definition) {
   tree.waitLinkImport={revision:tree.revision,moved};
   return true;
 }
+
+// The saved order is independent of the order in which the graph was imported.
+export function areaRanks(nodes) {
+  const order=nodes.find(n=>n.type==='horizon-30000')?.details?.order || [];
+  const ranked=order.map(line=>normalize(line.match(/\[\[([^|#\]]+)/)?.[1]?.split('/').pop() || ''));
+  const ranks=new Map();
+  for (const n of nodes.filter(n=>n.type==='area')) {
+    const labels=[n.title,n.details?.path?.split('/').pop()].filter(Boolean).map(normalize);
+    const rank=ranked.findIndex(label=>label && labels.includes(label));
+    if(rank>=0) ranks.set(n.id,rank);
+  }
+  return ranks;
+}

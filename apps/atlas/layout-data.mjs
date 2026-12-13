@@ -2,7 +2,7 @@ import {catalogueEntries} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
 import {segment,json,digest} from '../record-files.mjs';
-import {reviewGtd} from '../athena/lib/gtd-review.mjs';
+import {areaRanks,reviewGtd} from '../athena/lib/gtd-review.mjs';
 import {publishedChats} from '../mnemo/lib/echo-sources/hermes.mjs';
 
 export const guides={
@@ -71,8 +71,7 @@ export async function planWorkspace({names,text}) {
       throw Error('Repair the GTD tree before moving its records');
     const guide=gt+'AGENT.md';
     if (!names.has(guide)) put(guide,'# GTD\n\n'+gtd+'\n');
-    const rank=nodes.find(n=>n.type==='horizon-30000')?.details?.order || [];
-    const ranked=rank.map(line=>alias(line.match(/\[\[([^|#\]]+)/)?.[1]?.split('/').pop()));
+    const ranks=areaRanks(nodes);
     const active=nodes.filter(n=>!ended(n));
     const targets=new Set(active.filter(n=>n.type==='project').map(n=>n.id));
     const links=new Map(findings.waits.map(w=>[w.id,w.projects.filter(id=>targets.has(id))]));
@@ -87,8 +86,7 @@ export async function planWorkspace({names,text}) {
     for(const type of ['area','project']) for(const n of active.filter(n=>n.type===type)) {
       let parent=owners.get(n.parent)||'';
       if (type==='area') {
-        const labels=[n.title,n.details?.path?.split('/').pop()].map(alias);
-        const position=ranked.findIndex(x=>x && labels.includes(x));
+        const position=ranks.get(n.id);
         parent=position>=0 ? position+'. ' : 'Unordered/';
       }
       const suffix='/'+type+'.json';

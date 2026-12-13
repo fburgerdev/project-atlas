@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -14,7 +15,11 @@ const browser = process.env.CHRONOS_TEST_BROWSER || [
 
 async function inspectPage(args, profile, url, width, file) {
   const child = spawn(browser, [...args, '--remote-debugging-port=0', 'about:blank'], {windowsHide:true, stdio:'ignore'});
+  const exited=once(child,'exit');
   let socket;
+  // A browser process waiting on a stalled profile or DevTools command
+  // must not outlive the test or leave the suite hanging.
+  const deadline=setTimeout(()=>child.kill('SIGKILL'),30000);
   try {
     let port;
     for (let i = 0; i < 200 && !port; i++) {
@@ -29,17 +34,21 @@ async function inspectPage(args, profile, url, width, file) {
     }
     assert.ok(page, 'fixture tab opened');
     socket = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((resolve,reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    const closed=new Promise((_,reject)=>{
+      socket.onclose=()=>reject(Error('Fixture browser disconnected'));
+      socket.onerror=()=>reject(Error('Fixture browser connection failed'));
+    });
+    await Promise.race([closed,new Promise(resolve=>{socket.onopen=resolve;})]);
     let id = 0;
     function command(method, params = {}) {
-      return new Promise((resolve,reject) => {
+      return Promise.race([closed,new Promise((resolve,reject) => {
         const request = ++id;
         socket.onmessage = ({data}) => {
           const msg = JSON.parse(data);
           if (msg.id === request) msg.error ? reject(Error(msg.error.message)) : resolve(msg.result);
         };
         socket.send(JSON.stringify({id:request, method, params}));
-      });
+      })]);
     }
     await command('Emulation.setDeviceMetricsOverride', {width, height:800, deviceScaleFactor:1, mobile:false});
     await command('Page.navigate',{url});
@@ -59,8 +68,8 @@ async function inspectPage(args, profile, url, width, file) {
       assert.equal(view.result.value,width > 700 ? 'week' : 'day');
     }
     socket.send(JSON.stringify({id:++id, method:'Browser.close'}));
-    await new Promise(resolve => child.once('exit', resolve));
-  } finally { socket?.close(); child.kill(); }
+    await exited;
+  } finally { clearTimeout(deadline); socket?.close(); child.kill(); }
 }
 
 // Exercise the shipped page in a local browser. Serve fixture responses for every API request.

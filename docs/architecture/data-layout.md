@@ -156,3 +156,5 @@ On paired devices only state actually present in the director's checkpoint is re
 - Odysseus filters recognized sensitive hosts locally. Detection is heuristic. Move a tab to private browsing to forget the visit. This cannot purge previous Git commits.
 
 The compatibility release does not purge old stores, expire unconfirmed contacts or automate file deletion. Verify the permanent backups and check outstanding ambiguous links before removing a legacy store.
+
+Echo moves explicitly referenced GTD notes into `Knowledge/Trees/GTD/` and adds links in both directions between those notes and the corresponding productivity folders. Unlinked knowledge stays at its current relative path. A missing relative source is labelled unavailable. Guide-only trees use the same discovery rules in Athena and Echo.
