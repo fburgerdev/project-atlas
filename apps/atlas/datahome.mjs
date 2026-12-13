@@ -77,7 +77,7 @@ export function appsIn(paths) {
 // Atlas, which cannot stop it.
 export function createDataHome({ dir, repo, stateFile, device, managedLyra = false, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [] }) {
   const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
-    .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, log }));
+    .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, portable:m.portable, enabled:m.enabled, log }));
   let homeError = null, checkpointError = null, syncError = null;
   const status = {
     on: true, repo, dir, ready: false,

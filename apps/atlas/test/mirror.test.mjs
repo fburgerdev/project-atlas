@@ -138,3 +138,30 @@ test("Hestia's personal documents are never mirrored: uploads, PDFs, images, pas
   assert.ok(existsSync(path.join(to, 'threads', 't1', 'messages.jsonl')));
   for (const f of ['uploads/Lebenslauf.pdf', 'uploads/Chrome Passwords.csv', 'versions/v1__Formblatt.pdf', 'artifacts/Scan.jpeg']) assert.ok(!existsSync(path.join(to, 'threads', 't1', f)), f);
 });
+
+test('paired backups follow ownership and copy only contract files, preserving old local-only history', async t => {
+  const {contractFor} = await import('../transfer-contracts.mjs');
+  const root = mkdtempSync(path.join(tmpdir(),'atlas-portable-mirror-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const from = path.join(root,'runtime'), to = path.join(root,'checkpoint');
+  let here = false;
+  const mirror = createMirror({app:'hermes',from,to,portable:contractFor('hermes'),enabled:()=>here});
+  put(from,'messages.json','current');
+  put(from,'whatsapp-auth/creds.json','private');
+  put(from,'inspector-exchanges.json','private');
+  put(from,'inbox-feed/1.json','data');
+  put(to,'messages.json','old');
+  put(to,'local-history.json','keep');
+  assert.equal((await mirror.pass()).paused,true);
+  assert.equal(readFileSync(path.join(to,'messages.json'),'utf8'),'old');
+  here = true;
+  await mirror.pass();
+  assert.deepEqual(files(to),['inbox-feed/1.json','local-history.json','messages.json']);
+  assert.equal(readFileSync(path.join(to,'messages.json'),'utf8'),'current');
+  const hestia = createMirror({app:'hestia',from,to,portable:contractFor('hestia')});
+  put(from,'config.json','private');
+  put(from,'threads/item/messages.jsonl','history');
+  put(from,'threads/item/uploads/scan.txt','private');
+  await hestia.pass();
+  assert.deepEqual(files(to),['inbox-feed/1.json','local-history.json','messages.json','threads/item/messages.jsonl']);
+});

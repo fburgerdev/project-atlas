@@ -175,10 +175,21 @@ if (BRAIN_AT.mnemo && !BRAIN) log('brain: "mnemo" needs a data home (dataHome in
 const MIRRORS = Object.fromEntries(Object.entries(process.env.ATLAS_MIRROR !== undefined
   ? Object.fromEntries(process.env.ATLAS_MIRROR.split(';').map((x) => x.split('=')).filter(([a, f]) => a && f).map(([a, f]) => [a.trim(), f.trim()]))
   : CONFIG.mirror || {}).map(([app, from]) => [app, { from, exclude: CONFIG.mirrorExclude?.[app] }]));
+// Paired apps run outside the checkpoint checkout. Opt in only on the
+// Director that should back up their portable state. A former owner must
+// never overwrite that copy from an old private profile.
+let currentRuntime = () => false;
+const checkpoints = { ...MIRRORS };
+for (const app of directorPeers.length ? CONFIG.checkpointApps || [] : []) {
+  const portable = contractFor(app);
+  if (!portable?.files) throw new Error('No portable files contract for ' + app);
+  const from = portable.privateProfile ? (MIRRORS[app]?.from || path.join(DATA,'apps',app)) : path.join(DATA,'paired-apps',app);
+  checkpoints[app] = { from, portable, exclude:MIRRORS[app]?.exclude, enabled:() => currentRuntime(app) };
+}
 const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, device: directorDevice,
   managedLyra: previouslyPaired || directorPeers.length > 0, stateFile: path.join(DATA, 'datahome.json'),
-  log, sqlite, mirrors: MIRRORS, guardAllow: CONFIG.guardAllow || [] }) : null;
+  log, sqlite, mirrors: checkpoints, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init({standby:true}).catch(e => { home.status.error = e.message; });
 let director = initializeDirector();
 const active = () => director.status().active;
@@ -2847,6 +2858,10 @@ async function startRunner() {
   }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
+  currentRuntime = app => {
+    const row = transfers.records()[app];
+    return row?.phase === 'here' && row.to === directorDevice && ownerLedger?.snapshot().owners[app] === directorDevice;
+  };
   if (appIntegration) directorOwners = await appIntegration.readOwners().catch(() => ({}));
   await refreshProxies();
   setInterval(refreshProxies, 1000).unref();

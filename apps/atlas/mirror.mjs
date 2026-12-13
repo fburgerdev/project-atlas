@@ -68,8 +68,8 @@ export function excludeMatcher(patterns = []) {
 }
 
 // The files the source's own rules let through, as '/'-separated relative paths.
-export async function listSource(from) {
-  if (existsSync(path.join(from, '.git'))) {
+export async function listSource(from, portable) {
+  if (!portable && existsSync(path.join(from, '.git'))) {
     const all = (await run(from, ['ls-files', '-co', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
     // Tracked once but ignored now (committed before the rule existed): the rules win.
     const ignored = new Set((await run(from, ['ls-files', '-ci', '--exclude-standard', '-z'])).split('\0').filter(Boolean));
@@ -81,8 +81,9 @@ export async function listSource(from) {
     for (const e of await fs.readdir(d, { withFileTypes: true })) {
       if (e.name === '.git') continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) await walk(path.join(d, e.name), r);
-      else if (e.isFile()) out.push(r);
+      if (e.isDirectory()) {
+        if (!portable || portable.directories?.test(r)) await walk(path.join(d, e.name), r);
+      } else if (e.isFile() && (!portable || portable.files.test(r))) out.push(r);
     }
   };
   await walk(from, '');
@@ -97,22 +98,28 @@ async function pool(items, n, fn) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
 }
 
-export function createMirror({ app, from, to, exclude, maxBytes = MAX_BYTES, log = () => {} }) {
+export function createMirror({ app, from, to, exclude, portable, enabled, maxBytes = MAX_BYTES, log = () => {} }) {
   from = path.resolve(String(from || ''));
   const excluded = excludeMatcher(exclude ?? DEFAULT_EXCLUDES[app] ?? []);
   const status = { app, from, lastPass: null, files: 0, bytes: 0, copied: 0, deleted: 0, skipped: [], error: null };
 
   async function pass() {
     try {
+      if (enabled && !enabled()) return {paused:true};
       if (!path.isAbsolute(String(from)) || !existsSync(from)) throw new Error(`the folder to copy, ${from}, is not there`);
       if (inside(to, from) || inside(from, to)) throw new Error('the copy and its source overlap');
-      const listed = await listSource(from);
+      if (portable && (!(await fs.lstat(from)).isDirectory() || path.resolve(await fs.realpath(from)) !== from))
+        throw new Error('Linked runtime directory');
+      // Only regular files in the contract are candidates. Keep device-local
+      // exclusions even if a custom profile also supplies its own ignores.
+      const blocked = portable ? excludeMatcher(DEFAULT_EXCLUDES[app] || []) : () => false;
+      const listed = await listSource(from,portable);
       if (!listed.length) throw new Error(`${from} lists no files; nothing copied or deleted`);
 
       const want = new Set();
       const skipped = [];
       let copied = 0, bytes = 0;
-      await pool(listed.filter((rel) => !excluded(rel)), 16, async (rel) => {
+      await pool(listed.filter((rel) => !excluded(rel) && !blocked(rel)), 16, async (rel) => {
         const src = path.join(from, ...rel.split('/'));
         let s;
         try { s = await fs.stat(src); } catch { return; } // gone since the listing (or a deleted tracked file)
@@ -121,16 +128,22 @@ export function createMirror({ app, from, to, exclude, maxBytes = MAX_BYTES, log
         want.add(rel);
         bytes += s.size;
         const dst = path.join(to, ...rel.split('/'));
+        if (portable) {
+          const parent = path.dirname(dst);
+          await fs.mkdir(parent, { recursive:true });
+          if (path.relative(await fs.realpath(parent),parent)) throw new Error('Linked checkpoint directory');
+        }
         const d = await fs.stat(dst).catch(() => null);
         if (d && d.size === s.size && Math.abs(d.mtimeMs - s.mtimeMs) < 1) return;
         const tmp = dst + TMP;
         try {
           await fs.mkdir(path.dirname(dst), { recursive: true });
-          await fs.copyFile(src, tmp);
+          await fs.copyFile(src, tmp, portable ? fs.constants.COPYFILE_EXCL : 0);
           await fs.utimes(tmp, s.atime, s.mtime);
           try { await fs.rename(tmp, dst); } catch { await fs.rm(dst, { force: true }); await fs.rename(tmp, dst); }
           copied += 1;
         } catch (e) {
+          if (portable && e.code === 'EEXIST') throw new Error('Checkpoint staging file already exists');
           // Locked or changing right now (Windows): the next pass copies it. What was there stays.
           await fs.rm(tmp, { force: true }).catch(() => {});
           log(`data: mirror ${app}: ${rel} not copied this time (${e.code || e.message})`);
@@ -147,9 +160,10 @@ export function createMirror({ app, from, to, exclude, maxBytes = MAX_BYTES, log
           const r = rel ? `${rel}/${e.name}` : e.name;
           const p = path.join(d, e.name);
           if (e.isDirectory()) {
+            if (portable && !portable.directories?.test(r)) continue;
             await sweep(p, r);
             if (!(await fs.readdir(p).catch(() => ['?'])).length) await fs.rmdir(p).catch(() => {});
-          } else if (!want.has(r) && !(r.endsWith('.snapshot') && want.has(r.slice(0, -'.snapshot'.length)))) {
+          } else if ((!portable || portable.files.test(r)) && !want.has(r) && !(r.endsWith('.snapshot') && want.has(r.slice(0, -'.snapshot'.length)))) {
             await fs.rm(p, { force: true }).catch(() => {});
             deleted += 1;
           }

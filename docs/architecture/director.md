@@ -69,3 +69,7 @@ The Director owns the selection in its Atlas data folder. The same-origin dashbo
 After pairing, Echo projects the live calendar, tree and document publications from `paired-apps`. The original data-home copies can predate the transfer and are unsuitable as evidence of what the running worker has processed.
 
 Director readiness checks the running Hestia profile on the destination at preparation and activation. Historical worktrees in the former profile stay intact. The source distinguishes them from active work only when its worker is stopped and fenced, its transfer and ownership ledger agree, and the receiving Director confirms it is already running Hestia. Leases, jobs, other profiles and worktrees in the shared checkpoint still block a move.
+
+## Backing up paired runtimes
+
+A paired Director can list local app names in `checkpointApps`. The normal data-home checkpoint then copies only files in each app's transfer contract, retaining the existing document exclusions. This covers apps whose active profile lives outside the data home. It requires a completed inbound handover and the matching owner ledger on this device. The owner continues to run against its private runtime. The mirror cannot be used to overwrite that runtime through the generic restore button. Use the reviewed handover and recovery procedures.
