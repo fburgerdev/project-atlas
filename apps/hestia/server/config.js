@@ -264,7 +264,12 @@ export function loadConfig() {
   if (process.env.APP_AI_BRAIN_REPO) config.brainRepo = process.env.APP_AI_BRAIN_REPO;
   if (process.env.APP_AI_DATA_REPO !== undefined) config.dataRepo = process.env.APP_AI_DATA_REPO;
   if (process.env.APP_AI_REPO_BASE) config.repoBase = process.env.APP_AI_REPO_BASE;
-  if (process.env.ATLAS_MANAGED_HESTIA === '1' && process.send) {
+  const managed = process.env.ATLAS_MANAGED_HESTIA === '1' && Boolean(process.send);
+  // The Gmail preference and credentials are device-local. The independent
+  // non-Gmail feed checkpoint moves with an already participating inbox.
+  config.resumeHermesFeed = managed && config.hermes.resumeOther !== false &&
+    fs.existsSync(path.join(DATA_DIR, 'hermes-inbox-other.json'));
+  if (managed) {
     config.selfUpdate = false;
     config.dataRepo = '';
     config.remote = '';

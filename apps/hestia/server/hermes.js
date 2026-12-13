@@ -12,6 +12,7 @@ export function initHermes(config = {}, override = {}) {
 }
 
 export const mailViaHermes = () => String(cfg.mail || '').toLowerCase() === 'hermes';
+export const otherFeedsEnabled = () => mailViaHermes() || cfg.resumeHermesFeed === true;
 export const hermesUrl = () => cfg.hermes?.url || process.env.HERMES_URL || 'http://127.0.0.1:4950';
 const atlasUrl = () => process.env.ATLAS_URL || cfg.atlas?.url || cfg.atlasUrl || cfg.vault?.atlasUrl || 'http://127.0.0.1:4700';
 
@@ -43,8 +44,23 @@ export async function gmailAccount() {
   return account.account;
 }
 
+async function registeredHermes() {
+  const atlas = localOrigin(atlasUrl());
+  const response = await fetchFn(atlas + '/api/discovery/hermes', {
+    redirect: 'error', signal: AbortSignal.timeout(3000),
+  }).catch(() => null);
+  const entry = response?.ok && await response.json().catch(() => null);
+  if (entry?.name !== 'hermes' || entry.cached !== false) throw Error('Atlas cannot confirm the Hermes route');
+  const origin = localOrigin(entry.url);
+  // Never send a machine-local key to a new origin selected by discovery.
+  if ((cfg.hermes?.url || process.env.HERMES_URL || cfg.hermes?.key || process.env.HERMES_KEY) &&
+      origin !== localOrigin(hermesUrl())) throw Error('Atlas and Hestia disagree on the Hermes route');
+  return origin;
+}
+
 async function request(route, { timeoutMs = 60_000, account, gmail = false, mixed = false, body } = {}) {
-  const origin = localOrigin(hermesUrl());
+  const resume = cfg.resumeHermesFeed && !mailViaHermes() && !gmail && account === undefined;
+  const origin = resume ? await registeredHermes() : localOrigin(hermesUrl());
   const headers = {};
   if (gmail || account !== undefined) {
     const current = await gmailAccount();

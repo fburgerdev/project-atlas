@@ -334,6 +334,7 @@ function connections(req) {
     google: google.googleStatus(),
     calendarProvider: chronos.enabled() ? 'chronos' : 'google',
     gmailAccessUrl: google.manageAccessUrl(),
+    hermesOther: handoff.otherStatus(),
     voice: voiceStatus(config),
     remote: { local: isLocal(req), allowedHosts: config.allowedHosts || [] },
     data: datasync.dataSyncStatus(),

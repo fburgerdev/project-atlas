@@ -246,16 +246,24 @@ export async function pollFeed({ fetchChanges = hermes.inboxChanges, legacy = he
 }
 
 let gmailFirst = false;
+let otherPoll;
+export const otherStatus = () => hermes.otherFeedsEnabled() ? (otherPoll || { checkedAt: 0 }) : undefined;
 
 export async function pollManagedFeeds() {
+  if (!hermes.otherFeedsEnabled()) return;
   let remaining = AT_MOST;
   let failure;
   const poll = async gmail => {
+    if (gmail && !hermes.mailViaHermes()) return;
     try {
       const scope = gmail ? { account: await hermes.gmailAccount() } : {};
       const opened = await pollFeed({ scope, limit: remaining });
       remaining -= opened.length;
-    } catch (error) { failure = error; }
+      if (!gmail) otherPoll = { checkedAt: Date.now(), ok: true };
+    } catch (error) {
+      if (!gmail) otherPoll = { checkedAt: Date.now(), ok: false };
+      failure = error;
+    }
   };
   // Share the existing eight-reply limit and let each provider group go first
   // on alternate rounds when both backlogs are full.
@@ -268,8 +276,8 @@ export async function pollManagedFeeds() {
 let busy = false;
 let saidDown = false;
 
-// index.js: `mayRunHere` is link.mayRunBackground; `enabled` is whether mail goes through Hermes.
-export function start({ mayRunHere = () => true, enabled = hermes.mailViaHermes } = {}) {
+// A transferred non-Gmail reader can resume while Gmail stays direct.
+export function start({ mayRunHere = () => true, enabled = hermes.otherFeedsEnabled } = {}) {
   stop();
   const round = async () => {
     if (busy || !enabled() || !mayRunHere()) return;
