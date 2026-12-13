@@ -28,7 +28,13 @@ export function withWorkers(registry, here, workers) {
   const running = new Map(workers.filter(w => w.pid).map(w => ['apps/' + w.name, w]));
   const apps = registry.apps.map(app => {
     const worker = running.get(app.path);
-    if (!worker || app.installs?.some(i => i.device === here)) return app;
+    if (!worker || !Number.isInteger(worker.port) || worker.port <= 0) return app;
+    // Probe the managed listener even when an installed peer had no local URL.
+    if (app.installs?.some(i => i.device === here)) {
+      if (app.id === 'atlas') return app;
+      return {...app, installs:app.installs.map(i=>i.device !== here ? i :
+        {...i,url:'http://127.0.0.1:'+worker.port+'/'})};
+    }
     return { ...app, installs: [...(app.installs || []), { device:here, url:'http://127.0.0.1:' + worker.port + '/' }] };
   });
   return { ...registry, apps };
@@ -61,9 +67,10 @@ export async function collectInstances({ registry, here, peers, request, inspect
       : published || (!autoPaired(device) && serviceUrl(install.url, true)) || null;
     const report = local ? await inspectLocal(app, install) : reports.get(device)?.[key];
     const service = local ? report : await inspect(url);
-    const status = service?.up || report?.status === 'running' ? 'running'
+    const status = report?.status === 'unreachable' ? 'unreachable'
+      : service?.up || report?.status === 'running' ? 'running'
       : report?.status === 'stopped' ? 'stopped' : 'unverified';
-    const openUrl = service?.up ? url : null;
+    const openUrl = status === 'running' && service?.up ? url : null;
     return { key, appId: app.id, name: app.name, device, deviceName: registry.deviceNames?.[device] || device,
       status, revision: status === 'running' && /^[a-f0-9]{40}$/.test(report?.revision) ? report.revision : null, checkedAt: new Date().toISOString(), openUrl, previewUrl: app.id !== 'atlas' && service?.preview ? openUrl : null,
       native: !!install.desktop, icon: '/api/icon/' + encodeURIComponent(app.id) };

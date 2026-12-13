@@ -1544,8 +1544,8 @@ async function inspectLocal(app, install) {
   const service = await inspectService(serviceUrl(install.url, false));
   const process = runner?.list().find(row => row.name === folderOf(app));
   const exe = install.desktop && localManifest(app)?.local?.installed;
-  const active = service.up || process?.pid || (exe && await isRunning(expandEnv(exe)));
-  const status = active ? 'running' : exe || process || install.url ? 'stopped' : 'unverified';
+  const active = service.up || (exe && await isRunning(expandEnv(exe)));
+  const status = active ? 'running' : process?.pid ? 'unreachable' : exe || process || install.url ? 'stopped' : 'unverified';
   return { ...service, status, revision: app.id === 'atlas' ? runner?.status.revision : process?.revision };
 }
 
@@ -2545,7 +2545,7 @@ async function handle(req, res) {
     const handovers = await handoverState();
     for (const row of runningInstances) {
       const app = folderOf(registry.apps.find(entry => entry.id === row.appId) || {}) || row.appId;
-      if (handovers.owners[app] === row.device && Object.hasOwn(handovers.apps[app] || {},'url')) {
+      if (row.status === 'running' && handovers.owners[app] === row.device && Object.hasOwn(handovers.apps[app] || {},'url')) {
         row.openUrl = handovers.apps[app].url;
         row.previewUrl = null;
       }

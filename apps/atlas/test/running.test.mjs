@@ -78,3 +78,16 @@ test('a transferred worker missing from installs reports the running checkout on
   assert.equal(laptop[1].revision,revision);
   assert.equal(laptop[1].openUrl,null);
 });
+
+test('a draining worker without a listener stays unreachable despite stale peer routing', async () => {
+  const reg = {apps:[{id:'hermes',path:'apps/hermes',installs:[{device:'here'}]}]};
+  const registry = withWorkers(reg,'here',[{name:'hermes',port:4950,pid:3}]);
+  assert.equal(registry.apps[0].installs[0].url,'http://127.0.0.1:4950/');
+  assert.equal(reg.apps[0].installs[0].url,undefined);
+  const [row] = await collectInstances({registry,here:'away',peers:['here'],
+    services:{here:{hermes:'https://stale.invalid/'}},inspect:async()=>({up:true,preview:true}),
+    request:async()=>({'hermes@here':{status:'unreachable'}})});
+  assert.equal(row.status,'unreachable');
+  assert.equal(row.openUrl,null);
+  assert.equal(row.previewUrl,null);
+});
