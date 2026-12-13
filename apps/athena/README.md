@@ -61,6 +61,9 @@ last check time and result. Concurrent callers share one reconciliation.
 Atlas supplies the current opaque revision at `GET /api/echo/revision`. Athena pins
 the target while consuming `GET /api/echo/diff?from=…&to=…` and persists the page
 continuation alongside the processed records. A restart resumes that revision pair.
+During an Atlas restart, Athena finishes the active record in each source
+and stops before the next one. After 30 seconds it cancels outstanding
+provider work. Uncommitted records retry from the previous cursor.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
 signed-in Codex CLI on the machine running Athena. A paired standby reads the active
 publisher through Atlas. It can read the local Mnemo checkout for clarification context.
