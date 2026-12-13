@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { codex, containsCode, createEvidence } from './evidence.mjs';
 import { hermesHeaders } from './hermes-headers.mjs';
 import { editTree } from './tree.mjs';
+import { replyContextFor } from '../../hermes/lib/classify.mjs';
 
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const fold = text => String(text || '').trim().toLowerCase().replace(/\s+/g,' ');
@@ -46,7 +47,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
   async function incoming(item) {
     if (item.category === 'code' || item.sent || item.fromMe || item.direction === 'outgoing') return;
     const source = providerOf(item);
-    const personal = source === 'whatsapp' && item.replyContext !== 'professional';
+    const personal = source === 'whatsapp' && replyContextFor(item) !== 'professional';
     const version = hash(item.conversationId,item.messageIds,item.category,item.subject,item.summary,item.attachments,item.files,
       ...(source === 'whatsapp' && !personal ? ['professional'] : []));
     const key = hash(source,item.account,item.mailbox,item.id,version);
@@ -56,7 +57,8 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       if (snapshot.echo.evidence[key]) return;
       const rows = snapshot.nodes.map(n => personRow(n,snapshot.nodes)).filter(row =>
         row && snapshot.hermes.observed[hash(row)] < item.date);
-      const assessments = await evidence.assessMessage({item,rows});
+      const observed = source === 'whatsapp' && new Map(rows.map(row=>[row.id,snapshot.hermes.observed[hash(row)]]));
+      const assessments = await evidence.assessMessage({item,rows,observed});
       const decisions = personal ? assessments.filter(d => d.outcome === 'fulfilled') : assessments;
       const record = {source,id:item.id,version,account:item.account,mailbox:item.mailbox,
         direction:'incoming',conversationId:item.conversationId,messageIds:item.messageIds};
@@ -94,7 +96,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       const source = providerOf(event);
       if (event.kind !== 'asked' || event.state !== 'open' || !['gmail','outlook','whatsapp'].includes(source)) continue;
       if (source === 'gmail' && (!account || event.account !== account)) continue;
-      if (source === 'whatsapp' && event.replyContext !== 'professional') continue;
+      if (source === 'whatsapp' && replyContextFor(event) !== 'professional') continue;
       const echoIds = source === 'whatsapp' && Array.isArray(event.echoIds) ? event.echoIds : [];
       if (typeof event.id !== 'string' || !/^[\w-]+$/.test(event.id) || !event.ref || !event.person || !event.waitingOn || !event.section) throw Error('Invalid Hermes request');
       const key = hash('asked',source,event.account,event.id);
@@ -191,7 +193,9 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
         });
       }
       else if (state.since === null) baseline[key] = true;
-      else if (!baseline[key]) await incoming(change.item);
+      // WhatsApp reuses one open item across bursts. Its baseline identity
+      // must not suppress messages arriving after the wait was observed.
+      else if (!baseline[key] || providerOf(change.item) === 'whatsapp') await incoming(change.item);
     }
     save(tree => {
       if (tree.hermes.since === batch.fetchedAt && (!account || tree.hermes.account === account &&
@@ -205,5 +209,6 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       return {};
     });
     if (state.since === null) await outgoing(account);
+    return {gmailAllowed:batch.gmailRead?.allowed};
   };
 }

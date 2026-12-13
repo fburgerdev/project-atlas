@@ -2,6 +2,7 @@
 // contract, but cannot expand its file permissions or opt arbitrary code in.
 const contracts = new Map([
   ['athena', { lifecycle:'athena-ipc-v1', dataEnv:'ATHENA_DATA',
+    localFiles:/^gtd-before-area-parents\.json$/,
     files:/^(consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/,
     directories:/^(trees|workflows)$/ }],
   ['lyra', { lifecycle:'lyra-ipc-v1', dataEnv:'MUSIC_DATA', entry:'server/index.js', publication:true }],

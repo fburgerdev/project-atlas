@@ -4,12 +4,13 @@ import { eligible } from './echo-client.mjs';
 import { mergeGtdImport } from './gtd-graph.mjs';
 import { askFirstAction, maintainProjects } from './gtd-projects.mjs';
 import { projectTitle } from './project-request.mjs';
+import { replyContextFor } from '../../hermes/lib/classify.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const requireInput = (ok, message) => { if (!ok) throw new CommandError(message); };
 const fold = value => String(value || '').trim().toLowerCase().replace(/\s+/g,' ');
 const contact = record => (record.author ?? record.role) === 'contact';
-const privateChat = record => record.source === 'whatsapp' && record.replyContext !== 'professional';
+const privateChat = record => record.source === 'whatsapp' && replyContextFor(record) !== 'professional';
 const turn = record => record?.source === 'hestia' && record.kind === 'turn' && record.author === 'user';
 const standalone = record => turn(record) && !record.codingThread && !record.artifactThread &&
   !record.confirmation && !record.attachments?.length && typeof record.threadId === 'string' &&
@@ -19,6 +20,22 @@ const standalone = record => turn(record) && !record.codingThread && !record.art
 const priorFor = (tree, record) => Object.values(tree.echo.evidence).filter(e =>
   e.source === record.source && e.id === record.id);
 const keep = reason => ({outcome:'keep',reason});
+
+// Keep upstream payloads, paths, account names and model output off the dashboard.
+function checkHelp(error) {
+  const message = error?.message || '';
+  if (/Codex invocation failed/.test(message)) return 'Check the Codex CLI and sign-in on the Athena device.';
+  if (/echo\/(revision|diff)/i.test(message)) return 'Check the Echo publisher in Atlas.';
+  if (/Hermes waiting returned HTTP (401|403)/.test(message)) return 'Hermes denied access. Check the owner and local service credentials.';
+  if (/Hermes waiting returned HTTP/.test(message)) return 'Hermes could not serve the inbox or waiting requests.';
+  if (/Evidence service returned HTTP|Original message|Original Gmail|Missing message|Missing evidence/.test(message))
+    return 'Cannot verify the original message or context. Check the provider and account access.';
+  if (/Hermes feed cursors|Hermes publication|Hermes account changed/.test(message)) return 'Check the Hermes feed identity and cursors.';
+  if (/Invalid Hermes request|Invalid Hermes waiting/.test(message)) return 'Check open requests in Hermes.';
+  if (/assessment|Invalid completed action/.test(message) || error instanceof SyntaxError) return 'Invalid review response. Athena will retry.';
+  if (/fetch failed|timed out/i.test(message)) return 'Check the service address and device connection.';
+  return 'Check the Athena service log on its device.';
+}
 
 function resolvesWait(nodes, command) {
   return command?.op === 'transition' && command.state === 'resolved' &&
@@ -264,7 +281,9 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     await ready();
     const results = await Promise.allSettled([reconcile(), pollHermes?.()]);
     const checks = results.map((result,index)=>({name:index===0?'Echo':'Hermes',
-      status:result.status==='fulfilled'?'Last check succeeded':'Check failed'}));
+      status:result.status==='fulfilled'?'Last check succeeded':'Check failed',
+      ...(result.status==='rejected' && {help:checkHelp(result.reason)}),
+      ...(index === 1 && result.value?.gmailAllowed === false && {help:'Gmail withheld. Check the Hermes inbox-sync grant on its device.'})}));
     const failure = results.find(result=>result.status==='rejected');
     if (failure) throw Object.assign(new Error(failure.reason.message,{cause:failure.reason}),{checks});
     return checks;

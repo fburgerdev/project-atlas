@@ -94,7 +94,7 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     });
     const connections = [{ name: 'Athena', status: errors.length ? 'Graph unavailable' : 'Graph loaded' }, ...checks.map(check => ({
       ...check, checkedAt, lastSuccess:state.lastSuccess?.[check.name], minutes:echoMinutes,
-      ...(check.name === 'Echo' && {help}),
+      ...(check.name === 'Echo' && !check.help && check.status === 'Check failed' && {help}),
     }))];
     if (readCalendar) {
       try {

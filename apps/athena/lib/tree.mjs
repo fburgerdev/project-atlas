@@ -1,5 +1,6 @@
 import { maintainProjects } from './gtd-projects.mjs';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -95,10 +96,25 @@ export function workflowDirectory(dataHome, override) {
     catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
   const file = path.join(directory,'gtd.json');
-  const active = JSON.parse(readFileSync(file,'utf8'));
+  const original = readFileSync(file,'utf8');
+  const active = JSON.parse(original);
   const defaults = JSON.parse(readFileSync(new URL('gtd.json',bundled),'utf8'));
+  // The first shipped definition allowed actions and waits only at the
+  // root or under projects. Some installs later acquired the someday type.
+  // Upgrade only those exact defaults, never a customized workflow.
+  const legacy = structuredClone(defaults);
+  if (!Object.hasOwn(active.types,'someday')) delete legacy.types.someday;
+  for (const type of ['next-action','waiting-for']) legacy.types[type].parents = [null,'project'];
+  const upgrade = isDeepStrictEqual(active,legacy);
+  if (upgrade) {
+    const backup = path.join(dataHome,'gtd-before-area-parents.json');
+    try { writeFileSync(backup,original,{flag:'wx',mode:0o600,flush:true}); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (readFileSync(backup,'utf8') !== original) throw Error('Cannot verify the original GTD workflow backup');
+    for (const type of ['next-action','waiting-for']) active.types[type].parents = defaults.types[type].parents;
+  }
   const missing = Object.keys(defaults.types).filter(type => !Object.hasOwn(active.types,type));
-  if (missing.length || Object.hasOwn(active.types, 'calendar')) {
+  if (upgrade || missing.length || Object.hasOwn(active.types, 'calendar')) {
     delete active.types.calendar;
     for (const type of missing) active.types[type] = defaults.types[type];
     writeFileSync(file+'.tmp',JSON.stringify(active,null,2)+'\n',{flush:true});
