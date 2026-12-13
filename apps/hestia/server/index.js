@@ -1,4 +1,4 @@
-import {contactReview} from './hermes.js';
+import { inbox as suggestions, watchSuggestions } from './suggestions.js';
 import { atlasControl } from './atlas-control.js';
 import * as gtd from './gtd.js';
 // The local server: serves the interface and the API it talks to.
@@ -828,23 +828,14 @@ app.post('/api/events/:id/open', (req, res) => {
 app.post('/api/next-actions/wake', async (req, res) => {
   try { res.json({ thread: await nextActions.wake({ id: req.body?.id, project: String(req.body?.project || ''), text: String(req.body?.text || '') }) }); } catch (err) { res.status(409).json({ error: err.message }); }
 });
-app.get('/api/organize/:kind',async(req,res)=>{
-  res.set('Cache-Control','no-store');
-  try {
-    if(req.params.kind==='calendar') return res.json(await chronos.assignmentReview());
-    if(req.params.kind==='contacts') return res.json(await contactReview());
-    res.sendStatus(404);
-  } catch {res.status(503).json({error:'Check the app connection and account permissions in Atlas.'});}
+app.get('/api/threads/:id/suggestions', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await suggestions.view(req.params.id)); }
+  catch { res.status(503).json({ error: 'Could not verify these suggestions. Check the app connection and account permissions in Atlas.' }); }
 });
-app.post('/api/organize/:kind',async(req,res)=>{
-  const {ids,decision}=req.body || {};
-  if(!Array.isArray(ids) || !ids.length || ids.length>50 || !ids.every(id=>typeof id==='string') ||
-      typeof decision!=='string' || !decision) return res.sendStatus(400);
-  try {
-    if(req.params.kind==='calendar') return res.json(await chronos.assignBatch({keys:ids,target:['private',':work'].includes(decision)?null:decision,calendar:decision===':work'?'work':undefined}));
-    if(req.params.kind==='contacts') {await contactReview({ids,decision}); return res.json({ok:true});}
-    res.sendStatus(404);
-  } catch {res.status(409).json({error:'Review changed or unavailable. Refresh before deciding again.'});}
+app.post('/api/threads/:id/suggestions', async (req, res) => {
+  try { res.json({ thread: await suggestions.answer(req.params.id, req.body || {}) }); }
+  catch { res.status(409).json({ error: 'The change was not confirmed. Check the current suggestions before trying again.' }); }
 });
 app.get('/api/usage', (req, res) => res.json(usageOverview()));
 // How much of the plan's five-hour and weekly limits is used (server/plan.js); null when unknown.
@@ -1479,6 +1470,7 @@ if (!gtd.legacyFixture()) {
   refreshTree();
   setInterval(refreshTree, 60_000).unref();
 }
+if (!config.fake) watchSuggestions(link.mayRunBackground);
 if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, config });
 if (!config.fake) {
   const refreshCalendar = consumer('chronos',path.join(DATA_DIR,'calendar-consumer'),async () => {

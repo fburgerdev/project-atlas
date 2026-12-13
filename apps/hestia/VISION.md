@@ -12,6 +12,8 @@ If I keep approving the same thing, suggest a precise rule change. Keep asking u
 
 ## An inbox I can trust
 
+Suggestions are work. Give each batch a conversation in my inbox where I can ask questions, decide on some items and return to the rest. Calendar assignments and proposed contacts get separate threads. Settings are for configuring the app.
+
 I want to work through the inbox one item at a time. Today I often scan the side panel and choose threads manually. Some of the most important items are the ones I cannot deal with right now. Leaving them at the front blocks the queue. Closing them feels risky because I cannot tell whether I will get the context back in time.
 
 Hestia should use my calendar, available time, energy, priorities, ongoing projects and goals to suggest what deserves attention next. If I say I want to work on a particular project instead, that choice takes precedence.

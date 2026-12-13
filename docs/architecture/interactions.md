@@ -77,6 +77,10 @@ Read the [workspace contract](workspace-contract.md) for the rules shared by the
 
 ## Working through the Hestia inbox
 
+The [suggestion poller](../../apps/hestia/server/suggestions.js) checks Chronos and Hermes independently on the active host. Each source gets one open batch of up to 50 proposals. The [thread controls](../../apps/hestia/public/suggestions.js) use the ordinary chat composer alongside the choices. Hestia reads labels with the current authorization and checks selected IDs against both the thread and the owner before applying a decision. A partial answer leaves the other rows in the same conversation. A closed batch dismisses its remaining keys while they are outstanding. Requeue a batch to revisit it. Choosing **Suggest again in 30 days** asks Hermes to supply the identity again later.
+
+Verify [restart, outage, lost response, grant change and discussion behavior](../../apps/hestia/test/suggestions.test.mjs). No background poll submits a decision. A successful response removes only the selected keys and records the result. If the owner withdraws an item, remove it without inferring approval.
+
 **Intended experience.** Follow the [Hestia vision](../../apps/hestia/VISION.md). I can take one item at a time, change direction and set a thread aside without losing its context or having to remember to retrieve it. Hestia asks before starting new work it proposes. Routine calendar preparation continues automatically.
 
 ### Decide what deserves attention

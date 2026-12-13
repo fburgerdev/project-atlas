@@ -33,7 +33,7 @@ const execFileP = promisify(execFile);
 const git = async (args, cwd, maxBuffer = 8 * 1024 * 1024) =>
   (await execFileP('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer })).stdout;
 
-const APP_KINDS = new Set(['card', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep', 'event']);
+const APP_KINDS = new Set(['card', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep', 'event']);
 const NOT_NOTES = new Set(['Projects Index', 'People Index', 'PBU Community Members', 'Areas Index']);
 
 function weekStart(now = new Date()) {

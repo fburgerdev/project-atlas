@@ -269,7 +269,7 @@ export const server = http.createServer(async (req, res) => {
         const {imported}=JSON.parse(await readFile(path.join(DATA,'contacts.json'),'utf8'));
         await check(scope);
         const rows=suggestedContacts(store.data,chats.data,imported,scope.account);
-        if(req.method==='GET') return send(res,200,{rows:rows.slice(0,50),total:rows.length});
+        if(req.method==='GET') return send(res,200,{rows,total:rows.length});
         try {decideContacts(store,rows,input);} catch {return send(res,409,{error:'Reload the contact suggestions.'});}
         await contacts();
         return send(res,200,{ok:true});

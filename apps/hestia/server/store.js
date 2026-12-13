@@ -408,7 +408,7 @@ export function deleteThread(id) {
 // What the app started by itself and he has not answered yet: cards, proposals, the
 // brain update's questions, mail to answer, check-ins, repairs, preparations. While he
 // focuses these wait outside the queue. Once he has written in one, it is his.
-const APP_KINDS = new Set(['card', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
+const APP_KINDS = new Set(['card', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
 export function isAppThread(thread) {
   return Boolean(thread) && APP_KINDS.has(thread.kind) && !(thread.lastUserAt > 0);
 }

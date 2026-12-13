@@ -159,4 +159,4 @@ export async function attachment({ messageId, part, account }) {
   return { ...r, data: Buffer.from(r.data || '', 'base64') };
 }
 
-export const contactReview=body=>request('/api/mail/contact-review',{gmail:true,body});
+export const contactReview=(body,account)=>request('/api/mail/contact-review',{gmail:true,body,account});

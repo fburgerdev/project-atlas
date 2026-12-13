@@ -12,6 +12,7 @@ import { ownership, protectedTreePaths, context as gtdContext, createProject, le
 // A message Florian sends makes a thread "working"; the end of Claude's turn makes it
 // "ready" again and puts it at the back of the inbox.
 
+import { suggestionContext } from './suggestions.js';
 import { runAgent } from './agent.js';
 import * as brain from './brain.js';
 import * as store from './store.js';
@@ -1289,7 +1290,7 @@ async function runTurn(threadId, prompt) {
     // session belongs to the AI that made it, and on the other one the turn starts from
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
     // 01-12-2026), or when Auto picks a ChatGPT tier.
-    const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : prompt;
+    const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : (await suggestionContext(thread)) + prompt;
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
