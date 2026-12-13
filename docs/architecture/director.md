@@ -8,6 +8,13 @@ Either dashboard can prepare the other device over the authenticated peer transp
 
 The [publisher](../../apps/atlas/app-publication.mjs) conditionally updates shared main and its checkpoint using a private Git index. A release commits the ownership record and the cleaned SQLite database together. The [Lyra recipe](../../apps/lyra/server/handover.js) reads committed rows from the owner's data checkout and restores portable state on the receiver. Spotify credentials are provisioned locally. See the [dashboard and configuration contract](../../apps/atlas/docs/contracts.md#lyra-peer-handover).
 
+The receiver checks the full Git blob ID and release metadata before restoring.
+When comparing the resulting clean SQLite capture, only the SQLite 3 writer
+version at header offsets 96?99 may differ across Node runtimes. The
+[round-trip test](../../apps/atlas/test/lyra-roundtrip.test.mjs) covers a
+restart between restore and activation. Retry the saved transfer from the
+source dashboard. Its journal also retries on Atlas startup.
+
 ## Director handover
 
 ### Peer setup and route discovery

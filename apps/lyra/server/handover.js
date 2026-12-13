@@ -164,6 +164,23 @@ function writeStandbyLogin(destination, login) {
   } finally { fs.rmSync(stage, {recursive:true, force:true}); }
 }
 
+// SQLite records the version of the last writer at offset 96 in the file
+// header. Rebuilding the same rows on another Node release can change this
+// stamp. Compare every other byte, including free space and schema, against
+// the clean reconstruction. Git still authenticates the exact original blob.
+export function sameLyraSnapshot(clean, incoming) {
+  const snapshot = files => {
+    if (Object.keys(files).length !== 1 || typeof files[fileName] !== 'string') return null;
+    const bytes = Buffer.from(files[fileName], 'base64');
+    if (bytes.length < 100 || bytes.toString('base64') !== files[fileName]) return null;
+    const writer = bytes.readUInt32BE(96);
+    return writer >= 3000000 && writer < 4000000 ? bytes : null;
+  };
+  const a = snapshot(clean);
+  const b = snapshot(incoming);
+  return Boolean(a && b && a.subarray(0, 96).equals(b.subarray(0, 96)) && a.subarray(100).equals(b.subarray(100)));
+}
+
 function decode(files) {
   if (JSON.stringify(Object.keys(files)) !== JSON.stringify([fileName])) throw new Error('Invalid Lyra snapshot files');
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'lyra-incoming-'));
@@ -171,7 +188,7 @@ function decode(files) {
   try {
     fs.writeFileSync(path.join(stage,fileName), Buffer.from(files[fileName], 'base64'), {mode:0o600});
     state = readState(stage);
-    if (portable(state)[fileName] !== files[fileName]) throw new Error('Noncanonical Lyra database');
+    if (!sameLyraSnapshot(portable(state), files)) throw new Error('Noncanonical Lyra database');
   } finally { fs.rmSync(stage, { recursive:true, force:true }); }
   if (Object.keys(state).length !== columns.size) throw new Error('Incomplete Lyra snapshot');
   for (const [table, fields] of columns) {
