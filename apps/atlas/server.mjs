@@ -2007,7 +2007,8 @@ async function shutdown(code = 0, reason = '') {
   for (const socket of workerSockets.keys()) socket.destroy();
   await relays.close().catch(error => log('relay:',error.message));
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
-  const force = setTimeout(() => process.exit(code), 25_000);
+  // Let supervised workers use their full 120-second drain window on deploy.
+  const force = setTimeout(() => process.exit(code), code === RESTART_CODE ? 135_000 : 25_000);
   try {
     if (runner) await runner.stopAll();
     if (homeReady && active()) await director.run(() => code === RESTART_CODE ? home.tick() : home.save('shutdown'));

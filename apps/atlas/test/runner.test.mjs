@@ -60,8 +60,9 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
   execFileSync('git', ['clone', '-q', bare, repo]);
   const data = path.join(root, 'data');
   let selfChanged = 0;
-  const runner = createRunner({ repo, names: ['demo'], brain: '/b', dataFor: (n) => { mkdirSync(path.join(data, n), { recursive: true }); return path.join(data, n); },
+  const boot = () => createRunner({ repo, names: ['demo'], brain: '/b', dataFor: (n) => { mkdirSync(path.join(data, n), { recursive: true }); return path.join(data, n); },
     logDir: path.join(root, 'logs'), stateFile: path.join(root, 'timers.json'), onSelfChanged: () => selfChanged++ });
+  let runner = boot();
   await runner.init();
   const get = (p) => fetch(`http://127.0.0.1:${port}${p}`).then((r) => r.text(), () => null);
   try {
@@ -81,12 +82,25 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     assert.equal(await runner.deploy(), 'deployed');
     assert.equal(runner.list()[0].pid, pid);
 
-    // A change to the app: it restarts on the new code. One to apps/atlas: Atlas is told.
+    // An app-only release still restarts its worker in place.
+    app(work, 'v1.5');
+    g(work, 'commit', '-qam', 'app'); g(work, 'push', '-q', 'origin', 'HEAD:main');
+    const pending = runner.deploy();
+    assert.equal(runner.deploy(), pending);
+    assert.equal(await pending, 'deployed');
+    assert.ok(await waitFor(async () => (await get('/')) === 'v1.5'));
+    const before = runner.list()[0].pid;
+
+    // When Atlas changes the launcher supplies the new worker exactly once.
     app(work, 'v2');
     mkdirSync(path.join(work, 'apps', 'atlas'), { recursive: true });
     writeFileSync(path.join(work, 'apps', 'atlas', 'y.txt'), '1');
     g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v2'); g(work, 'push', '-q', 'origin', 'HEAD:main');
     assert.equal(await runner.deploy(), 'deployed');
+    assert.equal(runner.list()[0].pid,before);
+    await runner.stopAll();
+    runner = boot();
+    await runner.init();
     assert.ok(await waitFor(async () => (await get('/')) === 'v2'));
     assert.equal(selfChanged, 1);
     assert.ok(existsSync(path.join(root, 'timers.json.pids')));
@@ -97,6 +111,10 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v3'); g(work, 'push', '-q', 'origin', 'HEAD:main');
     g(repo, 'pull', '-q', '--ff-only');
     assert.equal(await runner.deploy(), 'deployed');
+    assert.equal(await get('/'),'v2');
+    await runner.stopAll();
+    runner = boot();
+    await runner.init();
     assert.ok(await waitFor(async () => (await get('/')) === 'v3'));
     assert.equal(selfChanged, 2, 'Atlas runs older code than apps/atlas in the clone, though it did not pull it');
   } finally {

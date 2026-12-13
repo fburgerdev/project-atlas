@@ -93,7 +93,7 @@ export function localAppManifest(repo, name, ports) {
   return {...manifest, port:ports[name]};
 }
 
-export function createRunner({ repo, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged = () => {} }) {
+export function createRunner({ repo, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
@@ -324,16 +324,21 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
   async function stale() {
     const out = [];
     for (const a of apps.values()) {
-      if (!a.child || a.version == null) continue;
+      if ((!a.child && !a.retryDeploy) || a.version == null || fences.held(a.name)) continue;
       const v = await versionOf(`apps/${a.name}`);
-      if (v == null || v === a.version) continue;
+      if (v == null || (v === a.version && !a.retryDeploy)) continue;
       out.push({ name: a.name, reinstall: (await versionOf(`apps/${a.name}/package-lock.json`)) !== a.lock || (await versionOf(`apps/${a.name}/package.json`)) !== a.pkg });
     }
     return out;
   }
 
   // Takes main from GitHub into the clone and restarts what runs on older code, Atlas included.
-  async function deploy() {
+  // A manual deploy can overlap the five-minute timer while a worker is draining.
+  let deploying;
+  function deploy() {
+    return deploying ??= deployOnce().finally(() => { deploying = undefined; });
+  }
+  async function deployOnce() {
     const d = status.deploy;
     d.at = new Date().toISOString();
     if (fs.existsSync(path.join(repo, '.git', 'index.lock'))) { d.error = 'the clone is busy (index.lock); next time'; return 'busy'; }
@@ -356,8 +361,25 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     if (head === next && !hit.length && !selfOld) return 'current';
     d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit.map((h) => h.name), at: d.at };
     log(`deploy: ${head.slice(0, 7)} → ${next.slice(0, 7)}${hit.length ? '; restarting ' + hit.map((h) => h.name).join(', ') : ''}`);
-    for (const h of hit) await restart(h.name, { reinstall: h.reinstall });
-    if (selfOld) onSelfChanged();
+    // The launcher starts every owned worker again after an Atlas update.
+    // Avoid starting syncs just to drain them immediately a second time.
+    // A changed package still needs the old runner's dependency comparison.
+    for (const h of hit) {
+      if (selfOld && onSelfChanged && !h.reinstall) continue;
+      const app = apps.get(h.name);
+      if (!app || fences.held(h.name)) continue;
+      try {
+        await restart(h.name, { reinstall: h.reinstall });
+        delete app.retryDeploy;
+      } catch (error) {
+        // A late exit after the drain timeout leaves no child to compare.
+        // Retry through the usual ownership and launch checks on the next poll.
+        app.retryDeploy = true;
+        d.error = 'Could not restart ' + h.name + ': ' + error.message;
+        throw error;
+      }
+    }
+    if (selfOld) onSelfChanged?.();
     return 'deployed';
   }
 
