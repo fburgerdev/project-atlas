@@ -3,18 +3,17 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
 const browser = process.env.CHRONOS_TEST_BROWSER || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find(existsSync);
-const run = promisify(execFile);
 
-async function screenshot(args, profile, url, width, file) {
-  const child = spawn(browser, [...args.filter(arg => !arg.startsWith('--virtual-time-budget')), '--remote-debugging-port=0', url], {windowsHide:true, stdio:'ignore'});
+
+async function inspectPage(args, profile, url, width, file) {
+  const child = spawn(browser, [...args, '--remote-debugging-port=0', 'about:blank'], {windowsHide:true, stdio:'ignore'});
   let socket;
   try {
     let port;
@@ -25,7 +24,7 @@ async function screenshot(args, profile, url, width, file) {
     let page;
     for (let i = 0; i < 100 && !page; i++) {
       const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-      page = pages.find(p => p.url === url);
+      page = pages.find(p => p.type==='page' && p.url==='about:blank');
       if (!page) await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.ok(page, 'fixture tab opened');
@@ -43,14 +42,22 @@ async function screenshot(args, profile, url, width, file) {
       });
     }
     await command('Emulation.setDeviceMetricsOverride', {width, height:800, deviceScaleFactor:1, mobile:false});
+    await command('Page.navigate',{url});
+    const expression=file ? 'Boolean(document.querySelector("[data-entry=meet]"))' : 'document.body?.dataset.result';
     let ready;
-    for (let i = 0; i < 100 && !ready; i++) {
+    for (let i = 0; i < 300 && !ready; i++) {
       await new Promise(resolve => setTimeout(resolve, 50));
-      ready = (await command('Runtime.evaluate', {expression:'Boolean(document.querySelector("[data-entry=meet]"))'})).result.value;
+      ready = (await command('Runtime.evaluate', {expression})).result.value;
     }
     if (!ready) throw Error((await command('Runtime.evaluate', {expression:'location.href + " " + document.body.innerText.slice(0,200)'})).result.value);
-    const {data} = await command('Page.captureScreenshot');
-    await fs.writeFile(file, Buffer.from(data, 'base64'));
+    if (file) {
+      const {data} = await command('Page.captureScreenshot');
+      await fs.writeFile(file, Buffer.from(data, 'base64'));
+    } else {
+      assert.equal(ready,'passed');
+      const view=await command('Runtime.evaluate',{expression:'document.body.dataset.view'});
+      assert.equal(view.result.value,width > 700 ? 'week' : 'day');
+    }
     socket.send(JSON.stringify({id:++id, method:'Browser.close'}));
     await new Promise(resolve => child.once('exit', resolve));
   } finally { socket?.close(); child.kill(); }
@@ -130,7 +137,7 @@ async function exercise() {
   } catch (e) { document.body.dataset.result = e.message; }
 }
 
-for (const width of [1150, 420]) test('read-only calendar in headless browser at width ' + width, { skip: !browser }, async t => {
+for (const width of [1150, 420]) test('read-only calendar in headless browser at width ' + width, { skip: !browser, timeout:60000 }, async t => {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-view-'));
   t.after(() => fs.rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }));
   let refreshes = 0;
@@ -175,17 +182,16 @@ for (const width of [1150, 420]) test('read-only calendar in headless browser at
   const args = ['--headless=new','--disable-gpu','--disable-extensions','--disable-background-networking',
     ...(process.platform === 'linux' && process.env.GITHUB_ACTIONS === 'true' ? ['--no-sandbox'] : []),
     '--no-first-run','--no-default-browser-check','--user-data-dir=' + profile, '--window-size=' + width + ',800',
-    '--disable-component-update','--virtual-time-budget=7000'];
+    '--disable-component-update'];
   const url = 'http://127.0.0.1:' + server.address().port;
-  const options = { windowsHide: true, timeout: 120000 };
   if (process.env.CHRONOS_PILOT_SCREENSHOTS) {
     const dir = path.resolve(process.env.CHRONOS_PILOT_SCREENSHOTS);
     await fs.mkdir(dir, {recursive:true});
-    await screenshot(args, profile, url + '/?preview', width, path.join(dir, width > 700 ? 'desktop.png' : 'phone.png'));
+    await inspectPage(args, profile, url + '/?preview', width, path.join(dir, width > 700 ? 'desktop.png' : 'phone.png'));
   }
-  const { stdout } = await run(browser, [...args,'--dump-dom',url], options);
-  assert.equal(stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1], 'passed');
-  assert.equal(stdout.match(/<body[^>]*data-view="([^"]+)"/)?.[1], width > 700 ? 'week' : 'day');
+  // Wait on the page's actual assertion result. A virtual clock can stall
+  // indefinitely while Chromium is waiting for local HTTP responses.
+  await inspectPage(args,profile,url,width);
   assert.equal(refreshes, 2);
   assert.deepEqual(calls.filter(([method]) => method !== 'GET'), Array(2).fill(['POST','/api/view/refresh']));
 });

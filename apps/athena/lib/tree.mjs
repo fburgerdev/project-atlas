@@ -1,8 +1,9 @@
+import { guidedTree,treeKey } from './tree-guides.mjs';
 import { replaceSnapshot } from './replace.mjs';
 import { maintainProjects } from './gtd-projects.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { constants, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export class CommandError extends Error {
@@ -133,9 +134,24 @@ export function workflowDirectory(dataHome, override) {
 }
 
 export function treeStore(directory, definitions = bundled) {
+  function guideFiles() {
+    const guides=new Map();
+    if (!lstatSync(directory,{throwIfNoEntry:false})?.isDirectory()) return guides;
+    for (const entry of readdirSync(directory,{withFileTypes:true})) {
+      const key=treeKey(entry.name);
+      if (!key || !entry.isDirectory()) continue;
+      const file=path.join(directory,entry.name,'AGENT.md');
+      if (!lstatSync(file,{throwIfNoEntry:false})?.isFile()) continue;
+      if (guides.has(key)) throw new CommandError('Ambiguous tree name');
+      guides.set(key,file);
+    }
+    return guides;
+  }
   function readDefinition(workflow) {
     requireValue(/^[a-z0-9][a-z0-9-]*$/.test(workflow), 'Invalid workflow name');
     const filename = workflow + '.json';
+    const file=guideFiles().get(workflow);
+    const instructions=file && readFileSync(file,'utf8').trim();
     const source = definitions instanceof URL ? new URL(filename, definitions) : path.join(definitions, filename);
     try {
       const definition = JSON.parse(readFileSync(source, 'utf8'));
@@ -144,9 +160,11 @@ export function treeStore(directory, definitions = bundled) {
         delete definition.types.calendar;
         for (const [type, spec] of Object.entries(defaults.types)) definition.types[type] ??= spec;
       }
+      if (instructions) definition.instructions=instructions;
       return definition;
     }
     catch (error) {
+      if (error.code === 'ENOENT' && instructions && workflow!=='gtd') return guidedTree(instructions);
       if (error.code === 'ENOENT') throw new CommandError('Unknown workflow', 404);
       throw error;
     }
@@ -177,9 +195,9 @@ export function treeStore(directory, definitions = bundled) {
   }
   return {
     transaction,
-    workflows: () => readdirSync(definitions, { withFileTypes: true })
+    workflows: () => [...new Set([...guideFiles().keys(),...readdirSync(definitions, { withFileTypes: true })
       .filter(f => f.isFile() && /^[a-z0-9][a-z0-9-]*\.json$/.test(f.name))
-      .map(f => f.name.slice(0, -5)).sort(),
+      .map(f => f.name.slice(0, -5))])].sort(),
     read,
     readDefinition,
     apply(workflow, command) {

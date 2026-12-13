@@ -147,3 +147,12 @@ The active director materializes the readable folders when it checkpoints or sav
 This stage keeps the existing app stores authoritative for writes, restart and handover. Use the app to edit records. The folder views are generated from the same guarded Git tree. The first pass creates editable guides. The director tracks generated file hashes in `apps/atlas/System/layout-v1.json` and refuses to replace conflicting manual edits. A changed guide survives ordinary regeneration. Existing `trees/` and `threads/` roots retain their case to avoid collisions on Windows. The publisher leaves ambiguous dates under `Calendars/Review` and undecided GTD links in `System/Review.json`. Legacy Talos records stay recoverable, with outstanding plans copied into Hestia's Recovered folder for review.
 
 On paired devices only state actually present in the director's checkpoint is represented. Confirm the owner and checkpoint freshness before using a backup for recovery. A local-only provider credential, private upload or file on a Ktesios disk cannot be recovered from this representation.
+
+### Reading the first organized checkpoint
+
+- Athena accepts a named directory such as `trees/Research/AGENT.md`. Use letters, numbers and hyphens for the directory. Its API name is lowercase. A guide alone gives an ordered tree of branches and items. A structured workflow still enforces its own types and transitions. The GTD owner links imported waits once when there is exactly one explicit project reference. An intentional move after import wins.
+- Hestia's dated folders separate conversation messages, events, tool calls and per-turn timing. Original indexes and message IDs preserve ordering. Provider-wide costs without thread IDs stay in the original usage log. Drafts remain private to Hestia and its backup. Echo uses the owner’s conversation export. Daily reports are retired.
+- Ktesios publishes current catalogue references and available filing summaries from the serving device. Deleted files and version bytes stay out of Echo. A missing owner can leave an older catalogue. The existing on-disk recovery mechanism remains in use.
+- Odysseus filters recognized sensitive hosts locally. Detection is heuristic. Move a tab to private browsing to forget the visit. This cannot purge previous Git commits.
+
+The compatibility release does not purge old stores, expire unconfirmed contacts or automate file deletion. Verify the permanent backups and check outstanding ambiguous links before removing a legacy store.

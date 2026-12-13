@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { followUpDay, reviewGtd } from '../lib/gtd-review.mjs';
+import { followUpDay, reviewGtd, organizeImportedWaits } from '../lib/gtd-review.mjs';
 
 const definition = JSON.parse(readFileSync(new URL('../workflows/gtd.json',import.meta.url)));
 const project = {id:'p',title:'Pilot',type:'project',parent:null,state:'paused',details:{path:'Core/Projects/Pilot.md'}};
@@ -53,4 +53,17 @@ test('only dates strictly before today count, including legacy dates with footno
   for (const raw of ['31-04-2026','yesterday','after 10-12-2026','2026-12-10 to 2026-12-14'])
     assert.equal(followUpDay(raw),undefined);
   assert.equal(review([{...wait,details:{...wait.details,chaseBy:'13-12-2026'}}]).waits[0].past,false);
+});
+
+test('only imported waits with one explicit project move, and manual corrections survive restart',()=>{
+  const imported={...wait,details:{...wait.details,path:'Core/Waiting.md'}};
+  const tree={revision:5,nodes:[project,{...project,id:'q',title:'Other',details:{}},imported,
+    {...imported,id:'both',details:{...imported.details,item:'[[Other]]'}},
+    {...imported,id:'moved',parent:'q'},{...wait,id:'manual'}]};
+  assert.equal(organizeImportedWaits(tree,definition),true);
+  assert.deepEqual(tree.waitLinkImport,{revision:5,moved:[{id:'w',project:'p'}]});
+  assert.deepEqual(tree.nodes.slice(2).map(n=>n.parent),['p',null,'q',null]);
+  imported.parent=null;
+  assert.equal(organizeImportedWaits(tree,definition),false);
+  assert.equal(imported.parent,null);
 });

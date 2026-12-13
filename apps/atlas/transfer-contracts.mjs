@@ -3,8 +3,8 @@
 const contracts = new Map([
   ['athena', { lifecycle:'athena-ipc-v1', dataEnv:'ATHENA_DATA',
     localFiles:/^gtd-before-(area-parents|wait-correction|compaction)\.json$/,
-    files:/^(calendar\.json|consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/,
-    directories:/^(trees|workflows)$/ }],
+    files:/^(trees\/[a-zA-Z0-9][a-zA-Z0-9-]*\/AGENT\.md|calendar\.json|consumer\.json|waiting\.json|dashboard-history\.json|(trees|workflows)\/[a-z0-9][a-z0-9-]*\.json)$/,
+    directories:/^(trees|trees\/[a-zA-Z0-9][a-zA-Z0-9-]*|workflows)$/ }],
   ['lyra', { lifecycle:'lyra-ipc-v1', dataEnv:'MUSIC_DATA', entry:'server/index.js', publication:true }],
   ['agora', { dataEnv:'AGORA_DATA', loginEnv:'AGORA_OWNER_LOGIN' }],
   ['chronos', { dataEnv:'CHRONOS_DATA', localFiles:/^calendar-before-outbound\.json$/, files:/^(calendar|entries|calendar-sync|calendar-transfer|consumer)\.json$/ }],

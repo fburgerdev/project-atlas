@@ -78,3 +78,23 @@ export function reviewGtd({nodes,revision,definition}, today) {
   }
   return {revision,total:nodes.length,currentRoots,types,issues,waits};
 }
+
+// Resolve only explicit wiki links on imported waits, once. Record the
+// assignments in the same revision so a later manual unlink stays unlinked.
+export function organizeImportedWaits(tree,definition) {
+  if (tree.waitLinkImport || !definition.types['waiting-for']?.parents.includes('project')) return false;
+  const byId=new Map(tree.nodes.map(n=>[n.id,n]));
+  const candidates=tree.nodes.filter(n=>n.type==='waiting-for' && n.details?.path &&
+    !n.archived && n.state==='waiting' && n.parent==null);
+  if (!candidates.length) return false;
+  const links=projectLinks(tree.nodes);
+  const moved=[];
+  for (const wait of candidates) {
+    const ids=links(wait);
+    if (ids.length!==1 || !live(byId.get(ids[0])) || ['completed','cancelled'].includes(byId.get(ids[0]).state)) continue;
+    wait.parent=ids[0];
+    moved.push({id:wait.id,project:wait.parent});
+  }
+  tree.waitLinkImport={revision:tree.revision,moved};
+  return true;
+}

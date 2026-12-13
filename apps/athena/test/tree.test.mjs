@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { waitingServer } from '../lib/http.mjs';
@@ -70,4 +70,21 @@ test('Oater card completion readies only the next sibling in its case', async t 
   const { nodes } = await read();
   assert.deepEqual([confirm, deliver, unrelated].map(id => nodes.find(n => n.id === id).state),
     ['done', 'ready', 'queued']);
+});
+
+test('named tree uses its own guide, preserving GTD transition rules',t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'athena-guide-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const trees=treeStore(dir);
+  for (const name of ['Research','GTD']) {
+    mkdirSync(path.join(dir,name));
+    writeFileSync(path.join(dir,name,'AGENT.md'),'Rules for '+name);
+  }
+  assert.ok(trees.workflows().includes('research'));
+  assert.equal(trees.read('research').definition.instructions,'Rules for Research');
+  const {id}=trees.apply('research',{op:'add',revision:0,title:'Paper',type:'branch'});
+  trees.apply('research',{op:'add',revision:1,parent:id,title:'Read',type:'item'});
+  assert.equal(treeStore(dir).read('research').nodes[1].parent,id);
+  assert.equal(trees.read('gtd').definition.instructions,'Rules for GTD');
+  assert.throws(()=>trees.apply('gtd',{op:'add',revision:0,title:'Paper',type:'branch'}),/Unknown node type/);
 });

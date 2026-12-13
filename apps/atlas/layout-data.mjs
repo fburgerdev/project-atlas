@@ -105,7 +105,7 @@ export async function planWorkspace({names,text}) {
       if (!extension) continue;
       const candidates=links.get(n.id)||[];
       let parent=n.parent;
-      if (!parent && candidates.length===1) parent=candidates[0];
+      if (!tree.waitLinkImport && !parent && candidates.length===1) parent=candidates[0];
       if (!parent && candidates.length>1) review.push({id:n.id,candidates});
       const dir=n.type==='someday'?'Someday/':owners.get(parent) || (n.type==='waiting-for'?'Waiting For/':'');
       owners.set(n.id,dir);
@@ -140,7 +140,7 @@ export async function planWorkspace({names,text}) {
   if (catalogue && !names.has('apps/ktesios/destinations.json'))
     put('apps/ktesios/destinations.json',{primary:{device:catalogue.device,folder:catalogue.folder},copies:[]});
   await communications({names,read,put,title});
-  await history({names,read,put,title});
+  await history({names,read,text,put,title});
   return planned;
 }
 
@@ -199,7 +199,31 @@ async function communications({names,read,put,title}) {
   }
 }
 
-async function history({names,read,put,title}) {
+function conversation(folder,raw,put) {
+  const streams={messages:[],events:[],tools:[],usage:[]};
+  const files=[];
+  for (const [index,line] of raw.split('\n').entries()) {
+    if (!line.trim()) continue;
+    const {parts,durationMs,tier,...message}=JSON.parse(line);
+    const ref={messageId:message.id,index,ts:message.ts};
+    if (Array.isArray(parts)) {
+      message.parts=[];
+      for (const [position,part] of parts.entries()) {
+        if (part.type==='tool') streams.tools.push({...ref,position,part});
+        else message.parts.push(part);
+      }
+    } else if (parts!==undefined) message.parts=parts;
+    if (tier!==undefined || durationMs!==undefined) streams.usage.push({...ref,durationMs,tier});
+    if (message.files?.length) files.push({...ref,files:message.files});
+    streams[message.event?'events':'messages'].push({...message,index});
+  }
+  for(const [name,rows] of Object.entries(streams)) {
+    if (rows.length) put(folder+name+'.jsonl',rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  }
+  if (files.length) put(folder+'references.json',files);
+}
+
+async function history({names,read,text,put,title}) {
   const folders=new Map();
   for (const file of names) {
     const match=/^apps\/hestia\/threads\/([^/]+)\/thread\.json$/.exec(file);
@@ -210,12 +234,16 @@ async function history({names,read,put,title}) {
     const folder='apps/hestia/threads/'+stamp+' '+segment(t.title,46)+' '+digest(t.id).slice(0,12)+'/';
     folders.set(t.id,folder);
     put(folder+'thread.json',null,file);
+    const draft=await read('apps/hestia/drafts/'+t.id+'.json');
+    if (draft?.text) put(folder+'draft.md',draft.text);
   }
   for(const file of names) {
     const message=/^apps\/hestia\/threads\/([^/]+)\/(messages\.jsonl|artifacts\.json|(?:versions|artifacts)\/[^/]+\.(?:md|html|txt|svg|rtf|json))$/i.exec(file);
     if(message && folders.has(message[1])) {
       const dest=message[2].replace(/^versions\//,'Artifacts/Versions/').replace(/^artifacts\//,'Artifacts/');
-      put(folders.get(message[1])+dest,null,file);
+      const folder=folders.get(message[1]);
+      if (dest==='messages.jsonl') conversation(folder,await text(file),put);
+      else put(folder+dest,null,file);
     }
     const example=/^apps\/deadalus\/Artifacts\/([^/]+)\/(.+\.md)$/.exec(file);
     if (example) {

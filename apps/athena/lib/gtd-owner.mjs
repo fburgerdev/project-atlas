@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CommandError, editTree } from './tree.mjs';
 import { eligible } from './echo-client.mjs';
+import { organizeImportedWaits } from './gtd-review.mjs';
 import { mergeGtdImport } from './gtd-graph.mjs';
 import { askFirstAction, maintainProjects } from './gtd-projects.mjs';
 import { projectTitle } from './project-request.mjs';
@@ -85,7 +86,8 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function initialize() {
     const current = read();
     if (current.echo) {
-      trees.transaction('gtd', (tree, definition) => maintainProjects(tree, definition) ? {} : undefined);
+      trees.transaction('gtd', (tree, definition) =>
+        organizeImportedWaits(tree, definition) || maintainProjects(tree, definition) ? {} : undefined);
       return;
     }
     const cursor = current.importBoundary ?? await boundary();
@@ -101,6 +103,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       if (tree.echo) return;
       tree.nodes = mergeGtdImport(tree.nodes, nodes, definition);
       tree.echo = { boundary: cursor, cursor, evidence: {}, requests: {}, actions: {} };
+      organizeImportedWaits(tree, definition);
       delete tree.importBoundary;
       return {};
     });

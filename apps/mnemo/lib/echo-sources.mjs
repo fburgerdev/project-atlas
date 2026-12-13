@@ -1,3 +1,4 @@
+import { guidedTree,treeKey } from '../../athena/lib/tree-guides.mjs';
 import privacy from '../../odysseus/src/main/privacy.js';
 import { reader, date } from './echo-sources/io.mjs';
 import { createHash } from 'node:crypto';
@@ -45,10 +46,23 @@ function workflowNames(nodes) {
 async function athena(io, out) {
   const events=await io.json('apps/athena/calendar.json');
   if (events) calendarRows(events,out,'athena','Core/Athena/Calendar.md');
-  for (const filename of await io.names('apps/athena/workflows')) {
+  const definitions=new Set(await io.names('apps/athena/workflows'));
+  const guides=new Map();
+  for (const folder of await io.names('apps/athena/trees',true)) {
+    const key=treeKey(folder);
+    if (!key) continue;
+    const guide=await io.text('apps/athena/trees/'+folder+'/AGENT.md');
+    if (!guide?.trim()) continue;
+    if (guides.has(key)) throw Error('Ambiguous tree name');
+    guides.set(key,guide.trim());
+    if (key!=='gtd') definitions.add(key+'.json');
+  }
+  for (const filename of definitions) {
     if (!/^[a-z0-9][a-z0-9-]*\.json$/.test(filename)) continue;
     const workflow = filename.slice(0, -5);
-    const definition = await io.json('apps/athena/workflows/' + filename);
+    const instructions=guides.get(workflow);
+    const definition = await io.json('apps/athena/workflows/' + filename) ?? guidedTree(instructions);
+    if (instructions) definition.instructions=instructions;
     if (definition.instructions) out.files.push({ path: 'Agent/Athena/' + workflow + '.md', content: definition.instructions + '\n' });
     const tree = await io.json('apps/athena/trees/' + filename);
     const containers = new Set(Object.values(definition.types).flatMap(type => type.parents));

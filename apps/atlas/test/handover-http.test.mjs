@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
@@ -176,7 +176,7 @@ for (const paired of [false, true]) test(paired
         serviceLogs[id] = (serviceLogs[id]+chunk).slice(-2000);
       });
       if (fresh) child.once('exit',code => { if (code === 75) boot[id]().catch(() => {}); });
-      await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas exited at startup'); })]);
+      await Promise.race([once(child, 'message'), once(child, 'exit').then(() => { throw new Error('Atlas '+id+' exited at startup '+serviceLogs[id]); })]);
     };
     await boot[id]();
   }

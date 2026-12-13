@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planWorkspace} from '../layout-data.mjs';
+
+test('dated conversations keep stable message positions, separate tools, drafts and events',async()=>{
+  const files=new Map([
+    ['apps/hestia/threads/t/thread.json',JSON.stringify({id:'t',createdAt:'2026-09-01T22:00:00Z',title:'Reading'})],
+    ['apps/hestia/drafts/t.json',JSON.stringify({text:'unsubmitted'})],
+    ['apps/hestia/threads/t/messages.jsonl',[
+      {id:'a',text:'Question',files:['receipt']},{id:'b',event:true,text:'History'},
+      {id:'c',durationMs:21,parts:[{type:'text',text:'Answer'},{type:'tool',name:'Read'}]}
+    ].map(row=>JSON.stringify(row)).join('\n')]
+  ]);
+  const plan=await planWorkspace({names:new Set(files.keys()),text:name=>files.get(name)});
+  const folder=[...plan.keys()].find(p=>p.endsWith('/thread.json')).slice(0,-11);
+  assert.match(folder,/threads\/2026\/09\/02 Reading/);
+  const data=name=>plan.get(folder+name).content;
+  assert.equal(data('draft.md'),'unsubmitted');
+  assert.doesNotMatch(data('messages.jsonl'),/tool|History|unsubmitted/);
+  assert.equal(JSON.parse(data('events.jsonl')).index,1);
+  assert.equal(JSON.parse(data('tools.jsonl')).position,1);
+  assert.equal(JSON.parse(data('usage.jsonl')).messageId,'c');
+  assert.equal(JSON.parse(data('references.json'))[0].files[0],'receipt');
+});
