@@ -2545,8 +2545,14 @@ async function handle(req, res) {
     const handovers = await handoverState();
     for (const row of runningInstances) {
       const app = folderOf(registry.apps.find(entry => entry.id === row.appId) || {}) || row.appId;
-      if (row.status === 'running' && handovers.owners[app] === row.device && Object.hasOwn(handovers.apps[app] || {},'url')) {
-        row.openUrl = handovers.apps[app].url;
+      if (handovers.owners[app] === row.device && Object.hasOwn(handovers.apps[app] || {},'url')) {
+        const route = handovers.apps[app].url;
+        // Peer inventory can predate activation. A verified local relay
+        // remains usable even if the device has no direct Serve address.
+        if (row.status !== 'running' && route && proxyOwner(app) === row.device &&
+            relays.port(app) && route === localUrl(relays.port(app)) && await probe(route,app) === 'up')
+          row.status = 'running';
+        row.openUrl = row.status === 'running' ? route : null;
         row.previewUrl = null;
       }
     }
