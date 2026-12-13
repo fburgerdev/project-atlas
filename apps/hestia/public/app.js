@@ -1515,6 +1515,7 @@ function renderBrain() {
     else text = `Last ${what} ${stamp(last.finishedAt)}: ${count} ${count === 1 ? 'file' : 'files'}${last.pushed ? '' : ', not pushed yet'}`;
     if (last.echoDeferred) text += ' · Echo unavailable during that update';
     else if (last.echoCount) text += ' · ' + last.echoCount + (last.echoCount === 1 ? ' Echo record' : ' Echo records');
+    if (last.waDeferred) text += ' · WhatsApp unavailable during that update';
     rows.push(h('button', { class: `link brain-last${last.status === 'failed' || !last.pushed ? ' is-error' : ''}`, type: 'button', onclick: () => openPanel({ kind: 'run', run: last }) }, text));
   }
   els.brain.replaceChildren(...rows);
@@ -3333,6 +3334,7 @@ function showRun(run) {
     if (run.mailCount) took.push(`${run.mailCount} mail ${run.mailCount === 1 ? 'conversation' : 'conversations'}`);
     body.append(h('p', { class: 'panel-note' }, took.length ? `Read: ${took.join('; ')}.` : 'There was nothing new to read.'));
     if (run.mailError) body.append(h('p', { class: 'panel-note is-error' }, `Mail could not be read, so it waits for the next update: ${run.mailError}`));
+    if (run.waDeferred) body.append(h('p', { class: 'panel-note is-error' }, 'Check the WhatsApp link in Hermes. Its checkpoint stayed in place for the next update.'));
     if (run.status === 'nothing') body.append(h('p', { class: 'panel-note' }, 'Nothing in it needed filing.'));
     if (run.commit) {
       body.append(h('p', { class: `panel-note${run.pushed ? '' : ' is-error'}` },

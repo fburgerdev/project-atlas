@@ -358,11 +358,18 @@ export function parseReport(text) {
   }
   const mail = (sections['mail to answer'] || '')
     .split('\n')
-    .map((l) => /^[-*]\s*([^|]+)\|([^|]*)\|?(.*)$/.exec(l))
+    .map((l) => /^[-*]\s*([^|]+)\|([^|]*)\|([^|]*)\|\s*professional\s*$/.exec(l))
     .filter(Boolean)
     .map((m) => ({ threadId: m[1].trim(), subject: m[2].trim(), why: m[3].trim() }))
     .filter((m) => m.threadId);
   return { status, subject, failure: (sections.failure || '').trim(), written: (sections.written || '').trim(), questions: (sections.questions || '').trim(), mail };
+}
+
+// A model can copy a thread ID from unrelated material. Only an unanswered
+// incoming mail collected directly by this batch can authorize a draft.
+export function directReplies(batch, report) {
+  const allowed = new Set(batch.directInbox || []);
+  return report.mail.filter(m => allowed.delete(m.threadId)).slice(0, 8);
 }
 
 // What changed in the vault, for display. Session files in Artifacts/Thinking hold what
@@ -419,6 +426,7 @@ function finishThread(threadId, record, parts) {
   if (record.redacted?.length) problems.push(`A secret value was in ${record.redacted.join(', ')}; it went in as its placeholder.`);
   const text = [
     leadLine(record),
+    record.waDeferred ? 'WhatsApp was unavailable in Hermes. Its checkpoint stayed in place for the next update.' : '',
     record.rebuilt ? 'The original transcripts were unavailable here. Hestia collected the remaining unfiled sources again.' : '',
     record.questions ? block('move', 'Questions', record.questions) : '',
     problems.length ? block('found', 'Problems', problems.map((p) => `- ${p}`).join('\n')) : '',
@@ -634,12 +642,12 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
         const level = mailAccount ? state.gmailLevels?.[mailAccount] : state.mailLevel;
         const since = level || pressedAt - 24 * 3600_000;
         mailThreads = await google.gmailSince(since, mailAccount);
-        mailRead = true;
         log(`brain update: read ${mailThreads.read ?? '?'} mail(s) since ${new Date(since).toISOString()}, skipped ${mailThreads.skipped ?? 0} automated`);
         if (mailThreads.length) {
           writeMail(dir, mailThreads, since);
           material.push(google.mailViaHermes() ? '- `Mail.md` (read through Hermes, which already hands every mail that needs an answer to the app: leave "Mail to answer" empty)' : '- `Mail.md`');
         }
+        mailRead = true;
       } catch (err) {
         mailError = err.message;
         log(`brain update: mail could not be read: ${err.message}`);
@@ -649,16 +657,20 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
     // WhatsApp, read through Hermes like the mail (Florian, 07-12-2026). Its own level, so a
     // failure here neither holds the mail back nor loses the messages.
     let waRead = false;
-    if (google.mailViaHermes()) {
+    const checkWhatsApp = !mailOnly && google.mailViaHermes();
+    if (checkWhatsApp) {
       setStep('Reading WhatsApp from Hermes');
       const since = state.waLevel || pressedAt - 24 * 3600_000;
       try {
-        const { chats = [] } = await hermes.whatsappSince(since);
-        waRead = true;
+        const { chats, linked } = await hermes.whatsappSince(since);
+        // A disconnected owner can still return 200 with stale local history.
+        // Wait for the linked device to catch up before consuming this range.
+        if (linked !== true || !Array.isArray(chats)) throw Error('WhatsApp is disconnected or its history is unavailable');
         if (chats.length) {
           writeWhatsApp(dir, chats, since);
           material.push('- `WhatsApp.md` (context only for personal and ambiguous chats. Hermes and Hestia handle professional replies separately. Do not propose replies or follow-ups here)');
         }
+        waRead = true;
         log(`brain update: ${chats.length} WhatsApp chat(s) since ${new Date(since).toISOString()}`);
       } catch (err) {
         log(`brain update: WhatsApp could not be read: ${err.message}`);
@@ -676,7 +688,9 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
       echoKnowledge:review?.next, echoCount, echoDeferred:review?.deferred,
       decisions: cards.map(({key,type,channel,to,project,title,thread,ts,outcome,reason}) =>
         ({key,type,channel,to,project,title,thread,ts,outcome,reason})),
-      mailError, mailRead, mailAccount, waRead,
+      directInbox: mailRead && !google.mailViaHermes() && mailAccount === undefined
+        ? mailThreads.filter(t => t.messages.at(-1)?.sent === false).map(t => t.threadId) : [],
+      mailError, mailRead, mailAccount, waRead, waDeferred: checkWhatsApp && !waRead,
       changed: changed.map(({ thread, count }) => ({ thread: { id: thread.id, title: thread.title, deferred: thread.deferred }, count })) };
 }
 
@@ -723,7 +737,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       store.updateThread(current.threadId, { brainBatch: null, brainSourceBatch: null, brainReceipt: null });
     };
 
-    const base = { id, mailOnly, rebuilt, startedAt: pressedAt, echoCount:batch.echoCount, echoDeferred:batch.echoDeferred, threads: changed.map(c => c.thread.title ?? store.getThread(c.thread.id)?.title ?? c.thread.id), mailCount, mailError, notes: Boolean(notes.trim()), cardCount };
+    const base = { id, mailOnly, rebuilt, startedAt: pressedAt, echoCount:batch.echoCount, echoDeferred:batch.echoDeferred, waDeferred: batch.waDeferred, threads: changed.map(c => c.thread.title ?? store.getThread(c.thread.id)?.title ?? c.thread.id), mailCount, mailError, notes: Boolean(notes.trim()), cardCount };
 
     if (recovered) {
       finishLevels();
@@ -833,7 +847,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
     // Mail that needs an answer: one thread each, with Claude already drafting the reply.
     // Through Hermes, Hermes hands these over itself within minutes (handoff.js).
     const replyThreads = [];
-    for (const m of echoOnly || google.mailViaHermes() ? [] : report.mail.slice(0, 8)) {
+    for (const m of echoOnly || google.mailViaHermes() ? [] : directReplies(batch, report)) {
       replyThreads.push(openReplyThread({ threadId: m.threadId, subject: m.subject, why: m.why }).id);
     }
 

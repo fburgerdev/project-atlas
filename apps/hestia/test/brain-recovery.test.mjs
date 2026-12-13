@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +36,25 @@ test('a failed brain update follows handover and a crash after commit cannot rep
   git(seed, 'commit', '-m', 'seed');
   git(seed, 'push', 'origin', 'main');
 
+  const checkpoint = Date.now() - 3 * 86400000;
+  const requests = [];
+  let linked = false;
+  const hermes = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://fixture');
+    if (url.pathname !== '/api/mail/whatsapp/since') return res.writeHead(404).end();
+    requests.push(Number(url.searchParams.get('t')));
+    res.end(JSON.stringify({ linked, chats: [{ name: 'Sample', messages: [
+      { date: new Date(checkpoint + 1).toISOString(), from: 'Sample', text: 'Context only' },
+    ] }] }));
+  });
+  await new Promise(resolve => hermes.listen(0, '127.0.0.1', resolve));
+  t.after(() => hermes.close());
   async function start(data) {
     fs.mkdirSync(data, { recursive: true });
-    fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ cards: { auto: false } }));
+    if (!fs.existsSync(path.join(data, 'state.json'))) fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ waLevel: checkpoint }));
+    fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({
+      cards: { auto: false }, mail: 'hermes', hermes: { url: 'http://127.0.0.1:' + hermes.address().port },
+    }));
     const port = await freePort();
     const child = spawn(process.execPath, [server], {
       env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.04', APP_AI_DATA: data,
@@ -55,11 +72,12 @@ test('a failed brain update follows handover and a crash after commit cannot rep
     return call;
   }
   async function extract(call) {
+    const previous = (await call('brain/runs')).runs[0]?.id;
     const out = await call('brain/extract', {});
     assert.equal(out.started, true, out.reason);
     return until(async () => {
       const [run] = (await call('brain/runs')).runs;
-      return run?.finishedAt && run;
+      return run?.finishedAt && run.id !== previous && run;
     }, 'brain update finished', 5000);
   }
   const [a, b, c] = ['a', 'b', 'c'].map(name => path.join(dir, name));
@@ -92,6 +110,9 @@ test('a failed brain update follows handover and a crash after commit cannot rep
   assert.equal(filed.status, 'updated', filed.error);
   assert.equal(filed.threadId, failed.threadId);
   assert.equal(filed.rebuilt, true);
+  assert.equal(filed.waDeferred, true);
+  assert.equal((await hub('state')).settings.waLevel, checkpoint);
+  assert.equal(fs.existsSync(path.join(b, 'extractions', filed.id, 'transcripts', 'WhatsApp.md')), false);
   const head = git(remote, 'rev-parse', 'main');
   const meta = JSON.parse(fs.readFileSync(path.join(c, 'threads', failed.threadId, 'thread.json'), 'utf8'));
   assert.equal(meta.brainProvider, 'codex', 'retry follows the new provider choice');
@@ -110,4 +131,12 @@ test('a failed brain update follows handover and a crash after commit cannot rep
   const status = (await restarted('state')).brain;
   assert.equal(status.waiting, 0);
   assert.equal(status.pendingBatch, false);
+  assert.equal(recovered.waDeferred, true);
+  assert.equal((await restarted('state')).settings.waLevel, checkpoint);
+  linked = true;
+  const caughtUp = await extract(restarted);
+  assert.equal(caughtUp.waDeferred, false, caughtUp.error);
+  assert.deepEqual(requests, [checkpoint, checkpoint, checkpoint]);
+  assert.equal((await restarted('state')).settings.waLevel, caughtUp.startedAt);
+  assert.match(fs.readFileSync(path.join(c, 'extractions', caughtUp.id, 'transcripts', 'WhatsApp.md'), 'utf8'), /Context only/);
 });

@@ -8,12 +8,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanup, freePort, until } from './helpers.mjs';
 import WebSocket from 'ws';
 import { parseMail, serializeMail } from '../server/mail.js';
 import { parseIndex } from '../server/projects.js';
-import { filingOutcome, notesSection, parseReport } from '../server/extract.js';
+import { directReplies, filingOutcome, notesSection, parseReport } from '../server/extract.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -41,10 +41,13 @@ test('the project index is read the way the vault writes it', () => {
 });
 
 test('the brain update report yields questions and mail to answer', () => {
-  const r = parseReport('STATUS: questions\nCOMMIT: thinking: board date, room\n\n## Written\n- Core/Projects/X.md — the date\n\n## Questions\n**X**\n1. Add the call?\n\n## Mail to answer\n- 18c2f | Terminvorschlag | wants a date\n- 99aa | Re: Angebot\n');
+  const r = parseReport('STATUS: questions\nCOMMIT: thinking: board date, room\n\n## Written\n- Core/Projects/X.md — the date\n\n## Questions\n**X**\n1. Add the call?\n\n## Mail to answer\n- 18c2f | Terminvorschlag | wants a date | professional\n- 99aa | Re: Angebot\n- 11bb | Social | dinner | personal\n- 22cc | Mixed | weekend | uncertain\n');
   assert.equal(r.subject, 'thinking: board date, room');
   assert.match(r.questions, /Add the call/);
-  assert.deepEqual(r.mail, [{ threadId: '18c2f', subject: 'Terminvorschlag', why: 'wants a date' }, { threadId: '99aa', subject: 'Re: Angebot', why: '' }]);
+  assert.deepEqual(r.mail, [{ threadId: '18c2f', subject: 'Terminvorschlag', why: 'wants a date' }]);
+  assert.deepEqual(directReplies({}, r), [], 'old batch without incoming evidence');
+  assert.deepEqual(directReplies({ directInbox: ['other'] }, r), []);
+  assert.deepEqual(directReplies({ directInbox: ['18c2f'] }, { mail: [...r.mail, ...r.mail] }), r.mail);
 });
 
 // ---------- against the running app ----------
@@ -80,8 +83,17 @@ git(seed, 'add', '-A');
 git(seed, 'commit', '-m', 'seed');
 git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
-fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: dataRemote, cards: { auto: false }, settleMs: 40, queue: { learnEvery: 4 }, google: { clientSecret: 'never-commit-me' } }));
-const server = spawn(process.execPath, [path.join(root, 'server', 'index.js')], {
+fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: dataRemote, cards: { auto: false }, settleMs: 40, queue: { learnEvery: 4 }, google: { clientId: 'fixture', clientSecret: 'never-commit-me' } }));
+const gmailFixture = `
+  import { setHttp } from '${pathToFileURL(path.join(root, 'server', 'google.js'))}';
+  setHttp(async url => {
+    if (url.includes('/messages?')) return Response.json({ messages: [{ id: 'm1' }] });
+    if (url.includes('/messages/m1?')) return Response.json({ threadId: 'T-EXAMPLE', internalDate: Date.now(),
+      payload: { headers: [{ name: 'Subject', value: 'Terminvorschlag' }] } });
+    throw Error('Unexpected Google request');
+  });
+`;
+const server = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(gmailFixture), path.join(root, 'server', 'index.js')], {
   env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data },
   stdio: 'ignore',
 });
@@ -343,6 +355,8 @@ test('pads save; the scratchpad never reaches a run', async () => {
 });
 
 test('update brain raises the water level to the press, files the notes and empties them', async () => {
+  const token = path.join(data, 'google-token.json');
+  fs.writeFileSync(token, JSON.stringify({ refresh_token: 'fixture', access_token: 'fixture', expires: Date.now() + 3600000 }));
   const before = await thread(mailThread);
   assert.equal(before.thread.extractedCount, 0);
   const started = (await call('POST', '/api/brain/extract', {})).data;
@@ -357,6 +371,8 @@ test('update brain raises the water level to the press, files the notes and empt
   // A message sent during the update stays below the line.
   await call('POST', `/api/threads/${planThread}/messages`, { text: 'one more thing, after the press' });
   const run = await finishedRun(started.threadId, observe);
+  fs.unlinkSync(token);
+  assert.equal(run.mailCount, 1, run.mailError);
   assert.equal(run.status, 'updated');
   assert.equal(run.notes, true);
   assert.ok(seen.length > 0, 'the update\'s thread was looked at while it ran');
@@ -381,9 +397,10 @@ test('update brain raises the water level to the press, files the notes and empt
   assert.match(everything, /Project or area: Motion/);
   assert.doesNotMatch(everything, /after the press/);
 
-  // The stand-in reported one mail to answer: it becomes a thread with a draft in it.
+  // The stand-in also reported an unknown ID and a duplicate. Only one draft opens.
   assert.equal(run.replyThreads.length, 1);
   const reply = await ready(run.replyThreads[0]);
+  assert.equal(reply.thread.mailThreadId, 'T-EXAMPLE');
   assert.equal(reply.thread.kind, 'mail-reply');
   assert.equal(reply.messages[0].auto, true);
   assert.equal(reply.thread.lastUserAt, 0, 'the app\'s own opening message is not something Florian said');

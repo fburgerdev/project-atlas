@@ -89,7 +89,8 @@ const gmailGet = (route, account, timeoutMs) => request(route, { gmail: true, ac
 // The same shapes google.js returns from Gmail.
 export async function since(sinceMs, account) {
   const r = await gmailGet(`/api/mail/since?t=${Math.floor(sinceMs)}`, account, 30 * 60_000);
-  return Object.assign(r.threads || [], { read: r.read, skipped: r.skipped });
+  if (!Array.isArray(r?.threads)) throw Error('Invalid Hermes mail history');
+  return Object.assign(r.threads, { read: r.read, skipped: r.skipped });
 }
 
 export const search = ({ query, max = 10, account }) => gmailGet(`/api/mail/search?${new URLSearchParams({ q: query, max: String(max) })}`, account);

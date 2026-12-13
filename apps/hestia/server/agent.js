@@ -177,7 +177,8 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       '## Written',
       '- Core/App Test.md — one test line',
       ...(wantsQuestions ? ['', '## Questions', '**App test**', '1. Add "Call the office" to Next Actions? [Yes] [No]'] : []),
-      ...(wantsReply ? ['', '## Mail to answer', '- T-EXAMPLE | Terminvorschlag | asks for a date'] : []),
+      ...(wantsReply ? ['', '## Mail to answer', '- T-EXAMPLE | Terminvorschlag | asks for a date | professional',
+        '- T-UNSEEN | Other | absent from the batch | professional', '- T-EXAMPLE | Duplicate | repeated | professional'] : []),
     ].join('\n');
     await say(report);
     return { sessionId, text: report, finalText: report, error: '', aborted: false };
@@ -193,19 +194,19 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     const someProject = /^- \[\[([^\]]+)\]\]/m.exec(index)?.[1] || '';
     const someArea = /^## \[\[([^\]]+)\]\]/m.exec(index)?.[1] || '';
     fs.writeFileSync(path.join(artifactsDir, 'one.json'), JSON.stringify({
-      type: 'opportunity', channel: 'linkedin', key: `opp:example-person:${stamp}`,
+      type: 'opportunity', channel: 'linkedin', replyContext: 'professional', key: `opp:example-person:${stamp}`,
       title: 'Connect with an example person', why: 'Runs catering at an example Studierendenwerk; no contact yet.',
       project: '', to: 'Example Person', link: 'https://www.linkedin.com/in/example',
       text: 'Hallo Frau Beispiel,\n\nich arbeite mit einem Studierendenwerk an pflanzlicher Hochschulgastronomie und würde mich gern mit Ihnen vernetzen.\n\nDieser zweite Absatz ist vielleicht zu viel.\n\nViele Grüße\nFlorian',
     }));
     fs.writeFileSync(path.join(artifactsDir, 'two.json'), JSON.stringify({
-      type: 'chase', channel: 'mail', key: `chase:example-office:${stamp}`,
+      type: 'chase', channel: 'mail', replyContext: 'professional', key: `chase:example-office:${stamp}`,
       title: 'Chase the example office', why: 'Waiting since 02-11 for their answer; chase date reached.',
       project: '', to: 'office@example.org', subject: 'Re: Kurze Nachfrage', replyTo: '18c2f0a1b2c3d4e5',
       text: 'Hallo Frau Beispiel,\n\nich wollte kurz nachfragen, ob es schon Neuigkeiten gibt.\n\nViele Grüße\nFlorian',
     }));
     fs.writeFileSync(path.join(artifactsDir, 'three.json'), JSON.stringify({
-      type: 'proposal', channel: 'thread', key: 'proposal:example-motion:timeline',
+      type: 'proposal', channel: 'thread', replyContext: 'internal', key: 'proposal:example-motion:timeline',
       title: 'Work out the motion\'s timeline', why: 'The motion has had no activity for two weeks and the session date is close.',
       project: someProject,
       text: '**Work out a timeline for the motion, counted back from the session date.**\n\n- You get: a one-page plan and the first two mails as drafts\n- From: the project note and Waiting For',

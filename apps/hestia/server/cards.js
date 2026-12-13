@@ -108,7 +108,7 @@ function createCard(card) {
     title: card.title,
     kind: 'card',
     project: isKnownProject(card.project) ? card.project : '',
-    card: { type: card.type, channel: card.channel, key: card.key, why: card.why, to: card.to, link: card.link || '' },
+    card: { type: card.type, channel: card.channel, replyContext: card.replyContext, key: card.key, why: card.why, to: card.to, link: card.link || '' },
   });
   // A follow-up goes into the Gmail conversation it follows up on, not into a new one.
   const replyTo = typeof card.replyTo === 'string' && /^[0-9a-f]{6,32}$/i.test(card.replyTo.trim()) ? card.replyTo.trim() : '';
@@ -124,8 +124,12 @@ function createCard(card) {
 // A proposal or a prep is work in a thread, not a message to someone.
 const WORK = ['proposal', 'prep'];
 
-function valid(card) {
+export function validCard(card) {
   if (!card || !['opportunity', 'chase', ...WORK].includes(card.type)) return false;
+  // The card run reads context independently of Hermes. Never let a missing
+  // classification or a proposal masquerading as outreach enter the queue.
+  if (card.type === 'proposal' && card.replyContext !== 'internal') return false;
+  if (!WORK.includes(card.type) && card.replyContext !== 'professional') return false;
   if (WORK.includes(card.type)) card.channel = 'thread';
   return ['mail', 'linkedin', 'message', 'thread'].includes(card.channel) && (card.channel === 'thread') === WORK.includes(card.type)
     && typeof card.title === 'string' && card.title.trim() && typeof card.text === 'string' && card.text.trim()
@@ -232,7 +236,7 @@ export async function makeCards({ cards: wantCards = true } = {}) {
     for (const name of fs.readdirSync(outDir).filter((n) => n.endsWith('.json'))) {
       let card;
       try { card = JSON.parse(fs.readFileSync(path.join(outDir, name), 'utf8')); } catch { continue; }
-      if (!valid(card) || known.has(card.key)) continue;
+      if (!validCard(card) || known.has(card.key)) continue;
       known.add(card.key);
       if (card.type === 'prep') {
         // Something coming up in the calendar: an event thread, outside the inbox, that
