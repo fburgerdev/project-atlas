@@ -220,7 +220,8 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     fs.closeSync(out);
     a.child = child; a.state = 'starting'; a.since = Date.now(); a.error = null;
     a.version = a.revision = undefined;
-    Promise.all([versionOf(`apps/${name}`), versionOf(`apps/${name}/package-lock.json`), versionOf(`apps/${name}/package.json`), git(repo, ['rev-parse', 'HEAD'])])
+    a.paths = runtimePaths(name,args[0]);
+    Promise.all([runtimeVersion(a.paths), versionOf(`apps/${name}/package-lock.json`), versionOf(`apps/${name}/package.json`), git(repo, ['rev-parse', 'HEAD'])])
       .then(([v, lock, pkg, head]) => { if (a.child === child) Object.assign(a, { version: v, lock, pkg, revision: head.ok ? head.out : null }); });
     savePids();
     log(`run: ${name} started on ${a.port} (pid ${child.pid})`);
@@ -309,6 +310,29 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     await Promise.all(pending);
   }
 
+  // A worker also loads code owned by other apps (e.g. Hestia imports
+  // Hermes classification). Track literal relative JS imports from the
+  // entry point, including re-exports. Never execute a module to inspect it.
+  function runtimePaths(name, entry) {
+    const folder = 'apps/' + name;
+    const visited = new Set();
+    function visit(file) {
+      if (!file.startsWith('apps/') || visited.has(file) || !/\.m?js$/.test(file)) return;
+      visited.add(file);
+      let source;
+      try { source = fs.readFileSync(path.join(repo,file),'utf8'); }
+      catch { return; }
+      for (const match of source.matchAll(/\b(?:from\s+|import\s*\(?\s*)['"](\.{1,2}\/[\w./-]+\.m?js)['"]/g))
+        visit(path.posix.join(path.posix.dirname(file),match[1]));
+    }
+    if (entry) visit(path.posix.join(folder,entry));
+    return [folder,...[...visited].filter(file => !file.startsWith(folder+'/'))];
+  }
+  async function runtimeVersion(paths) {
+    const result = await git(repo, ['ls-tree','HEAD','--',...paths]);
+    return result.ok ? result.out : null;
+  }
+
   // The git object id of a path at the clone's HEAD: '' when the path is not there, null when the
   // clone cannot be read (not a git repo). What runs is compared by it, not by what this runner
   // pulled, so a version another program pulled into the clone (Hestia) is deployed too.
@@ -317,7 +341,8 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     if (r.ok) return r.out;
     return (await git(repo, ['rev-parse', 'HEAD'])).ok ? '' : null;
   }
-  const selfVersion = versionOf('apps/atlas');
+  const selfPaths = runtimePaths('atlas','server.mjs');
+  const selfVersion = runtimeVersion(selfPaths);
   git(repo, ['rev-parse', 'HEAD']).then(head => { if (head.ok) status.revision = head.out; });
 
   // Apps running on code older than the clone's, and whether their dependencies changed.
@@ -325,7 +350,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     const out = [];
     for (const a of apps.values()) {
       if ((!a.child && !a.retryDeploy) || a.version == null || fences.held(a.name)) continue;
-      const v = await versionOf(`apps/${a.name}`);
+      const v = await runtimeVersion(a.paths);
       if (v == null || (v === a.version && !a.retryDeploy)) continue;
       out.push({ name: a.name, reinstall: (await versionOf(`apps/${a.name}/package-lock.json`)) !== a.lock || (await versionOf(`apps/${a.name}/package.json`)) !== a.pkg });
     }
@@ -356,7 +381,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     }
     d.error = null;
     const hit = await stale();
-    const self = await selfVersion, selfNow = await versionOf('apps/atlas');
+    const self = await selfVersion, selfNow = await runtimeVersion(selfPaths);
     const selfOld = self != null && selfNow != null && self !== selfNow;
     if (head === next && !hit.length && !selfOld) return 'current';
     d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit.map((h) => h.name), at: d.at };

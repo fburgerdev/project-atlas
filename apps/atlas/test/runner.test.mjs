@@ -91,13 +91,30 @@ test('runs an app from the repo, restarts it after a crash, and deploys only wha
     assert.ok(await waitFor(async () => (await get('/')) === 'v1.5'));
     const before = runner.list()[0].pid;
 
+    // A changed transitive shared import alone also invalidates the worker.
+    const demo = path.join(work,'apps','demo','server.mjs');
+    const helper = path.join(work,'apps','external.mjs');
+    writeFileSync(helper,"export default 'external-1'");
+    writeFileSync(path.join(work,'apps','bridge.mjs'),"export {default} from './external.mjs'");
+    writeFileSync(demo,"import result from '../bridge.mjs';"+readFileSync(demo,'utf8').replace('s.end("v1.5")','s.end(result)'));
+    g(work,'add','.');
+    g(work,'commit','-qm','consume shared code'); g(work,'push','-q','origin','HEAD:main');
+    await runner.deploy();
+    assert.ok(await waitFor(async () => (await get('/')) === 'external-1'));
+    writeFileSync(helper,"export default 'external-2'");
+    g(work,'commit','-qam','update dependency'); g(work,'push','-q','origin','HEAD:main');
+    await runner.deploy();
+    assert.ok(await waitFor(async () => (await get('/')) === 'external-2'));
+    const live = runner.list()[0].pid;
+    assert.notEqual(before,live);
+
     // When Atlas changes the launcher supplies the new worker exactly once.
     app(work, 'v2');
     mkdirSync(path.join(work, 'apps', 'atlas'), { recursive: true });
     writeFileSync(path.join(work, 'apps', 'atlas', 'y.txt'), '1');
     g(work, 'add', '.'); g(work, 'commit', '-q', '-m', 'v2'); g(work, 'push', '-q', 'origin', 'HEAD:main');
     assert.equal(await runner.deploy(), 'deployed');
-    assert.equal(runner.list()[0].pid,before);
+    assert.equal(runner.list()[0].pid,live);
     await runner.stopAll();
     runner = boot();
     await runner.init();
