@@ -3,6 +3,7 @@ import { codex, containsCode, createEvidence } from './evidence.mjs';
 import { hermesHeaders } from './hermes-headers.mjs';
 import { editTree } from './tree.mjs';
 import { replyContextFor } from '../../hermes/lib/classify.mjs';
+import { whatsAppEchoId } from '../../hermes/lib/chats.mjs';
 
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const fold = text => String(text || '').trim().toLowerCase().replace(/\s+/g,' ');
@@ -14,6 +15,33 @@ function personRow(node, nodes) {
   const person = d.person || d.fields?.person, waitingOn = d.waitingOn || d.fields?.['waiting on'];
   if (person && waitingOn) return { id:node.id, person, waitingOn, line:d.line,
     section:d.section || nodes.find(n => n.id === node.parent)?.title };
+}
+
+// Echo publishes the hashed conversation and message identity, not the
+// provider IDs. Match the complete original, never a summary or just an ID.
+function fingerprint({id,conversationId,sender,text,ts}) {
+  if ([id,conversationId,sender,text].every(v=>typeof v==='string' && v) && clock(ts))
+    return hash(id,conversationId,sender,text,ts);
+}
+
+export function eligibleDelivery(tree,node,ts) {
+  const row = personRow(node,tree.nodes);
+  if (!row || !tree.hermes?.observed) return true;
+  const seen = tree.hermes.observed[hash(row)];
+  return clock(seen) && clock(ts) && ts > seen;
+}
+
+// Only private incoming Echo records have the same narrow purpose as
+// Hermes' delivery review. Professional messages can need other decisions.
+export function reviewedDelivery(tree,record,nodes) {
+  const key = fingerprint(record);
+  if (!key) return false;
+  const rows = nodes.filter(n=>n.type==='waiting-for' && n.state==='waiting' &&
+    !n.details?.trigger && !n.details?.fields?.trigger).map(n=>personRow(n,tree.nodes));
+  if (!rows.length || rows.some(row=>!row)) return false;
+  const scope = hash(rows);
+  return Object.values(tree.echo.evidence).some(e=>e.source==='whatsapp' &&
+    e.record?.direction==='incoming' && e.reviewed?.[key]===scope);
 }
 
 export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex, now = Date.now, stop }) {
@@ -59,7 +87,20 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       const rows = snapshot.nodes.map(n => personRow(n,snapshot.nodes)).filter(row =>
         row && snapshot.hermes.observed[hash(row)] < item.date);
       const observed = source === 'whatsapp' && new Map(rows.map(row=>[row.id,snapshot.hermes.observed[hash(row)]]));
-      const assessments = await evidence.assessMessage({item,rows,observed});
+      const reviewed = {};
+      const assessments = await evidence.assessMessage({item,rows,observed,
+        reviewed:personal ? (messages,batch)=>{
+          // A burst may include older messages ineligible for some rows.
+          // Only a complete checked batch can cover a later Echo review.
+          if (batch.length !== rows.length) return;
+          const scope = hash(rows);
+          for (const m of messages) {
+            const key = fingerprint({id:whatsAppEchoId({chat:m.conversationId,id:m.messageId}),
+              conversationId:createHash('sha256').update(m.conversationId).digest('hex').slice(0,20),
+              sender:m.from,text:m.text,ts:m.date});
+            if (key) reviewed[key] = scope;
+          }
+        } : undefined});
       const decisions = personal ? assessments.filter(d => d.outcome === 'fulfilled') : assessments;
       const record = {source,id:item.id,version,account:item.account,mailbox:item.mailbox,
         direction:'incoming',conversationId:item.conversationId,messageIds:item.messageIds};
@@ -83,7 +124,8 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
               commands:[{op:'transition',id,state:'resolved'}]};
           }
         }
-        tree.echo.evidence[key] = {...record,record,affected,outcome:affected.length?'apply':decisions.some(d=>d.outcome==='clarify')?'clarify':'keep',
+        tree.echo.evidence[key] = {...record,record,affected,...(Object.keys(reviewed).length && {reviewed}),
+          outcome:affected.length?'apply':decisions.some(d=>d.outcome==='clarify')?'clarify':'keep',
           reason:decisions.map(d=>d.reason).join(' ') || 'No eligible person wait'};
         return {};
       })) return;

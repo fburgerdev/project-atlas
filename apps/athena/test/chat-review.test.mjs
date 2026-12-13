@@ -6,6 +6,8 @@ import path from 'node:path';
 import { treeStore } from '../lib/tree.mjs';
 import { gtdOwner } from '../lib/gtd-owner.mjs';
 import { hermesWaiting } from '../lib/hermes-waiting.mjs';
+import { whatsAppEchoId } from '../../hermes/lib/chats.mjs';
+import { createHash } from 'node:crypto';
 
 const message = {id:'whatsapp:one', source:'whatsapp', kind:'message', author:'user', text:'Please send the offer', version:'r1'};
 const createWait = () => ({outcome:'apply',reason:'Sent request',commands:[
@@ -81,6 +83,70 @@ test('a later delivery in a baseline chat retries with only the messages newer t
   assert.deepEqual(review().work().requests,[]);
   assert.equal(trees.read('gtd').hermes.since,30);
 });
+
+for (const first of ['Hermes','Echo']) {
+  test(first + ' first, only exact reviewed incoming deliveries are reused without private questions', async t => {
+    let time=10, hermesCalls=0, echoCalls=0;
+    const wait = {id:'w',type:'waiting-for',parent:null,title:'Quote',details:{person:'Robin',waitingOn:'Quote'}};
+    const {trees,review} = setup(t, {importGraph:async()=>({nodes:[wait]}),assess:async ()=>{
+      echoCalls++;
+      return {outcome:'clarify',question:'Should I reply?',reason:'Maybe'};
+    }});
+    await review().ready();
+    const poll=hermesWaiting({trees,endpoint:'https://fixture.invalid',now:()=>time,
+      fetcher:async url=>{
+        if (url.pathname==='/api/mail/waiting') return Response.json([]);
+        if (url.pathname==='/api/mail/changes') {
+          const item={id:'wa',source:'whatsapp',date:20,conversationId:'chat',messageIds:['msg']};
+          return Response.json({changes:time===30?[{type:'added',item,changedAt:30}]:[],
+            fetchedAt:time,gmailFetchedAt:0,gmailRead:{allowed:false}});
+        }
+        assert.equal(url.pathname,'/api/mail/evidence');
+        return Response.json({provider:'whatsapp',conversationId:'chat',messageId:'msg',date:20,from:'Robin',text:'Checking'});
+      },model:async ()=>{
+        hermesCalls++;
+        return [{rowId:'w',outcome:'keep',reason:'No delivery'}];
+      }});
+    await poll();
+    time=30;
+    const record = {...message,author:'contact',sender:'Robin',text:'Checking',ts:20,
+      id:whatsAppEchoId({chat:'chat',id:'msg'}),conversationId:createHash('sha256').update('chat').digest('hex').slice(0,20)};
+    if (first==='Hermes') await poll();
+    await review([record]).round();
+    if (first==='Echo') await poll();
+    assert.equal(hermesCalls,1); // Echo never preempts the authoritative original.
+    assert.equal(echoCalls,first==='Hermes'?0:1);
+    const evidence = Object.values(trees.read('gtd').echo.evidence);
+    assert.equal(evidence.length,2);
+    assert.doesNotMatch(JSON.stringify(evidence),/Checking/);
+    if (first==='Hermes') assert.match(evidence.at(-1).reason,/reviewed via Hermes/);
+    const changes=[{text:'Edited'},{sender:'Someone'},{ts:21},{id:'other'},{conversationId:'other'}];
+    for (const [i,change] of changes.entries()) {
+      const before=echoCalls;
+      await review([{...record,...change,version:'edit'+i}]).round();
+      assert.equal(echoCalls,before+1);
+    }
+    assert.deepEqual(review().work().requests,[]);
+    const before=echoCalls;
+    await review([{...record,ts:10,version:'stale'}]).round();
+    assert.equal(echoCalls,before);
+    assert.equal(trees.read('gtd').nodes[0].state,'waiting');
+    trees.transaction('gtd',tree=>{
+      tree.nodes.push({...wait,id:'extra',state:'waiting',details:{person:'Jo',waitingOn:'Report'}});
+      return {};
+    });
+    // The added row predates the message but was absent from the first review.
+    // Simulate restoring that older row with its original observation.
+    const row = {id:'extra',person:'Jo',waitingOn:'Report'};
+    trees.transaction('gtd',tree=>{
+      tree.hermes.observed[createHash('sha256').update(JSON.stringify([row])).digest('hex')]=15;
+      return {};
+    });
+    await review([{...record,version:'expanded'}]).round();
+    assert.equal(echoCalls,before+1);
+    assert.deepEqual(review().work().requests,[]);
+  });
+}
 
 test('Hermes diagnostic is separate from Echo and does not expose upstream data', async t => {
   let denied=true;
