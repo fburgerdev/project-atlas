@@ -75,7 +75,7 @@ export function appsIn(paths) {
 // `mirrors`: { <app>: { from, exclude?, maxBytes? } }, folders of apps that keep their data elsewhere
 // (Hestia), copied into apps/<app>/ before each stage (mirror.mjs). Such an app is not restored by
 // Atlas, which cannot stop it.
-export function createDataHome({ dir, repo, stateFile, device, managedLyra = false, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [] }) {
+export function createDataHome({ dir, repo, stateFile, device, managedLyra = false, log = () => {}, now = () => new Date(), sqlite = null, mirrors = {}, guardAllow = [], layout = false }) {
   const mirrorList = Object.entries(mirrors || {}).filter(([app, m]) => APP_NAME.test(app) && m?.from)
     .map(([app, m]) => createMirror({ app, from: m.from, to: path.join(dir, 'apps', app), exclude: m.exclude, maxBytes: m.maxBytes, portable:m.portable, enabled:m.enabled, log }));
   let homeError = null, checkpointError = null, syncError = null;
@@ -500,12 +500,56 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     return sha;
   }
 
+  // Only the active director creates the readable tree. A refused backup
+  // never authorizes migration. Normal checkpoints still run on failure.
+  async function organized(tree) {
+    if (!layout) return tree;
+    const running=state.layoutPending;
+    try {
+      const {layoutPlan,applyLayout}=await import('./layout-migration.mjs');
+      const plan=await layoutPlan(dir,tree,checked);
+      if (!plan.count && plan.initial) return tree;
+      if (plan.initial && status.guard.blocked.length)
+        log('data layout: only records present in the guarded snapshot will migrate');
+      status.layout={count:plan.count};
+      if (plan.initial && !running) {
+        if (syncError || Object.keys(state.failedPushes || {}).length) throw Error('Waiting for data backup to recover');
+        await commitMain(tree,'Before workspace layout v1');
+        const before=await rev('HEAD');
+        const remote=await checked(['ls-remote','--refs','origin','refs/heads/main']);
+        if (!before || remote.split(/\s/)[0]!==before || state.failedPushes?.['refs/heads/main'])
+          throw Error('Could not verify the pre-migration backup');
+        state.layoutPending=before;
+        saveState();
+      }
+      if (plan.changes.length) {
+        await applyLayout(dir,plan,checked,check);
+        tree=await checked(['write-tree']);
+      }
+      if (state.layoutPending) {
+        await commitMain(tree,'After workspace layout v1');
+        if (state.failedPushes?.['refs/heads/main']) throw Error('Waiting to publish the migrated layout');
+        state.layoutBefore=state.layoutPending;
+        state.layoutAfter=await rev('HEAD');
+        delete state.layoutPending;
+        state.lastTree=tree;
+        saveState();
+      }
+      status.layout.before=state.layoutBefore;
+      status.layout.after=state.layoutAfter;
+    } catch (error) {
+      status.layout={error:error.message};
+      log('data layout:',error.message);
+    }
+    return tree;
+  }
+
   // Every 15 minutes. Returns what it did: 'off' | 'same' | 'checkpoint' | 'day'.
   function tick({ reason = '' } = {}) {
     return serial(async () => {
       if (!status.ready) return 'off';
       try {
-        const tree = await stage();
+        const tree = await organized(await stage());
         const today = dayKey(now());
         let did = 'same';
         const mainRetry = state.failedPushes?.['refs/heads/main'];
@@ -544,7 +588,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   function save(message) {
     return serial(async () => {
       if (!status.ready) throw new Error('the data home is not ready');
-      const tree = await stage();
+      const tree = await organized(await stage());
       const sha = message === 'shutdown' ? await dayCommit(tree, 'shutdown') : await commitMain(tree, clean(message) || `${dayName(now())}: saved by hand`);
       state.lastTree = tree; state.day = dayKey(now()); saveState();
       status.pending = Object.keys(state.failedPushes || {}).length > 0;

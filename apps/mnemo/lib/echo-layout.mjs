@@ -29,8 +29,8 @@ export async function assembleSnapshot(dataRoot,projection,now=Date.now()) {
     const guide=await io.text('apps/'+app+'/AGENT.md');
     if (guide) guides[app]=guide;
   }
-  for (const tree of await io.names('apps/athena/Trees',true)) {
-    const guide=await io.text('apps/athena/Trees/'+tree+'/AGENT.md');
+  for (const tree of await io.names('apps/athena/trees',true)) {
+    const guide=await io.text('apps/athena/trees/'+tree+'/AGENT.md');
     if (guide) guides['athena/Trees/'+tree]=guide;
   }
   projection.guides=guides;

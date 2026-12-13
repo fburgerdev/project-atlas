@@ -190,7 +190,7 @@ for (const app of directorPeers.length ? CONFIG.checkpointApps || [] : []) {
 const sqlite = await import('node:sqlite').catch(() => null);
 const home = HOME_REPO ? createDataHome({ dir: HOME_DIR, repo: HOME_REPO, device: directorDevice,
   managedLyra: previouslyPaired || directorPeers.length > 0, stateFile: path.join(DATA, 'datahome.json'),
-  log, sqlite, mirrors: checkpoints, guardAllow: CONFIG.guardAllow || [] }) : null;
+  log, sqlite, layout:true, mirrors: checkpoints, guardAllow: CONFIG.guardAllow || [] }) : null;
 if (home) await home.init({standby:true}).catch(e => { home.status.error = e.message; });
 let director = initializeDirector();
 const active = () => director.status().active;

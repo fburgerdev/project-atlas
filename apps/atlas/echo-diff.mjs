@@ -29,7 +29,7 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 // Only Git object IDs and fixed or validated index paths enter stdin.
 // Read each header, declared body length in bytes and trailing newline
 // separately. JSON can contain multiple lines and multibyte characters.
-function batchBlobs(cacheDir) {
+export function batchBlobs(cacheDir) {
   let child, closed, chunks, failure;
   let pending = Buffer.alloc(0);
   function open() {

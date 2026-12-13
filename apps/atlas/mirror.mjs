@@ -1,3 +1,4 @@
+import {checkpointFolder} from './transfer-contracts.mjs';
 // A mirror: an app that keeps its data in a folder of its own (Hestia in %LOCALAPPDATA%\app-ai,
 // which also holds machine-local clones, worktrees and secrets) has that folder copied into
 // apps/<app>/ of the data home before each stage. Atlas then commits it like any other app's folder.
@@ -159,6 +160,7 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
         for (const e of entries) {
           const r = rel ? `${rel}/${e.name}` : e.name;
           const p = path.join(d, e.name);
+          if (r==='AGENT.md' || checkpointFolder(app,r)) continue;
           if (e.isDirectory()) {
             if (portable && !portable.directories?.test(r)) continue;
             await sweep(p, r);

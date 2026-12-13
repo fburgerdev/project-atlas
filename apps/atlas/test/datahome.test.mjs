@@ -356,3 +356,61 @@ test('restart with unrelated remote edits protects the previous checkpoint and r
   assert.equal(readFileSync(path.join(dir,'README.md'),'utf8'),'local');
   assert.match(restarted.status.error,/push refused/);
 });
+
+test('workspace migration publishes durable before/after, retains guides, handles moves and cannot clobber manual edits',async t=>{
+  const {root,bare}=remote();
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const dir=path.join(root,'home'),stateFile=path.join(root,'state.json');
+  const home=createDataHome({dir,repo:bare,stateFile,layout:true});
+  await home.init();
+  const app=home.folderFor('athena');
+  mkdirSync(path.join(app,'trees'));
+  const tree=path.join(app,'trees/gtd.json');
+  const project={type:'project',id:'p',title:'Pilot',parent:null,state:'active'};
+  const wait={type:'waiting-for',id:'w',title:'Signed form',parent:null,state:'waiting',details:{waitingOn:'[[Pilot]]'}};
+  const action={type:'next-action',id:'a',title:'Plan',parent:'p',state:'active'};
+  const save=()=>writeFileSync(tree,JSON.stringify({revision:2,nodes:[project,action,wait]}));
+  save();
+  const guide=path.join(app,'AGENT.md');
+  writeFileSync(guide,'custom guide');
+  await home.tick();
+  assert.ok(home.status.layout.after,home.status.layout.error);
+  const old='apps/athena/trees/GTD/Pilot/Signed form.wait';
+  assert.equal(JSON.parse(g(bare,'show','main:'+old)).parent,'p');
+  assert.equal(g(bare,'show','main^:apps/athena/trees/gtd.json'),readFileSync(tree,'utf8'));
+  assert.equal(g(bare,'ls-tree','main^','--',old),'');
+  assert.equal(g(bare,'show','main:apps/athena/AGENT.md'),'custom guide');
+  assert.equal(await home.tick(),'same');
+  project.title='Second';
+  wait.parent='p';
+  save();
+  await home.save('rename project');
+  assert.equal(g(bare,'ls-tree','main','--',old),'');
+  const moved=old.replace('Pilot','Second');
+  assert.equal(JSON.parse(g(bare,'show','main:'+moved)).id,'w');
+  writeFileSync(path.join(dir,moved),'manual change');
+  await home.tick();
+  assert.match(home.status.layout.error,/conflicts/);
+  assert.equal(readFileSync(path.join(dir,moved),'utf8'),'manual change');
+  assert.equal(g(bare,'show','checkpoint:'+moved),'manual change');
+});
+
+test('migration remains pending until remote backup succeeds',async t=>{
+  const {root,bare}=remote();
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const dir=path.join(root,'home');
+  const home=createDataHome({dir,repo:bare,stateFile:path.join(root,'state.json'),layout:true});
+  await home.init();
+  writeFileSync(path.join(home.folderFor('chronos'),'calendar.json'),JSON.stringify({format:2,entries:[
+    {id:'a',start:'2026-09-11',title:'A',ownership:'private'},
+    {id:'b',start:'2026-09-11',title:'A',ownership:'private'}]}));
+  g(dir,'remote','set-url','origin',path.join(root,'missing'));
+  await home.tick();
+  assert.ok(home.status.layout.error);
+  assert.ok(!existsSync(path.join(dir,'apps/chronos/Calendars')));
+  g(dir,'remote','set-url','origin',bare);
+  await home.tick();
+  await home.tick();
+  assert.equal(home.status.layout.error,undefined);
+  assert.equal(g(bare,'ls-tree','-r','--name-only','main','--','apps/chronos/Calendars').split('\n').length,2);
+});

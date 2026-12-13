@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { appRuntimeFolder } from './app-runtime.mjs';
 import { promisify } from 'node:util';
-import { contractFor, supportsTransferData } from './transfer-contracts.mjs';
+import { checkpointFolder, contractFor, supportsTransferData } from './transfer-contracts.mjs';
 export { supportsTransferData } from './transfer-contracts.mjs';
 import { inspect } from './guard.mjs';
 
@@ -69,6 +69,8 @@ async function snapshot(app, dir, pendingFiles = {}) {
       const file = rel ? rel + '/' + e.name : e.name;
       // Traffic history belongs to this device. A live preflight can also
       // observe the inspector's temporary file during an atomic replacement.
+      if (e.isFile() && file==='AGENT.md') continue;
+      if (e.isDirectory() && checkpointFolder(app,file)) continue;
       if (e.isDirectory() && (file === contract.localDirectory || contract.localDirectories?.test(file))) continue;
       if (e.isFile() && contract.localFiles?.test(file)) continue;
       if (e.isFile() &&

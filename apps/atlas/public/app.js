@@ -411,6 +411,7 @@ const views = {
             <span class="status ${h.ready && !h.error ? 'connected' : 'broken'}">${h.ready ? (h.error ? 'needs a look' : 'syncing') : 'not set up'}</span></div>
           ${h.error ? `<div class="card-about danger-text">${esc(h.error)}</div>` : ''}
           <table class="kv"><tbody>
+            ${h.layout ? `<tr><td>Workspace folders</td><td>${h.layout.error ? '<span class="danger-text">'+esc(h.layout.error)+'</span>' : esc(h.layout.count)+' records'}${h.layout.before ? ' · backups '+esc(h.layout.before.slice(0,7))+' → '+esc(h.layout.after.slice(0,7)) : ''}</td></tr>` : ''}
             <tr><td>Last checkpoint</td><td>${hm(h.lastCheckpoint)}</td></tr>
             <tr><td>Last push to GitHub</td><td>${hm(h.lastPush)}</td></tr>
             <tr><td>Last commit on main</td><td>${hm(h.lastDayCommit)}${h.pending ? ' <span class="ui-label">newer data waits for tonight</span>' : ''}</td></tr>

@@ -139,3 +139,11 @@ Keep machine records under System. Move the current `Echo/records/` publisher, [
 The first runtime change removes the Atlas contracts editor, API and periodic checks. App installation still validates manifests. Data transfer still restricts each app to its allowed files. Echo writes thematic folders, reads both generations of machine indexes and batches changes at two minutes. The default reconciliation interval is also two minutes. A configured reconciliation interval remains in effect.
 
 Import eligible received and sent mail from 1 September 2026 inclusive in Europe/Berlin. Metadata alone does not count as a complete message. Respect account scope and avoid importing credentials or login codes. Never change provider read status, send, trash or trigger reply suggestions as a side effect of historical import.
+
+### Data home compatibility during rollout
+
+The active director materializes the readable folders when it checkpoints or saves. The first run verifies the permanent pre-migration commit against the remote. It records the post-migration commit and exposes both references under **Atlas → Data**. The regular backup continues if layout generation fails. An error there means the organized folders may lag behind the operational files.
+
+This stage keeps the existing app stores authoritative for writes, restart and handover. Use the app to edit records. The folder views are generated from the same guarded Git tree. The first pass creates editable guides. The director tracks generated file hashes in `apps/atlas/System/layout-v1.json` and refuses to replace conflicting manual edits. A changed guide survives ordinary regeneration. Existing `trees/` and `threads/` roots retain their case to avoid collisions on Windows. The publisher leaves ambiguous dates under `Calendars/Review` and undecided GTD links in `System/Review.json`. Legacy Talos records stay recoverable, with outstanding plans copied into Hestia's Recovered folder for review.
+
+On paired devices only state actually present in the director's checkpoint is represented. Confirm the owner and checkpoint freshness before using a backup for recovery. A local-only provider credential, private upload or file on a Ktesios disk cannot be recovered from this representation.

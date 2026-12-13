@@ -31,6 +31,16 @@ const contracts = new Map([
   ['mnemo', { serviceOnly:true, note:'The reader uses the destination’s brain. The vault stays in the data home.' }],
   ['talos', { loginEnv:'TALOS_OWNER_LOGIN', note:'The dashboard moves. The plan ledger stays with the Hestia executor.' }],
 ]);
+// Derived checkpoint folders can be present in a freshly seeded profile.
+// They never override a live owner's records during a handover.
+const generated = {
+  athena:/^(trees\/GTD|System)$/,
+  chronos:/^Calendars$/,
+  hermes:/^(Contacts|Conversations\/WhatsApp)$/,
+  deadalus:/^Hestia$/,
+  hestia:/^(threads\/\d{4}|Recovered)$/
+};
+export const checkpointFolder=(app,rel)=>generated[app]?.test(rel);
 export const transferApps = [...contracts.keys()];
 export const contractFor = name => contracts.get(name);
 export const supervised = name => contracts.has(name);
