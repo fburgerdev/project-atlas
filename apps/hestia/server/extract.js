@@ -116,7 +116,8 @@ function setStep(step, tool = '') {
 // Cards are not conversations; their outcomes are filed from the card log.
 // A deferred thread, or one woken from Next Actions, has something to file even with
 // nothing new said: preserve its context and completion in the transcript.
-const needsFiling = (t) => store.isUnfiled(t) || (t.deferred && !t.archived) || (t.nextAction && !t.nextAction.removed);
+const needsFiling = (t) => store.isUnfiled(t) || (nextActions.actionThread(t) &&
+  ((t.deferred && !t.archived) || (t.nextAction && !t.nextAction.removed)));
 const unfiledThreads = () => store.listThreads().filter((t) => t.kind !== 'card' && needsFiling(t));
 
 // Closed threads with nothing left to file: entirely in the brain. A brain update
@@ -254,8 +255,8 @@ async function writeThreads(dir, changed) {
       `Started: ${dateTimeDMY(thread.createdAt)}`,
       `Project or area: ${thread.project || 'none named'}`,
       `Closed by Florian: ${thread.state === 'done' ? 'yes' : 'no, still open'}`,
-      ...(thread.nextAction ? [`Woken from Next Actions: Florian started this thread from the line "${thread.nextAction.text}" under "${thread.nextAction.project || 'no project'}".`] : []),
-      ...(thread.deferred ? [`Deferred by Florian on ${dateTimeDMY(thread.deferredAt)}.`] : []),
+      ...(nextActions.actionThread(thread) && thread.nextAction ? [`Woken from Next Actions: Florian started this thread from the line "${thread.nextAction.text}" under "${thread.nextAction.project || 'no project'}".`] : []),
+      ...(nextActions.actionThread(thread) && thread.deferred ? [`Deferred by Florian on ${dateTimeDMY(thread.deferredAt)}.`] : []),
       ...(thread.spunFrom ? [`Spin-off: Florian spun this thread off from the thread "${thread.spunTitle}". Its first ${thread.spunAt} messages are a copy of that thread and are filed from there.`] : []),
       '',
       '## Files Claude made in this thread',
@@ -465,7 +466,9 @@ async function echoReview(state) {
 // When there is no local material, check Echo before opening a run thread or
 // taking the vault lock. Local work captures its inputs immediately as before.
 export async function requestExtraction(options = {}) {
-  const status = extractionStatus();
+  let status = extractionStatus();
+  if (options.only !== 'mail' && status.waiting && !status.running && !status.pendingBatch &&
+      status.brain.ready && !gate.isLocked() && store.reconcileFiledCounts()) status = extractionStatus();
   if (options.only === 'mail' || status.running || status.waiting || status.notes || status.cards ||
       status.mail || status.whatsapp || !status.brain.ready || gate.isLocked() || status.pendingBatch)
     return startExtraction(options);

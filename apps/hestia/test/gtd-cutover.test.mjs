@@ -100,7 +100,7 @@ test('defer retries through Athena with the same operation identity after a lost
 });
 
 test('unfiled clicks from before the cutover are replayed once', async t => {
-  const { reconcileEarlierClicks } = await import('../server/nextactions.js');
+  const { reconcileEarlierClicks, list, defer } = await import('../server/nextactions.js');
   const calls = [];
   const server = http.createServer(async (req,res) => {
     if (req.method === 'GET') return res.end(JSON.stringify({actions:[{ id:'old',text:'Call',project:'Office' }]}));
@@ -113,7 +113,47 @@ test('unfiled clicks from before the cutover are replayed once', async t => {
   t.after(() => server.close());
   gtd.init({athena:{url:'http://127.0.0.1:' + server.address().port}});
   const t1 = store.createThread({title:'Call',project:'Office',fields:{deferred:true,deferredAt:5,nextAction:{text:'Call',project:'Office',removed:false}}});
+  const retired = store.createThread({ title: 'Archived work', kind: 'batch-builder', fields: {
+    talosRetired: true, hidden: true, deferred: true, nextAction: { id: 'old', text: 'Call', project: 'Office' }
+  } });
+  assert.ok(!(await list()).deferred.some(t => t.id === retired.id));
+  await assert.rejects(defer(retired.id), /retired builder/);
   await reconcileEarlierClicks();
   await reconcileEarlierClicks();
+  assert.equal(retired.athenaFiled, undefined);
+  assert.equal(retired.nextAction.removed, undefined);
   assert.deepEqual(calls,[['/api/next-actions/wake',t1.id],['/api/next-actions/defer',t1.id]]);
+});
+
+test('count repair cannot consume new input, malformed history or a different final prompt', () => {
+  const example = () => {
+    const thread = store.createThread({ title: 'Closed chat' });
+    store.appendMessage(thread.id, { role: 'user', ts: 10, text: 'Closing note', unanswered: true });
+    store.updateThread(thread.id, { state: 'done', doneAt: 12, messageCount: 2, lastUserAt: 2,
+      lastUserTs: 11, extractedAt: 13, extractedCount: 1, unsent: ['Closing note'] });
+    return thread;
+  };
+  const broken = example();
+  fs.appendFileSync(path.join(root, 'threads', broken.id, 'messages.jsonl'), '{"role":"user"');
+  const late = example();
+  store.updateThread(late.id, { lastUserTs: 12 });
+  const changed = example();
+  store.updateThread(changed.id, { unsent: ['Different input'] });
+  const unfiled = example();
+  store.updateThread(unfiled.id, { extractedCount: 0 });
+  assert.equal(store.reconcileFiledCounts(), 0);
+  for (const thread of [broken, late, changed, unfiled]) {
+    assert.equal(store.isUnfiled(thread), true);
+    assert.equal(thread.lastUserAt, 2);
+  }
+
+  const valid = example();
+  store.updateThread(valid.id, { notes: { ts: 15, text: 'Later note' } });
+  assert.equal(store.reconcileFiledCounts(), 1);
+  assert.equal(store.isUnfiled(valid), true, 'newer notes still need filing');
+  assert.equal(store.reconcileFiledCounts(), 0);
+  store.appendMessage(valid.id, { role: 'user', text: 'Next message' });
+  assert.equal(valid.lastUserAt, 2);
+  assert.equal(valid.extractedCount, 1);
+  assert.equal(store.isUnfiled(valid), true);
 });

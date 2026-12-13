@@ -201,6 +201,50 @@ export function getThread(id) {
   return threads.get(id) || null;
 }
 
+// Older synced conversations can have one phantom line before "Send and done".
+// Repair only a closed, already filed transcript whose final user message also
+// survives verbatim in the pending prompt for a future reply. Never move a
+// filing checkpoint or change the transcript, notes or unsent prompts.
+export function reconcileFiledCounts() {
+  let repaired = 0;
+  for (const t of threads.values()) {
+    if (t.kind !== 'chat' || t.state !== 'done' || t.stackOf || t.spunFrom || t.archived ||
+        t.deferred || t.queued?.length || t.pending?.length || t.night?.length ||
+        t.unsent?.length !== 1 || t.messageCount !== t.lastUserAt ||
+        t.extractedCount + 1 !== t.messageCount || !(t.extractedAt >= t.doneAt && t.doneAt >= t.lastUserTs)) continue;
+    try {
+      // readMessages tolerates broken lines for display. Here every line must
+      // parse, have a distinct identity and be in chronological order.
+      const raw = fs.readFileSync(messagesFile(t.id), 'utf8');
+      const rows = raw.split('\n').filter(Boolean).map(line => JSON.parse(line));
+      if (rows.length !== t.extractedCount || new Set(rows.map(m => m.id)).size !== rows.length ||
+          rows.some((m, i) => !m.id || !Number.isSafeInteger(m.ts) || (i && rows[i - 1].ts > m.ts))) continue;
+      const last = rows.at(-1);
+      if (last?.role !== 'user' || last.auto || last.event || !last.unanswered || !last.text?.trim() ||
+          last.text !== t.unsent[0] || last.ts !== t.updatedAt || ![0, 1].includes(t.lastUserTs - last.ts)) continue;
+      const original = fs.readFileSync(metaFile(t.id), 'utf8');
+      const disk = JSON.parse(original);
+      if (disk.changedAt !== t.changedAt || disk.messageCount !== t.messageCount || disk.lastUserAt !== t.lastUserAt ||
+          disk.extractedCount !== t.extractedCount || disk.lastUserTs !== t.lastUserTs || disk.state !== t.state) continue;
+      const folder = path.join(privateRoot, 'thread-count-backups');
+      fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const backup = path.join(folder, crypto.createHash('sha256').update(original).digest('hex') + '.json');
+      if (!fs.existsSync(backup)) fs.writeFileSync(backup, original, { flag: 'wx', mode: 0o600 });
+      if (fs.readFileSync(backup, 'utf8') !== original || fs.readFileSync(metaFile(t.id), 'utf8') !== original ||
+          fs.readFileSync(messagesFile(t.id), 'utf8') !== raw) continue;
+      const patch = { messageCount: rows.length, lastUserAt: rows.length, changedAt: Date.now() };
+      writeJson(metaFile(t.id), { ...disk, ...patch });
+      Object.assign(t, patch);
+      events.emit('thread', t);
+      repaired++;
+    } catch (error) {
+      log('brain: unable to verify thread counts, leaving filing pending (' + error.name + ')');
+    }
+  }
+  if (repaired) log('brain: corrected inflated message counts on ' + repaired + ' already filed conversation(s). Originals retained in private thread-count-backups.');
+  return repaired;
+}
+
 // True when Florian has said something in the thread that no brain update has seen,
 // his notes during an event included.
 export function isUnfiled(thread) {
