@@ -511,6 +511,7 @@ export function startExtraction({ only = '', threadId = '', provider, review } =
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();
   if (!pending && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail && !review?.records?.length) {
+    if (status.brain.unpushed) return { started:false, cleared, reason:'A previous brain update is still waiting for publication. Refresh the brain to retry.' };
     if (review?.deferred) return { started:false, cleared, reason:'No local changes. Echo is unavailable. The next update will check again.' };
     if (review?.baseline) return { started:false, cleared, reason:'Echo connected. Future updates will review changes from this point.' };
     if (review?.next?.cursor) return { started:false, cleared, reason:'More Echo changes remain for the next update.' };
@@ -591,7 +592,7 @@ async function writeBrain(id, changed, pressedAt, mailOnly, dir, state, backgrou
   // A turn of an update's thread may be filing his answers right now: wait for it.
   const giveBack = await brain.takeWriter('the brain update', { onWait: (who) => setStep(`Waiting for ${who}, which is filing into the brain`) });
   try {
-    await brain.pullForWriting({ holderId: repos.jobHolder('brain update') });
+    await brain.pullForWriting({ publishPending: true, holderId: repos.jobHolder('brain update') });
     return await fileAll(id, changed, pressedAt, mailOnly, dir, state, background, batch);
   } catch (error) {
     await brain.discardChanges(repos.jobHolder('brain update'));

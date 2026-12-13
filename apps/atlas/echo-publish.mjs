@@ -82,7 +82,10 @@ export async function publishEcho(render, { repo = defaultRepo, remote, validate
     if (cacheDir) await g('update-ref', 'refs/echo/published', sha);
     return { same: false, sha };
   } finally {
-    await fs.rm(temp, { recursive: true, force: true });
+    // Windows can briefly retain handles after Git exits. A cleanup
+    // failure must not mask a failed push or invalidate a confirmed one.
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
+      .catch(error => console.warn('Echo temporary directory cleanup failed:', error.code));
   }
 }
 
