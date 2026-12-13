@@ -15,3 +15,13 @@
 .frame-shield:not([hidden]) { position:fixed; inset:var(--frame-top) 0 0; z-index:10; background:#0005; }
 @media(max-width:700px) { .frame-status { position:absolute; top:100%; right:8px; background:var(--night,#1b1d2a); } }
 @media(prefers-reduced-motion:reduce) { .admin-frame #frame-nav,.admin-frame .frame-header button,.admin-frame #frame-nav :is(button,a) { transition:none; } }
+
+/* Keep controls and live feedback legible in narrow and short windows. */
+.admin-frame #frame-nav { overflow-y:auto; overscroll-behavior:contain; scrollbar-color:var(--line) transparent; }
+.frame-header .frame-status { color:var(--moon); font:500 .78rem/1.4 var(--sans); }
+.frame-header .frame-status:empty { display:none; }
+.frame-header #frame-logo { min-width:0; color:var(--moon); }
+.admin-frame #frame-nav :is(a,button)[aria-current="page"] { color:var(--text); background:var(--raised); }
+@media (max-width:700px) {
+  .frame-header .frame-status:not(:empty) { max-width:calc(100vw - 32px); padding:6px 10px; border:var(--hairline); border-radius:var(--radius); background:var(--panel); overflow-wrap:anywhere; }
+}

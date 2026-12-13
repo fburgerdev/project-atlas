@@ -8,6 +8,7 @@
 // the Project Atlas apps from the project-atlas clone, deploying what is merged into main (runner.mjs).
 
 import http from 'node:http';
+import { workspaceModel } from './workspace-model.mjs';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
 import { inactiveDirector, verifyDirectorService, verifyLyraService } from './director-readiness.mjs';
@@ -210,13 +211,14 @@ async function echoProjections() {
       snapshots[app] = await remoteEchoSource(app);
       if (transfers.records()[app]?.id !== row.id) throw Error('Echo owner changed during publication');
     } else if (row && !['here','away','checking'].includes(row.phase)) throw Error('Echo waiting for ' + app);
+    else if (directorPeers.length && ownsRunningApp(app)) snapshots[app] = await localEchoSource(app);
   }
   return snapshots;
 }
 async function localEchoSource(app) {
-  if (projectedOwners.includes(app) && CONFIG.bootstrapStandby && !directorPeers.length) {
+  if (projectedOwners.includes(app) && (CONFIG.bootstrapStandby || directorPeers.length)) {
     const {ownerProjection} = await import('../mnemo/lib/echo-sources.mjs');
-    return ownerProjection(DATA,app);
+    return ownerProjection(DATA,app,{paired:!!directorPeers.length});
   }
   if (app === 'hermes') {
     const {publishedChats} = await import('../mnemo/lib/echo-sources/hermes.mjs');
@@ -264,6 +266,10 @@ const stopHubWatch = CONFIG.bootstrapStandby && !directorPeers.length ? watchEch
   if (app) requestTransfer(CONFIG.bootstrapStandby,'echo-dirty',{app,transfer:transfers.records()[app].id})
     .catch(error => log('Echo change notification:',error.message));
 }, log) : null;
+if (directorPeers.length) mkdirSync(path.join(DATA,'paired-apps'), {recursive:true,mode:0o700});
+const stopPairedWatch = directorPeers.length && echo ? watchEchoSources(DATA, () => {
+  if (active()) echo.changed();
+}, log, {paired:true}) : null;
 const stopEchoWatch = echo ? watchEchoSources(home.dir, () => { if (active()) echo.changed(); }, log) : null;
 // With a data home Atlas's own files live in its folder there; if the home could not be set up, a
 // local file (never the old data-atlas repo, which stays untouched once a data home is configured).
@@ -290,6 +296,10 @@ async function prepareAccess(name, peer) {
     if (url) transferredEnv.set(name,{ CHRONOS_PUBLIC_ORIGIN:new URL(url).origin });
   }
 }
+
+const model = workspaceModel({ data:DATA, director, owner:currentDirector,
+  authority:path.join(homeReady ? home.folderFor('atlas') : DATA, 'workspace-model.json'),
+  request:(...args) => directorTransport.request(...args) });
 
 const runner = PROJECT_REPO ? createRunner({
   checkPort: checkWorkerPort,
@@ -320,7 +330,8 @@ const runner = PROJECT_REPO ? createRunner({
   },
   repo: PROJECT_REPO, names: RUN, ports: CONFIG.ports, brain: BRAIN, log,
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
-  runtimeEnv: name => name === 'lyra' && lyraManaged ? lyra.runtimeEnv() : {
+  runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
+    ATLAS_MODEL_FILE:model.file,
     ATLAS_DEVICE_ID: directorDevice, ...transferredEnv.get(name),
     ...(!process.env.ATLAS_URL && {ATLAS_URL:'http://127.0.0.1:' + server.address().port}),
     ...(name === 'athena' && CONFIG.bootstrapStandby && BRAIN && {ATHENA_CONTEXT_VAULT:BRAIN, ATHENA_DIRECTOR_CONTEXT:!directorPeers.length ? "1" : ""}),
@@ -2018,6 +2029,7 @@ async function shutdown(code = 0, reason = '') {
   }
   stopEchoWatch?.();
   stopHubWatch?.();
+  stopPairedWatch?.();
   for (const socket of workerSockets.keys()) socket.destroy();
   await relays.close().catch(error => log('relay:',error.message));
   log(`stopping${reason ? ' (' + reason + ')' : ''}`);
@@ -2054,6 +2066,15 @@ async function control(req,res) {
   try {
     if (provisioning && req.method !== 'GET' && req.method !== 'HEAD' && p !== '/api/handovers/peer/identify')
       return send(res,409,{error:'Destination Atlas is preparing its service restart'});
+    if (p === '/api/workspace-model') {
+      if (!privateRequest(req) || (req.method !== 'GET' && req.headers.origin !== 'http://' + req.headers.host))
+        return send(res,403,{error:'Use the local Atlas dashboard'});
+      if (!['GET','POST'].includes(req.method)) return send(res,405,{error:'GET or POST required'});
+      const msg = req.method === 'POST' ? JSON.parse(await readBody(req,1024)) : {};
+      if (req.method === 'POST' && !['','codex','claude'].includes(msg?.provider))
+        return send(res,400,{error:'Unknown workspace AI'});
+      return send(res,200,await model.sync(msg));
+    }
     if (p === '/api/director' && req.method === 'GET') {
       const state = director.status();
       if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
@@ -2124,6 +2145,7 @@ async function control(req,res) {
         const id = directorTransport.authenticate(req);
         if (!id) return send(res,403,{error:'Paired device required'});
         const msg = JSON.parse(await readBody(req, op === 'shared' ? 23 << 20 : 2 << 20));
+        if (op === 'workspace-model') return send(res,200,await model.receive(msg));
         if (appIntegration?.operations.includes(op)) return send(res,200,await appIntegration.receive(id,op,msg));
         if (op === 'record-installs') {
           await director.run(async () => {
@@ -2811,6 +2833,10 @@ async function startRunner() {
   }
   if (!runner) { echo?.start(); return; }
   if (home && !homeReady && !lyra) { log('run: no apps started, the data home is not ready:', home.status.error); return; }
+  if (active() || directorPeers.length) {
+    await model.sync().catch(() => log('Workspace AI unavailable, retaining last selection'));
+    setInterval(() => { if (!active()) model.sync().catch(() => {}); }, 30000).unref();
+  }
   await runner.init(name => !home || homeReady || name === 'lyra');
   runnerReady = true;
   if (appIntegration) directorOwners = await appIntegration.readOwners().catch(() => ({}));

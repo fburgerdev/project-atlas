@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { messageText, readPrompt, todayLine, dateDMY, dateTimeDMY, voiceActivity } from './util.js';
-import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames } from './state.js';
+import { getState, setState, MODELS, TIERS, TIER_NAMES, isTier, allTiers, quickNames, tierForProvider } from './state.js';
 import { projectContext, repoOf, projectChoices, followRenames } from './projects.js';
 import { lastThreadOn } from './threadexport.js';
 import { projectFilesDir, projectFilesNote } from './workfiles.js';
@@ -189,7 +189,7 @@ export function sendMessage(threadId, text, { eventId, auto = false, humanReply 
     if (blocked) throw new Error(blocked);
   }
   // Claude is on it right here: "Add" goes into the running turn, "Next" waits for its end.
-  if (!auto && !doneAfter) {
+  if (!auto && !doneAfter && !getState().workspaceProvider) {
     const choice = tier || thread.keepTier;
     const provider = isTier(choice) ? threadProvider(allTiers()[choice]) : (getState().quickByProvider && thread.preferredProvider) || thread.sessionProvider || (thread.sessionId ? 'claude' : '');
     if (provider && provider !== getState().lastChatProvider) setState({ lastChatProvider: provider });
@@ -1737,7 +1737,11 @@ export async function backfillSignatures() {
 // so threads from then behave like all others.
 
 // A tier by its name: one of the five, or one of his own quick select buttons.
-function tierOf(name) { return { name, ...allTiers()[name] }; }
+function tierOf(name) {
+  const provider = getState().workspaceProvider;
+  if (provider) name = tierForProvider(name, provider) || name;
+  return { name, ...allTiers()[name] };
+}
 
 // Auto picks a tier per message, but changing the model in the middle of a conversation
 // has a price of its own. Claude keeps what it has read ready for an hour, per model, and
@@ -1815,7 +1819,7 @@ export async function tierFor(threadId, prompt) {
   }
   if (isTier(thread?.keepTier)) return tierOf(thread.keepTier);
   const settings = getState();
-  const provider = (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || settings.automaticProvider;
+  const provider = settings.workspaceProvider || (settings.quickByProvider && thread?.preferredProvider) || thread?.sessionProvider || (thread?.sessionId && 'claude') || thread?.brainProvider || settings.automaticProvider;
   const messages = store.readMessages(threadId);
   const earlier = messages.slice(-5, -1).map((m) => `${m.role === 'user' ? 'Florian' : 'Claude'}: ${messageText(m).slice(0, 400)}`).join('\n');
   let answer = '';

@@ -34,6 +34,11 @@ export async function runAgent(params) {
   // The stand-in, or the provider the turn asks for: the one it names, else ChatGPT for
   // the small jobs when Settings say so, else Claude.
   const provider = params.fake ? null : getProvider(chooseProvider({ provider: params.provider, mode: params.mode, background: params.background || backgroundSetting() }).name);
+  // A projection change during turn setup must not pass a session to the
+  // other adapter or record its ID against the previous provider.
+  if (provider && params.provider && provider.name !== params.provider && (params.resume || params.mode === 'thread')) {
+    return { sessionId:null, text:'', error:'Workspace AI changed during setup. Retry this turn.', aborted:false, durationMs:Date.now() - started };
+  }
   try {
     const out = await (provider ? provider.run(params) : runFake(params));
     const durationMs = Date.now() - started;

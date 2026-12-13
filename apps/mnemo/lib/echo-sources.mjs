@@ -119,8 +119,8 @@ async function published(io, out, include = () => true) {
 
 // Project only the fields used by Echo. Never send a raw tree, dashboard
 // history, consumer cursor or arbitrary files to the paired publisher.
-export async function ownerProjection(dataRoot, app) {
-  const io = reader(dataRoot);
+export async function ownerProjection(dataRoot, app, options) {
+  const io = reader(dataRoot, options);
   const out = { app, files:[], nodes:[], ownerRecords:[] };
   if (app === 'athena') await athena(io,out);
   else if (app === 'chronos') await chronos(io,out);

@@ -520,6 +520,11 @@ app.post('/api/google/disconnect', (req, res) => {
   res.json(connections(req));
 });
 
+// Atlas replaces the selection file without restarting an active conversation.
+if (process.env.ATLAS_MODEL_FILE) fs.watchFile(process.env.ATLAS_MODEL_FILE, { persistent:false, interval:1000 }, () => {
+  try { store.events.emit('state', getState()); }
+  catch { log('Cannot refresh workspace AI selection'); }
+});
 app.get('/api/events', (req, res) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -622,7 +627,7 @@ app.post('/api/threads', (req, res) => {
   const known = projects.isKnownProject(project) ? project : '';
   const thread = store.createThread({ title: runner.titleFrom(text || 'Attached files'), project: known });
   // The name is only the first line for now; a project he chose himself stands.
-  const preferredProvider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : '';
+  const preferredProvider = !getState().workspaceProvider && ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : '';
   store.updateThread(thread.id, { titleAuto: true, preferredProvider, ...(known ? { projectSet: true } : {}) });
   const pick = req.body.repo !== undefined ? repos.repoName(req.body.repo) : repos.repoName(projects.repoOf(known));
   if (pick || req.body.repo !== undefined) store.updateThread(thread.id, { repo: pick || '', repoSet: true });
@@ -916,6 +921,7 @@ app.post('/api/threads/:id/tier', (req, res) => {
 app.post('/api/threads/:id/provider', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  if (getState().workspaceProvider) return res.status(409).json({ error:'Change the workspace AI in Atlas.' });
   const provider = req.body?.provider;
   if (!['claude', 'codex'].includes(provider)) return res.status(400).json({ error: 'Unknown AI' });
   let keepTier = thread.keepTier || '';

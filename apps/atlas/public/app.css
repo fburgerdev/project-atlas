@@ -181,3 +181,16 @@ table.kv td:first-child { color: var(--muted); width: 180px; }
   main:has(.gmail-settings) { padding: 20px 16px; }
   .gmail-settings .card-head { flex-wrap: wrap; }
 }
+
+/* Workspace settings live beside the destinations they affect. */
+.workspace-ai { margin: 20px 16px; display: grid; gap: 7px; padding-top: 16px; border-top: var(--hairline); }
+.workspace-ai select { width: 100%; min-width: 0; }
+.workspace-ai small { color: var(--muted); line-height: 1.45; }
+.workspace-ai select:target { outline: 2px solid var(--sea); }
+.rail nav a.on { box-shadow: inset 3px 0 var(--sea); }
+.rail nav a:focus-visible, .rail summary:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .workspace-ai { margin: 4px 10px; padding: 6px 0 0; grid-template-columns: auto minmax(0, 1fr); align-items:center; gap: 4px 12px; }
+  .workspace-ai small { grid-column: 1/-1; }
+  .rail { max-height: 55dvh; overflow-y:auto; }
+}

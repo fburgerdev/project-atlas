@@ -27,6 +27,15 @@
       <a href="#registry" data-view="registry">Registry</a>
       </details>
     </nav>
+    <div class="workspace-ai">
+      <label class="ui-label" for="workspace-ai">Workspace AI</label>
+      <select id="workspace-ai" disabled aria-describedby="ai-state">
+        <option value="">App defaults</option>
+        <option value="codex">ChatGPT</option>
+        <option value="claude">Claude</option>
+      </select>
+      <small id="ai-state" role="status">Checking selection...</small>
+    </div>
     <div class="rail-foot">
       <button class="ui-quiet ui-small" id="refresh" title="Check devices, repos and apps again">Refresh</button>
       <p class="ui-label" id="checked"></p>

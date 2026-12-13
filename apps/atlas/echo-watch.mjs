@@ -9,13 +9,14 @@ const sources = {
 
 // A new data home can start before any of the publishers have created their
 // folders. Watch their parents too, and rebind after a restore replaces a tree.
-export function watchEchoSources(root, changed, log) {
+export function watchEchoSources(root, changed, log, { paired = false } = {}) {
   const handles = [];
   let stopped = false, refresh;
   function close() {
     for (const watcher of handles.splice(0)) watcher.close();
   }
   function observe(relative, recursive, accepts, rebind = false) {
+    if (paired) relative = relative.replace(/^apps(?=\/|$)/, 'paired-apps');
     try {
       const watcher = watch(path.join(root, relative), { recursive, persistent:false }, (_event,file) => {
         if (stopped || (file && !accepts(String(file).replaceAll('\\','/')))) return;

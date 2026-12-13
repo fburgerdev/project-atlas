@@ -4,6 +4,7 @@
 import * as claude from './claude.js';
 import * as codex from './codex.js';
 
+import { selectedProvider } from '../../../model-provider.mjs';
 export const DEFAULT_PROVIDER = 'claude';
 
 // Looked up at call time, so a provider module may import from the app freely.
@@ -26,6 +27,8 @@ export function getProvider(name = DEFAULT_PROVIDER) {
 
 // An explicit selection wins over the default for automatic work.
 export function chooseProvider({ provider, mode, background = DEFAULT_PROVIDER }) {
+  const workspace = selectedProvider();
+  if (workspace) return { name:workspace, chosen:workspace !== provider };
   if (provider) return { name: provider, chosen: false };
   if (background && background !== DEFAULT_PROVIDER && (registry()[background]?.MODES || []).includes(mode)) return { name: background, chosen: true };
   return { name: DEFAULT_PROVIDER, chosen: false };

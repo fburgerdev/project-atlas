@@ -104,6 +104,26 @@ test('the automatic provider routes brain updates and small jobs', async () => {
   assert.equal(codex.modelFor('opus'), 'gpt-6.2-astra');
 });
 
+test('workspace selection keeps filing restrictions and never resumes another provider’s session', async t => {
+  const previous = process.env.ATLAS_MODEL_FILE;
+  process.env.ATLAS_MODEL_FILE = path.join(dir,'workspace.json');
+  t.after(() => {
+    if (previous === undefined) delete process.env.ATLAS_MODEL_FILE;
+    else process.env.ATLAS_MODEL_FILE = previous;
+    setStandIn('codex', null);
+  });
+  fs.writeFileSync(process.env.ATLAS_MODEL_FILE, JSON.stringify({provider:'codex'}));
+  const calls = [];
+  setStandIn('codex', { ...codex, run:async params => { calls.push(params); return {text:'OK'}; } });
+  const filing = {mode:'extract', background:'claude', protectedPaths:['Archive'], readDirs:['transcripts'], prompt:'classify'};
+  assert.equal((await runAgent(filing)).provider,'codex');
+  for (const mode of ['thread','extract']) {
+    const result = await runAgent({...filing,mode,provider:'claude',resume:'old-session'});
+    assert.match(result.error,/Workspace AI changed/);
+  }
+  assert.deepEqual(calls,[filing]);
+});
+
 test('runAgent sends small jobs to ChatGPT when set, and keeps the selected AI when signed out', async () => {
   const claudeRuns = [];
   let signedIn = true;

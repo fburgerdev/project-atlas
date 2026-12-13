@@ -1846,7 +1846,7 @@ function tierDescription(t) {
 }
 function workingText(t) {
   const tier = t.runningTier || (!('runningTier' in t) && S.settings.tiers?.[t.lastTier]);
-  const provider = t.runningTier?.provider || t.brainProvider || t.sessionProvider || tier?.provider;
+  const provider = t.runningTier?.provider || t.brainProvider || S.settings.workspaceProvider || t.sessionProvider || tier?.provider;
   if (!provider) return 'Working';
   return [`${PROVIDER_LABELS[provider]} is working`, tier && tierDescription({ ...tier, provider })].filter(Boolean).join(' · ');
 }
@@ -2197,7 +2197,7 @@ let newChatProvider = '';
 const chatProvider = () => {
   const chat = S.threads.get(S.current);
   const selected = S.settings.quickByProvider && (chat ? chat.preferredProvider : newChatProvider);
-  return selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
+  return S.settings.workspaceProvider || selected || chat?.sessionProvider || chat?.brainProvider || (chat?.sessionId ? 'claude' : S.settings.automaticProvider || 'claude');
 };
 function composerProviderLabel(t) {
   return PROVIDER_LABELS[t?.runningTier?.provider || chatProvider()];
@@ -2240,6 +2240,10 @@ function askChoice({ label, aria, items, def, go }) {
 function composerTiers() {
   let names = quickList();
   let def = askDefault(names);
+  if (S.settings.workspaceProvider) {
+    const paired = S.settings.providerQuickNames?.[S.settings.workspaceProvider];
+    if (paired?.length) return { names:paired, def:paired[names.indexOf(def)] || askDefault(paired) };
+  }
   if (!S.settings.quickByProvider) {
     const paired = S.settings.providerQuickNames?.[chatProvider()];
     const mapped = paired?.[names.indexOf(def)];
@@ -3391,6 +3395,11 @@ function fillGeneral(body) {
 
 // The AI used when automatic work starts.
 function backgroundFields() {
+  if (S.settings.workspaceProvider) return [
+    h('h3', { class:'window-head' }, 'Workspace AI'),
+    h('p', { class:'panel-note' }, (S.settings.workspaceProvider === 'codex' ? 'ChatGPT' : 'Claude') + ' runs chats, brain updates and automatic work. Change it in ',
+      h('a', { href:'http://127.0.0.1:4700/#workspace-ai', target:'_blank', rel:'noopener' }, 'Atlas'), '.')
+  ];
   const now = S.settings.followChat ? 'follow' : S.settings.background || 'claude';
   const note = h('p', { class: 'panel-note' }, 'This AI starts new chats and runs automatic work, including cards, repair chats and small tasks. Follow chat uses the last chat you wrote to, or the open chat for a brain update.');
   const state = h('span', { class: 'status' });
@@ -4930,11 +4939,12 @@ function renderSettings() {
   const s = S.settings;
   const t = S.current ? S.threads.get(S.current) : null;
   const switchAI = document.querySelector('#chat-provider');
-  switchAI.hidden = !s.quickByProvider;
+  switchAI.hidden = !s.quickByProvider && !s.workspaceProvider;
+  switchAI.disabled = Boolean(s.workspaceProvider);
   const provider = chatProvider();
   const other = provider === 'claude' ? 'codex' : 'claude';
   switchAI.textContent = PROVIDER_LABELS[provider];
-  switchAI.title = `Switch to ${PROVIDER_LABELS[other]}`;
+  switchAI.title = s.workspaceProvider ? 'Change the workspace AI in Atlas' : `Switch to ${PROVIDER_LABELS[other]}`;
   switchAI.onclick = async () => {
     switchAI.disabled = true;
     try {
@@ -5484,8 +5494,10 @@ function connect() {
   on('brain', setBrain);
   on('projects', () => loadProjects()); // e.g. the Someday labels are ready
   on('state', (s) => {
+    const previousProvider = S.settings.workspaceProvider;
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);
     S.settings = { ...S.settings, ...s };
+    if (previousProvider !== S.settings.workspaceProvider) tierAsk?.refreshProvider?.();
     applyParts(); applyCustom(); renderComposer(); renderFocus(); renderRail(); renderTree(); checkSleep(); checkPomodoro();
     // Arranged on another device: the thread's header follows (unless he is naming the thread).
     if (arranged !== JSON.stringify([s.order, s.keys, s.replies]) && !document.activeElement?.classList.contains('thread-title')) renderHead();

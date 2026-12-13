@@ -54,7 +54,16 @@ export function assessmentFormat(data) {
 
 // Hestia's installation supplies the signed-in Codex CLI. A standalone Athena can
 // point at its executable or use codex on PATH. Prompt data travels over stdin.
+import { selectedProvider, runModel } from '../../model-provider.mjs';
 export async function codex(instructions, data, signal) {
+  if (selectedProvider() === 'claude') {
+    const format = instructions === task ? assessmentFormat(data) : null;
+    const prompt = JSON.stringify(format?.input ?? data);
+    const output = await runModel(prompt, { provider:'claude', signal, instructions: instructions +
+      (format ? '\nReturn only JSON matching ' + JSON.stringify(format.schema) : '\nReturn only JSON.') });
+    const reply = JSON.parse(output);
+    return format ? format.decode(reply) : reply;
+  }
   signal?.throwIfAborted();
   let bin = process.env.ATHENA_CODEX_BIN || process.env.APP_AI_CODEX_BIN;
   const args = [];

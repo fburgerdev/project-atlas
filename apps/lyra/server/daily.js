@@ -49,7 +49,7 @@ async function doRun(db, { deezer, sp, claudeClient, log = () => {}, today = loc
   summary.feedback = evaluate(db, { today, currentIds: current.map(t => t.id) });
   log(`feedback ${JSON.stringify(summary.feedback)}, library ${JSON.stringify(summary.library)}`);
 
-  if (useClaude && claude.due(db) && (claudeClient || claude.apiKey())) {
+  if (useClaude && claude.due(db) && (claudeClient || claude.enabled())) {
     try { summary.claude = (await claude.suggest(db, deezer, { client: claudeClient, log })).added; }
     catch (e) { log(`claude: ${e.message}`); summary.claudeError = e.message; }
   }

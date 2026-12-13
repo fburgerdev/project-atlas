@@ -59,3 +59,11 @@ A healthy app bookmark can hide a broken caller. For instance, the browser can d
 | [Chronos](../../apps/chronos/lib/sources.mjs) | Read the list of Athena workflows, their trees and the Hermes and Agora hierarchies. |
 
 Both devices need the updated relay. Test [method and caller boundaries](../../apps/atlas/test/app-service.test.mjs) and [two running Atlas processes](../../apps/atlas/test/handover-http.test.mjs) before changing this contract. The private tree editor, inspector and mail grants stay outside it.
+
+## Workspace AI
+
+Use the **Workspace AI** menu in the local Atlas rail. ChatGPT uses the Codex login and Claude uses Claude Code on the device running the app. Each owner needs its own sign-in. App defaults restores the individual choices. A workspace selection applies to subsequent Hestia turns and background jobs, Hermes classification, Athena and the utilities using its evidence reader, and Lyra suggestions. No account credentials travel with this setting.
+
+The Director owns the selection in its Atlas data folder. The same-origin dashboard posts to `/api/workspace-model`. Standbys forward the change over authenticated Director transport and refresh their local copy every 30 seconds. A disconnected worker keeps its last selection. Managed workers read `ATLAS_MODEL_FILE` at the start of work. A model failure leaves the work with its selected provider. Switching never transfers a conversation session between vendors.
+
+After pairing, Echo projects the live calendar, tree and document publications from `paired-apps`. The original data-home copies can predate the transfer and are unsuitable as evidence of what the running worker has processed.

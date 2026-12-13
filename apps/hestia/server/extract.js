@@ -506,8 +506,9 @@ export function startExtraction({ only = '', threadId = '', provider, review } =
   const previous = threadId && store.getThread(threadId);
   // A retry starts a fresh model turn over the saved inputs. Respect an
   // explicit provider switch in the thread if the previous one is unavailable.
-  const preferred = getState().quickByProvider && previous?.preferredProvider;
-  provider = provider || preferred || pending?.brainProvider || previous?.sessionProvider || previous?.brainProvider || getState().automaticProvider;
+  const settings = getState();
+  const preferred = settings.quickByProvider && previous?.preferredProvider;
+  provider = settings.workspaceProvider || provider || preferred || pending?.brainProvider || previous?.sessionProvider || previous?.brainProvider || settings.automaticProvider;
   if (!brain.brainStatus().ready) return { started: false, reason: brain.brainStatus().error || 'The brain is not cloned yet.' };
   const status = extractionStatus();
   const mailOnly = only === 'mail';

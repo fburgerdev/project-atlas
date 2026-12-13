@@ -9,6 +9,26 @@ import { launcherAction, liveInstall, runningSlide, runningStep } from './model.
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+const ai = $('#workspace-ai');
+let confirmed;
+async function workspaceAI(provider) {
+  ai.disabled = true;
+  const state = $('#ai-state');
+  try {
+    const response = await fetch('/api/workspace-model', provider === undefined ? {cache:'no-store'} :
+      { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({provider}) });
+    if (!response.ok) throw Error();
+    confirmed = ai.value = (await response.json()).provider;
+    state.textContent = confirmed ? 'Applies to new turns and automatic work.' : 'Each app chooses its AI.';
+  } catch {
+    ai.value = confirmed || '';
+    state.textContent = 'Could not verify. Check the Director and refresh.';
+  } finally { ai.disabled = false; }
+}
+ai.onchange = () => workspaceAI(ai.value);
+workspaceAI();
+window.addEventListener('focus', () => { if (!ai.disabled) workspaceAI(); });
+
 let reg = null;   // registry
 let live = { devices: [], repos: [], checks: {}, probes: {} };
 let con = null;   // contracts: { written, contracts, results, checkedAt }

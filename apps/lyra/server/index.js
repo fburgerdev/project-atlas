@@ -86,7 +86,7 @@ function startDaily(force) {
 
 let claudeRunning = false;
 function maybeClaude() {
-  if (claudeRunning || !claude.due(db) || !claude.apiKey()) return;
+  if (claudeRunning || !claude.due(db) || !claude.enabled()) return;
   claudeRunning = true;
   jobs.run(() => claude.suggest(db, deezer, { log }))
     .catch(e => { log(`claude: ${e.message}`); logRun(db, 'error', { today: localDate(), error: `Claude: ${e.message}` }); })
@@ -128,7 +128,7 @@ function status() {
       right: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'like'"),
       left: one("SELECT COUNT(*) AS n FROM tracks WHERE state = 'swiped' AND outcome = 'skip'"),
     },
-    claude: { enabled: Boolean(claude.apiKey()), everyDays: claude.EVERY_DAYS },
+    claude: { enabled: Boolean(claude.enabled()), everyDays: claude.EVERY_DAYS },
     playbackHost: hostOutput,
   };
 }
@@ -378,7 +378,7 @@ if (process.send) {
 server.listen(PORT, HOST, () => {
   if (jobs.closed) return;
   if (process.connected) process.send({ atlas: 'ready', port: server.address().port });
-  log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.apiKey() ? 'on' : 'off'})`);
+  log(`app-music-ai on http://${HOST}:${PORT} (public ${PUBLIC_URL}, data ${DATA}, claude ${claude.enabled() ? 'on' : 'off'})`);
   jobs.run(pollPlayer);
   if (spotify.connected(db)) queueLoop = queue.loop(db, spApi, log, jobs);
   refreshLibrary(null, 15e3);

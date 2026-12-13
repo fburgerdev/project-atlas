@@ -1,6 +1,7 @@
 // Every few days Claude reads what you kept and skipped from Discovery, plus who you
 // listen to, and names artists the related-artist data would not reach. They join the
 // candidates with a good prior. One run costs a few cents; each is logged in `runs`.
+import { selectedProvider, runModel } from '../../model-provider.mjs';
 import fs from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 import { getKv, setKv, logRun } from './db.js';
@@ -20,6 +21,7 @@ export function apiKey(env = process.env) {
   return c && c.type === 'key' && c.key ? c.key : null;
 }
 
+export const enabled = () => Boolean(selectedProvider() || apiKey());
 export const EVERY_SWIPES = 40;
 
 // Every 3 days, or sooner after 40 swipes, so swiping a lot steers it faster.
@@ -75,13 +77,14 @@ Read the pattern in what I keep and what I drop (sound, mood, language, scene), 
 }
 
 export async function suggest(db, deezer, { client, log = () => {} } = {}) {
-  const key = client ? null : apiKey();
-  if (!client && !key) return { skipped: 'no API key' };
-  client ||= new Anthropic({ apiKey: key });
-  setKv(db, 'claude_last_run', Date.now());
-  setKv(db, 'swipes_since_claude', 0);
+  const provider = client ? '' : selectedProvider();
+  const key = (provider || client) ? null : apiKey();
+  if (!provider && !client && !key) return { skipped: 'no API key' };
+  if (!provider) client ||= new Anthropic({ apiKey: key });
 
-  const res = await client.beta.messages.create({
+  const res = provider ? { content:[{ type:'text', text:await runModel(buildPrompt(db), {
+    provider, instructions:'Suggest artists. Return only JSON matching ' + JSON.stringify(SCHEMA)
+  }) }] } : await client.beta.messages.create({
     model: MODEL,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -92,13 +95,17 @@ export async function suggest(db, deezer, { client, log = () => {} } = {}) {
   if (res.stop_reason === 'refusal') throw new Error('Claude declined the request');
   const parsed = JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''));
 
+  if (!Array.isArray(parsed.artists) || parsed.artists.some(a => typeof a?.name !== 'string' || typeof a.reason !== 'string'))
+    throw new Error('Invalid artist suggestions');
+  setKv(db, 'claude_last_run', Date.now());
+  setKv(db, 'swipes_since_claude', 0);
   const added = [];
   for (const s of parsed.artists || []) {
     const a = await deezer.findArtist(s.name).catch(() => null);
     if (a && addArtist(db, a, 'claude', 2.5, s.reason)) added.push(a.name);
   }
   const usage = res.usage ? { input: res.usage.input_tokens, output: res.usage.output_tokens } : null;
-  logRun(db, 'claude', { added, usage });
+  logRun(db, 'claude', { added, usage, provider:provider || 'anthropic' });
   log(`claude added ${added.length}: ${added.join(', ')}`);
   return { added, usage };
 }

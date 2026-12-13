@@ -231,10 +231,12 @@ export function inFocus(now = Date.now()) {
 // The file changed on disk (the other computer's state came in).
 export function reloadState() { state = null; }
 
+import { selectedProvider } from '../../model-provider.mjs';
 export function getState() {
   const s = { ...load() };
   if (sleepEndsRound(s.pomodoro, s.sleep)) s.pomodoro = { ...DEFAULTS.pomodoro };
-  s.automaticProvider = (s.followChat && s.lastChatProvider) || s.background;
+  s.workspaceProvider = selectedProvider();
+  s.automaticProvider = s.workspaceProvider || (s.followChat && s.lastChatProvider) || s.background;
   if (s.focus?.on && !inFocus()) s.focus = { ...DEFAULTS.focus };
   // Derived, never saved: every tier with his own buttons, and what quick select shows.
   s.tiers = allTiers(s.quick);

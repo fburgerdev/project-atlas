@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
@@ -181,6 +181,14 @@ for (const paired of [false, true]) test(paired
     await boot[id]();
   }
   const state = id => fetch(urls[id] + '/api/handovers').then(r => r.json());
+  if (paired) {
+    const set = (provider, origin) => post(urls.b, '/api/workspace-model', {provider}, {Origin:origin});
+    assert.equal((await set('codex','http://example.test')).status,403);
+    assert.equal((await set('other',urls.b)).status,400);
+    assert.equal((await set('codex',urls.b)).status,200);
+    assert.equal((await (await fetch(urls.a + '/api/workspace-model')).json()).provider,'codex');
+    assert.equal((await set('',urls.b)).status,200);
+  }
   if (!paired) {
     const dest = path.join(root,'b');
     await assert.rejects(fs.access(path.join(dest,'config.json')),{code:'ENOENT'});

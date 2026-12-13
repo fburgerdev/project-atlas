@@ -58,7 +58,7 @@ test('a failed brain update follows handover and a crash after commit cannot rep
     const port = await freePort();
     const child = spawn(process.execPath, [server], {
       env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.04', APP_AI_DATA: data,
-        HESTIA_PRIVATE_UPLOADS: path.join(data, 'private'),
+        HESTIA_PRIVATE_UPLOADS: path.join(data, 'private'), ATLAS_MODEL_FILE:path.join(data,'workspace.json'),
         APP_AI_DATA_REPO: '', APP_AI_BRAIN_REPO: remote, APP_AI_PORT: String(port), ATLAS_URL: 'off' },
       stdio: ['ignore', 'ignore', 'inherit'],
     });
@@ -72,9 +72,9 @@ test('a failed brain update follows handover and a crash after commit cannot rep
     await until(async () => (await call('state')).brain.brain.ready, 'vault ready', 5000);
     return call;
   }
-  async function extract(call) {
+  async function extract(call, options = {}) {
     const previous = (await call('brain/runs')).runs[0]?.id;
-    const out = await call('brain/extract', {});
+    const out = await call('brain/extract', options);
     assert.equal(out.started, true, out.reason);
     return until(async () => {
       const [run] = (await call('brain/runs')).runs;
@@ -162,9 +162,22 @@ test('a failed brain update follows handover and a crash after commit cannot rep
   assert.equal(recovered.waDeferred, true);
   assert.equal((await restarted('state')).settings.waLevel, checkpoint);
   linked = true;
-  const caughtUp = await extract(restarted);
+  const selection = path.join(c,'workspace.json');
+  fs.writeFileSync(selection, JSON.stringify({provider:'claude'}));
+  const caughtUp = await extract(restarted, {provider:'codex'});
+  assert.equal((await restarted('threads/' + caughtUp.threadId)).thread.brainProvider,'claude');
   assert.equal(caughtUp.waDeferred, false, caughtUp.error);
   assert.deepEqual(requests, [checkpoint, checkpoint, checkpoint]);
   assert.equal((await restarted('state')).settings.waLevel, caughtUp.startedAt);
+  const chat = 'threads/' + thread.id;
+  const before = (await restarted(chat)).thread;
+  fs.writeFileSync(selection, JSON.stringify({provider:'codex'}));
+  assert.equal((await restarted('state')).settings.automaticProvider,'codex');
+  assert.match((await restarted(chat + '/provider', {provider:'claude'})).error,/Atlas/);
+  await restarted(chat + '/messages', {text:'Another test message',tier:'high'});
+  await until(async () => {
+    const current = (await restarted(chat)).thread;
+    return current.state === 'ready' && current.lastTier === 'codex-high' && current.sessionProvider === 'codex' && current.sessionId !== before.sessionId;
+  }, 'existing thread restarted on workspace provider', 5000);
   assert.match(fs.readFileSync(path.join(c, 'extractions', caughtUp.id, 'transcripts', 'WhatsApp.md'), 'utf8'), /Context only/);
 });
