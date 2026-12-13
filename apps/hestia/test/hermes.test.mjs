@@ -54,6 +54,10 @@ test('managed Gmail reads use the service key and pinned account, independently 
   assert.equal(google.manageAccessUrl(), options.atlas.url + '/#connections/gmail?app=hestia');
   const since = await google.gmailSince(1);
   assert.deepEqual([since[0].threadId, since.read, since.skipped], ['t1', 1, 2]);
+  hermes.initHermes(options, { fetch: (url, opts) => new URL(url).pathname === '/api/mail/since'
+    ? Response.json({}) : fakeHermes(url, opts) });
+  await assert.rejects(google.gmailSince(1), /Invalid Hermes mail history/);
+  hermes.initHermes(options, { fetch: fakeHermes });
   assert.equal((await google.gmailSearch({ query: 'in:sent' }))[0].q, 'in:sent');
   const job = google.gmailJob();
   const account = await job();

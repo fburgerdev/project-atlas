@@ -177,7 +177,8 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       '## Written',
       '- Core/App Test.md — one test line',
       ...(wantsQuestions ? ['', '## Questions', '**App test**', '1. Add "Call the office" to Next Actions? [Yes] [No]'] : []),
-      ...(wantsReply ? ['', '## Mail to answer', '- T-EXAMPLE | Terminvorschlag | asks for a date'] : []),
+      ...(wantsReply ? ['', '## Mail to answer', '- T-EXAMPLE | Terminvorschlag | asks for a date | professional',
+        '- T-UNSEEN | Other | absent from the batch | professional', '- T-EXAMPLE | Duplicate | repeated | professional'] : []),
     ].join('\n');
     await say(report);
     return { sessionId, text: report, finalText: report, error: '', aborted: false };
@@ -193,19 +194,19 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     const someProject = /^- \[\[([^\]]+)\]\]/m.exec(index)?.[1] || '';
     const someArea = /^## \[\[([^\]]+)\]\]/m.exec(index)?.[1] || '';
     fs.writeFileSync(path.join(artifactsDir, 'one.json'), JSON.stringify({
-      type: 'opportunity', channel: 'linkedin', key: `opp:example-person:${stamp}`,
+      type: 'opportunity', channel: 'linkedin', replyContext: 'professional', key: `opp:example-person:${stamp}`,
       title: 'Connect with an example person', why: 'Runs catering at an example Studierendenwerk; no contact yet.',
       project: '', to: 'Example Person', link: 'https://www.linkedin.com/in/example',
       text: 'Hallo Frau Beispiel,\n\nich arbeite mit einem Studierendenwerk an pflanzlicher Hochschulgastronomie und würde mich gern mit Ihnen vernetzen.\n\nDieser zweite Absatz ist vielleicht zu viel.\n\nViele Grüße\nFlorian',
     }));
     fs.writeFileSync(path.join(artifactsDir, 'two.json'), JSON.stringify({
-      type: 'chase', channel: 'mail', key: `chase:example-office:${stamp}`,
+      type: 'chase', channel: 'mail', replyContext: 'professional', key: `chase:example-office:${stamp}`,
       title: 'Chase the example office', why: 'Waiting since 02-11 for their answer; chase date reached.',
       project: '', to: 'office@example.org', subject: 'Re: Kurze Nachfrage', replyTo: '18c2f0a1b2c3d4e5',
       text: 'Hallo Frau Beispiel,\n\nich wollte kurz nachfragen, ob es schon Neuigkeiten gibt.\n\nViele Grüße\nFlorian',
     }));
     fs.writeFileSync(path.join(artifactsDir, 'three.json'), JSON.stringify({
-      type: 'proposal', channel: 'thread', key: 'proposal:example-motion:timeline',
+      type: 'proposal', channel: 'thread', replyContext: 'internal', key: 'proposal:example-motion:timeline',
       title: 'Work out the motion\'s timeline', why: 'The motion has had no activity for two weeks and the session date is close.',
       project: someProject,
       text: '**Work out a timeline for the motion, counted back from the session date.**\n\n- You get: a one-page plan and the first two mails as drafts\n- From: the project note and Waiting For',
@@ -215,13 +216,13 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
       const soon = /EVENT-SOON/.test(userPrompt);
       const at = new Date(Date.now() + (soon ? 2 : 26) * 3600_000);
       fs.writeFileSync(path.join(artifactsDir, 'four.json'), JSON.stringify({
-        type: 'prep', channel: 'thread', key: `prep:${at.toISOString().slice(0, 10)}:example-fair`,
+        type: 'prep', channel: 'thread', replyContext: 'internal', key: `prep:${at.toISOString().slice(0, 10)}:example-fair`,
         title: 'Example fair', why: 'In the calendar, and nothing in the Brain prepares it.',
         project: someArea, important: true, start: at.toISOString(), end: new Date(at.getTime() + 3 * 3600_000).toISOString(), where: 'Messe Köln',
         text: 'The calendar has "Example fair". Brief Florian on what he wants out of it, from the project notes, then start a preparation session with him.',
       }));
       fs.writeFileSync(path.join(artifactsDir, 'five.json'), JSON.stringify({
-        type: 'prep', channel: 'thread', key: `prep:${at.toISOString().slice(0, 10)}:example-call`,
+        type: 'prep', channel: 'thread', replyContext: 'internal', key: `prep:${at.toISOString().slice(0, 10)}:example-call`,
         title: 'Call with the example office', why: 'A call about one of his projects.',
         project: '', important: false, start: at.toISOString(), end: new Date(at.getTime() + 1800_000).toISOString(),
         text: 'A short call. Brief Florian in a few lines.',

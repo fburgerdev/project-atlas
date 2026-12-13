@@ -48,7 +48,7 @@ If `Mail.md` is there, it holds the mail that arrived and went out since the las
 
 - Sent mail: file what the mail itself fixes, unless a thread above already covered that mail.
 - Received mail: keep only what matters to `Core/`, and file what is important in it, as "Name said DD-MM-YYYY (mail) that …".
-- A received mail that needs an answer from Florian, where `Core/` holds the context to write one: list it under "Mail to answer" in your final message. The app opens a thread for it with a draft.
+- Only for direct Gmail, list a thread under "Mail to answer" if the latest message in `Mail.md` is an incoming, clearly professional request needing a reply and `Core/` holds the context to write one. The app opens a draft thread. Skip private, ambiguous or already answered requests. Never propose outreach from personal correspondence, including when it appears in notes, threads or Echo.
 
 ## WhatsApp
 
@@ -92,7 +92,7 @@ COMMIT: thinking: <subject, as "Committing to Git" in Agent/Instructions.md desc
 1. <closed question, its **gist** in bold> [Yes] [No]
 
 ## Mail to answer
-- <gmail thread id> | <subject> | <who wants what, in a few words>
+- <gmail thread id> | <subject> | <who wants what, in a few words> | professional
 ```
 
 - Use `updated` when the required vault edits succeeded. Use `nothing` only after reviewing the inputs and finding that no vault edits are required. Leave "Written" empty in that case.

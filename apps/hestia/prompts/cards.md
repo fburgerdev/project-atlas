@@ -64,6 +64,7 @@ Write each card as one JSON file into `{{outDir}}` (any file name ending in `.js
 {
   "type": "opportunity", "chase", "proposal" or "prep",
   "channel": "mail", "linkedin" or "message"; "thread" for a proposal or a prep,
+  "replyContext": "professional" for a clearly professional chase or opportunity, "internal" for work without outreach such as a proposal or prep. Omit the entire card for private or uncertain outreach,
   "key": "a stable id, like chase:jochem-wolthuis:taste-test-date or opp:linkedin:first-last",
   "title": "at most eight words: who and what",
   "why": "one sentence: why this, why now. For a chase card: what he is waiting for and since when.",

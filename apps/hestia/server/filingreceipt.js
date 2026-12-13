@@ -11,7 +11,7 @@ export function makeReceipt(batch, questions) {
   const { id, pressedAt, mailCount, mailRead, mailAccount, waRead, cardCount, echoKnowledge } = batch;
   return {
     id, token: randomUUID(), pressedAt, mailCount, mailRead, mailAccount, waRead, cardCount, echoKnowledge,
-    hasQuestions: Boolean(questions),
+    waDeferred: batch.waDeferred, hasQuestions: Boolean(questions),
     changed: batch.changed.map(({ thread, count }) => ({ thread: { id: thread.id, deferred: thread.deferred }, count })),
     ...(batch.notes.trim() && { pad: { length: batch.notes.length, digest: digest(batch.notes) } }),
   };
