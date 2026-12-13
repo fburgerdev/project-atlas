@@ -20,12 +20,15 @@ async function get(base, route, headers) {
 }
 const dir = env.ATHENA_DATA || env.ATLAS_APP_DATA || path.join(os.homedir(), '.local', 'share', 'athena');
 const inspector = createInspector({ catalog, directory:dir, children:parent=>dataChildren(trees,service,parent) });
-const fetchPeer = observedFetch(inspector);
+const stop = new AbortController(), deadline = new AbortController();
+const fetchPeer = observedFetch(inspector,(url,options={})=>fetch(url,{
+  ...options, signal:options.signal ? AbortSignal.any([options.signal,deadline.signal]) : deadline.signal,
+}));
+const model = (instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data,deadline.signal));
 const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS));
 const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'http://127.0.0.1:' + (env.ATLAS_PORT || 4700);
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
-const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo,
-  model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data)) });
+const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo, model });
 // A bootstrap Hub may have the Mnemo checkout without the query service.
 // Import the local seed. Ask the Director for current context when paired.
 let importGraph = () => readGtdGraph(mnemo,fetchPeer);
@@ -45,8 +48,8 @@ if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
   };
 }
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
-  fetcher:fetchPeer,model:(instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data))});
-const service = gtdOwner({ trees, ...echo, pollHermes, importGraph });
+  fetcher:fetchPeer,model,stop:stop.signal});
+const service = gtdOwner({ trees, ...echo, pollHermes, importGraph, stop:stop.signal });
 async function readCalendar() {
   const base = env.CHRONOS_URL || (await get(atlasUrl, '/api/discovery/chronos')).url;
   return get(base.replace(/\/?$/, '/'), 'api/entries');
@@ -69,7 +72,12 @@ async function drain() {
   if (draining) return;
   draining = true;
   clearTimeout(timer);
-  await Promise.all([server.drain(), activeRound]);
+  // Finish one record per source, not an entire backlog. Bound a stalled
+  // provider separately, leaving any uncommitted record for the next owner.
+  stop.abort(Error('Athena draining'));
+  const grace = setTimeout(()=>deadline.abort(),30_000).unref();
+  try { await Promise.all([server.drain(), activeRound]); }
+  finally { clearTimeout(grace); }
   if (process.connected) process.send({ atlas: 'drained' }, () => process.disconnect?.());
 }
 if (process.send) {

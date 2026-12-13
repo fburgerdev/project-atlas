@@ -54,7 +54,8 @@ export function assessmentFormat(data) {
 
 // Hestia's installation supplies the signed-in Codex CLI. A standalone Athena can
 // point at its executable or use codex on PATH. Prompt data travels over stdin.
-export async function codex(instructions, data) {
+export async function codex(instructions, data, signal) {
+  signal?.throwIfAborted();
   let bin = process.env.ATHENA_CODEX_BIN || process.env.APP_AI_CODEX_BIN;
   const args = [];
   if (!bin) {
@@ -72,7 +73,7 @@ export async function codex(instructions, data) {
       '-c', 'forced_login_method="chatgpt"', '-c', 'project_doc_max_bytes=0', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
       '-c', 'developer_instructions=' + JSON.stringify(instructions), '--model', process.env.ATHENA_MODEL || 'gpt-6.2-sol', '-');
     const output = await new Promise((resolve, reject) => {
-      const child = execFile(bin, args, { cwd: dir, timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true },
+      const child = execFile(bin, args, { cwd: dir, signal, timeout: 120000, maxBuffer: 1024 * 1024, windowsHide: true },
         (error, stdout) => error ? reject(new Error('Athena Codex invocation failed (' + (error.code || 'timeout') + ')')) : resolve(stdout));
       child.stdin.on('error', reject);
       child.stdin.end(JSON.stringify(format?.input ?? data));

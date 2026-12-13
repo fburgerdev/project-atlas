@@ -78,7 +78,7 @@ function applyCommands(tree, definition, commands, record, request) {
 
 // Boundaries, evidence, questions and commands share the tree's atomic replacement.
 // The revision is checked again after every asynchronous model call.
-export function gtdOwner({ trees, boundary, importGraph, changes, assess, context, pollHermes }) {
+export function gtdOwner({ trees, boundary, importGraph, changes, assess, context, pollHermes, stop }) {
   const read = () => trees.read('gtd');
   let initializing, running;
   async function initialize() {
@@ -197,6 +197,8 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function consume(record, cursor) {
     const key = digest([record.source, record.id, record.version]);
     while (true) {
+      // Admitted direct instructions have no cursor and must still finish.
+      if (cursor != null) stop?.throwIfAborted();
       const snapshot = read();
       if (snapshot.echo.evidence[key]) return;
       const answerId = record.kind === 'clarification-answer' ? record.clarificationId : undefined;
@@ -253,6 +255,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function reconcile() {
     await ready();
     while (true) {
+      stop?.throwIfAborted();
       const { cursor, pending } = read().echo;
       const page = await changes(cursor,pending);
       if (typeof page.cursor !== 'string' || !page.cursor || !Array.isArray(page.records)) throw Error('Invalid Echo changes');

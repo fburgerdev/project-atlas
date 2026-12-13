@@ -16,7 +16,7 @@ function personRow(node, nodes) {
     section:d.section || nodes.find(n => n.id === node.parent)?.title };
 }
 
-export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex, now = Date.now }) {
+export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex, now = Date.now, stop }) {
   const evidence = createEvidence({endpoint,fetcher,model});
   const read = () => trees.read('gtd');
   const save = fn => trees.transaction('gtd',fn);
@@ -52,6 +52,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       ...(source === 'whatsapp' && !personal ? ['professional'] : []));
     const key = hash(source,item.account,item.mailbox,item.id,version);
     while (true) {
+      stop?.throwIfAborted();
       observe();
       const snapshot = read();
       if (snapshot.echo.evidence[key]) return;
@@ -89,6 +90,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
     }
   }
   async function outgoing(account) {
+    stop?.throwIfAborted();
     const scope = account ? '?' + new URLSearchParams({account}) : '';
     const events = await request('/api/mail/waiting'+scope);
     if (!Array.isArray(events)) throw Error('Invalid Hermes waiting events');
@@ -102,6 +104,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       const key = hash('asked',source,event.account,event.id);
       let receipt;
       while (!receipt) {
+        stop?.throwIfAborted();
         const snapshot = read();
         receipt = snapshot.echo.evidence[key];
         if (receipt) break;
@@ -157,6 +160,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
     }
   }
   return async function poll() {
+    stop?.throwIfAborted();
     observe();
     const state = read().hermes, since = state.since ?? 0;
     let gmailSince = state.gmail[state.account] ?? 0;
@@ -181,6 +185,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
     }
     const baseline = {...state.baseline};
     for (const [id,change] of latest) {
+      stop?.throwIfAborted();
       const key = hash(id);
       if (change.type === 'removed') {
         delete baseline[key];
