@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { document, hash, schedule } from './calendar.mjs';
+import { document, hash, schedule, chaseSchedule } from './calendar.mjs';
 import { normalise } from './model.mjs';
 import { projection, equivalent, synced } from './google.mjs';
 import { assignEntries, atlasBase, manageLink, sourceNames } from './sources.mjs';
@@ -200,7 +200,7 @@ export function calendarService({ dir, core, provider, writeCalendar, lookups = 
         for (const node of athena?.nodes || []) {
           const when = node.details?.chaseBy;
           if (node.type !== 'waiting-for' || node.state !== 'waiting' || !when || node.archived) continue;
-          rows.push({ id:'chase-' + node.id, when, ...schedule(when), title:node.details.waitingOn || node.title,
+          rows.push({ id:'chase-' + node.id, when, ...chaseSchedule(when), title:node.details.waitingOn || node.title,
             person:node.details.person, kind:'task', relation:'on', readOnly:true, guests:[], project:'' });
         }
       }

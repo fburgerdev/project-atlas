@@ -64,3 +64,19 @@ test('filters intersect across trees, include all parents and respect missing or
   const cyclic = hierarchy({ nodes: [{ id: 'a', parentId: 'b' },{ id: 'b', parentId: 'a' }] });
   assert.deepEqual([...cyclic.lineage('a')], ['a','b']);
 });
+
+test('annotated follow-up dates remain on the intended day without changing calendar events', () => {
+  for (const label of ['09-12-2026\\*','09-12-2026*','09-12-2026 (note dated 08-12-2026)','2026-12-09 (estimate)']) {
+    const [row] = document('| Person | Waiting on | Chase by |\n|---|---|---|\n| A | Reply | '+label+' |\n',true).entries;
+    assert.equal(row.when,label);
+    assert.equal(row.start,'2026-12-09');
+    assert.equal(row.end,'2026-12-10');
+    assert.equal(row.readOnly,true);
+    assert.deepEqual(dayEntries([row],parseYmd(row.start)).tasks,[row]);
+    assert.equal(document('| When | What |\n|---|---|\n| '+label+' | Other |\n').entries[0].start,'');
+  }
+  for (const label of ['31-02-2026*','09-12-2026 or 10-12-2026','maybe 09-12-2026']) {
+    const [row] = document('| Person | Waiting on | Chase by |\n|---|---|---|\n| A | Reply | '+label+' |\n',true).entries;
+    assert.equal(row.start,'');
+  }
+});

@@ -29,6 +29,12 @@ const cell = (value) =>
     .replace(/(?<!\\)\|/g, '\\|');
 const dmy = /(\d{2})-(\d{2})-(\d{4})/g;
 const isoDates = (text) => text.replace(dmy, '$3-$2-$1');
+// Imported Waiting For dates can carry a Markdown footnote or provenance.
+// Keep the original label on the read-only row, including any quoted date.
+export function chaseSchedule(text) {
+  const match = text.trim().match(/^(\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2})(?:\\?\*|\s+\([^()]*\))$/);
+  return schedule(match ? match[1] : text);
+}
 export function schedule(text) {
   const times = text
     .trim()
@@ -117,7 +123,7 @@ export function document(text, chase = false) {
       when,
       ...(meta.when === when && meta.start
         ? { start: meta.start, end: meta.end, allDay: meta.allDay }
-        : schedule(when)),
+        : chase ? chaseSchedule(when) : schedule(when)),
       project: chase ? section : project,
       ...(chase && head.person >= 0 && { person: value('person') }),
       kind: legacyKind === 'action' ? 'task' : legacyKind || meta.kind || (chase ? 'task' : 'commitment'),
