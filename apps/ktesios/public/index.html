@@ -33,6 +33,16 @@
       <input id="folder" required placeholder="Absolute folder path"><button>Use folder</button>
     </form>
   </details>
+  <details id="copies"><summary>Copies and archive</summary>
+    <p>Use a separate empty folder on this device or a mounted sync drive. Copies are one-way. Local edits in the destination can be replaced.</p>
+    <div id="copyList"></div>
+    <form id="copyForm">
+      <select id="copyMode" aria-label="Destination purpose"><option value="mirror">Copy current files</option><option value="archive">Archive before trash</option></select>
+      <input id="copyRoot" required aria-label="Destination folder" placeholder="Absolute folder path">
+      <input id="copyPrefix" aria-label="Optional subfolder to copy" placeholder="Optional subfolder">
+      <button>Add destination</button>
+    </form>
+  </details>
   <dialog id="rename"><form id="renameForm">
     <label for="newPath">New relative path</label><input id="newPath" required>
     <button>Rename</button><button type="button" id="cancel">Cancel</button>

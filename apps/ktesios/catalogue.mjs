@@ -27,7 +27,8 @@ export async function catalogue(directory,device) {
     files.push({id:f.id,path:f.path,revision:f.revision,at:latest?.at,size:latest?.size,summary,
       threadId:job?.threadId,attachmentId:job?.file?.id});
   }
-  return sanitize({device,folder:state.folder,files});
+  const destinations=await io.json('destinations.json');
+  return sanitize({device,folder:state.folder,files,copies:destinations?.copies});
 }
 
 function sanitize(snapshot) {
@@ -44,7 +45,10 @@ function sanitize(snapshot) {
     if (!inspectText(json(item))) current.push(item);
   }
   if (inspectText(folder)) throw Error('Cannot publish Ktesios root');
-  return {device,folder,files:current.sort((a,b)=>a.id.localeCompare(b.id))};
+  const copies=(snapshot.copies || []).filter(c=>['archive','mirror'].includes(c.mode) &&
+    typeof c.folder==='string' && typeof c.prefix==='string' && !inspectText(c.folder+' '+c.prefix))
+    .map(({mode,folder,prefix,available})=>({mode,folder,prefix,available:available===true}));
+  return {device,folder,...(copies.length?{copies}:{}),files:current.sort((a,b)=>a.id.localeCompare(b.id))};
 }
 export async function saveCatalogue(root,snapshot) {
   if (!snapshot) return;
@@ -53,13 +57,15 @@ export async function saveCatalogue(root,snapshot) {
 }
 export function catalogueEntries(snapshot) {
   if(!snapshot) return [];
-  const {device,folder,files}=sanitize(snapshot);
+  const {device,folder,files,copies=[]}=sanitize(snapshot);
   const portable=s=>segment(s,65)===s?s:segment(s,52)+'-'+digest(s).slice(0,12);
   return files.map(f=>({
     file:'Catalogue/'+f.path.split('/').map(portable).join('/')+'.json',
     record:{device,folder,...f},
     markdown:{path:'Files/Catalogue/'+f.id+'.md',content:['# '+f.path,
       'Device '+device,'Folder '+folder,'Relative path '+f.path,
+      ...copies.filter(c=>c.mode==='mirror' && (!c.prefix || f.path.startsWith(c.prefix+'/')))
+        .map(c=>'Copy destination '+c.folder+(c.available?'':' (unavailable)')),
       f.summary,f.threadId && 'Source [[Threads/'+f.threadId+']]'].filter(Boolean).join('\n\n')+'\n'}
   }));
 }

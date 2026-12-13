@@ -366,8 +366,9 @@ export async function openStore(dataDir) {
       f.path = rel
       return publish(f, { from, key: src.key })
     }),
-    trash: edit(async id => {
+    trash: edit(async (id,expected) => {
       const f = structuredClone(file(id))
+      if (expected && f.revision !== expected) throw Error('Changed since archive verification')
       if (f.deleted) return expose(f)
       await parentReady(f.path)
       const src = await snapshot(f.path)

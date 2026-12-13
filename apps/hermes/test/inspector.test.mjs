@@ -63,8 +63,8 @@ test('all handler and client operations connect their map locations', () => {
   add('operator','hermes','GET','/settings/gmail');
   add('operator','hermes','GET','/api/state /api/code/:id /api/text/:id /api/outlook/status');
   add('operator','hermes','POST','/api/ack /api/sync /api/whatsapp/link /api/outlook/connect /api/outlook/finish /api/outlook/add /api/outlook/remove /api/outlook/disconnect /api/code/:id/copied');
-  add('hestia','hermes','GET','/api/mail/changes /api/mail/evidence /api/mail/since /api/mail/search /api/mail/handoff /api/mail/waiting /api/mail/whatsapp/since /api/mail/whatsapp/message /api/mail/thread/:id /api/mail/message/:id /api/mail/attachment/:id/:part /api/text/:id');
-  add('hestia','hermes','POST','/api/mail/handoff/:id/taken /api/mail/waiting/:id/done');
+  add('hestia','hermes','GET','/api/mail/contact-review /api/mail/changes /api/mail/evidence /api/mail/since /api/mail/search /api/mail/handoff /api/mail/waiting /api/mail/whatsapp/since /api/mail/whatsapp/message /api/mail/thread/:id /api/mail/message/:id /api/mail/attachment/:id/:part /api/text/:id');
+  add('hestia','hermes','POST','/api/mail/contact-review /api/mail/handoff/:id/taken /api/mail/waiting/:id/done');
   add('athena','hermes','GET','/api/mail/changes /api/mail/evidence /api/mail/waiting');
   add('athena','hermes','POST','/api/mail/waiting/:id/done');
   add('hermes','atlas','GET','/api/gmail-access');

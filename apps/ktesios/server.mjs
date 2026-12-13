@@ -32,10 +32,10 @@ async function body(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-export function createServer(store, { scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
+export function createServer(store, { copies, scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
   let scanning;
   function scan() {
-    scanning ??= Promise.resolve().then(() => store.scan()).finally(() => { scanning = null; });
+    scanning ??= Promise.resolve().then(() => store.scan()).then(()=>copies?.run()).finally(() => { scanning = null; });
     return scanning;
   }
   const server = http.createServer(async (req, res) => {
@@ -47,6 +47,7 @@ export function createServer(store, { scanMs = 30000, ownerLogin = process.env.K
       const url = new URL(req.url, 'http://localhost');
       const p = url.pathname;
       if (req.method === 'GET') {
+        if (p === '/api/destinations' && copies) return json(res,200,await copies.list());
         if (p === '/api/health') return json(res, 200, { ok: true });
         if (p === '/api/files') return json(res, 200, await store.list());
         const match = p.match(/^\/files\/([^/]+)(?:\/versions\/([^/]+))?$/);
@@ -82,16 +83,22 @@ export function createServer(store, { scanMs = 30000, ownerLogin = process.env.K
         }
         if (type !== 'application/json') throw fail(415, 'JSON required.');
         const data = JSON.parse((await body(req, 65536)).toString() || '{}');
+        if (p==='/api/destinations' && copies) {
+          await copies.configure(data);
+          await copies.run();
+          return json(res,200,await copies.list());
+        }
         if (p === '/api/folder') {
           if (typeof data.folder !== 'string' || !path.isAbsolute(data.folder)) throw fail(400, 'Enter an absolute server folder.');
-          await store.configure(data.folder);
+          if(copies) await copies.primary(data.folder);
+          else await store.configure(data.folder);
         } else if (p === '/api/scan') await scan();
         else {
           const match = p.match(/^\/api\/files\/([^/]+)\/(rename|trash|restore)$/);
           if (!match) throw fail(404, 'Unknown action.');
           const id = decodeURIComponent(match[1]);
           if (match[2] === 'rename') await store.rename(id, data.path);
-          if (match[2] === 'trash') await store.trash(id);
+          if (match[2] === 'trash') await (copies || store).trash(id);
           if (match[2] === 'restore') await store.restore(id, data.revision);
         }
         return json(res, 200, await store.list());
@@ -115,6 +122,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const data = process.env.KTESIOS_DATA || path.join(os.homedir(), '.local', 'share', 'ktesios');
   const store = await openStore(data);
   const stopFiling = startFiling(data,store);
-  const server = createServer(store);
-  supervise(server, async () => { await stopFiling(); await server.finishScan(); }).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
+  const {replication}=await import('./copies.mjs');
+  const copies=replication(data,store);
+  const server = createServer(store,{copies});
+  supervise(server, async () => { await stopFiling(); await server.finishScan(); await copies.drain(); }).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
 }

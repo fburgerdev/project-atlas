@@ -133,3 +133,22 @@ el('renameForm').onsubmit = async e => {
 };
 refresh().catch(report);
 setInterval(() => { if (!document.hidden) refresh().catch(report); }, 10000);
+
+async function copies(input) {
+  const destinations=await request('/api/destinations',input?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)}:undefined);
+  el('copyList').replaceChildren(...destinations.map(d=>{
+    const row=node('div','','row');
+    row.append(node('span',d.folder+' · '+d.mode+(d.prefix?' · '+d.prefix:'')+(d.available?' · connected':' · check storage')),
+      button('Disconnect',()=>copies({remove:d.id})));
+    return row;
+  }));
+}
+el('copies').ontoggle=()=>{if(el('copies').open) copies().catch(report);};
+el('copyMode').onchange=()=>{el('copyPrefix').disabled=el('copyMode').value==='archive';};
+el('copyForm').onsubmit=async e=>{
+  e.preventDefault();
+  try {
+    await copies({folder:el('copyRoot').value,mode:el('copyMode').value,prefix:el('copyPrefix').disabled?'':el('copyPrefix').value});
+    el('copyRoot').value='';
+  } catch(error) {report(error);}
+};
