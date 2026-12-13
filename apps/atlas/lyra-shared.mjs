@@ -41,18 +41,37 @@ export function lyraShared({ api, runtime, atlasDir, device, recipe }) {
       return normal(await fn(file, bytes));
     });
   }
+  // A retry can find the SQLite restore complete but the local grant still
+  // pending. Compare against the exact released blob before granting launch.
+  async function releasedFiles(expected) {
+    return staged(async (dir, file) => {
+      const record = await api.restore({ app, revision: expected.revision, file });
+      if (record.owner !== expected.owner || record.epoch !== expected.epoch ||
+          record.revision !== expected.revision || record.snapshot !== expected.snapshot ||
+          record.transferId !== expected.transferId)
+        throw new Error('Shared Lyra release changed before restore');
+      const bytes = await fs.readFile(file);
+      if (blob(bytes) !== record.snapshot) throw new Error('Fetched Lyra bytes disagree with the release');
+      return { 'music.db': bytes.toString('base64') };
+    });
+  }
   return {
     read: async () => normal(await api.read(app)),
     async checkStandby(accepted) {
       const files = (await recipe()).captureLyra(runtime);
       const snapshot = files['music.db'] && blob(Buffer.from(files['music.db'], 'base64'));
-      if (snapshot && !accepted.includes(snapshot))
-        throw new Error('Competing Lyra database in ' + runtime + '. Reconcile its data before handover');
+      if (snapshot && !accepted.includes(snapshot)) {
+        const record = await api.read(app);
+        if (!record?.snapshot || !accepted.includes(record.snapshot) ||
+            !(await recipe()).sameLyraSnapshot(files, await releasedFiles(record)))
+          throw new Error('Competing Lyra database in ' + runtime + '. Reconcile its data before handover');
+      }
       return snapshot;
     },
     async verify(record) {
       const files = (await recipe()).captureLyra(runtime);
-      if (!files['music.db'] || blob(Buffer.from(files['music.db'], 'base64')) !== record.snapshot)
+      if (!files['music.db'] || (blob(Buffer.from(files['music.db'], 'base64')) !== record.snapshot &&
+          !(await recipe()).sameLyraSnapshot(files, await releasedFiles(record))))
         throw new Error('Local Lyra runtime disagrees with the verified publication');
     },
     bootstrap: () => capture(file => api.bootstrap({ app, owner: device, file })),
@@ -62,16 +81,12 @@ export function lyraShared({ api, runtime, atlasDir, device, recipe }) {
     }),
     release: (expected, move) => capture(file => api.release({ app, owner: device,
       epoch: expected.epoch, revision: expected.revision, file, to: move.to, transferId: move.id })),
-    restore: expected => staged(async (dir, file) => {
-      const { captureLyra, restoreLyra } = await recipe();
-      const record = await api.restore({ app, revision: expected.revision, file });
-      if (record.owner !== device || record.epoch !== expected.epoch || record.snapshot !== expected.snapshot)
-        throw new Error('Shared Lyra release changed before restore');
-      const bytes = await fs.readFile(file);
-      if (blob(bytes) !== record.snapshot) throw new Error('Fetched Lyra bytes disagree with the release');
-      const files = { 'music.db': bytes.toString('base64') };
+    async restore(expected) {
+      if (expected.owner !== device) throw new Error('Shared Lyra release changed before restore');
+      const { captureLyra, restoreLyra, sameLyraSnapshot } = await recipe();
+      const files = await releasedFiles(expected);
       restoreLyra(runtime, files);
-      if (JSON.stringify(captureLyra(runtime)) !== JSON.stringify(files)) throw new Error('Restored Lyra data disagrees with publication');
-    }),
+      if (!sameLyraSnapshot(captureLyra(runtime), files)) throw new Error('Restored Lyra data disagrees with publication');
+    },
   };
 }

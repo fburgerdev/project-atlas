@@ -12,6 +12,7 @@ import { createRunner } from '../runner.mjs';
 import { createLyraIntegration } from '../lyra-integration.mjs';
 import { createTransferCoordinator, transferAdapters } from '../transfer-coordinator.mjs';
 import { openDb } from '../../lyra/server/db.js';
+import * as lyraRecipe from '../../lyra/server/handover.js';
 import { createDataHome } from '../datahome.mjs';
 
 test('two device-local Lyra databases move through a bare Git home and return without crossing logins', async t => {
@@ -68,6 +69,17 @@ test('two device-local Lyra databases move through a bare Git home and return wi
     } };
     const peer = createLyraIntegration({ file: path.join(dir, 'grant.json'), api, runtime,
       atlasDir: dir, device, legacy, backup: legacy, initialOwner: 'a', service() {}, runtimeReady() {},
+      // Simulate the other Node runtime's SQLite last-writer stamp in Git.
+      recipe: async () => device === 'b' ? lyraRecipe : {
+        ...lyraRecipe,
+        captureLyra(dir) {
+          const files = lyraRecipe.captureLyra(dir);
+          if (!files['music.db']) return files;
+          const bytes = Buffer.from(files['music.db'], 'base64');
+          bytes.writeUInt32BE(bytes.readUInt32BE(96) === 3054001 ? 3050002 : 3054001, 96);
+          return { 'music.db': bytes.toString('base64') };
+        },
+      },
       canPublish: () => runner.transfer.inspect('lyra').running,
     });
     const adapters = transferAdapters({ runner, activating, preflight: async () => 'same-recipe',
@@ -128,6 +140,17 @@ test('two device-local Lyra databases move through a bare Git home and return wi
   await fs.rename(competing, path.join(root, 'preserved.db'));
   const retryId = nodes.a.transfers.records().lyra.id;
   await fs.writeFile(unhealthy, '');
+  // The target may have restored the database before its applying journal
+  // advanced. Retrying the original release must still accept only its rows.
+  const receive = nodes.b.peer.receive;
+  let interrupted = true;
+  nodes.b.peer.receive = async (...args) => {
+    await receive(...args);
+    if (interrupted) { interrupted = false; throw Error('interrupted after restore'); }
+  };
+  await assert.rejects(nodes.a.transfers.move('lyra', 'b', retryId), /interrupted after restore/);
+  assert.equal(nodes.b.transfers.records().lyra.phase, 'applying');
+  assert.equal(nodes.b.peer.mayRun(), false);
   await assert.rejects(nodes.a.transfers.move('lyra', 'b', retryId), /startup was not verified/);
   assert.equal(nodes.b.transfers.permitsRun('lyra'), false);
   await fs.unlink(unhealthy);

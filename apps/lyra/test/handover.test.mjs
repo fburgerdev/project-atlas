@@ -64,6 +64,29 @@ test('capture reads committed WAL ratings, plays and history while excluding cur
   } finally { writer.close(); }
 });
 
+test('cross-version restore accepts only a SQLite writer stamp difference', t => {
+  const root = fixture(t);
+  const source = path.join(root, 'source');
+  const target = path.join(root, 'target');
+  const db = openDb(path.join(source, 'music.db'));
+  db.prepare('INSERT INTO known VALUES (?)').run('saved');
+  db.close();
+  const original = captureLyra(source);
+  const bytes = Buffer.from(original['music.db'], 'base64');
+  bytes.writeUInt32BE(bytes.readUInt32BE(96) === 3054001 ? 3050002 : 3054001, 96);
+  const files = () => ({ 'music.db': bytes.toString('base64') });
+  restoreLyra(target, files());
+  assert.deepEqual(captureLyra(target), original);
+  for (const offset of [95, 1000]) {
+    bytes[offset] ^= 1;
+    assert.throws(() => restoreLyra(target, files()), /Noncanonical/);
+    bytes[offset] ^= 1;
+  }
+  bytes.writeUInt32BE(0, 96);
+  assert.throws(() => restoreLyra(target, files()), /Noncanonical/);
+  assert.deepEqual(captureLyra(target), original);
+});
+
 test('checkout migration restores a snapshot-only database and identifies competing paths', t => {
   const root = fixture(t);
   const checkout = path.join(root,'data-project-atlas','apps','lyra');
