@@ -1488,7 +1488,7 @@ function renderBrain() {
     const clean = done().filter((t) => !isUnfiled(t)).length;
     if (clean) rows.push(h('p', { class: 'brain-sub' }, `${clean} closed ${clean === 1 ? 'thread is' : 'threads are'} already in the brain and leave Done with the next update.`));
     rows.push(h('div', { class: 'brain-btns' },
-      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !clean && !b.echoEnabled, title: 'Review new threads, card decisions, mail and connected Echo changes (Alt U)', onclick: () => updateBrain() },
+      h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !b.whatsapp && !clean && !b.echoEnabled, title: 'Review new threads, card decisions, mail and connected Echo changes (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
     ));
     // No "Update Gmail" any more (Florian, 07-12-2026): Hermes hands over mail that needs an
@@ -3686,6 +3686,12 @@ async function fillConnections(body, token) {
   }).catch(() => offer('Could not check the active device.'));
   if (c.gmailAccessUrl) body.append(block('Gmail reads through Hermes', { text: 'Atlas grants' },
     h('a', { class: 'btn', href: c.gmailAccessUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Manage access in Atlas')));
+  if (c.hermesOther) {
+    const { checkedAt, ok } = c.hermesOther;
+    body.append(block('Hermes inbox feed for WhatsApp and Outlook', {
+      on: ok, text: checkedAt ? `${ok ? 'Checked' : 'Check failed'} ${stamp(checkedAt)}` : 'Waiting for first check',
+    }, note('Check provider connections in Hermes. This feed can include stored history while a provider is offline.')));
+  }
   const g = c.google;
   const chronos = c.calendarProvider === 'chronos';
   if (chronos) body.append(block('Calendar', { text: 'Managed by Chronos' }));

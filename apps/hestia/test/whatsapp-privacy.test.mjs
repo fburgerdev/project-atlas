@@ -84,6 +84,59 @@ test('Hermes and Hestia preserve personal chats but open a draft only for the cu
   assert.ok(changes.some(({item}) => item.id === 'wa:e'));
   assert.deepEqual(await pollFeed({ scope, fetchChanges: async () => ({ ...batch, changes }) }), []);
   assert.equal(store.listThreads().length, 0);
+
+  // The receiving machine has its own Gmail configuration. Only the other
+  // feed checkpoint travels with the inbox, and it resumes through Atlas.
+  const { pollManagedFeeds, otherStatus } = await import('../server/handoff.js');
+  const priorSend = process.send, priorManaged = process.env.ATLAS_MANAGED_HESTIA;
+  t.after(() => {
+    process.send = priorSend;
+    if (priorManaged === undefined) delete process.env.ATLAS_MANAGED_HESTIA;
+    else process.env.ATLAS_MANAGED_HESTIA = priorManaged;
+  });
+  assert.equal(loadConfig().resumeHermesFeed, false, 'standalone profile');
+  process.send = () => {};
+  process.env.ATLAS_MANAGED_HESTIA = '1';
+  const received = loadConfig();
+  assert.equal(received.resumeHermesFeed, true);
+  assert.equal(received.mail, 'gmail');
+  const calls = [];
+  let route = { name:'hermes', url, cached:false };
+  hermes.initHermes({ ...received, hermes: { url } }, { fetch: async (target, options) => {
+    const u = new URL(target);
+    calls.push(u.pathname);
+    assert.equal(options.redirect, 'error');
+    if (u.pathname === '/api/discovery/hermes') {
+      assert.equal(options.headers, undefined);
+      return Response.json(route);
+    }
+    assert.equal(u.origin, url);
+    assert.equal(options.headers.Authorization, undefined);
+    assert.equal(options.headers['X-Atlas-Account'], undefined);
+    return fetch(target, options);
+  } });
+  // Model a transferred checkpoint from before these published requests.
+  await fs.writeFile(file, JSON.stringify({ since: 0, pending: {}, handled: {} }));
+  const saved = await fs.readFile(file, 'utf8');
+  for (const invalid of [{...route, cached:true}, {...route, name:'other'}, {...route, url:'https://remote.test'}, {...route, url:'http://127.0.0.1:1'}]) {
+    const good = route;
+    route = invalid;
+    await assert.rejects(pollManagedFeeds());
+    assert.equal(otherStatus().ok, false);
+    assert.equal(await fs.readFile(file, 'utf8'), saved);
+    route = good;
+  }
+  assert.ok(calls.every(p => p === '/api/discovery/hermes'));
+  await pollManagedFeeds();
+  await pollManagedFeeds();
+  assert.equal(otherStatus().ok, true);
+  assert.equal(hermes.mailViaHermes(), false);
+  assert.ok(!calls.includes('/api/gmail-access'));
+  assert.equal(store.listThreads().length, 1);
+  assert.match(store.readMessages(store.listThreads()[0].id)[0].text, /project budget/);
+  assert.ok((await hermes.whatsappSince(now - 3600_000)).chats.length);
+  await fs.unlink(file);
+  assert.equal(loadConfig().resumeHermesFeed, false, 'no non-Gmail history');
 });
 
 test('independent card generation requires positive outreach classification before queueing', async () => {

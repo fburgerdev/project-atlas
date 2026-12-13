@@ -168,6 +168,7 @@ export function extractionStatus() {
     echoEnabled: Boolean(echoAddress()),
     echoPending: Boolean(state.echoKnowledge?.cursor),
     mail: google.mailConnected(),
+    whatsapp: hermes.otherFeedsEnabled(),
     mailLevel: google.mailViaHermes() ? Math.max(0, ...Object.values(state.gmailLevels || {})) : state.mailLevel,
     held: state.brainHeld || null, // cut off by the usage limit; runs again by itself at held.until
     last: lastRuns(1)[0] || null,
@@ -466,7 +467,7 @@ async function echoReview(state) {
 export async function requestExtraction(options = {}) {
   const status = extractionStatus();
   if (options.only === 'mail' || status.running || status.waiting || status.notes || status.cards ||
-      status.mail || !status.brain.ready || gate.isLocked() || status.pendingBatch)
+      status.mail || status.whatsapp || !status.brain.ready || gate.isLocked() || status.pendingBatch)
     return startExtraction(options);
   const state = getState();
   const review = await echoReview(state);
@@ -518,7 +519,7 @@ export function startExtraction({ only = '', threadId = '', provider, review } =
   }
   // What is closed and already filed is archived at once; it needs no run.
   const cleared = mailOnly ? 0 : archiveFiled();
-  if (!pending && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail && !review?.records?.length) {
+  if (!pending && !mailOnly && !status.waiting && !status.notes && !status.cards && !status.mail && !status.whatsapp && !review?.records?.length) {
     if (status.brain.unpushed) return { started:false, cleared, reason:'A previous brain update is still waiting for publication. Refresh the brain to retry.' };
     if (review?.deferred) return { started:false, cleared, reason:'No local changes. Echo is unavailable. The next update will check again.' };
     if (review?.baseline) return { started:false, cleared, reason:'Echo connected. Future updates will review changes from this point.' };
@@ -658,7 +659,7 @@ async function collectBatch(id, changed, pressedAt, mailOnly, dir, state) {
     // WhatsApp, read through Hermes like the mail (Florian, 07-12-2026). Its own level, so a
     // failure here neither holds the mail back nor loses the messages.
     let waRead = false;
-    const checkWhatsApp = !mailOnly && google.mailViaHermes();
+    const checkWhatsApp = !mailOnly && hermes.otherFeedsEnabled();
     if (checkWhatsApp) {
       setStep('Reading WhatsApp from Hermes');
       const since = state.waLevel || pressedAt - 24 * 3600_000;
