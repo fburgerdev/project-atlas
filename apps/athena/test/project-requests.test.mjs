@@ -24,6 +24,24 @@ function setup(t, overrides = {}) {
   return { owner, trees, read, apply };
 }
 
+test('coding turns leave receipts without modifying work or surfacing old coding questions',async t=>{
+  const {owner,trees,read} = setup(t);
+  const code = {...turn,codingThread:true,replyTo:'earlier',text:'Change the calendar integration'};
+  const service = owner('r1',[code]);
+  await service.ready();
+  trees.transaction('gtd',tree=>{
+    tree.echo.requests.old = {id:'old',record:{...code,id:'hestia:t:old'},question:'Which integration?'};
+    tree.echo.requests.normal = {id:'normal',record:turn,question:'Which project?'};
+    return {};
+  });
+  await service.round();
+  assert.deepEqual(read().nodes,[]);
+  assert.deepEqual(service.work().requests.map(q=>q.id),['normal']);
+  assert.ok(read().echo.requests.old);
+  assert.deepEqual(Object.values(read().echo.evidence).map(e=>[e.id,e.outcome,e.affected]),[[code.id,'keep',[]]]);
+  assert.equal(service.evidenceChildren('evidence').length,1);
+});
+
 test('direct creation accepts only a standalone user instruction and cannot resurrect removed work', async t => {
   for (const text of ['Create project called','Create project template', 'What if I create project X?',
     'Create project A and cancel B', '"Create project Demo"', 'Create project A\nFirst step', 'Create project in GitHub']) {

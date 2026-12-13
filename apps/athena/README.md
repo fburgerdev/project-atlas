@@ -64,6 +64,9 @@ continuation alongside the processed records. A restart resumes that revision pa
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
 signed-in Codex CLI on the machine running Athena. A paired standby reads the active
 publisher through Atlas. It can read the local Mnemo checkout for clarification context.
+User turns marked as coding threads get a no-change receipt without a model
+call. Previous clarification requests for these turns stay in Athena's history
+and no longer appear in Hestia's waiting work.
 The Athena diff includes Hestia user turns and answers, plus incoming and sent WhatsApp
 messages from Hermes, in event order. The first indexed publication honors the previous
 Echo boundary. Thread renames and delivery receipts do not replay old instructions.

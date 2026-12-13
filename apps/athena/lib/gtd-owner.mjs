@@ -12,6 +12,7 @@ const fold = value => String(value || '').trim().toLowerCase().replace(/\s+/g,' 
 const contact = record => (record.author ?? record.role) === 'contact';
 const privateChat = record => record.source === 'whatsapp' && replyContextFor(record) !== 'professional';
 const turn = record => record?.source === 'hestia' && record.kind === 'turn' && record.author === 'user';
+const codingTurn = record => turn(record) && record.codingThread === true;
 const standalone = record => turn(record) && !record.codingThread && !record.artifactThread &&
   !record.confirmation && !record.attachments?.length && typeof record.threadId === 'string' &&
   /^[\w-]+$/.test(record.threadId) && typeof record.id === 'string' &&
@@ -159,7 +160,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function decide(data) {
     const {record, nodes, request} = data;
     const restricted = privateChat(record);
-    if (record.codingThread && projectTitle(record.text)) return keep('Coding thread instruction');
+    if (codingTurn(record)) return keep('Coding thread instruction');
     if (restricted && (!contact(record) || !nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting')))
       return keep('No matching wait to check');
     if (request?.firstActionFor) {
@@ -324,7 +325,10 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   }
   function work() {
     const tree = read();
-    return {requests:Object.values(tree.echo.requests).filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
+    // Keep historical decisions inspectable without asking again about a
+    // coding instruction. Answers to ordinary workflow questions remain live.
+    return {requests:Object.values(tree.echo.requests).filter(q=>!codingTurn(q.record))
+      .filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
       .map(({id,question,reason,firstActionFor})=>({id,question,reason,...(firstActionFor && {firstActionFor})})),resolutions:[]};
   }
   function evidenceChildren(parent) {
