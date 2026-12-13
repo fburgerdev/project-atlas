@@ -32,6 +32,9 @@ test('browser load reads the canonical tree and refresh shares a scheduled check
   const {id} = trees.apply('gtd',{op:'add',revision:0,type:'project',title:'Graph 1'});
   const first = await (await fetch(url + '/api/dashboard')).json();
   assert.equal(first.graph.nodes[0].title, 'Graph 1');
+  assert.equal(first.graph.review.revision, first.graph.revision);
+  assert.equal(first.graph.review.types['project / paused'],1);
+  assert.deepEqual(first.graph.review.issues.missingCondition,[]);
   assert.ok(first.instructions.app.includes('Athena'));
   assert.ok(first.instructions.workflow);
   assert.deepEqual(first.errors, []);

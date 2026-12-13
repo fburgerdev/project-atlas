@@ -20,6 +20,10 @@ Mnemo server. For later context lookups it asks the original Director through
 a private, handover-bound search. The Director returns up to five Core
 snippets. An unavailable Director leaves the review pending.
 
+Use **Review the tree** to inspect structural issues and waits referencing projects outside their current branch.
+Filter by action, pause, person, event or follow-up date. These views preserve the saved order and make no corrections.
+The [data guide](DATA.md) explains ownership, storage, fields and recovery.
+
 ## From a Hestia instruction to the tree
 
 A standalone user instruction such as “Create project Pilot” can go directly

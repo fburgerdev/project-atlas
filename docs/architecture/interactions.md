@@ -202,7 +202,7 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 
 ## Keeping the calendar current
 
-**Decided on 12 December 2026.** [Chronos](../../apps/chronos/VISION.md) owns the calendar. Hestia handles choices, workload and preparation. Hermes provides incoming evidence and delivers correspondence. Chronos sends calendar invitations after confirmation in Hestia.
+**Decided on 13 December 2026.** [Athena](../../apps/athena/VISION.md) owns productivity events. [Chronos](../../apps/chronos/VISION.md) owns private events, displays both lists and publishes upcoming dates including tentative events to Google in one direction. Exclude wait reminders. Remove Google imports locally only. Review clear work matches automatically and group ambiguous matches for a decision. Hestia handles choices, workload and preparation. Hermes provides incoming evidence and delivers correspondence. Chronos sends calendar invitations after confirmation in Hestia.
 
 ### What crosses the boundary
 

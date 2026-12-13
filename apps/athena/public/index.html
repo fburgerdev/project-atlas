@@ -8,7 +8,8 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/packages/lib-ui/tokens.css">
   <link rel="stylesheet" href="/dashboard.css">
-  <script defer src="/dashboard.js"></script>
+  <script defer src="/work.js"></script>
+<script defer src="/dashboard.js"></script>
 <script defer src="/packages/lib-ui/view-switch.js"></script>
 </head>
 <body>
@@ -23,13 +24,30 @@
     </aside>
     <section aria-labelledby="graph-title">
       <div class="toolbar"><div><h2 id="graph-title">Hierarchy</h2><small id="source"></small></div>
-        <label>Show<select id="scope">
+        <nav id="views" aria-label="View">
+          <button data-mode="tree" aria-pressed="true">Tree</button>
+          <button data-mode="graph" aria-pressed="false">Graph</button>
+        </nav>
+        <label id="scope-label">Show<select id="scope">
           <option value="current">Current work</option>
+          <option value="actions">Next actions</option>
+          <option value="waiting">Waiting for people</option>
+          <option value="triggers">Waiting for events</option>
+          <option value="past">Past follow-up date</option>
           <option value="paused">Paused projects</option>
+          <option value="someday">Someday</option>
           <option value="all">Everything, including calendar</option>
         </select></label>
         <label>Find an item<input type="search" id="search" placeholder="Search this view" autocomplete="off"></label>
       </div>
+      <nav id="counts" aria-label="Work by status" hidden></nav>
+      <details id="review" hidden>
+        <summary>Review the tree</summary>
+        <p id="review-summary"></p>
+        <div id="findings"></div>
+      </details>
+      <section id="work" aria-label="Areas and projects"></section>
+      <div id="graph-panel" hidden>
       <section id="matches" aria-label="Search results" hidden></section>
       <nav id="trail" aria-label="Hierarchy path"></nav>
       <div class="workspace">
@@ -46,6 +64,7 @@
             <button id="out" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="in" aria-label="Zoom in">+</button>
           </div></div>
         </div>
+      </div>
       </div>
     </section>
     <details><summary>Instructions</summary><h3>App</h3><pre id="app"></pre><h3>Workflow</h3><pre id="workflow"></pre></details>

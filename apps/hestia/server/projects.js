@@ -290,7 +290,7 @@ export function repoOf(name) {
   if (!gtd.legacyFixture()) {
     const node = gtd.snapshot().nodes.find(n => n.title === name && ['project', 'area'].includes(n.type));
     const context = projectContext(name).filter(f => f.path.endsWith('/' + name + '.md')).map(f => f.text);
-    for (const text of [...context, node?.details?.text || '']) {
+    for (const text of [...context, node?.details?.text || '', node?.details?.repo ? 'repo: '+node.details.repo : '']) {
       const repo = /^repo:\s*`?([^`\s,]+)`?/im.exec(text)?.[1];
       if (repo) return repo.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
     }
@@ -362,7 +362,10 @@ export function parseRanks(text) {
   return out;
 }
 export function areaRanks() {
-  if (!gtd.legacyFixture()) return parseRanks(gtd.snapshot().nodes.find(n => n.type === 'horizon-30000')?.details?.text || '');
+  if (!gtd.legacyFixture()) {
+    const goals = gtd.snapshot().nodes.find(n => n.type === 'horizon-30000')?.details;
+    return parseRanks(goals?.order?.join('\n') || goals?.text || '');
+  }
   const file = brain.readVaultFile(brain.corePath('Horizons/30,000 ft Goals.md'));
   if (!file) return new Map();
   try { return parseRanks(fs.readFileSync(file.full, 'utf8')); } catch { return new Map(); }

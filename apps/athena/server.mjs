@@ -10,6 +10,7 @@ import { dashboardService } from './lib/dashboard.mjs';
 import { codex } from './lib/evidence.mjs';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, dataChildren, observedFetch } from './lib/inspector.mjs';
+import { compactImport } from './lib/gtd-storage.mjs';
 import { readGtdGraph } from './lib/gtd-graph.mjs';
 
 const env = process.env;
@@ -59,6 +60,8 @@ const dashboard = dashboardService({ dir, trees, service, readCalendar,
 const server = waitingServer(service, trees, dashboard, inspector);
 const automatic = consumer('athena', dir, async () => {
   const checks = await dashboard.round();
+  try { await compactImport(trees,dir,importGraph,stop.signal); }
+  catch { console.warn('Athena kept the imported context because its sources or backup could not be verified.'); }
   if (checks.some(check => check.name === 'Echo' && check.status === 'Check failed')) throw Error('Echo check failed');
   return trees.read('gtd').echo?.cursor;
 });

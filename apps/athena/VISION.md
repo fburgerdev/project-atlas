@@ -24,7 +24,7 @@ Hestia should ask Athena directly when I give a clear instruction. If Athena is 
 
 ## When a task has a deadline
 
-Athena keeps the task and its due date. [Chronos](../chronos/VISION.md) shows the deadline. Hestia can flag the time the work will take without booking a work session.
+Athena keeps the task, its due date and every calendar event attached to productivity. Chronos keeps private events and publishes both lists to Google. [Chronos](../chronos/VISION.md) shows the deadline. Hestia can flag the time the work will take without booking a work session.
 
 ## One engine for different workflows
 
@@ -33,6 +33,8 @@ The workspace selects the workflow. Personal GTD can leave the next step undecid
 In a team workspace Athena keeps the work and its progress. [Agora](../agora/VISION.md) links each task to one person. Returning a delegated task for clarification changes who is responsible while preserving the task and its history.
 
 ## When I open Athena
+
+I open a tree of areas, projects, next actions and linked waits. Separate lists hold waits without a project and Someday. Short titles and structured details keep the work legible. Long background lives in Mnemo.
 
 I want to trace why an item changed, what Athena used as evidence and what still needs attention. I want a readable graph of the whole tree. Colour should help me see which work belongs together and where each item sits. I also open Athena to adjust settings, diagnose errors, repair the tree and improve the workflow. Routine work should remain possible through Hestia.
 

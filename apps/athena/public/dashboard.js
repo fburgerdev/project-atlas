@@ -51,7 +51,7 @@ function search() {
   el.append(document.createTextNode(results.length + (results.length === 1 ? ' match' : ' matches')));
   const list = document.createElement('div');
   for (const n of results.slice(matchPage * 8, matchPage * 8 + 8)) {
-    const b = button(n.title, () => choose(n.id));
+    const b = button(n.caption || n.title, () => choose(n.id));
     b.title = pathTo(n.id).map(a => a.title).join(' › ');
     b.setAttribute('aria-label', b.title);
     list.append(b);
@@ -80,7 +80,7 @@ function outline(item) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.node : null;
   list.dataset.parent = parent?.id || '';
   list.replaceChildren(...branch.map(n=>{
-    const row = button(n.title,()=>{
+    const row = button(n.caption || n.title,()=>{
       choose(n.id);
       const current = list.querySelector('[aria-current=true]') || list.firstElementChild;
       current?.focus({preventScroll:true});
@@ -104,7 +104,9 @@ function outline(item) {
 
 function updateTrail() {
   const item = index.get(selected);
-  $('selection').textContent = item ? [item.title, kind(item), item.condition].filter(Boolean).join(' · ') :
+  const wait = waits.get(item?.id);
+  $('selection').textContent = item ? [item.title, kind(item), item.condition,
+    wait?.day && 'Follow up '+wait.day, wait?.trigger && item.details?.trigger].filter(Boolean).join(' · ') :
     index.size + ' items in this view';
   const trail = $('trail');
   trail.replaceChildren(button('All branches', () => choose(null)));
@@ -222,7 +224,8 @@ function paint(){
   labels.sort((a,b)=>rank(b)-rank(a));
   const used=[];
   for(const {p,px:cx,py,r} of labels){
-    const title=p.n.title.length>32?p.n.title.slice(0,31)+'…':p.n.title;
+    const label=p.n.caption || p.n.title;
+    const title=label.length>32?label.slice(0,31)+'…':label;
     const width=ctx.measureText(title).width, offset=r+7;
     if(py<9 || py>h-9)continue;
     const px=[cx+offset,cx-offset-width].find(left=>left>=4 && left+width<=w-4 &&
@@ -287,7 +290,7 @@ view.addEventListener('wheel',e=>{
   const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?view.clientHeight:1);
   zoom(Math.exp(-Math.max(-180,Math.min(180,pixels))*(e.ctrlKey?.009:.0025)),e.clientX-r.left,e.clientY-r.top);
 },{passive:false});
-$('search').oninput = () => { matchPage=0; search(); };
+$('search').oninput = () => { matchPage=0; if (mode==='graph') search(); else renderWork(); };
 $('fit').onclick = fit;
 $('out').onclick = () => zoom(1/1.2);
 $('in').onclick = () => zoom(1.2);
@@ -312,7 +315,100 @@ function rows(id, values, empty) {
     return li;
   }));
 }
-let snapshot;
+let snapshot, mode = 'tree';
+function renderWork() {
+  if (snapshot && mode!=='graph') workTree(snapshot.graph, $('scope').value, $('search').value.trim().toLowerCase(), mode, $('work'));
+}
+function changeMode(next) {
+  mode = next;
+  if (mode!=='graph' && $('scope').value==='all') $('scope').value='current';
+  $('graph-panel').hidden = mode!=='graph';
+  $('work').hidden = mode==='graph';
+  for (const b of $('views').children) b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+  $('scope-label').hidden = mode==='calendar';
+  if (snapshot) changeView($('scope').value);
+}
+for (const b of $('views').children) b.onclick = ()=>changeMode(b.dataset.mode);
+
+let waits = new Map();
+const filters = {
+  actions: ['Next actions', n=>n.type==='next-action' && n.state==='active'],
+  waiting: ['People', n=>waits.get(n.id)?.trigger===false],
+  triggers: ['Events', n=>waits.get(n.id)?.trigger],
+  past: ['Past follow-up', n=>waits.get(n.id)?.past],
+  paused: ['Paused projects', n=>n.type==='project' && n.state==='paused'],
+  someday: ['Someday', n=>n.state==='someday'],
+};
+function changeView(value) {
+  $('scope').value = value;
+  autoFit = true;
+  render(snapshot);
+}
+const issueLabels = {
+  duplicateId:'Repeated identity', missingParent:'Missing parent', invalidParent:'Unexpected parent',
+  cycle:'Circular parent link', missingCondition:'Pause without a return condition',
+  activeWithoutAction:'Active project without an action', blockedResume:'Automatic pause with an active action',
+  incompleteWait:'Incomplete wait', unreadableDate:'Unclear follow-up date',
+};
+function reviewTree(review,all,scope) {
+  waits = new Map((review?.waits || []).map(w=>[w.id,w]));
+  $('counts').hidden = $('review').hidden = !review || mode==='calendar';
+  if (!review) return;
+  const items = [...all.values()].filter(n=>!n.archived && n.type!=='calendar');
+  $('counts').replaceChildren(...Object.entries(filters).map(([key,[name,match]])=>{
+    const b = button(name,()=>changeView(scope===key ? 'current' : key));
+    b.setAttribute('aria-pressed',String(scope===key));
+    const count = document.createElement('strong');
+    count.textContent = items.filter(match).length;
+    b.prepend(count);
+    return b;
+  }));
+  if (reviewTree.previous === review) return;
+  reviewTree.previous = review;
+  const findings = $('findings');
+  const opened = new Set([...findings.querySelectorAll('details[open]')].map(el=>el.dataset.group));
+  findings.replaceChildren();
+  function group(key,label,ids) {
+    if (!ids.length) return;
+    const details = document.createElement('details');
+    details.dataset.group = key;
+    details.open = opened.has(key);
+    const summary = document.createElement('summary');
+    summary.textContent = label+' · '+ids.length;
+    details.append(summary);
+    const fill = () => {
+      if (!details.open || details.childElementCount>1) return;
+      for (const id of ids) {
+        const n = all.get(id);
+        if (!n) continue;
+        const row = button(n.caption || n.title,()=>{
+          $('scope').value='all';
+          changeMode('graph');
+          choose(id);
+          $('review').open = false;
+          $('trail').scrollIntoView({block:'nearest'});
+        });
+        const names = waits.get(id)?.projects.map(p=>all.get(p)?.title).filter(Boolean);
+        if (names?.length) {
+          const links = document.createElement('small');
+          links.textContent = 'References '+names.join(', ');
+          row.prepend(links);
+        }
+        details.append(row);
+      }
+    };
+    details.ontoggle = fill;
+    fill();
+    findings.append(details);
+  }
+  for (const [key,ids] of Object.entries(review.issues)) group(key,issueLabels[key],ids);
+  const related = review.waits.filter(w=>w.projects.length && !w.projects.includes(all.get(w.id)?.parent));
+  group('linked','Waits mentioning another project',related.map(w=>w.id));
+  const roots = review.waits.filter(w=>all.get(w.id)?.parent==null);
+  $('review-summary').textContent = review.total+' saved items · '+review.currentRoots+' current top-level items · '+
+    roots.length+' top-level waits. Project references are clues for review. No items are moved.';
+}
+
 const timestamp = value => new Date(value).toLocaleString(undefined, {dateStyle:'short',timeStyle:'short'});
 function render(data) {
   snapshot = data;
@@ -334,9 +430,10 @@ function render(data) {
   index.clear(); children.clear();
   const scope = $('scope').value;
   const all = new Map(data.graph.nodes.map(n => [n.id,n]));
+  reviewTree(data.graph.review,all,scope);
   for (const n of all.values()) {
     if (scope === 'current' && (n.type === 'calendar' || n.archived || ['done','resolved','someday'].includes(n.state))) continue;
-    if (scope === 'paused' && (n.type !== 'project' || n.state !== 'paused' || n.archived)) continue;
+    if (filters[scope] && (n.archived || !filters[scope][1](n))) continue;
     // Keep parent context even if the parent itself would be filtered out.
     for (let item = n; item && !index.has(item.id); item = all.get(item.parent)) index.set(item.id,item);
   }
@@ -360,10 +457,13 @@ function render(data) {
     const url = new URL(data.settingsUrl,location.href);
     if (['http:','https:'].includes(url.protocol)) {link.href=url.href;link.hidden=false;}
   }
-  matchPage=0; search(); layout(); if(autoFit)fitCamera();paint();
+  if (mode==='graph') {
+    matchPage=0; search(); layout(); if(autoFit)fitCamera();paint();
+  } else renderWork();
 }
 $('scope').onchange = () => {
   if (!snapshot) return;
+  if ($('scope').value==='all' && mode!=='graph') return changeMode('graph');
   autoFit = true;
   render(snapshot);
 };

@@ -19,6 +19,8 @@ When someone cancels, remove the matching appointment automatically and tell me 
 
 ## Where I view and edit
 
-I use Chronos for viewing. For now, I use Google Calendar for direct editing and expect those edits to come back into Chronos. Eventually I want to stop using Google Calendar or keep it as a one-way copy of Chronos. At that point Google changes should have no effect on my calendar.
+Athena owns events tied to productivity. Chronos owns a separate private list and presents the combined calendar. AI can attach clear work events. Ask me about ambiguous events in groups. Review the full local history for ownership.
+
+Google Calendar is an outbound copy only. Remove past Google imports from Atlas without deleting the originals in Google. Publish upcoming and new dated events, including tentative ones. Leave past events, waits and chase reminders out. Never use a Google edit to change Atlas.
 
 See [keeping the calendar current](../../docs/architecture/interactions.md#keeping-the-calendar-current) for service boundaries, implementation gaps and verification.

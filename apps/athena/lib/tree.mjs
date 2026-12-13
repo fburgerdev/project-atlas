@@ -67,7 +67,10 @@ export function editTree(nodes, definition, command, {manual = false} = {}) {
   }
   const node = find(id);
   switch (op) {
-    case 'rename': node.title = label(command.title, 'Title'); break;
+    case 'rename':
+      node.title = label(command.title, 'Title');
+      if (node.details) delete node.details.instruction;
+      break;
     case 'move': place(node, command.parent === undefined ? node.parent : command.parent, command.index); break;
     case 'remove':
       requireValue(!nodes.some(n => n.parent === id), 'Move or remove children first');

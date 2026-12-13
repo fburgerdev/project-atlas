@@ -1,3 +1,5 @@
+import { shortTitle } from './gtd-storage.mjs';
+import { reviewGtd } from './gtd-review.mjs';
 import { replaceSnapshot } from './replace.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -38,8 +40,10 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
   }
   const graphRead = shared(async () => {
     await service.ready();
-    const { nodes, revision, echo } = trees.read('gtd');
-    const graph = {source:'Athena', nodes, revision, reviewing:!!echo?.pending};
+    const tree = trees.read('gtd');
+    const { nodes, revision, echo } = tree;
+    const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin'}).format(new Date());
+    const graph = {source:'Athena', nodes, revision, reviewing:!!echo?.pending, review:reviewGtd(tree,today)};
     const previous = state.graph;
     if (!previous) record('Loaded ' + graph.nodes.length + ' GTD items from Athena', graph.nodes);
     else if (JSON.stringify(previous) !== JSON.stringify(graph.nodes)) {
@@ -61,7 +65,10 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
       const counts = [added && added+' added', edited && edited+' edited', before.size && before.size+' removed'].filter(Boolean);
       record(examples.length ? counts.join(', ') + ' · ' + examples.slice(0,3).join(' · ') : 'GTD item order changed', graph.nodes);
     }
-    return graph;
+    return {...graph,nodes:nodes.map(n=>{
+      const caption=shortTitle(n);
+      return caption===n.title ? n : {...n,caption};
+    })};
   });
   let checks = [{ name: 'Echo', status: 'Not checked yet' }];
   let roundErrors = [], checkedAt, help;

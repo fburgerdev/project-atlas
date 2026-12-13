@@ -17,6 +17,7 @@ const assets = new Map([
 ]);
 
 const dashboardAssets = new Map([
+  ['/work.js', 'text/javascript; charset=utf-8'],
   ['/dashboard.js', 'text/javascript; charset=utf-8'],
   ['/dashboard.css', 'text/css; charset=utf-8'],
 ]);
