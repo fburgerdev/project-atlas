@@ -1,3 +1,4 @@
+import {validDate} from '../../chronos/lib/model.mjs';
 import {reviewNotes} from '../../mnemo/lib/company-review.mjs';
 import {randomUUID} from 'node:crypto';
 import {authorize,employee,change,check,channels,lend,access,text,key,Refusal} from '../../agora/access.mjs';
@@ -28,11 +29,15 @@ function assess(org,ctx,a,now) {
       });
       return {id:p.id,changes,old,next};
     }).filter(e=>e.changes.length || JSON.stringify(e.old)!==JSON.stringify(e.next));
+  } else if(a.kind==='reminder') {
+    text(a.text,240);
+    check(typeof a.date==='string' && validDate(a.date),'Choose a valid date',400);
   } else if(a.kind==='lend') {
     lend(structuredClone(org),id,a,now);
   } else if(a.kind==='withdraw') {
     check(org.grants.some(g=>g.by===id && g.id===a.id));
   } else if(['note','delegate','answer','clarify','complete','email'].includes(a.kind)) {
+    if(a.kind==='delegate' && a.date!==undefined) check(typeof a.date==='string' && validDate(a.date),'Choose a valid date',400);
     if(['note','delegate'].includes(a.kind)) {
       employee(org,a.to);
       check(a.to!==id);
@@ -171,6 +176,7 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
         const task=check((await api.tasks()).find(t=>t.id===action.id && t.owner===id &&
           t.state!=='done' && t.history.length===action.revision));
         preview.recipient=task.from===id?task.to:task.from;
+        if(preview.recipient===id)preview.warning='';
       }
       verify();
       for(const [k,v] of pending) if(v.expires<=clock()) pending.delete(k);
@@ -228,9 +234,9 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     } else if(a.kind==='advance') {
       await editCase({...api,edit:body=>{verify();return api.edit(body);}},org,id,a);
     } else {
-      const task=await api.assign({op:a.kind,from:id,to:a.to,text:a.text,id:a.id,revision:a.revision,request});
+      const task=await api.assign({op:a.kind,from:id,to:a.kind==='reminder'?id:a.to,date:a.date,text:a.text,id:a.id,revision:a.revision,request});
       verify();
-      if(thread && a.kind==='delegate' && !thread.task) {
+      if(thread && ['delegate','reminder'].includes(a.kind) && !thread.task) {
         thread.task=task.id;
         store.write(thread);
       }

@@ -79,7 +79,7 @@ function render() {
     }
     const task=s.tasks.find(x=>x.id===t.task);
     if(task?.owner===s.id && task.state!=='done') {
-      for(const kind of task.state==='question'?['answer']:['clarify','complete'])
+      for(const kind of task.from===task.to?['complete']:task.state==='question'?['answer']:['clarify','complete'])
         button(content,kind==='clarify'?'Ask for clarification':kind==='answer'?'Answer':'Return result',()=>{
           const text=prompt('Information to send');
           if(text)return preview({kind,id:task.id,text,revision:task.history.length});
@@ -95,6 +95,11 @@ function render() {
   el(content,'h1',page);
   if(page==='History')for(const t of sorted)button(content,t.title,()=>navigate('Chat',t.id));
   if(page==='Company'){
+    el(content,'h2','My calendar');
+    for(const entry of s.calendar)el(content,'p',entry.start+' · '+entry.title);
+    const reminder=field(content,'Remind me to');
+    const day=field(content,'Date');day.type='date';
+    button(content,'Review reminder',()=>preview({kind:'reminder',text:reminder.value,date:day.value}));
     el(content,'h2','My assignments');
     for(const t of s.tasks)button(content,t.history[0].text+' · '+t.state,()=>navigate('Chat',s.threads.find(x=>x.task===t.id)?.id));
     el(content,'h2','Workflows');

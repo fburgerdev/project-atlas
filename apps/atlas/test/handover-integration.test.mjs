@@ -47,7 +47,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
   const destinationManifest = path.join(root, 'b', 'apps', 'athena', 'atlas.json');
   for (const id of ['a', 'b']) {
     const dir = path.join(root, id);
-    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/chronos/lib/model.mjs', 'apps/clarification-key.mjs', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(project, rel), path.join(dir, rel), { recursive: true });
     for (const app of ['athena', 'dio']) {
       const file = path.join(dir, 'apps', app, 'atlas.json');

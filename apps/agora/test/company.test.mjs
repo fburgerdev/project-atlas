@@ -190,3 +190,13 @@ test('outgoing delivery is scoped and an unconfirmed response blocks replay',asy
   await assert.rejects(send(msg,'b'),/unconfirmed/);
   await assert.rejects(send(msg,'c'),/duplicate/);
 });
+
+test('personal reminders stay in Athena and only appear on the assigned calendar',async t=>{
+  const {act,call,trees}=await fixture(t);
+  const {task}=await act('max',{kind:'reminder',text:'Prepare for interview',date:'2027-01-15'});
+  assert.equal(trees.read('oater').delegations[0].id,task);
+  assert.equal((await call('max','state')).calendar[0].title,'Prepare for interview');
+  assert.deepEqual((await call('anna','state')).calendar,[]);
+  await act('max',{kind:'complete',text:'Done',id:task,revision:1});
+  assert.deepEqual((await call('max','state')).calendar,[]);
+});

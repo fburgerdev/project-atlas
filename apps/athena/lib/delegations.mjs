@@ -1,5 +1,6 @@
 // The same workflow revision covers cards and the work delegated from them.
 // A clarification changes the responsible person without creating another task.
+import {validDate} from '../../chronos/lib/model.mjs';
 import {CommandError} from './tree.mjs';
 import {createHash} from 'node:crypto';
 
@@ -19,19 +20,20 @@ export function delegate(trees,workflow,input) {
       result=task;
       return;
     }
-    if(op==='delegate') {
-      if(!valid(to) || to===from || (card && !tree.nodes.some(n=>n.id===card)))
+    if(op==='delegate' || op==='reminder') {
+      if(!valid(to) || (op==='reminder' ? (to!==from || !input.date) : to===from) ||
+          (input.date!==undefined && (typeof input.date!=='string' || !validDate(input.date))) || (card && !tree.nodes.some(n=>n.id===card)))
         throw new CommandError('Check assignment');
-      result={id:request,from,to,card,owner:to,state:'assigned',history:[]};
+      result={id:request,from,to,card,date:input.date,owner:to,state:'assigned',history:[]};
       tasks.push(result);
     } else {
       result=tasks.find(t=>t.id===id);
       if(!result || result.owner!==from || result.history.length!==revision || result.state==='done')
         throw new CommandError('Assignment changed',409);
-      if(op==='clarify' && from===result.to) {
+      if(op==='clarify' && from===result.to && from!==result.from) {
         result.owner=result.from;
         result.state='question';
-      } else if(op==='answer' && from===result.from) {
+      } else if(op==='answer' && result.state==='question' && from===result.from) {
         result.owner=result.to;
         result.state='assigned';
       } else if(op==='complete' && from===result.to) {

@@ -1,3 +1,4 @@
+import {employeeCalendar} from '../../chronos/lib/employee-calendar.mjs';
 import {publishedEcho} from '../../atlas/echo-publish.mjs';
 import {reader} from '../../mnemo/lib/echo-sources/io.mjs';
 import {publishedMail} from '../../hermes/lib/correspondence.mjs';
@@ -80,7 +81,7 @@ export async function view(api,org,id) {
   const tasks=all.filter(t=>t.from===id || t.to===id)
     .map(t=>({...t,history:t.history.map(({hash,...event})=>event)}));
   const inbox=mail.filter(m=>allowed.includes(m.channel)).sort((a,b)=>b.date-a.date);
-  return {files,sha:snapshot.sha,nodes:visibleTree(org,id,tree),tasks,mail:inbox,unavailable};
+  return {files,calendar:employeeCalendar(tasks,id),sha:snapshot.sha,nodes:visibleTree(org,id,tree),tasks,mail:inbox,unavailable};
 }
 
 export async function readNote(api,projection,name) {

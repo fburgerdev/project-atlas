@@ -64,7 +64,7 @@ export function employeeTools({api,projection,files,verify,python,admin}) {
       else if(name==='calculate' && python) value=await calculate(args.script,files);
       else if(name==='propose') {
         const action=JSON.parse(text(args.action,14000));
-        check(['note','delegate','answer','clarify','complete','document','lend','advance','email','exclude','file',
+        check(['note','delegate','answer','clarify','complete','document','lend','advance','email','exclude','file','reminder',
           ...(admin?['policy']:[])].includes(action.kind));
         proposal=action;
         value='Proposed only. Explain the effect and ask the person to decide.';
@@ -79,7 +79,7 @@ export async function prepare({api,projection,store,org,id,admin,thread,verify,p
   const files=store.working(id);
   const scope=employeeTools({api,projection,files,verify,python,admin});
   const instructions=await api.guidance(id);
-  const context={employee:id,personalFacts:knowledge(store,id).slice(-15),channels:projection.mail.map(m=>m.channel).slice(0,10),
+  const context={employee:id,calendar:projection.calendar,personalFacts:knowledge(store,id).slice(-15),channels:projection.mail.map(m=>m.channel).slice(0,10),
     messageIds:thread.messages.slice(-30).map(m=>m.id),people:org.employees.filter(e=>e.active).map(({id,name})=>({id,name})),
     notes:projection.files.slice(0,500),work:projection.nodes.slice(0,200),task:projection.tasks.find(t=>t.id===thread.task),
     files:files.map(f=>f.name),mail:projection.mail.slice(0,40).map(({key,subject,channel})=>({key,subject,channel})),
@@ -93,6 +93,7 @@ Available action JSON examples:
 {"kind":"note","to":"id","text":"..."} or kind delegate for assigned work.
 {"kind":"clarify","id":"task id","revision":1,"text":"..."} or answer or complete. Revision is history length.
 {"kind":"document","name":"Example.md","body":"..."}
+{"kind":"reminder","text":"Follow up","date":"YYYY-MM-DD"} for my own calendar. Delegations can also include date.
 {"kind":"exclude","message":"message ID"} when asked to exclude a passage from knowledge.
 {"kind":"file","name":"Example.md","path":"Customers/Example.md"} for Ktesios.
 {"kind":"lend","to":"id","path":"Knowledge/...","until":expiryMilliseconds}
