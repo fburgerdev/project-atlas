@@ -81,6 +81,8 @@ export function loadThreads() {
   for (const id of fs.readdirSync(THREADS_DIR)) {
     const meta = readJson(metaFile(id), null);
     if (!meta || meta.id !== id) continue;
+    if (meta.kind === 'card' && meta.card?.type === 'clarification' && meta.card.source === 'athena')
+      meta.kind = 'clarification';
     const retiredBuilder = !legacyTalosEnabled() && (meta.talosPlan || (meta.stackOf && readJson(metaFile(meta.stackOf), {})?.talosPlan));
     // A turn held by the usage limit is not running anywhere: it waits, and stays as it is.
     if (!retiredBuilder && meta.kind !== 'batch-builder' && !meta.batchQueue && meta.state === 'working' && mine(meta) && !meta.held) {
@@ -126,6 +128,8 @@ export function reloadThreads() {
     for (const id of fs.readdirSync(THREADS_DIR)) {
       const meta = readJson(metaFile(id), null);
       if (!meta || meta.id !== id) continue;
+      if (meta.kind === 'card' && meta.card?.type === 'clarification' && meta.card.source === 'athena')
+        meta.kind = 'clarification';
       seen.add(id);
       // Only a turn running on this computer keeps what is in memory. A turn the other
       // computer runs is shown as it saved it: working while it works, then its answer.
@@ -408,7 +412,7 @@ export function deleteThread(id) {
 // What the app started by itself and he has not answered yet: cards, proposals, the
 // brain update's questions, mail to answer, check-ins, repairs, preparations. While he
 // focuses these wait outside the queue. Once he has written in one, it is his.
-const APP_KINDS = new Set(['card', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
+const APP_KINDS = new Set(['card', 'clarification', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
 export function isAppThread(thread) {
   return Boolean(thread) && APP_KINDS.has(thread.kind) && !(thread.lastUserAt > 0);
 }

@@ -213,7 +213,7 @@ export function buildPolicy({ mode, cwd, artifactsDir, workDir = '', readDirs = 
     }
 
     // The app's own tools for a thread (spinning off another thread).
-    if (toolName.startsWith('mcp__app__')) {
+    if (toolName.startsWith('mcp__app__') || toolName.startsWith('mcp__review__')) {
       return mode === 'thread' ? allow(input) : deny('That is only available in a thread.');
     }
 

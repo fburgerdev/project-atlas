@@ -717,7 +717,7 @@ app.post('/api/threads/:id/spinoff', (req, res) => {
 app.post('/api/threads/:id/state', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'Answer the clarification.' });
+  if (thread.card?.type === 'clarification' && !thread.card.answer && !thread.withdrawn) return res.status(409).json({ error: 'Answer the clarification.' });
   const { state } = req.body;
   const blocked = state === 'done' && store.stackClosureError(thread);
   if (blocked) return res.status(409).json({ error: blocked });
@@ -832,6 +832,12 @@ app.get('/api/threads/:id/suggestions', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try { res.json(await suggestions.view(req.params.id)); }
   catch { res.status(503).json({ error: 'Could not verify these suggestions. Check the app connection and account permissions in Atlas.' }); }
+});
+app.post('/api/threads/:id/review', (req, res) => {
+  const thread = need(req, res);
+  if (!thread) return;
+  runner.openReview(thread);
+  res.json({ thread });
 });
 app.post('/api/threads/:id/suggestions', async (req, res) => {
   try { res.json({ thread: await suggestions.answer(req.params.id, req.body || {}) }); }

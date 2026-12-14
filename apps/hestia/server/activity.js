@@ -62,6 +62,10 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'Agent':
     case 'Task': return `Started a helper: ${clip(input.description || 'subtask', 70)}`;
     case 'mcp__app__open_repo': return `Opened the repo ${input.repo || ''}`.trim();
+    case 'mcp__review__athena_question': return 'Checked the open question in Athena';
+    case 'mcp__review__answer_athena': return 'Submitting an answer to Athena';
+    case 'mcp__review__hermes_contacts': return 'Checked the senders in Hermes';
+    case 'mcp__review__decide_contacts': return 'Reviewed contact decisions with Hermes';
     case 'mcp__app__list_repos': return 'Listed the repos';
     case 'mcp__app__github_rename_repo': return `Renamed the repo ${input.repo} to ${input.new_name}`;
     case 'mcp__app__github_create_repo': return `Created the repo ${input.name}`;

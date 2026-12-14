@@ -12,6 +12,7 @@ import { ownership, protectedTreePaths, context as gtdContext, createProject, le
 // A message Florian sends makes a thread "working"; the end of Claude's turn makes it
 // "ready" again and puts it at the back of the inbox.
 
+import { isReview, opening, reviewContext, reviewServer } from './review.js';
 import { suggestionContext } from './suggestions.js';
 import { runAgent } from './agent.js';
 import * as brain from './brain.js';
@@ -397,6 +398,12 @@ function supervisorNote(threadId, text, prompt = '') {
 // How many turns may run at once. Work the app started by itself (`background`) leaves
 // one slot free, so a message of Florian's never waits behind it for long.
 const slotFree = (background) => running.size < (background ? Math.max(1, config.maxParallel - 1) : config.maxParallel);
+
+// Opening a review is not an attributed user message or approval.
+export function openReview(thread) {
+  if (isReview(thread) && thread.state === 'ready' && !thread.archived && !thread.messageCount &&
+      !thread.card?.answer && !thread.held && !isRunning(thread.id)) startTurn(thread.id, opening, true);
+}
 
 function startTurn(threadId, prompt, background = false) {
   if (fenced(store.getThread(threadId))) return;
@@ -1290,7 +1297,10 @@ async function runTurn(threadId, prompt) {
     // session belongs to the AI that made it, and on the other one the turn starts from
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
     // 01-12-2026), or when Auto picks a ChatGPT tier.
-    const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` : (await suggestionContext(thread)) + prompt;
+    const review = !filing && isReview(thread);
+    if (review) base.mcpServers = { ...base.mcpServers, review:reviewServer(thread, config, prompt, abort.signal) };
+    const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` :
+      (review ? reviewContext(thread) : await suggestionContext(thread)) + prompt;
     const sessionOf = (p) => ((thread.sessionProvider || 'claude') === p ? thread.sessionId || undefined : undefined);
     const turnOn = async (p) => {
       turnProvider = p;
@@ -1299,7 +1309,7 @@ async function runTurn(threadId, prompt) {
       // Codex fixes the tool list at thread/start. Replay the transcript once when
       // upgrading an existing session that now has access to the workbench tool.
       const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const resume = needsWorkbench ? undefined : sessionOf(p);
+      const resume = needsWorkbench || (review && p === 'codex' && !thread.reviewTools) ? undefined : sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
       let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
       if (resume && out.error && /no conversation found|session.*(not found|does not exist)/i.test(out.error)) {
@@ -1312,6 +1322,7 @@ async function runTurn(threadId, prompt) {
       return out;
     };
     const result = await turnOn(threadProvider(tier));
+    if (review && turnProvider === 'codex' && !result.error) store.updateThread(threadId, { reviewTools:true }, { quiet:true });
 
     // How big the conversation is now and when it was last read: Claude keeps what it
     // has read ready for an hour, per model (stickyTier below).
@@ -1394,7 +1405,7 @@ async function runTurn(threadId, prompt) {
     const didWork = run.didWork;
     const clean = latest && !limited && !result.aborted && !result.error && !run.carryOn;
     let verdict = null;
-    if (clean && !run.handedOff && (queued.length || (didWork && !latest.doneAfter && latest.kind !== 'card'))) {
+    if (clean && !run.handedOff && (queued.length || (didWork && !review && !latest.doneAfter && latest.kind !== 'card'))) {
       activity('The supervisor looks at the reply');
       verdict = await supervise({ reply: run.text, queued: queued.map((q) => q.text || '(only files)'), model: config.queue?.pickModel || 'haiku', fake: config.fake });
     }
@@ -1469,7 +1480,7 @@ async function runTurn(threadId, prompt) {
       store.updateThread(threadId, {
         ...(ping ? { ping } : {}),
         state: close ? 'done' : 'ready',
-        ...(close ? { doneAt: Date.now() } : { queuedAt: Date.now() }),
+        ...(close ? { doneAt: fresh.card?.answer ? fresh.doneAt : Date.now() } : { queuedAt: Date.now() }),
         doneAfter: false,
         requeuedAt: 0,
         activity: '',

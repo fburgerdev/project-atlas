@@ -1,4 +1,4 @@
-import {suggestedContacts,decideContacts} from './lib/contact-review.mjs';
+import {suggestedContacts,decideContacts,reviewBatch} from './lib/contact-review.mjs';
 import {importPage,progress} from './lib/correspondence.mjs';
 import { supervise } from '../atlas/client/supervise.mjs';
 // Hermes: reads and sorts Florian's Gmail and WhatsApp and shows what it read.
@@ -268,9 +268,13 @@ export const server = http.createServer(async (req, res) => {
         await contacts();
         const {imported}=JSON.parse(await readFile(path.join(DATA,'contacts.json'),'utf8'));
         await check(scope);
-        const rows=suggestedContacts(store.data,chats.data,imported,scope.account);
-        if(req.method==='GET') return send(res,200,{rows,total:rows.length});
-        try {decideContacts(store,rows,input);} catch {return send(res,409,{error:'Reload the contact suggestions.'});}
+        try {
+          const rows=input?.batch !== undefined
+            ? reviewBatch(store.data,chats.data,imported,scope.account,input.batch)
+            : suggestedContacts(store.data,chats.data,imported,scope.account);
+          if(req.method==='GET' || input?.review === true) return send(res,200,{rows,total:rows.length});
+          decideContacts(store,rows,input,Date.now(),scope.account);
+        } catch {return send(res,409,{error:'Reload the contact suggestions.'});}
         await contacts();
         return send(res,200,{ok:true});
       }

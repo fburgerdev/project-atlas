@@ -40,7 +40,7 @@ export function committedRecords() {
       add('answer', 'clarification-answer', 'user', text || choice, thread.doneAt, {
         clarificationId: thread.card.id, clarificationSource: thread.card.source, choice, question: redact(thread.card.question) });
     }
-    const messages = thread.kind === 'card' ? [] : store.readMessages(thread.id).slice(thread.spunAt || 0);
+    const messages = thread.kind === 'card' || thread.kind === 'clarification' ? [] : store.readMessages(thread.id).slice(thread.spunAt || 0);
     const artifacts = store.listArtifacts(thread.id);
     const ownEdit = v => v.by === 'you' && (!thread.spunFrom || v.ts >= thread.createdAt);
     if (!messages.some(visibleUserTurn) && !thread.notes?.text && !artifacts.some(a => a.versions.some(ownEdit))) continue;

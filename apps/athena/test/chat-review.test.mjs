@@ -191,3 +191,28 @@ for (const first of ['Hermes','Echo']) {
     assert.deepEqual(trees.read('gtd').nodes.map(n=>n.state),['resolved']);
   });
 }
+
+test('a failed delivery answer retains the original commitment and a corrected confirmation resolves only that wait',async t=>{
+  const {trees,review} = setup(t,{importGraph:async()=>({nodes:[
+    {id:'w',type:'waiting-for',parent:null,title:'Signed quote'},
+    {id:'other',type:'waiting-for',parent:null,title:'Invoice'},
+  ]})});
+  await review().ready();
+  trees.transaction('gtd',tree=>{
+    tree.echo.requests.old={id:'old',rowId:'w',person:'Robin',waitingOn:'Signed quote',
+      question:'Has Robin returned the signed quote?',reason:'The attachment looks unsigned.'};
+    tree.waitReopenedAt={w:100};
+    return {};
+  });
+  const reply={id:'hestia:t:answer',source:'hestia',kind:'clarification-answer',author:'user',threadId:'t',
+    text:'fulfilled',choice:'fulfilled',clarificationId:'old',clarificationSource:'athena',ts:90,version:'r1'};
+  const owner=review([reply]);
+  await owner.round();
+  const [q]=owner.work().requests;
+  assert.equal(q.question,'Has Robin returned the signed quote?');
+  assert.match(q.reason,/Nothing changed.*unsigned/);
+  assert.equal(q.person,'Robin');
+  assert.equal(q.waitingOn,'Signed quote');
+  await review([{...reply,id:'hestia:u:answer',threadId:'u',ts:110,version:'r2',clarificationId:q.id}]).round();
+  assert.deepEqual(trees.read('gtd').nodes.map(n=>n.state),['resolved','waiting']);
+});

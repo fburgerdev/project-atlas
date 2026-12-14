@@ -23,14 +23,24 @@ export function reconcile(source, requests) {
     const next = wanted.get(thread.card.id);
     wanted.delete(thread.card.id);
     if (thread.card.answer) continue;
-    if (!next) store.deleteThread(thread.id);
-    else if (JSON.stringify(next) !== JSON.stringify(thread.card)) store.updateThread(thread.id, { card: next, title: next.question, clarificationRevision: (thread.clarificationRevision || 0) + 1 });
+    if (!next) {
+      // Preserve the conversation if Athena withdraws a question mid-discussion.
+      if (thread.kind === 'clarification' && (thread.messageCount || thread.state === 'working')) {
+        if (!thread.withdrawn) store.updateThread(thread.id, { withdrawn:true,
+          ...(thread.state === 'working' ? { doneAfter:true } : { state:'done', doneAt:Date.now() }) });
+      } else store.deleteThread(thread.id);
+    } else if (thread.withdrawn || JSON.stringify(next) !== JSON.stringify(thread.card)) {
+      store.updateThread(thread.id, {
+        ...(thread.withdrawn && { withdrawn:false, state:thread.state === 'working' ? 'working' : 'ready', doneAfter:false }),
+        card:next, title:next.question, clarificationRevision:(thread.clarificationRevision || 0) + 1,
+      });
+    }
   }
-  for (const card of wanted.values()) store.createThread({ kind: 'card', title: card.question, card });
+  for (const card of wanted.values()) store.createThread({ kind: source === 'athena' ? 'clarification' : 'card', title: card.question, card });
 }
 
-export function answer(thread, input) {
-  if (thread?.card?.type !== 'clarification') throw failure(404, 'This question has been withdrawn.');
+export function answer(thread, input, inTurn = false) {
+  if (thread?.card?.type !== 'clarification' || thread.withdrawn) throw failure(404, 'This question has been withdrawn.');
   const { choice } = input || {};
   const text = typeof input?.text === 'string' ? input.text.trim() : '';
   if ((thread.card.firstActionFor && choice === 'fulfilled') || !['fulfilled', 'keep', 'text'].includes(choice) || (choice === 'text' && !text)) throw failure(400, 'Choose an answer or write one.');
@@ -39,9 +49,9 @@ export function answer(thread, input) {
     if (JSON.stringify(thread.card.answer) === JSON.stringify(result)) return thread;
     throw failure(409, 'This question already has a final answer.');
   }
-  if (thread.state !== 'ready') throw failure(409, 'This question is closed.');
+  if (thread.state !== (inTurn ? 'working' : 'ready')) throw failure(409, 'This question is closed.');
   if ((input.revision || 0) !== (thread.clarificationRevision || 0)) throw failure(409, 'The question changed. Read the updated card.');
-  return store.updateThread(thread.id, { card: { ...thread.card, answer: result, outcome: choice }, state: 'done', archived: true, doneAt: Date.now() });
+  return store.updateThread(thread.id, { card: { ...thread.card, answer: result, outcome: choice }, ...(inTurn ? { doneAfter:true } : { state:'done', archived:true }), doneAt: Date.now() });
 }
 
 export const answers = source => cardsFor(source).flatMap(t => t.card.answer ? [t.card.answer] : []);

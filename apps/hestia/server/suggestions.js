@@ -16,7 +16,7 @@ const owners = {
     }),
   },
   contacts: {
-    title: 'Which contacts should Hermes add?',
+    title: 'Review contact recommendations',
     async read() {
       const account = await gmailAccount();
       return { ...await contactReview(undefined, account), scope: chronos.digest(account), account };
@@ -30,6 +30,31 @@ const matches = (thread, source, scope) => thread?.kind === 'suggestion' &&
   thread.suggestion?.source === source && thread.suggestion.scope === scope;
 const open = t => t.state !== 'done' && !t.archived;
 
+// Include earlier decisions from this conversation so a correction can
+// address an already-applied sender without reopening unrelated contacts.
+export async function reviewContacts(id, change, signal) {
+  const account = await gmailAccount();
+  const scope = chronos.digest(account);
+  const { rows } = await contactReview({ review:true, batch:id }, account);
+  const thread = store.getThread(id);
+  if (!matches(thread, 'contacts', scope) || !open(thread) || !Array.isArray(rows)) throw changed();
+  const { ids, history } = thread.suggestion;
+  const known = new Set([...(thread.suggestion.batchIds || ids), ...history.flatMap(r => r.ids)]);
+  const batch = rows.filter(r => known.has(r.id) && (r.previous || ids.includes(r.id)));
+  if (!change) return batch;
+  const { items, decision } = change;
+  if (thread.state !== 'working' || !items.length || new Set(items.map(i => i.id)).size !== items.length ||
+      !items.every(i => batch.some(r => r.id === i.id && (r.revision || 0) === i.revision))) throw changed();
+  const keys = items.map(i => i.id);
+  const revisions = Object.fromEntries(items.map(i => [i.id, i.revision]));
+  signal?.throwIfAborted();
+  const result = await contactReview({ batch:id, ids:keys, decision, revisions }, account);
+  if (!result?.ok || store.getThread(id) !== thread) throw changed();
+  update(thread, thread.suggestion.ids.filter(key => !keys.includes(key)),
+    { ids:keys, decision, at:Date.now() });
+  return { applied:keys, decision };
+}
+
 function update(thread, ids, receipt) {
   const { suggestion } = thread;
   const history = receipt ? [...suggestion.history, receipt] : suggestion.history;
@@ -37,7 +62,8 @@ function update(thread, ids, receipt) {
   const complete = !ids.length && thread.state === 'ready' && !thread.messageCount &&
     !thread.pending?.length && !thread.stack && !listDrafts()[thread.id]?.text;
   return store.updateThread(thread.id, {
-    suggestion: { ...suggestion, ids, history },
+    suggestion: { ...suggestion, ids, history,
+      ...(suggestion.source === 'contacts' && { batchIds:suggestion.batchIds || suggestion.ids }) },
     ...(complete && { state: 'done', doneAt: Date.now(), archived: true }),
   });
 }

@@ -167,6 +167,11 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (codingTurn(record)) return keep('Coding thread instruction');
     if (restricted && (!contact(record) || !nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting')))
       return keep('No matching wait to check');
+    if (request?.rowId && record.choice === 'keep') return keep('User chose to keep waiting');
+    if (request?.rowId && record.choice === 'fulfilled') return {
+      outcome:'apply', reason:'User confirmed delivery for this wait',
+      commands:[{op:'transition',id:request.rowId,state:'resolved'}],
+    };
     if (request?.firstActionFor) {
       if (record.choice === 'keep') return keep('Leave project paused');
       requireInput(record.choice === 'text', 'Expected the first action or a decision to leave paused');
@@ -234,7 +239,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         if (decision.outcome === 'clarify') tree.echo.requests[key] = { id:key, question:decision.question,
           reason:decision.reason, source:record.source, sourceId:record.id, commands, record,
           ...(request?.firstActionFor && {firstActionFor:request.firstActionFor}),
-          ...(request?.rowId && {rowId:request.rowId}) };
+          ...(request?.rowId && {rowId:request.rowId,person:request.person,waitingOn:request.waitingOn}) };
         const addedWait = commands.some(c => c?.op === 'add' && c.type === 'waiting-for') &&
           affected.some(id => tree.nodes.some(n => n.id === id && n.type === 'waiting-for' && n.state === 'waiting'));
         // Personal conversations stay available in Hermes. No raw private
@@ -254,8 +259,9 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         // A failed transaction made no writes. Connection failures still retry.
         if (!(error instanceof CommandError)) throw error;
         if (save(privateChat(record) ? keep('No verified change') : {
-          outcome:'clarify', reason:'Athena could not safely apply the proposed change.',
-          question:'What should change in Athena for “' + record.text.slice(0,160) + '”?' })) return;
+          outcome:'clarify',
+          reason:['The update failed. Nothing changed.', request?.reason].filter(Boolean).join(' '),
+          question:request?.question || 'What should change in Athena for “' + record.text.slice(0,160) + '”?' })) return;
       }
     }
   }
@@ -352,7 +358,15 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     // coding instruction. Answers to ordinary workflow questions remain live.
     return {requests:Object.values(tree.echo.requests).filter(q=>!codingTurn(q.record))
       .filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
-      .map(({id,question,reason,firstActionFor})=>({id,question,reason,...(firstActionFor && {firstActionFor})})),resolutions:[]};
+      .map(({id,question,reason,firstActionFor,rowId,person,waitingOn})=>{
+        const item = tree.nodes.find(n => n.id === (rowId || firstActionFor));
+        const who = item?.details?.person || item?.details?.fields?.person || person;
+        const what = item?.details?.waitingOn || item?.details?.fields?.['waiting on'] || waitingOn || item?.title;
+        if (rowId && what && /^What should change in Athena for “(fulfilled|keep)”/.test(question))
+          question = 'Are you still waiting for ' + what + (who ? ' from ' + who : '') + '?';
+        return {id,question,reason,...(who && {person:who}),...(what && {waitingOn:what}),
+          ...(firstActionFor && {firstActionFor})};
+      }),resolutions:[]};
   }
   function evidenceChildren(parent) {
     const tree = read();

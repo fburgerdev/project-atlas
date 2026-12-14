@@ -94,7 +94,7 @@ async function request(route, { timeoutMs = 60_000, account, gmail = false, mixe
   }
   const res = await send(route, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
   if (mixed && account && res.headers.get('X-Atlas-Gmail-Read') !== 'allowed') throw new Error('Hermes withheld Gmail');
-  if (body === undefined) {
+  if (body === undefined || route === '/api/mail/contact-review') {
     try { return await res.json(); } catch { throw new Error('Invalid Hermes response'); }
   }
 }

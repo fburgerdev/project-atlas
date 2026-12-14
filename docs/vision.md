@@ -16,7 +16,7 @@ I can ask Hestia to review and undo automatic changes across apps. If a broad re
 
 A supplier sends the document I was waiting for and asks me to review it by Friday. Hermes reads the email. Athena closes the wait and creates the review task with its deadline. I can correct the task afterwards.
 
-When the request is clear and the apps agree, Hestia includes the changes in my next digest without interrupting me. I can inspect the history to see what changed. If a decision is needed, Hestia brings me a card with enough context to act.
+When the request is clear and the apps agree, Hestia includes the changes in my next digest without interrupting me. I can inspect the history to see what changed. If a decision is needed, Hestia explains the situation in [the conversation](architecture/interactions.md#working-through-the-hestia-inbox) and recommends a next step. Prefer giving Hestia an MCP tool over building a new form for each workflow.
 
 ### When I take the initiative
 

@@ -87,6 +87,14 @@ test('type a project in Hestia, answer its first-action card, then replay Echo a
   assert.equal(project.state, 'paused');
   const card = await until(async () => (await call('state')).threads.find(t => t.card?.firstActionFor === project.id),
     'first-action card', 3000);
+  assert.equal(card.kind, 'clarification');
+  const review = 'threads/'+card.id+'/review';
+  await Promise.all([call(review, {}),call(review, {})]);
+  const opened = await until(async () => {
+    const view = await call('threads/'+card.id);
+    return view.thread.state === 'ready' && view;
+  }, 'opening recommendation', 5000);
+  assert.deepEqual(opened.messages.map(m=>m.role), ['assistant']);
   const exportThread = () => call('echo/export');
   await publish(exportThread);
   await owner.round();

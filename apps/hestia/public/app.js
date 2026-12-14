@@ -456,7 +456,7 @@ async function clearPing(t) {
 // wait. His "Later" mark corrects it both ways: `later` true sends any thread under
 // "waiting for later", false keeps any in the queue. The same rule as the server's
 // (store.isLater).
-const APP_KINDS = new Set(['card', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
+const APP_KINDS = new Set(['card', 'clarification', 'suggestion', 'brain-update', 'mail-reply', 'checkin-active', 'checkin-paused', 'checkin-areas', 'repair', 'prep']);
 const isAppThread = (t) => APP_KINDS.has(t.kind) && !(t.lastUserAt > 0);
 const focusOn = () => Boolean(S.settings.focus?.on) && (!S.settings.focus.until || Date.now() < S.settings.focus.until);
 const focusNow = () => (focusOn() ? S.settings.focus : null);
@@ -494,7 +494,7 @@ function advance(fromId) {
   else openNew();
 }
 
-const KIND = { suggestion: 'Suggestion', event: 'Event', repair: 'Repair', 'next-action': 'Next action', 'brain-update': 'Brain update', 'mail-reply': 'Mail to answer', prep: 'Coming up', 'checkin-active': 'Check-in', 'checkin-paused': 'Paused', 'checkin-areas': 'New project?' };
+const KIND = { clarification: 'Clarification', suggestion: 'Suggestion', event: 'Event', repair: 'Repair', 'next-action': 'Next action', 'brain-update': 'Brain update', 'mail-reply': 'Mail to answer', prep: 'Coming up', 'checkin-active': 'Check-in', 'checkin-paused': 'Paused', 'checkin-areas': 'New project?' };
 // What kind of work a thread he started himself is; the app works it out with the name.
 const TYPE = { thinking: 'Thinking', mail: 'Mail', build: 'Build', document: 'Document', question: 'Question' };
 function kindLabel(t) {
@@ -2145,7 +2145,7 @@ function renderComposer() {
   els.send.dataset.verb = verb;
   els.send.textContent = verb;
   renderSettings();
-  els.defer.hidden = !t || t.state === 'done';
+  els.defer.hidden = !t || t.state === 'done' || t.kind === 'clarification';
   if (armedDefer && armedDefer !== t?.id) disarmDefer();
   renderDoneButton();
   renderAttached();
@@ -2304,6 +2304,7 @@ window.addEventListener('blur', () => { enterDown = false; if (tierAsk) tierAsk.
 function renderDoneButton() {
   const t = S.current ? S.threads.get(S.current) : null;
   const empty = !els.input.value.trim() && !attachedNow().length;
+  els.sendDone.hidden = t?.kind === 'clarification' && !t.card?.answer && !t.withdrawn;
   els.sendDone.textContent = 'Done';
   const reason = stackDoneReason(t);
   els.sendDone.title = reason || 'Keep any message for the brain update and close the thread without a reply. (Ctrl Enter, or Alt X)';
@@ -2520,7 +2521,7 @@ function briefMarkdown(text) {
 }
 
 function showSuggestions(thread) {
-  if (thread.kind !== 'suggestion' || !thread.suggestion) return;
+  if (thread.kind !== 'suggestion' || thread.suggestion?.source !== 'calendar') return;
   const panel = suggestionPanel(h, thread, api, updated => {
     onThread(updated);
     if (updated.state === 'done' && S.current === updated.id && !els.input.value.trim()) advance(updated.id);
@@ -2670,6 +2671,10 @@ async function openThread(id, { keepPanel = false, byQueue = false } = {}) {
   S.live = data.thread.state === 'working' ? (data.live || []) : null;
   els.messages.replaceChildren(...data.messages.map((m) => messageEl(id, m)));
   showSuggestions(data.thread);
+  if ((data.thread.kind === 'clarification' || data.thread.suggestion?.source === 'contacts') &&
+      data.thread.state === 'ready' && !data.messages.length) {
+    api('POST', '/api/threads/' + id + '/review', {}).catch(err => toast(err.message));
+  }
   markGated(data.thread);
   enter(els.messages);
   placeLevel();
@@ -2816,6 +2821,8 @@ async function send(done = false, tier = '', mode = '', say = '') {
   }
   const files = filesToSend();
   const answers = S.current ? answersToSend() : [];
+  const review = S.threads.get(S.current);
+  if ((review?.kind === 'clarification' || review?.suggestion?.source === 'contacts') && (text || answers.length || files?.length)) done = false;
   // "Done" with an empty box closes the thread. A Yes or No on a proposed line is recorded
   // already; a picked answer goes along and is kept for the brain update.
   if (done && files && !text && !files.length && !answers.some((a) => !a.confirm)) return markDone();
@@ -5188,7 +5195,7 @@ function onThread(t) {
     }
     if (S.panel?.kind === 'repo' && S.panel.threadId === t.id && before && (before.state !== t.state || before.repo !== t.repo || before.repoBranch !== t.repoBranch)) showRepo(S.panel);
     if (t.kind === 'suggestion' && (before?.state !== t.state || JSON.stringify(before?.suggestion) !== JSON.stringify(t.suggestion))) showSuggestions(t);
-    if (t.card?.type === 'clarification' && (before?.clarificationRevision !== t.clarificationRevision || before?.state !== t.state)) renderCard(t);
+    if (t.kind === 'card' && t.card?.type === 'clarification' && (before?.clarificationRevision !== t.clarificationRevision || before?.state !== t.state)) renderCard(t);
     if (t.kind !== 'card') {
       if (t.state === 'working' && !S.live) { S.live = []; scheduleLive(); }
       if (t.state === 'working' && S.live) scheduleLive();

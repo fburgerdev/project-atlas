@@ -171,8 +171,13 @@ export function directory(dir, brain, store, chats) {
         imported=[];
       }
     }
-    for(const contact of Object.values(store.data.approvedContacts || {}))
-      if(!imported.some(person=>person.id===contact.id)) imported.push(contact);
+    const approved = Object.values(store.data.approvedContacts || {});
+    imported = imported.filter(p => !p.managedByReview || approved.some(c => c.id === p.id));
+    for(const contact of approved) {
+      const current = imported.find(person=>person.id===contact.id);
+      if(!current) imported.push({...contact});
+      else if(current.managedByReview) current.classification = contact.classification;
+    }
     const corrections = JSON.parse(await fs.readFile(changes,'utf8').catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return '{}';

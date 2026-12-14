@@ -28,17 +28,42 @@ export function suggestedContacts(data,chats,imported,account,now=Date.now()) {
     .sort((a,b)=>b.count-a.count || b.last-a.last || a.id.localeCompare(b.id));
 }
 
-export function decideContacts(store,candidates,{ids,decision},now=Date.now()) {
+// Re-read evidence under the current grant. Only this batch can revise its
+// own decisions, and only while the same sender is still in scope.
+export function reviewBatch(data,chats,imported,account,batch) {
+  if(typeof batch !== 'string' || !/^[\w-]{1,100}$/.test(batch)) throw Error('Invalid batch');
+  const previous = Object.entries(data.contactReviews || {}).filter(([,r]) =>
+    r.batch === batch && r.account === account);
+  const approvedContacts = {...data.approvedContacts}, contactLater = {...data.contactLater};
+  const managed = new Set();
+  for(const [id] of previous) {
+    if(approvedContacts[id]) managed.add(approvedContacts[id].id);
+    delete approvedContacts[id];
+    delete contactLater[id];
+  }
+  const rows = suggestedContacts({...data,approvedContacts,contactLater}, chats,
+    imported.filter(p=>!managed.has(p.id)), account);
+  return rows.map(row=>{
+    const receipt = data.contactReviews?.[row.id];
+    return receipt?.batch === batch && receipt.account === account
+      ? {...row,previous:receipt.decision,revision:receipt.revision} : row;
+  });
+}
+
+export function decideContacts(store,candidates,{ids,decision,batch,revisions},now=Date.now(),account) {
   if(!['personal','work','later'].includes(decision) || !Array.isArray(ids) || !ids.length || ids.length>50 ||
      new Set(ids).size!==ids.length) throw Error('Invalid contact selection');
   const rows=ids.map(id=>candidates.find(r=>r.id===id));
-  if(rows.some(r=>!r)) throw Error('Contact selection changed');
+  if(rows.some(r=>!r || (batch && (r.revision || 0) !== revisions?.[r.id]))) throw Error('Contact selection changed');
   const data=store.data;
   for(const row of rows) {
+    if(batch) (data.contactReviews??={})[row.id]={batch,account,decision,revision:(row.revision || 0)+1};
+    else if(data.contactReviews) delete data.contactReviews[row.id];
+    if(decision==='later' && data.approvedContacts) delete data.approvedContacts[row.id];
     if(decision==='later') (data.contactLater??={})[row.id]=now+30*86400000;
     else (data.approvedContacts??={})[row.id]={id:'person-'+row.id.slice(0,32),type:'person',
       title:row.title || row.identity,emails:row.phone?[]:[row.identity],phones:row.phone?[row.identity]:[],
-      classification:decision,aliases:[segment(row.title || row.identity,48)+' ('+row.id.slice(0,12)+')'],parentId:null};
+      classification:decision,managedByReview:true,aliases:[segment(row.title || row.identity,48)+' ('+row.id.slice(0,12)+')'],parentId:null};
   }
   store.save();
 }
