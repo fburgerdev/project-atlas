@@ -17,7 +17,7 @@
   <aside class="rail">
     <div class="brand"><img src="icon.svg" alt=""><span>Atlas</span></div>
     <nav>
-      <a href="#apps" data-view="apps">Apps</a>
+      <a href="#apps" data-view="apps" class="on" aria-current="page">Apps</a>
       <a href="#repos" data-view="repos">Repos</a>
       <details id="manage"><summary>Manage</summary>
       <a href="#devices" data-view="devices">Devices</a>
@@ -41,7 +41,14 @@
     </div>
   </aside>
 
-  <main id="view"><p class="sub">Loading…</p></main>
+  <main id="view">
+    <header class="view"><h1>Apps</h1></header>
+    <div class="grid loading-cards" role="status" aria-label="Loading cards">
+      <span class="ui-card" aria-hidden="true"></span>
+      <span class="ui-card" aria-hidden="true"></span>
+      <span class="ui-card" aria-hidden="true"></span>
+    </div>
+  </main>
 
   <template id="running-template">
     <section class="running-panel" aria-label="Running apps" hidden tabindex="0">

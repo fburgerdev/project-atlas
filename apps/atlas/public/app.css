@@ -67,6 +67,12 @@ main > h2 { margin-top: 0; }
 /* Cards (ui-card from lib-ui; these are Atlas's parts inside it) */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .card { padding: 20px; }
+.loading-cards > span { min-height: 100px; padding: 20px; }
+.loading-cards > span::before, .loading-cards > span::after {
+  content: ""; display: block; height: 12px; border-radius: 6px; background: var(--raised);
+}
+.loading-cards > span::before { width: 42%; margin-bottom: 14px; }
+.loading-cards > span::after { width: 76%; }
 .card.alert { border-color: var(--danger); }
 .card.self { border-color: var(--key); }
 .card-head { display: flex; align-items: center; gap: 12px; }

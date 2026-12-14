@@ -6,6 +6,7 @@ I open Atlas to set up a workspace, install an app, hand it over to another devi
 
 ## What should stay true
 
+- Opening Atlas takes me straight to Apps. Each tab shows placeholder cards while its list loads, and a direct link opens the requested view.
 - I can run independent workspaces on the same computer. Each can use the same or a different app repository. Each has its own data, Echo, settings and local ports.
 - Installing an app on another device prepares it. Handing it over changes where it runs. The same controls should mean the same thing for every app that supports those operations.
 - On Laptop and Hub, I can keep using the same local bookmark for a managed web app after handover. Atlas handles the private connection to the device running it.

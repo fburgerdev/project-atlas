@@ -59,9 +59,9 @@ function githubLink(name) {
   return `<a class="source-link" href="https://github.com/${esc(name)}" target="_blank" rel="noopener noreferrer">github.com/${esc(name)} <span aria-hidden="true">↗</span></a>`;
 }
 
-export function locationCards(devices, deviceName = id => id) {
+export function locationCards(devices, deviceName = id => id, loading = '') {
   const here = devices[0];
-  if (!here) return '<p class="sub">Checking repository locations…</p>';
+  if (!here) return loading || '<p class="sub">Checking repository locations…</p>';
   const rows = Object.entries(titles).map(([id,title]) => {
     const github = devices.find(d => d.director)?.repos?.[id]?.github || here.repos[id]?.github;
     const copies = devices.map((device,i) => {
@@ -98,9 +98,9 @@ export function locationCards(devices, deviceName = id => id) {
   return '<div class="repo-locations">' + rows + '</div>';
 }
 
-export function reposView(deviceName) {
+export function reposView(deviceName, loading) {
   return `<header class="view"><div><h1>Repos</h1><p class="sub">GitHub and local copies for this workspace. The Director publishes data and Echo.</p></div></header>
-    ${locationsError ? '<p class="sub danger-text">Could not read repository locations. Refresh to retry.</p>' : locationCards(reports,deviceName)}
+    ${locationsError ? '<p class="sub danger-text">Could not read repository locations. Refresh to retry.</p>' : locationCards(reports,deviceName,loading)}
     <div class="section-head"><h2>Active leases</h2></div>
     <div id="lease-table">${leaseTable()}</div>`;
 }

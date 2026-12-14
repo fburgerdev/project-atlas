@@ -32,15 +32,20 @@ let reg = null;   // registry
 let live = { devices: [], repos: [], checks: {}, probes: {} };
 const ui = { repoFilter: '', histApp: '' };
 let data = null;  // the data home and the apps run here: { home, apps, deploy, repo }
+let dataError = '';
+let stateError = '';
 let hist = null;  // { app, rows } once asked for
 const gmail = gmailSettings(() => { if (gmailRoute(location.hash)) render(); });
 let focusGmailGrant = true;
 let lastGmailHtml = '';
 
 async function loadData() {
-  const res = await fetch('/api/data');
-  if (!res.ok) throw new Error('data ' + res.status);
-  data = await res.json();
+  try {
+    const res = await fetch('/api/data');
+    if (!res.ok) throw new Error('data ' + res.status);
+    data = await res.json();
+    dataError = '';
+  } catch (error) { dataError = esc(error.message); }
   render();
 }
 
@@ -54,15 +59,15 @@ async function load(refresh = false) {
   } catch {}
   live.director = director;
   const res = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
-  if (!res.ok && currentView() === 'repos') return render();
-  if (!res.ok && director && !gmailRoute(location.hash)) {
+  if (!res.ok && director) {
     reg = null;
-    viewBody.innerHTML = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>' +
+    stateError = directorPanel() + '<p role="status">Shared state unavailable. Check the director connection.</p>' +
       (director.peers || []).map(id => `<button data-setup-peer="${esc(id)}">Set up Atlas on ${esc(id)}</button>`).join('');
-    return;
+    return render();
   }
   if (!res.ok) throw new Error('state ' + res.status);
   ({ registry: reg, live } = await res.json());
+  stateError = '';
   if (live.workspace || live.instance) {
     document.title = 'Atlas · ' + (live.workspace || live.instance);
     $('.brand span').textContent = document.title;
@@ -408,7 +413,7 @@ const views = {
         <div><h1>Data</h1><p class="sub">Every app's data in one repo, a folder per app. Atlas is the only thing that commits: a checkpoint every 15 minutes that replaces the last one, and one commit a day.</p></div>
         ${data?.home?.ready ? '<button class="ui-primary" data-save-data>Save now</button>' : ''}
       </header>`;
-    if (!data) return head + '<p class="sub">Loading…</p>';
+    if (!data) return head + (dataError ? `<p class="sub danger-text">Could not load data (${dataError}).</p>` : loadingCards);
     const hm = (iso) => (iso ? `${new Date(iso).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${ago(iso)}` : '—');
     const h = data.home;
     const homeCard = !h
@@ -500,10 +505,11 @@ tar -xf ${esc(hist.app)}-restore.tar --strip-components=2 -C "${esc(mirror.from)
 function currentView() {
   if (location.hash.startsWith('#app/')) return 'app';
   const name = location.hash.slice(1);
-  return views[name] ? name : 'apps';
+  return Object.hasOwn(views, name) ? name : 'apps';
 }
 
 const panel = $('#running-template').content.firstElementChild.cloneNode(true);
+const loadingCards = $('#view .loading-cards').outerHTML;
 const viewBody = document.createElement('div');
 $('#view').replaceChildren(panel, viewBody);
 let runningKey = null;
@@ -560,14 +566,16 @@ panel.addEventListener('touchend', event => {
 });
 function render() {
   const route = gmailRoute(location.hash);
-  if (!reg && !route && currentView() !== 'repos') return;
   const view = route ? (route.appView ? 'apps' : 'connections') : currentView();
   const focused = document.activeElement?.id;
   const scroll = $('#view').scrollTop;
-  const html = route ? gmail.view(route, reg, live) : views[view]();
+  const pending = !reg && !route && view !== 'repos';
+  const title = view === 'app' ? 'App' : view[0].toUpperCase() + view.slice(1);
+  const html = pending ? `<header class="view"><h1>${title}</h1></header>` + (stateError || loadingCards)
+    : route ? gmail.view(route, reg, live) : views[view]();
   if (route && lastGmailHtml === html) return;
   lastGmailHtml = route ? html : '';
-  showRunning(view === 'apps' && !route);
+  showRunning(view === 'apps' && !route && !pending);
   viewBody.innerHTML = html;
   $('#view').scrollTop = scroll;
   document.querySelectorAll('.rail nav a').forEach((a) => {
@@ -596,7 +604,7 @@ window.addEventListener('pageshow', event => {
 });
 
 /* ---------- Repos: the lease table (repos-view.js) ---------- */
-views.repos = () => reposView(deviceName);
+views.repos = () => reposView(deviceName, loadingCards);
 const refreshLeases = () => loadLeases().then(() => {
   const table = $('#lease-table');
   if (table) table.innerHTML = leaseTable();
@@ -1094,12 +1102,17 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'repo-filter') { ui.repoFilter = e.target.value; render(); }
 });
 
-refreshRepos();
 const signinReturn = sessionStorage.getItem('gmail-signin-return');
 sessionStorage.removeItem('gmail-signin-return');
 if (location.hash === '#connections' && signinReturn && gmailRoute(signinReturn))
   history.replaceState(null, '', signinReturn);
+if (!location.hash) history.replaceState(null, '', '#apps');
+render();
+refreshRepos();
 if (gmailRoute(location.hash)) gmail.refresh();
-load().then(() => Promise.allSettled([loadData()])).catch((e) => { if (!gmailRoute(location.hash) && currentView() !== 'repos') viewBody.innerHTML = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`; });
+load().then(loadData).catch(e => {
+  stateError = `<p class="sub danger-text">Atlas's server did not answer (${esc(e.message)}).</p>`;
+  render();
+});
 setInterval(() => { if (!dlg.open && !$('[data-lyra-choices]') && !$('[data-setup-peer]:disabled'))
   load().then(() => Promise.all([loadData()])).catch(() => {}); }, 30_000);
