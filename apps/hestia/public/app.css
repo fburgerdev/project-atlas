@@ -335,7 +335,7 @@ body.is-dragging .group-drop { display: block; }
 .group-drop { display: none; margin: 2px 8px 6px; padding: 9px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--faint); font-size: 12.5px; }
 
 .rail-top { padding: 14px 14px 6px; }
-/* Inbox and Brain side by side: swipe or scroll sideways and it snaps to one of them. */
+/* Inbox and Athena side by side: swipe or scroll sideways and it snaps to one of them. */
 .rail-lists {
   flex: 1; min-height: 0;
   display: flex;
@@ -1917,17 +1917,10 @@ body.is-booting .shell { visibility: hidden; }
 .slide-nav.is-single { background: none; padding: 3px 4px; }
 /* Four tabs in a narrow bar: a little less room around each word. */
 .slide-nav:not(.is-single) .slide-tab { padding: 6px 4px; }
-/* Its name on top, which is the way to the vault on GitHub: one row across the whole
-   width, starting at the left like the entries below it. */
-.brain-top { display: flex; margin: 10px 12px 0; flex: none; }
-.brain-top.is-drawer { margin: 6px 8px 0; }
-.brain-top + .slide-nav { margin-top: 6px; }
-.brain-title { flex: none; color: var(--faint); font: 650 11px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; }
-.brain-gh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 7px; color: var(--faint); font-size: 11.5px; text-decoration: none; }
-.brain-gh:hover, .brain-gh:focus-visible { color: var(--text); background: var(--panel); }
-.brain-gh:hover .brain-title, .brain-gh:focus-visible .brain-title { color: var(--text); }
-.brain-gh svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
-.brain-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+.athena-top { display:flex; align-items:center; justify-content:space-between; margin:6px 12px 0; flex:none; }
+.athena-title { margin-left:8px; color:var(--faint); font:650 11px/1 var(--sans); letter-spacing:0.09em; text-transform:uppercase; }
+.athena-top .btn { font-size:11.5px; color:var(--muted); }
+
 .slide-title { color: var(--faint); font: 650 11px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; }
 .slide { padding: 2px 8px 28px; }
 
@@ -1978,7 +1971,7 @@ body.is-booting .shell { visibility: hidden; }
 .tree-bulk .out-start { padding: 3px 8px; border-color: var(--line); }
 .tree-foot .tree-sub { width: auto; margin: 0; padding: 0; }
 
-/* ---------- no right bar: its lists are under Brain in the drawer ---------- */
+/* ---------- no right bar: its lists are under Athena in the drawer ---------- */
 .app.no-tree { --tree-w: 0px; }
 .app.no-tree > .tree { display: none; }
 .app.no-tree .tabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }

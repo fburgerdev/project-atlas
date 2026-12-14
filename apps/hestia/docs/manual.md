@@ -6,7 +6,7 @@ Everything the app does, feature by feature. What it is, how to install it and w
 
 - **The top bar** is always there: the inbox button with the number waiting, Focus, which computer does the work, what Claude used today, Video Kit, Code Kit, Talk, Search and Settings.
 - **The inbox** is out of the way until you want it: move the pointer to the left edge of the window and it slides in; move away and it leaves. Alt+L or the inbox button does the same, and "Keep open" at its top makes it a fixed column.
-- **The outline** on the right: projects and areas, People and Someday (see "The outline" below).
+- **Athena** on the right shows projects, next actions, waits and Someday ideas. See [the outline](#the-outline).
 - **Settings** opens as a window: General (light or dark, the colour of what is yours, the size of the text, what quick select starts on, sleep time), Layout (which parts of the page show, the order of the buttons, your own reply buttons), Queue (what the queue has learned), Shortcuts (the keys with Alt can be changed), Connections (Google, calling by phone), Stats, System (version and updates, backup to GitHub, where the app runs). Stats show the last count at once, with its time, and count again in the background at most every five minutes.
 - **Layout** (Settings → Layout) switches off what you do not use: buttons of the top bar, the reply box and the thread's header, parts of the inbox drawer, the right bar or its parts, the key hints. **Pick on the page** outlines everything that can go; click a part to hide it, a faded one to bring it back. Saved with the app's state, so laptop, Pi and phone look the same; keys keep working.
 
@@ -132,10 +132,10 @@ When an event is over, its thread asks "how was it?". Your first message after t
 
 ## Next actions, Done and Defer
 
-A line in `Core/Next Actions.md` and a thread in the inbox are two states of the same to-do.
+Athena keeps the action. Hestia keeps the conversation.
 
-- The lines show in **Brain** (the outline on the right, or the Brain tab in the inbox drawer) under **Next actions**, just before Someday, asleep, laid out like Someday and grouped under their area (numbered in the order of 30,000 ft). Click a line to read the file; click its + and click again to confirm, and it **wakes**: it becomes a thread in the inbox that opens with a brief, and the next brain update takes the line out of the file.
-- **Defer**, next to Send, puts any thread to sleep: it moves under Next actions, and the next brain update writes its to-do into `Next Actions.md` (with where you left off; text in the box is kept for that) and deletes the thread. Replying in a deferred thread wakes it again.
+- In **Athena → Next**, click **+** and confirm to start a brief. A linked action resumes its existing thread. Opening a thread leaves the action open.
+- **Defer** keeps the work in Athena. An existing linked action keeps its deadline. Typed text stays with the thread.
 - **Done** is the same button as "Send and done": with an empty box it closes the thread (also Alt+X), with text it keeps the message and closes without an answer.
 
 ## What the colours mean
@@ -217,21 +217,15 @@ These two buttons are the only things in the app that file facts into the vault,
 
 ## The outline
 
-The outline on the right, **Brain**, has four slides; scroll sideways (it snaps) or click the switch on top. People, Next and Someday can be switched off in Settings → Layout. The row on top, the GitHub mark with its name and the repo, opens the vault's repo (`brainRepo`) on GitHub.
+**Athena** appears on the right. On smaller screens or when the right bar is hidden, open **Inbox → Athena**. Choose **Refresh** to check the current owner again.
 
-- **Projects**: the **areas** in the order of `Core/Horizons/30,000 ft Goals.md` (a numbered list, `1. [[Area]] — where it should stand`; areas not in it follow alphabetically, and the line at the foot opens that file), each with its active projects below it, most recently dealt with first (your latest message in one of its threads, or the last change to its note). Paused projects (`Status: paused` in the project's note) are folded away under their own line and unfold on hover. An area with no project right now is grey.
-- **Next**: the lines of `Core/Next Actions.md`, asleep, and deferred threads (see "Next actions, Done and Defer").
-- **Someday**: each item newest first, the parked old actions under their own heading; **+** starts a thread on the item: do it now, keep it, or fold it.
-- **People**: everyone in `Core/People/`, in four groups from the `Status:` line in each person's file: **Your move**, **Keep warm**, **Waiting** (hover for what), **Nothing open**. Inside a group, longest since you dealt with them first. **+** starts a thread on the person.
+- **Projects** shows ranked areas starting at zero, then unranked areas. Paused projects unfold at the bottom. Click an area or project to inspect its current work. A dot marks open threads. Use **+** to start a conversation or drag a thread onto a project. You can also start a batch of check-ins at the bottom.
+- **Next** lists actions grouped by area. Click a title to see the action and any deadline.
+- **Waiting** groups open waits by project and lists unassigned waits separately. Click a wait to see who owes what and the follow-up date.
+- **Someday** shows Athena’s idea titles. Use **+** to discuss a wait or idea.
 
-On every slide:
+If Athena is unreachable, check the device connection in Atlas and retry. **Update Brain** remains in the inbox for Mnemo knowledge updates.
 
-- A dot after a name means it has open threads; the project of the open thread is highlighted. A long name runs onto a second line; the full name is in the tooltip.
-- Hover a row for **+**: a new thread on it, with its notes loaded. Click a row to read its note. Drag a thread from the inbox onto a row to file it there.
-- At the foot of Projects: **Start a thread on every** active or paused project, or area (about which project to start there). Each asks once more, and skips what already has an open thread.
-- When the window is too narrow for the outline (and on the phone), or the right bar is switched off in Layout, it is the **Brain** tab in the inbox, with the slides one below the other and the link to GitHub on top. Inbox and Brain sit side by side: swipe sideways (or scroll sideways on a trackpad) and the drawer snaps to the other one; the arrow keys on the tabs do the same. Carrying a thread over the Brain tab slides the drawer there, so it can be dropped on a folder.
-
-The order is the vault's, not the app's: change a `Status:` line or the 30,000 ft list (ask Claude in a thread) and the outline follows.
 
 ## Repos
 

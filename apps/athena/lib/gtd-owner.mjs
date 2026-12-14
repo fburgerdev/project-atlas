@@ -352,7 +352,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     const { nodes, echo } = read();
     return { actions:nodes.filter(n => n.type === 'next-action' && n.state === 'active' && !n.archived).map(n => ({
       ...(echo?.wakes?.[n.id] && {threadId:echo.wakes[n.id]}),
-      id:n.id, text:n.details?.instruction || n.title, show:n.title, project:nodes.find(p => p.id === n.parent)?.title || ''
+      id:n.id, text:n.details?.instruction || n.title, show:n.title, ...(n.details?.due && {due:n.details.due}), project:nodes.find(p => p.id === n.parent)?.title || ''
     })) };
   }
   function act(op, input) {

@@ -55,7 +55,6 @@ import { initHold } from './hold.js';
 import { initPi } from './pi.js';
 import { initWorkFiles } from './workfiles.js';
 import { stats, recount as recountStats } from './stats.js';
-import { initLabels, reloadLabels } from './labels.js';
 import * as nextActions from './nextactions.js';
 import { overview as usageOverview } from './usage.js';
 import { planNow } from './plan.js';
@@ -96,7 +95,7 @@ await datasync.initDataSync(config);
 if (legacyTalosEnabled()) snapshotLegacy();
 store.loadThreads();
 // When the other computer's state comes in later, everything kept in memory is read again.
-datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); reloadLabels(); });
+datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueue(); });
 
 const app = express();
 app.disable('x-powered-by');
@@ -329,7 +328,7 @@ app.use(express.static(path.join(ROOT, 'public'), { extensions: ['html'], setHea
 // `local` says whether the browser runs on the same computer as the app. Opening a file
 // in another program only makes sense there.
 function publicConfig(req) {
-  return { legacyTalos: legacyTalosEnabled(), threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, brainRepo: config.brainRepo, local: isLocal(req) };
+  return { legacyTalos: legacyTalosEnabled(), threadShell: config.threadShell, fake: config.fake, dataDir: DATA_DIR, local: isLocal(req) };
 }
 
 function connections(req) {
@@ -955,7 +954,7 @@ app.post('/api/threads/:id/project', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   const project = String(req.body.project || '');
-  if (project && !projects.isKnownProject(project)) return res.status(400).json({ error: 'That project is not in the vault\'s Projects Index.' });
+  if (project && !projects.isKnownProject(project)) return res.status(400).json({ error: 'That project is no longer available. Refresh Athena and try again.' });
   // Filed under a project with a repo, a thread without one takes the project's.
   const repo = !thread.repo ? repos.repoName(projects.repoOf(project)) : null;
   res.json({ thread: store.updateThread(thread.id, { project, projectGuessed: true, projectSet: true, projectAuto: false, ...(repo ? { repo, repoSet: true } : {}) }) });
@@ -1479,7 +1478,6 @@ gate.onChange(() => store.events.emit('update', updateView()));
 videokit.initVideoKit(config);
 codekit.initCodeKit(config);
 initPi(config);
-initLabels(config);
 brain.onBrainRetried(() => store.events.emit('brain', extraction.extractionStatus()));
 process.on('unhandledRejection', (err) => { log(`unhandled: ${err?.stack || err}`); report('the app itself', String(err?.stack || err)); });
 cards.setMayRun(link.mayRunBackground);
@@ -1504,7 +1502,12 @@ events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => conf
 if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
 // Refresh the Athena projection and reconcile its open questions on the active host.
 if (!gtd.legacyFixture()) {
-  const refreshTree = () => gtd.refresh().then(() => link.mayRunBackground() && nextActions.reconcileEarlierClicks()).catch(e => log('Athena GTD: ' + e.message));
+  let lastRevision;
+  const refreshTree = () => gtd.refresh().then(({revision})=>{
+    if (revision !== lastRevision) store.events.emit('projects',{revision});
+    lastRevision=revision;
+    if (link.mayRunBackground()) return nextActions.reconcileEarlierClicks();
+  }).catch(e => log('Athena GTD: ' + e.message));
   refreshTree();
   setInterval(refreshTree, 60_000).unref();
 }

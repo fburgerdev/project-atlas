@@ -78,9 +78,9 @@ const PARTS = [
   { group: 'Inbox drawer', key: 'opportunities', label: 'Look for opportunities', sel: '.group-foot' },
   { group: 'Inbox drawer', key: 'done-list', label: 'Done', sel: '.group[data-drop="done"]' },
   { group: 'Inbox drawer', key: 'gmail', label: 'Up to when mail is in the brain', sel: '.brain-sub.is-mail' },
-  { group: 'Right bar', key: 'tree', label: 'The right bar (Brain moves into the inbox drawer)', sel: '' },
-  { group: 'Right bar', key: 'tree-people', label: 'People', sel: '.slide-tab[data-part="tree-people"]', redraw: true },
-  { group: 'Right bar', key: 'tree-next', label: 'Next actions, asleep', sel: '[data-part="tree-next"]', redraw: true },
+  { group: 'Right bar', key: 'tree', label: 'The right bar (Athena moves into the inbox drawer)', sel: '' },
+  { group: 'Right bar', key: 'tree-waiting', label: 'Waiting for', sel: '.slide-tab[data-part="tree-waiting"]', redraw: true },
+  { group: 'Right bar', key: 'tree-next', label: 'Next actions', sel: '[data-part="tree-next"]', redraw: true },
   { group: 'Right bar', key: 'tree-someday', label: 'Someday', sel: '.slide-tab[data-part="tree-someday"]', redraw: true },
   { group: 'Right bar', key: 'tree-paused', label: 'Paused projects', sel: '[data-part="tree-paused"]' },
   { group: 'Right bar', key: 'tree-bulk', label: 'A thread on every active / paused / area', sel: '[data-part="tree-bulk"]' },
@@ -726,7 +726,7 @@ function renderFocusPop() {
           const name = focusPick.project;
           setFocus({ scope: 'project', project: name, until: untilOf() }, () => `Focus on ${name}, ${focusUntil()}.`);
         } }, f?.scope === 'project' ? 'Change focus' : 'Focus on it'),
-      ] : [h('span', { class: 'focus-opt-sub' }, 'No projects found in the Projects Index.')])));
+      ] : [h('span', { class: 'focus-opt-sub' }, 'No projects found in Athena.')])));
 }
 function toggleFocusPop(open) {
   const pop = document.getElementById('focus-pop');
@@ -742,16 +742,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !documen
 // It ends by itself: checked every minute, like the event times.
 setInterval(() => { if (S.settings.focus?.on && !focusOn()) { S.settings = { ...S.settings, focus: { on: false, until: 0, scope: 'deep', project: '', members: [] } }; renderFocus(); renderRail(); } }, 60_000);
 
-// Next Actions, asleep: lines of Next Actions.md, and threads deferred until the next
-// brain update writes their line. They sit in Brain (the right bar, or the drawer's Brain
-// tab), just before Someday, since he looks at them only when asking what needs doing
-// (Florian, 23-11-2026). Waking one asks once more, in place: a next action started by
-// accident is a real nuisance.
+// Opening an action starts or resumes its thread. Athena keeps it active.
 let armedWake = '';
 function nextNodes(withHead = false) {
+  if (S.nextError) return [h('p', {class:'tree-note'}, 'Next actions unavailable. Refresh Athena to retry.')];
   const asleep = S.next?.actions || [];
   const deferred = (S.next?.deferred || []).filter((d) => S.threads.get(d.id)?.deferred);
-  for (const t of all()) if (t.deferred && !t.archived && !deferred.some((d) => d.id === t.id)) deferred.push({ id: t.id, title: t.title, project: t.project || '' });
   const n = asleep.length + deferred.length;
   if (!n) return withHead ? [] : [h('p', { class: 'tree-note' }, 'Nothing in Next Actions.')];
   const wake = async (a, button) => {
@@ -767,12 +763,12 @@ function nextNodes(withHead = false) {
     try {
       const out = await api('POST', '/api/next-actions/wake', { id: a.id, project: a.project, text: a.text });
       S.threads.set(out.thread.id, out.thread);
-      S.next = { ...S.next, actions: a.id ? S.next.actions.map(x=>x.id===a.id ? {...x,threadId:out.thread.id} : x) : S.next.actions.filter((x) => x !== a) };
+      S.next = { ...S.next, actions: a.id ? (S.next?.actions || []).map(x=>x.id===a.id ? {...x,threadId:out.thread.id} : x) : (S.next?.actions || []).filter((x) => x !== a) };
       openThread(out.thread.id);
       renderTree();
     } catch (err) { toast(err.message); button.disabled = false; }
   };
-  // Laid out like Someday: one row per line, a click reads Next Actions, + wakes it (asking
+  // A click shows details, + opens the linked thread (asking
   // once more). Grouped under their area, in the order of 30,000 ft with its number, like
   // the Projects slide; lines whose project has no area come last (Florian, 01-12-2026).
   const groups = S.projects?.groups || [];
@@ -788,7 +784,7 @@ function nextNodes(withHead = false) {
     const area = areaOf(a.project);
     const sub = armed ? 'Click again to open' : a.project && a.project !== area?.name ? a.project : !a.project ? 'no project' : '';
     return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { id: `na-${a.text.slice(0, 40)}` } },
-      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\n${a.threadId ? 'Resume the linked thread.' : 'Open a thread with a brief.'}`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
+      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\n${a.threadId ? 'Resume the linked thread.' : 'Open a thread with a brief.'}`, onclick: () => openWork(a.show, ['Next action', a.project, a.due && 'Due ' + a.due, a.text !== a.show && a.text]) },
         h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, a.show), sub ? h('span', { class: 'out-sub' }, sub) : null)),
       h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to open' : a.threadId ? 'Resume this thread' : 'Open a thread with a brief', 'aria-label': a.threadId ? 'Resume this next action' : 'Wake this next action', onclick: (e) => wake(a, e.currentTarget) }, armed ? '→' : a.threadId ? '↗' : '+'));
   };
@@ -801,38 +797,33 @@ function nextNodes(withHead = false) {
   }
   const ordered = [...buckets.values()].sort((x, y) => {
     if (!x.area || !y.area) return x.area ? -1 : y.area ? 1 : 0;
-    const rx = x.area.rank || Infinity, ry = y.area.rank || Infinity;
+    const rx = x.area.rank ?? Infinity, ry = y.area.rank ?? Infinity;
     return rx === ry ? x.area.name.localeCompare(y.area.name) : rx - ry;
   });
   const hereName = S.current ? S.threads.get(S.current)?.project || null : null;
   const block = ({ area, lines }) => h('div', { class: 'area-group', dataset: { part: 'tree-next' } },
     area
-      ? h('div', { class: 'out-list is-flat is-area' }, outlineRow({ name: area.name, project: area.name, isArea: true, rank: area.rank || 0, about: area.rank ? `${area.rank}. ${area.goal || 'no goal line yet'}` : 'Not in the ranking of 30,000 ft Goals.', hereName }))
+      ? h('div', { class: 'out-list is-flat is-area' }, outlineRow({ name: area.name, project: area.name, isArea: true, rank: area.rank, about: area.goal, hereName }))
       : h('div', { class: 'area-none' }, 'No area'),
     h('div', { class: 'out-list' }, ...lines.map(line)));
   return [
     withHead ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' } }, h('span', { class: 'tree-label' }, 'Next actions'), h('span', { class: 'tree-n' }, String(n))) : null,
     ...ordered.map(block),
-    deferred.length ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' }, title: 'Deferred threads. The next brain update writes them into Next Actions and deletes the thread. Reply in one to wake it again.' }, h('span', { class: 'tree-label' }, 'Deferred'), h('span', { class: 'tree-n' }, String(deferred.length))) : null,
+    deferred.length ? h('div', { class: 'tree-head', dataset: { part: 'tree-next' }, title: 'Waiting to sync with Athena.' }, h('span', { class: 'tree-label' }, 'Deferred'), h('span', { class: 'tree-n' }, String(deferred.length))) : null,
     deferred.length ? h('div', { class: 'out-list', dataset: { part: 'tree-next' } }, ...deferred.map((d) => h('div', { class: `out is-grey${d.id === S.current ? ' is-here' : ''}`, dataset: { id: d.id } },
-      h('button', { class: 'out-row', type: 'button', title: `${d.title}\nDeferred: written into Next Actions at the next brain update. Click to open it.`, onclick: () => openThread(d.id) },
+      h('button', { class: 'out-row', type: 'button', title: `${d.title}\nDeferred. Click to open it.`, onclick: () => openThread(d.id) },
         h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, d.title), h('span', { class: 'out-sub' }, d.project || 'deferred')))))) : null,
   ].filter(Boolean);
 }
 
-// The vault on GitHub, from `brainRepo`; nothing when it is not a GitHub repo (a local
-// path, as in the tests).
-function brainRepoUrl() {
-  const m = /github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(String(S.config?.brainRepo || ''));
-  return m ? `https://github.com/${m[1]}/${m[2]}` : '';
+function athenaHeader() {
+  return h('div', { class:'athena-top' },
+    h('span', { class:'athena-title' }, 'Athena'),
+    h('button', { type:'button', class:'btn btn-quiet', title:'Reload the current Athena tree', onclick:loadProjects }, 'Refresh'));
 }
-function brainRepoLink(withName = false) {
-  const url = brainRepoUrl();
-  if (!url) return null;
-  return h('a', { class: `brain-gh${withName ? ' has-name' : ''}`, href: url, target: '_blank', rel: 'noopener', title: `Open the brain on GitHub (${url.replace('https://github.com/', '')})`, 'aria-label': 'Open the brain on GitHub' },
-    svg('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>'),
-    withName ? h('span', { class: 'brain-title' }, 'Brain') : null,
-    withName ? h('span', { class: 'brain-repo' }, url.replace('https://github.com/', '')) : null);
+
+function openWork(title, lines) {
+  openPanel({kind:'athena',title,lines:lines.filter(Boolean),revision:S.projects?.revision});
 }
 
 // Events not open yet are folded under one quiet line; hovering or clicking it unfolds
@@ -904,7 +895,7 @@ const svg = (markup) => { const t = document.createElement('template'); t.innerH
 const MARK = '<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><g transform="translate(50 50) scale(0.8235) translate(-50 -41)"><g fill="none" style="stroke:var(--mark-moon, #c9cde0)" stroke-width="4.129" stroke-linecap="round" stroke-linejoin="round"><path d="M46,20 C38.3,21.3 29,25.3 24,32 C19,38.7 12,55.3 16,60 C20,64.7 38.3,59.7 48,60 C57.7,60.3 68,64.7 74,62 C80,59.3 84.7,50.3 84,44 C83.3,37.7 76.3,28 70,24 C63.7,20 53.7,18.7 46,20"/><path d="M50,42 Q38.4,33.3 24,32"/><path d="M50,42 Q59.4,55.1 74,62"/><path d="M50,42 Q57.3,30 70,24"/></g><circle cx="24" cy="32" r="10.321" style="fill:#f5b75c;stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="46" cy="20" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="70" cy="24" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="84" cy="44" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="74" cy="62" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="48" cy="60" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="16" cy="60" r="6.071" style="fill:var(--mark-moon, #c9cde0);stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/><circle cx="50" cy="42" r="7.043" style="fill:#2fbfb0;stroke:var(--mark-ground, #1b1d2a)" stroke-width="3.643" paint-order="stroke"/></g></svg>';
 
 const wide = window.matchMedia('(min-width: 1100px)');
-const tree = { open: '' }; // the one project or area that is expanded
+const tree = { slide: 'projects' };
 
 const threadsIn = (project) => all().filter((t) => t.kind !== 'card' && (t.project || '') === project);
 
@@ -920,19 +911,22 @@ function pathOf(project) {
 
 // ---------- the outline: every project and area, most recently dealt with first ----------
 //
-// It shows projects, not threads (and below them people and Someday items). A dot marks a project that has open threads; paused
-// projects and areas without a project are grey and at the bottom. Click one to see its
-// threads and what can be done there. Drop a thread on one to file it.
+// It shows projects and their areas. A dot marks a project that has open threads; paused
+// projects and areas without a project are grey and at the bottom. Click a row for its current work. Drop a thread on one to file it.
 
 function outlineRow({ name, sub, project, about, touched, open, grey, isArea, hereName, rank }) {
   return h('div', { class: `out${grey ? ' is-grey' : ''}${hereName === project ? ' is-here' : ''}`, dataset: { drop: 'folder', project } },
     h('button', {
       class: 'out-row', type: 'button',
-      title: `${name}${about ? `\n${about}` : ''}${open ? `\n${open} open ${open === 1 ? 'thread' : 'threads'}` : ''}\nClick to read its note`,
-      onclick: () => openPanel({ kind: 'note', link: project }),
+      title: `${name}${about ? `\n${about}` : ''}${open ? `\n${open} open ${open === 1 ? 'thread' : 'threads'}` : ''}\nShow in Athena`,
+      onclick: () => openWork(name, [
+        isArea ? 'Area' : 'Project', sub, about,
+        ...(S.next?.actions || []).filter(a=>a.project===project).map(a=>'Next · '+a.show),
+        ...(S.projects?.waiting || []).filter(w=>w.project===project).map(w=>'Waiting for · '+w.title),
+      ]),
     },
     // A ranked area carries its place in 30,000 ft as a quiet marker in front.
-    rank ? h('span', { class: 'out-rank', 'aria-label': `Rank ${rank}` }, String(rank)) : null,
+    rank != null ? h('span', { class: 'out-rank', 'aria-label': `Rank ${rank}` }, String(rank)) : null,
     // The dot for open threads sticks to the last word, so a long name never leaves it
     // alone on a line of its own.
     h('span', { class: 'out-name' }, ...(open ? [String(name).replace(/\S+$/, ''), h('span', { class: 'out-last' }, /\S+$/.exec(String(name))?.[0] || '', h('span', { class: 'out-mark', 'aria-label': 'has open threads' }))] : [name]),
@@ -966,12 +960,12 @@ function bulkButton(which, label, count, title) {
 
 function treeNodes() {
   const t = S.projects;
-  if (!t) return [h('p', { class: 'tree-note' }, 'Reading the vault…')];
-  if (t.missing) return [h('p', { class: 'tree-note' }, 'The vault has no Projects Index yet.')];
+  if (!t || t.missing || S.projectsError) return [athenaHeader(), h('p', {class:'tree-note'},
+    S.projectsError ? 'Cannot reach Athena. Check the connection in Atlas and try again.' : t?.missing ? 'No projects in Athena.' : 'Loading…')];
   const hereName = S.current ? (S.threads.get(S.current)?.kind === 'card' ? null : S.threads.get(S.current)?.project || null) : S.pad ? null : S.newProject || null;
   // Counted here, from the threads the page has, so the marks are always current.
   const openIn = (name) => threadsIn(name).filter((x) => x.state !== 'done').length;
-  const dealt = (name, vault) => Math.max(vault || 0, ...threadsIn(name).map((x) => x.lastUserTs || 0));
+  const dealt = (name, touched) => Math.max(touched || 0, ...threadsIn(name).map((x) => x.lastUserTs || 0));
   const byRecent = (a, b) => b.touched - a.touched || a.name.localeCompare(b.name);
   const projects = t.groups.flatMap((g) => g.projects.map((p) => ({ name: p.name, project: p.name, about: p.about, paused: p.paused, touched: dealt(p.name, p.touched), open: openIn(p.name) })));
   const active = projects.filter((p) => !p.paused).sort(byRecent);
@@ -983,14 +977,10 @@ function treeNodes() {
   }));
   const row = (x, grey) => outlineRow({ ...x, grey, hereName });
   const each = 'One thread each, for those without an open thread';
-  // Areas: the ranked ones in the order of 30,000 ft (Core/Horizons), each with its
-  // number; then a quiet divider; then the ones left out of the ranking, alphabetically
-  // and looking the same, since they are outside the ranking, not below it.
-  const rankOf = new Map(t.groups.filter((g) => g.isArea && g.rank).map((g) => [g.name, g]));
-  // An area with no active project under it is grey: a caption with nothing below.
-  const areaRow = (a, bare) => {
-    const r = rankOf.get(a.name);
-    return row({ ...a, rank: r?.rank || 0, about: `${r ? `${r.rank}. ${r.goal || 'no goal line yet'}\n` : 'Not in the ranking of 30,000 ft Goals.\n'}${a.about}` }, bare);
+  const rankOf = new Map(t.groups.filter(g=>g.isArea && g.rank != null).map(g=>[g.name,g]));
+  const areaRow = (a,bare) => {
+    const r=rankOf.get(a.name);
+    return row({...a,rank:r?.rank,about:[r?.goal,a.about].filter(Boolean).join('\n')},bare);
   };
   const rankedAreas = areas.filter((a) => rankOf.has(a.name)).sort((a, b) => rankOf.get(a.name).rank - rankOf.get(b.name).rank);
   const unrankedAreas = areas.filter((a) => !rankOf.has(a.name)).sort((a, b) => a.name.localeCompare(b.name));
@@ -1013,7 +1003,7 @@ function treeNodes() {
     loose.length ? h('div', { class: 'area-group' },
       h('div', { class: 'area-none' }, 'No area'),
       h('div', { class: 'out-list' }, ...loose.map((p) => row(p, false)))) : null,
-    !projects.length && !areas.length ? h('p', { class: 'tree-note' }, 'No projects in the vault.') : null,
+    !projects.length && !areas.length ? h('p', { class: 'tree-note' }, 'No projects in Athena.') : null,
     // Paused means he is waiting on something, so they are folded away and unfold on hover.
     paused.length ? hoverFold(h('div', { class: 'out-folded', dataset: { part: 'tree-paused' } },
       h('div', { class: 'out-folded-head' }, `${paused.length} paused`),
@@ -1026,35 +1016,45 @@ function treeNodes() {
         bulkButton('active', 'active', active.length, `Start a check-in thread on every active project. ${each}.`),
         bulkButton('paused', 'paused', paused.length, `Start a thread on every paused project: has what it waits for happened? ${each}.`),
         bulkButton('areas', 'area', areas.length, `Start a thread per area about which new project to start there. ${each}.`)),
-      h('button', { class: 'tree-sub', type: 'button', title: 'The order of the areas and each area\'s one- to two-year line come from this file. Click to read it.', onclick: () => openPanel({ kind: 'note', link: '30,000 ft Goals' }) },
-        rankedAreas.length ? 'Areas in the order of 30,000 ft Goals' : 'No order in 30,000 ft Goals yet')),
+      rankedAreas.length ? h('span', { class:'tree-sub' }, 'Areas in Athena priority order') : null),
   ].filter(Boolean);
-  const second = peopleNodes(t.people || [], row, dealt);
-  const third = somedayNodes(t.someday || []);
-  return { first, second, third };
+  return {projects:first};
 }
 
-// People, on a slide of their own, in four groups. The group comes from the `Status:`
-// line in each person's file; the order inside a group from when he last dealt with them.
-function peopleNodes(people, row, dealt) {
-  if (!people.length) return [h('p', { class: 'tree-note' }, 'No people in the vault.')];
-  const list = people.map((p) => ({
-    // "Flo (Mensa Revolution)": the name, and underneath it what it says about them.
-    name: p.name.replace(/\s*\(([^)]*)\)\s*$/, ''), sub: /\(([^)]*)\)\s*$/.exec(p.name)?.[1] || '', project: p.name, group: p.group,
-    about: `${p.name}${p.waitsFor ? `\nWaiting for: ${p.waitsFor}` : ''}\n${p.about || ''}`,
-    touched: dealt(p.name, p.contacted), open: threadsIn(p.name).filter((x) => x.state !== 'done').length,
-  }));
-  const oldest = (a, b) => (a.touched || 0) - (b.touched || 0) || a.name.localeCompare(b.name);
-  const group = (key, label, title, grey) => {
-    const rows = list.filter((p) => p.group === key).sort(oldest);
-    return rows.length ? [h('div', { class: 'tree-head', title }, h('span', { class: 'tree-label' }, label), h('span', { class: 'tree-n' }, String(rows.length))), h('div', { class: 'out-list' }, ...rows.map((p) => row(p, grey)))] : [];
-  };
+function waitingNodes(items,withHead=false) {
+  if (!items.length) return withHead ? [] : [h('p',{class:'tree-note'},'Nothing to wait for.')];
+  const groups=new Map();
+  for (const item of items) {
+    const key=item.project ? item.parent : null;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  const group=rows=>[
+    h('div',{class:'tree-head'},h('span',{class:'tree-label'},rows[0].project || 'No project'),
+      h('span',{class:'tree-n'},rows.length)),
+    h('div',{class:'out-list'},rows.map(w=>{
+      const chase=w.chaseBy && 'Follow up '+w.chaseBy;
+      return h('div',{class:'out'},
+        h('button',{class:'out-row',type:'button',title:w.waitingOn || w.title,
+          onclick:()=>openWork(w.title,['Waiting for',w.project,w.person,w.waitingOn !== w.title && w.waitingOn,chase])},
+          h('span',{class:'out-main'},h('span',{class:'out-name is-long'},w.title),
+            h('span',{class:'out-sub'},[w.person,chase].filter(Boolean).join(' · ')))),
+        h('button',{class:'out-plus',type:'button','aria-label':'New thread about '+w.title,
+          onclick:()=>discussWork(w.project,'Waiting for',w.title,w.person,w.waitingOn !== w.title && w.waitingOn,chase)},'+'));
+    }))];
   return [
-    ...group('move', 'Your move', 'You owe them something. Longest owed first.', false),
-    ...group('warm', 'Keep warm', 'A reason to stay in touch, nothing owed. Longest silent first.', false),
-    ...group('waiting', 'Waiting', 'Nothing to do until what they wait for happens. Hover for what.', true),
-    ...group('none', 'Nothing open', 'Nothing open with them. Fold to dormant, or find the next step.', true),
+    ...(withHead ? [h('div',{class:'tree-head'},h('span',{class:'tree-label'},'Waiting for'))] : []),
+    ...[...groups].filter(([key])=>key!=null).flatMap(([,rows])=>group(rows)),
+    ...(groups.has(null) ? group(groups.get(null)) : []),
   ];
+}
+
+function discussWork(project,kind,...details) {
+  openNew(project);
+  if (els.input.value.trim()) return;
+  els.input.value=[kind,...details].filter(Boolean).join(' · ')+'\n\n';
+  els.input.dispatchEvent(new Event('input'));
+  els.input.setSelectionRange(els.input.value.length,els.input.value.length);
 }
 
 // Someday, item by item, newest first; the parked old actions grey at the bottom. + starts
@@ -1062,16 +1062,11 @@ function peopleNodes(people, row, dealt) {
 function somedayNodes(items, withHead = false) {
   if (!items.length) return withHead ? [] : [h('p', { class: 'tree-note' }, 'Nothing in Someday.')];
   const item = (x) => h('div', { class: `out${x.parked ? ' is-grey' : ''}` },
-    h('button', { class: 'out-row', type: 'button', title: `${x.text}\n${x.parked ? 'Parked: an old action, never confirmed.\n' : ''}Click to read Someday`, onclick: () => openPanel({ kind: 'note', link: 'Someday' }) },
-      h('span', { class: `out-name${x.label ? '' : ' is-long'}` }, x.label || x.short),
+    h('button', { class: 'out-row', type: 'button', title: `${x.text}\n${x.parked ? 'Parked: an old action, never confirmed.\n' : ''}Click to view this idea`, onclick: () => openWork(x.short, ['Someday', x.text !== x.short && x.text]) },
+      h('span', { class: 'out-name is-long' }, x.short),
       x.touched ? h('span', { class: 'out-when' }, agoShort(x.touched)) : null),
-    h('button', { class: 'out-plus', type: 'button', title: 'New thread on this: do it now, keep it, or fold it', 'aria-label': 'New thread on this Someday item', onclick: () => {
-      openNew('Someday');
-      els.input.value = `From Someday: "${x.text}"\n\n`;
-      els.input.dispatchEvent(new Event('input'));
-      els.input.setSelectionRange(els.input.value.length, els.input.value.length);
-    } }, '+'));
-  const byNew = (a, b) => b.touched - a.touched;
+    h('button', { class: 'out-plus', type: 'button', title: 'New thread on this: do it now, keep it, or fold it', 'aria-label': 'New thread on this Someday item', onclick: () => discussWork('Someday','Someday',x.text) }, '+'));
+  const byNew = (a, b) => (b.touched || 0) - (a.touched || 0);
   const parked = items.filter((x) => x.parked).sort(byNew);
   return [
     withHead ? h('div', { class: 'tree-head' }, h('span', { class: 'tree-label' }, 'Someday'), h('span', { class: 'tree-n' }, String(items.length))) : null,
@@ -1081,13 +1076,11 @@ function somedayNodes(items, withHead = false) {
   ].filter(Boolean);
 }
 
-// The outline, Brain, is up to four slides side by side: projects under their areas;
-// people; next actions; Someday. Swipe or scroll sideways and it snaps; the words on top
-// jump. All but Projects can be switched off in Settings → Layout.
+// The same Athena outline is a swipeable set of slides or a single drawer.
 const SLIDES = [
   { key: 'projects', label: 'Projects' },
-  { key: 'people', label: 'People', part: 'tree-people' },
   { key: 'next', label: 'Next', title: 'Next actions', part: 'tree-next' },
+  { key: 'waiting', label: 'Waiting', title: 'Waiting for', part: 'tree-waiting' },
   { key: 'someday', label: 'Someday', part: 'tree-someday' },
 ];
 const shownSlides = () => SLIDES.filter((s) => !s.part || arranging || !partHidden(s.part));
@@ -1096,8 +1089,9 @@ function slideNodes() {
   const nodes = treeNodes();
   if (Array.isArray(nodes)) return nodes;
   const slides = shownSlides();
+  const content = { ...nodes, waiting:waitingNodes(S.projects.waiting || []), next:nextNodes(), someday:somedayNodes(S.projects.someday || []) };
   if (!slides.some((s) => s.key === tree.slide)) tree.slide = 'projects';
-  const content = { projects: nodes.first, people: nodes.second, next: nextNodes(), someday: nodes.third };
+
   // A click slides straight there; the slides passed on the way do not light their tab.
   let heading = null;
   const go = (i) => {
@@ -1111,10 +1105,7 @@ function slideNodes() {
       class: `slide-tab${slideIndex() === i ? ' is-on' : ''}`, type: 'button', role: 'tab', title: s.title || null, dataset: s.part ? { part: s.part } : {}, onclick: () => go(i),
     }, s.label)))
     : h('div', { class: 'slide-nav is-single' }, h('span', { class: 'slide-title' }, slides[0].label));
-  // On top: its name, which is the way to the vault on GitHub.
-  // One row across the whole width, starting at the left like the entries below it
-  // (Florian, 01-12-2026: the icon alone at the right looked stuck on).
-  const top = h('div', { class: 'brain-top' }, brainRepoLink(true) || h('span', { class: 'brain-title' }, 'Brain'));
+  const top = athenaHeader();
   const box = h('div', { class: 'slides' }, ...slides.map((s) => h('div', { class: 'slide' }, ...content[s.key])));
   box.addEventListener('scroll', () => {
     if (heading) {
@@ -1129,7 +1120,7 @@ function slideNodes() {
 function markSlide() { els.tree.querySelectorAll('.slide-tab').forEach((b, i) => b.classList.toggle('is-on', i === slideIndex())); }
 
 // The right bar is there on a wide window, unless he switched it off; then the outline
-// is under "Brain" in the inbox drawer, as on a narrower window.
+// is under "Athena" in the inbox drawer, as on a narrower window.
 const treeShown = () => wide.matches && !partHidden('tree');
 
 function renderTree(force = false) {
@@ -1151,12 +1142,10 @@ function renderTree(force = false) {
 function drawerTree() {
   const n = treeNodes();
   if (Array.isArray(n)) return n;
-  const link = brainRepoLink(true);
-  return [...(link ? [h('div', { class: 'brain-top is-drawer' }, link)] : []),
-    ...n.first,
-    ...(partHidden('tree-people') ? [] : n.second),
+  return [athenaHeader(), ...n.projects,
     ...(partHidden('tree-next') ? [] : nextNodes(true)),
-    ...(partHidden('tree-someday') ? [] : somedayNodes(S.projects?.someday || [], true))];
+    ...(partHidden('tree-waiting') ? [] : waitingNodes(S.projects.waiting || [],true)),
+    ...(partHidden('tree-someday') ? [] : somedayNodes(S.projects.someday || [], true))];
 }
 function renderFolders() {
   if (drag?.active) { drag.stale = true; return; }
@@ -1449,13 +1438,18 @@ window.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === dr
 document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefault(); }, { passive: false });
 document.addEventListener('contextmenu', (e) => { if (drag) e.preventDefault(); });
 
+let outlineRequest=0;
 const loadProjects = debounce(async () => {
-  try {
-    [S.projects, S.next] = await Promise.all([api('GET', '/api/projects'), api('GET', '/api/next-actions').catch(() => null)]);
-    renderTree();
-    renderRail();
-    if (S.current && !S.pad) renderHead();
-  } catch { /* the next change brings it */ }
+  const request=++outlineRequest;
+  const [projects,next]=await Promise.allSettled([api('GET','/api/projects'),api('GET','/api/next-actions')]);
+  if (request!==outlineRequest) return;
+  S.projectsError=projects.status==='rejected';
+  S.nextError=next.status==='rejected';
+  S.projects=projects.value;
+  S.next=next.value;
+  renderTree();
+  renderRail();
+  if (S.current && !S.pad) renderHead();
 }, 400);
 
 // Both panes are drawn already: a tab only slides the drawer to its pane.
@@ -2352,8 +2346,7 @@ function renderDoneButton() {
   renderPicks();
 }
 
-// Defer changes a lot (the thread becomes a line in Next Actions.md and is deleted), so
-// it asks once more, in place: the first click only arms it.
+// Defer asks once more before changing the thread and its action.
 function disarmDefer() {
   armedDefer = '';
   clearTimeout(armedDeferTimer);
@@ -2382,7 +2375,8 @@ async function deferThread() {
     els.input.value = '';
     autosize();
     forgetDraft(t.id);
-    toast('Deferred. It sleeps under Next actions in Brain; the next brain update writes it into Next Actions.md.');
+    loadProjects();
+    toast('Deferred. Find it under Next actions in Athena.');
     advance(t.id);
   } catch (err) { toast(err.message); }
 }
@@ -3040,6 +3034,9 @@ async function openPanel(panel) {
   S.panel = panel;
   if (panel.kind === 'artifact') return showArtifact(panel);
   if (panel.kind === 'note') return showNote(panel);
+  if (panel.kind === 'athena') return panelFrame(panel.title,[],h('div',{class:'panel-body'},
+    h('p',{class:'panel-note'},panel.revision == null ? 'Athena' : 'Athena · revision '+panel.revision),
+    panel.lines.map(line=>h('p',{},line))));
   if (panel.kind === 'run') return showRun(panel.run);
   if (panel.kind === 'repo') return showRepo(panel);
   if (panel.kind === 'notes') return panelFrame('Notes during the call', [], notesBox(panel.threadId, { alone: true }));
@@ -3859,7 +3856,7 @@ function fillLayout(body) {
       h('h4', { class: 'layout-head' }, g),
       ...PARTS.filter((p) => p.group === g).map((p) => h('label', { class: 'check layout-row' },
         h('input', { type: 'checkbox', checked: !hidden.has(p.key), onchange: (e) => setPart(p.key, e.target.checked) }), ` ${p.label}`))))),
-    h('p', { class: 'panel-note' }, 'The right bar is only there on a wide window; on a narrower one, and on the phone, the same lists are under Brain in the inbox drawer.'),
+    h('p', { class: 'panel-note' }, 'The right bar is only there on a wide window; on a narrower one, and on the phone, the same lists are under Athena in the inbox drawer.'),
     ...orderFields(), ...replyFields());
 }
 
@@ -5426,7 +5423,7 @@ function listen(source) {
   on('live', onLive);
   on('artifacts', onArtifacts);
   on('brain', setBrain);
-  on('projects', () => loadProjects()); // e.g. the Someday labels are ready
+  on('projects', () => loadProjects());
   on('state', (s) => {
     const previousProvider = S.settings.workspaceProvider;
     const arranged = JSON.stringify([S.settings.order, S.settings.keys, S.settings.replies]);

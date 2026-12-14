@@ -1,15 +1,13 @@
 import * as gtd from './gtd.js';
-// The vault's areas and projects, as the app shows them.
-//
-// The list is read from Core/Projects/Projects Index.md in the app's clone. The app
-// keeps no list of its own, so a project exists here exactly when it exists in the vault.
+// Live outlines use the selected Athena owner. Markdown parsing below
+// supports the standalone offline fixture and historical project context.
+import {areaRanks as treeRanks} from '../../athena/lib/gtd-review.mjs';
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as brain from './brain.js';
 import * as store from './store.js';
-import { labelOf, labelMissing } from './labels.js';
 
 const INDEX_REL = 'Projects/Projects Index.md';
 const indexFile = () => brain.readVaultFile(brain.corePath(INDEX_REL));
@@ -78,8 +76,9 @@ function noteChanged(name) {
 // whether it has open threads, and when Florian last dealt with it (his latest message
 // in one of its threads, or the last change to its note in the vault).
 export function projectTree() {
-  const file = gtd.legacyFixture() && indexFile();
-  if (gtd.legacyFixture() && !file) return { groups: [], missing: true };
+  const legacy = gtd.legacyFixture();
+  const file = legacy && indexFile();
+  if (legacy && !file) return { groups: [], missing: true };
   try { followRenames(); } catch { /* the outline shows what it can */ }
   const groups = file ? withAreaFiles(parseIndex(fs.readFileSync(file.full, 'utf8'))) : gtd.groups();
   const threads = store.listThreads().filter((t) => t.project && t.kind !== 'card');
@@ -87,29 +86,44 @@ export function projectTree() {
     const mine = threads.filter((t) => t.project === name);
     return {
       open: mine.filter((t) => t.state !== 'done').length,
-      touched: Math.max(noteChanged(name), mine.reduce((max, t) => Math.max(max, t.lastUserTs || 0), 0)),
+      touched: Math.max(legacy ? noteChanged(name) : 0, mine.reduce((max, t) => Math.max(max, t.lastUserTs || 0), 0)),
     };
   };
   for (const g of groups) {
     if (g.isArea) Object.assign(g, stats(g.name));
     for (const p of g.projects) {
-      const status = p.status || statusOf(p.name);
+      const status = p.status || (legacy ? statusOf(p.name) : 'active');
       Object.assign(p, stats(p.name), { status, paused: status === 'paused' || status === 'blocked' });
     }
     if (g.isArea) g.touched = Math.max(g.touched, ...g.projects.map((p) => p.touched));
   }
-  // 30,000 ft: the order of the areas, and what each should have reached in a year or two.
-  // A name in the list that matches no area is passed over; the ranks of the others are
-  // counted without it, so the numbers shown have no gap.
-  const ranks = areaRanks();
-  const byLower = new Map([...ranks].map(([name, r]) => [name.toLowerCase(), r]));
-  const ranked = groups.filter((g) => g.isArea && byLower.has(g.name.toLowerCase())).sort((a, b) => byLower.get(a.name.toLowerCase()).rank - byLower.get(b.name.toLowerCase()).rank);
-  for (const g of groups) if (g.isArea) { g.rank = 0; g.goal = ''; }
-  ranked.forEach((g, i) => { g.rank = i + 1; g.goal = byLower.get(g.name.toLowerCase()).goal; });
-  // Someday, each line with its short label (made in the background the first time).
-  const someday = somedayList();
-  labelMissing(someday.map((x) => x.text));
-  return { groups, people: peopleList(), someday: someday.map((x) => ({ ...x, label: labelOf(x.text) })) };
+  if (legacy) {
+    const ranks=areaRanks();
+    for (const group of groups) if (group.isArea) Object.assign(group,ranks.get(group.name));
+    return {groups, people:peopleList(), someday:somedayList(), waiting:[]};
+  }
+
+  const {revision,nodes}=gtd.snapshot();
+  const ranks=treeRanks(nodes);
+  const goals=areaRanks();
+  const parents=new Map();
+  for (const group of groups) {
+    if (group.isArea) {
+      const goal=goals.get(group.name);
+      group.rank=ranks.get(group.id) ?? (goal && goal.rank-1);
+      group.goal=goal?.goal;
+      parents.set(group.id,group.name);
+    }
+    for (const p of group.projects) parents.set(p.id,p.name);
+  }
+  const waiting=nodes.filter(n=>n.type==='waiting-for' && n.state==='waiting' && !n.archived)
+    .map(({id,title,parent,details:d={}})=>({
+      id,title,parent,project:parents.get(parent) || '',
+      person:d.person || d.fields?.person,
+      waitingOn:d.waitingOn || d.fields?.['waiting on'] || d.trigger || d.fields?.trigger,
+      chaseBy:d.chaseBy,
+    }));
+  return {revision,groups,waiting,someday:somedayList()};
 }
 
 // Every note in Core/Areas is an area, whether or not the Projects Index has a heading
@@ -166,7 +180,7 @@ export function peopleList() {
 
 let somedayCache = { head: null, list: [] };
 export function somedayList() {
-  if (!gtd.legacyFixture()) return gtd.snapshot().nodes.filter(n => !n.archived && (n.type === 'someday' || n.state === 'someday')).map(n => ({ text: n.title, short: n.title, parked: false, touched: 0 }));
+  if (!gtd.legacyFixture()) return gtd.snapshot().nodes.filter(n => !n.archived && (n.state === 'someday' || n.type === 'someday' && n.state !== 'done')).map(n => ({ id:n.id, text:n.title, short:n.title }));
   const head = brain.brainStatus().head;
   if (somedayCache.head === head && head) return somedayCache.list;
   const SOMEDAY = brain.corePath('Someday.md');

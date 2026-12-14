@@ -140,6 +140,8 @@ Verify [restart, outage, lost response, grant change and discussion behavior](..
 
 The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the time, mood line, learned profile and waiting items. Focus filters the list and dragging a thread can fix its position. The ranking prompt does not directly receive free time from Chronos or the goal hierarchy from Athena. The intended experience needs those signals as well as a way for my current instruction to take precedence.
 
+The [Athena outline in personal Hestia](../../apps/hestia/docs/manual.md#the-outline) reads the [current tree](../../apps/hestia/server/projects.js) and [next actions](../../apps/hestia/server/nextactions.js) through the selected owner. Desktop and drawer show the same projects, actions, waits and ideas. The outline can refresh independently of Mnemo. An owner outage displays a retry instead of a misleading empty list. [Projection tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover rank zero, linked and independent waits and exclusion of completed work.
+
 [Proposal cards](../../apps/hestia/server/cards.js) use Athena’s active next actions as input. Accepting a proposal starts work in a thread. [Calendar preparation](../../apps/hestia/server/events.js) currently follows a separate automatic path. Recording a task in Athena and authorizing Hestia to perform it are distinct decisions.
 
 ### Set work aside and return to it
