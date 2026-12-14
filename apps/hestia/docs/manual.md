@@ -310,6 +310,8 @@ From 00:00 to 08:00 Claude is away. The app stays open: you can read everything,
 
 **Start 25 minutes** opens the inbox for a work session. The timer stays in sync across devices and reloads. When time is up, start a five-minute break, or an hour after every fourth session. The break screen counts down and waits for you to start the next session. Stopping a round returns you to the start screen and resets the count. Sleep hours end the round and leave the inbox accessible until morning.
 
+If you press **Start 25 minutes** while Hestia is restarting, leave the tab open. Hestia keeps your click for up to two and a half minutes and checks the shared timer before trying again. If the start button returns, press it again.
+
 ## The laptop and the Pi
 
 The laptop does the work and is where the app is installed from (`http://localhost:4317`), so it opens whether or not the Pi is on. With the Pi's address as `remote` in the laptop's `config.json`, the app has **Hand over to the Pi** (for when the laptop sleeps; it waits for Claude to finish and then says when it is safe to suspend) and **Take back**. In between, both sides sync through the data repo every two minutes. Setup and the odd cases: [laptop.md](laptop.md).

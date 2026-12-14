@@ -8,6 +8,7 @@ import { clarificationCard } from '/clarification.js';
 import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { createPomodoroChime } from '/pomodoro-chime.js';
 import { parseMail, serializeMail } from '/mail.js';
+import { watchEvents } from '/live-connection.js';
 import { browserLinks } from '/browser-links.js';
 
 const $ = (id) => document.getElementById(id);
@@ -307,17 +308,17 @@ let flushNotes = () => {};
 // update. Said in plain words (the browser's own are "Failed to fetch"), and not at all
 // while the pill at the top already says the app is away.
 const AWAY = 'The app is not answering right now; it is probably restarting. Nothing is lost: try again in a moment.';
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   let res;
   try {
     res = await fetch(path, {
-      method,
+      method, signal,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch { throw new Error(AWAY); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `The app answered with an error (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `The app answered with an error (${res.status}).`), { status: res.status });
   return data;
 }
 
@@ -4238,7 +4239,42 @@ function pomoStage(p = pomoNow(), now = Date.now()) {
   if (p.phase === 'break') return now < p.until ? 'break' : 'over';
   return 'off';
 }
+// Keep one Start click through a restart. A lost reply may mean the timer is
+// already running, so only retry after reading the shared timer on reconnect.
+let pendingStart = null;
+function sendStart() {
+  const request = pendingStart;
+  if (request.sending) return request.sending;
+  request.sending = api('PUT', '/api/settings', { pomodoro: 'start' }, AbortSignal.timeout(10_000))
+    .then((settings) => {
+      if (request !== pendingStart) return; // a newer timer arrived on the event stream
+      if (!settings?.pomodoro) throw new Error(AWAY);
+      S.settings.pomodoro = settings.pomodoro;
+      pendingStart = null;
+    })
+    .catch((err) => {
+      if (request !== pendingStart) return;
+      if (err.message === AWAY || [502, 503, 504].includes(err.status)) {
+        request.sending = null;
+        reconnect();
+      } else {
+        pendingStart = null;
+        toast(err.message);
+      }
+    })
+    .finally(checkPomodoro);
+  return request.sending;
+}
+
 async function pomodoro(action) {
+  if (action === 'start') {
+    if (pendingStart) return;
+    const { phase, until } = pomoNow();
+    pendingStart = { phase, until, expires: Date.now() + CONN_STUCK_UPDATE_MS };
+    checkPomodoro();
+    if (pendingStart && !conn.lostAt && S.settings.pomodoro) await sendStart();
+    return;
+  }
   try {
     S.settings = { ...S.settings, ...(await api('PUT', '/api/settings', { pomodoro: action })) };
   } catch (err) { toast(err.message); }
@@ -4288,6 +4324,8 @@ document.addEventListener('keydown', pomoAudioOn, { capture: true });
 function checkPomodoro() {
   const p = pomoNow();
   const night = Boolean(sleepWindow());
+  if (pendingStart && (night || Date.now() >= pendingStart.expires ||
+      p.phase !== pendingStart.phase || p.until !== pendingStart.until)) pendingStart = null;
   const stage = sleepEndsRound(p, S.settings?.sleep) ? 'off' : pomoStage(p);
   document.getElementById('pomodoro').disabled = night;
   renderPomoButton(stage, p);
@@ -4301,16 +4339,18 @@ function checkPomodoro() {
     pomoKey = '';
     return;
   }
-  const key = `${stage}:${p.until}`;
+  const key = `${stage}:${p.until}:${Boolean(pendingStart)}`;
   if (key !== pomoKey) {
     pomoKey = key;
     const done = p.count + 1; // the one just finished, while due
     const long = done % POMO_EVERY === 0;
+    const start = () => h('button', { class: 'btn pomo-go', type: 'button', disabled: !!pendingStart, onclick: () => pomodoro('start') },
+      pendingStart ? 'Starting when connected…' : 'Start 25 minutes');
     const stop = h('button', { class: 'btn btn-quiet sleep-pass', type: 'button', onclick: () => pomodoro('stop') }, 'Stop pomodoros');
     pomoLeft = null;
     let body;
     if (stage === 'off') {
-      body = [h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
+      body = [start()];
     } else if (stage === 'due') {
       body = [h('h1', { class: 'sleep-title' }, `Pomodoro ${((done - 1) % POMO_EVERY) + 1} done.`),
         h('p', { class: 'sleep-text' }, long ? `That was the fourth. Take an hour: everything here keeps.` : `Five minutes away from the screen. ${POMO_EVERY - (done % POMO_EVERY)} to go until the long break.`),
@@ -4323,7 +4363,7 @@ function checkPomodoro() {
       const next = (p.count % POMO_EVERY) + 1;
       body = [h('h1', { class: 'sleep-title' }, 'Break over.'),
         h('p', { class: 'sleep-text' }, `Pomodoro ${next} of ${POMO_EVERY} is next: 25 minutes.`),
-        h('button', { class: 'btn pomo-go', type: 'button', onclick: () => pomodoro('start') }, 'Start 25 minutes')];
+        start()];
     }
     pomoScreen.replaceChildren(h('div', { class: 'sleep-inner' }, h('div', { class: 'pomo-mark', 'aria-hidden': 'true' }), ...body));
   }
@@ -5324,7 +5364,7 @@ function renderConn() {
 }
 
 function connLost() {
-  if (conn.lostAt) return; // the browser reports every failed retry
+  if (conn.lostAt) return; // keep the time of the first failed attempt
   conn.lostAt = Date.now();
   conn.updating = expectsUpdate();
   clearInterval(conn.timer);
@@ -5338,8 +5378,7 @@ function connBack() {
   renderConn();
 }
 
-function connect() {
-  const source = new EventSource('/api/events');
+function listen(source) {
   const on = (name, fn) => source.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   on('thread', onThread);
   on('thread-deleted', onThreadDeleted);
@@ -5362,19 +5401,30 @@ function connect() {
   on('connections', () => { if (els.settings.open && S.settingsTab === 'connections') openSettings('connections'); });
   // The event itself says "applying" a moment before the restart; the fetch may not get through.
   on('update', (u) => { updateNow = { ...updateNow, ...u }; renderUpdate(); checkUpdate(); });
-  // The page listens first and reads the state second, so nothing that happens in
-  // between is missed. After a lost connection it reads the state again.
+}
+
+let reconnect;
+function connect() {
   let started = false;
-  source.onerror = () => { connLost(); checkStatus(); };
-  source.onopen = async () => {
+  let pageCommit;
+  reconnect = watchEvents({
+    listen,
+    lost() { connLost(); checkStatus(); },
+    async refresh(signal) {
+      await load(signal);
+      if (signal.aborted) return;
+      pageCommit ||= S.connections?.app?.commit;
+      // Resolve a click from the old page before reloading into the new build.
+      if (pendingStart) await sendStart();
+    },
+    ready,
+  });
+
+  function ready() {
     connBack();
-    const before = S.connections?.app?.commit;
-    try {
-      await load();
-    } catch { return; }
     // The app updated itself and restarted: take the new version of the page too, and say
     // so once it is loaded.
-    if (before && S.connections?.app?.commit && S.connections.app.commit !== before) {
+    if (pageCommit && S.connections?.app?.commit && S.connections.app.commit !== pageCommit) {
       try { sessionStorage.setItem('app-updated', S.connections.app.subject || ''); } catch { /* no toast then */ }
       location.reload();
       return;
@@ -5404,11 +5454,12 @@ function connect() {
       else openNew();
     }
     if (started) loadProjects();
-  };
+  }
 }
 
-async function load() {
-  const state = await api('GET', '/api/state');
+async function load(signal) {
+  const state = await api('GET', '/api/state', undefined, signal);
+  if (signal.aborted) return;
   S.threads = new Map(state.threads.map((t) => [t.id, t]));
   S.config = state.config;
   S.connections = state.connections;
