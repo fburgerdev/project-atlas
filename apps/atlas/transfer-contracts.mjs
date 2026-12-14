@@ -8,11 +8,11 @@ const contracts = new Map([
   ['lyra', { lifecycle:'lyra-ipc-v1', dataEnv:'MUSIC_DATA', entry:'server/index.js', publication:true }],
   ['agora', { dataEnv:'AGORA_DATA', loginEnv:'AGORA_OWNER_LOGIN' }],
   ['chronos', { dataEnv:'CHRONOS_DATA', localFiles:/^calendar-before-outbound\.json$/, files:/^(calendar|entries|calendar-sync|calendar-transfer|consumer)\.json$/ }],
-  ['deadalus', { loginEnv:'DAEDALUS_OWNER_LOGIN', files:/^((consumer|echo-publication|threads)\.json|Artifacts\/(?:[^/]+\/)*[^/]+\.md)$/,
+  ['deadalus', { loginEnv:'DAEDALUS_OWNER_LOGIN', files:/^((consumer|echo-publication|threads|decisions)\.json|Artifacts\/(?:[^/]+\/)*[^/]+\.md)$/,
     directories:/^Artifacts(?:\/[^/]+)*$/,
     // Daedalus seeds its folder from the entire brain Artifacts directory,
     // but reads and publishes only visible Markdown. Keep attachments local.
-    localFiles:/^(?:\.DS_Store|Thumbs\.db|desktop\.ini|(?:consumer|echo-publication|threads)\.json\.tmp|Artifacts\/(?:.*\/)?(?:\.[^/]+|(?![^/]*\.md$)[^/]+))$/,
+    localFiles:/^(?:\.DS_Store|Thumbs\.db|desktop\.ini|(?:consumer|echo-publication|threads|decisions)\.json\.tmp|Artifacts\/(?:.*\/)?(?:\.[^/]+|(?![^/]*\.md$)[^/]+))$/,
     localDirectories:/^(?:Artifacts\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|Artifacts\/(?:.*\/)?\.(?:obsidian|trash|idea|vscode))$/,
     note:'Markdown and thread feedback move. Attachments and editor settings stay on each device.' }],
   ['dio', {}],

@@ -72,12 +72,14 @@ export async function wake({ id, project, text }) {
     const pending = readPending();
     let intent = pending[line.id];
     if (!intent) {
-      intent = { threadId: store.newId(), line };
+      const linked = line.threadId && store.getThread(line.threadId);
+      if (linked && (linked.nextAction?.id !== line.id || !actionThread(linked))) throw new Error('Action link changed. Refresh first.');
+      intent = { threadId: linked?.id || store.newId(), line };
       pending[line.id] = intent;
       writePending(pending);
     }
     threadId = intent.threadId;
-    try { await gtd.act('wake', { id: line.id, threadId }); }
+    try { await gtd.act('wake', { id: line.id, threadId, previousThreadId:intent.line.threadId }); }
     catch (error) {
       if (error.status === 409) {
         const remaining = readPending();
@@ -86,7 +88,10 @@ export async function wake({ id, project, text }) {
       }
       throw error;
     }
-    if (store.getThread(threadId)?.messageCount) {
+    const existing = store.getThread(threadId);
+    if (existing?.messageCount) {
+      if (existing.state === 'done' || existing.archived || existing.deferred)
+        store.updateThread(threadId,{state:'ready',archived:false,deferred:false,doneAt:null,queuedAt:Date.now()});
       const remaining = readPending();
       delete remaining[line.id];
       writePending(remaining);
@@ -94,7 +99,7 @@ export async function wake({ id, project, text }) {
     }
   }
   const thread = store.getThread(threadId) || store.createThread({ id: threadId, title: line.show.slice(0, 100), kind: 'next-action', project: line.id || isKnownProject(line.project) ? line.project : '' });
-  store.updateThread(thread.id, { nextAction: { id: line.id, text: line.text, project: line.project, wokenAt: Date.now(), removed: Boolean(line.id) }, projectGuessed: true });
+  store.updateThread(thread.id, { nextAction: { id: line.id, text: line.text, project: line.project, wokenAt: Date.now(), removed: Boolean(line.id), linked: Boolean(line.id) }, projectGuessed: true });
   runner.sendMessage(thread.id, readPrompt('next-action.md', { text: line.show, project: line.project || 'no project' }), { auto: true });
   if (line.id) {
     const remaining = readPending();
@@ -112,7 +117,7 @@ export async function defer(threadId, note = '') {
   if (thread.deferred) return thread;
   if (!gtd.legacyFixture()) {
     const operationId = 'defer-' + (thread.deferredAt || thread.createdAt);
-    await gtd.act('defer', { threadId, operationId, project: thread.project || '', text: note.trim() || thread.title });
+    await gtd.act('defer', { threadId, operationId, ...(thread.nextAction?.linked && {id:thread.nextAction.id}), project: thread.project || '', text: note.trim() || thread.title });
     if (store.getThread(threadId)?.deferred) return store.getThread(threadId);
   }
   if (note.trim()) store.appendMessage(threadId, { role: 'user', text: note.trim(), unanswered: true });
@@ -134,12 +139,12 @@ export function reconcileEarlierClicks() {
         const matches = actions.filter(a => (original.has(a.id) || a.text === t.nextAction.text) && a.project === t.nextAction.project);
         if (matches.length > 1) continue;
         if (matches.length) await gtd.act('wake', { id: matches[0].id, threadId: t.id });
-        store.updateThread(t.id, { nextAction: { ...t.nextAction, id: matches[0]?.id, removed: true } });
+        store.updateThread(t.id, { nextAction: { ...t.nextAction, id: matches[0]?.id, linked: Boolean(matches.length), removed: true } });
       }
       if (t.deferred && !t.archived && !t.athenaFiled) {
         const last = store.readMessages(t.id).at(-1);
         const text = last?.role === 'user' && last.unanswered ? last.text : t.title;
-        await gtd.act('defer', { threadId:t.id, operationId:'legacy-' + t.deferredAt, project:t.project || '', text });
+        await gtd.act('defer', { threadId:t.id, operationId:'legacy-' + t.deferredAt, ...(t.nextAction?.linked && {id:t.nextAction.id}), project:t.project || '', text });
         store.updateThread(t.id, { athenaFiled:true });
       }
     }

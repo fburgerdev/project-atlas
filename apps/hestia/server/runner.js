@@ -1306,6 +1306,7 @@ async function runTurn(threadId, prompt) {
     // the thread's text. ChatGPT when he sent it with a ChatGPT button (Florian's yes,
     // 01-12-2026), or when Auto picks a ChatGPT tier.
     const review = !filing && isReview(thread);
+    const questionRevision=thread.clarificationRevision || 0;
     if (review) base.mcpServers = { ...base.mcpServers, review:reviewServer(thread, config, prompt, abort.signal) };
     const ask = filing ? `${FILING_PROMPT}\n\n${prompt}` :
       (review ? reviewContext(thread) : await suggestionContext(thread)) + prompt;
@@ -1368,6 +1369,11 @@ async function runTurn(threadId, prompt) {
       message.error = result.error;
       // The app tries again by itself (retry.js): the page shows the error as a note, not as an alarm.
       if (!result.aborted && retry.turnPlan({ auto: store.getThread(threadId)?.auto, error: result.error, didWork: run.didWork, opts: config.autoRetry })?.kind === 'retry') message.retried = true;
+    }
+    if (review && thread.kind==='clarification' && !thread.card.answer && !thread.withdrawn &&
+        !limited && !message.error && !message.stopped && thread.reviewRevision===questionRevision &&
+        (thread.clarificationRevision || 0)===questionRevision) {
+      message.reviewFor={revision:questionRevision,question:thread.card.question};
     }
     if (parts.length || message.error || message.stopped) store.appendMessage(threadId, message);
     if (missingFiles.length && !result.error && !result.aborted) {

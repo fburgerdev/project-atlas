@@ -1,5 +1,8 @@
+import {mailIdentity} from '../../hermes/lib/feed.mjs';
 import { createHash } from 'node:crypto';
-import { codex, containsCode, createEvidence } from './evidence.mjs';
+import { reviewJSON } from '../../model-provider.mjs';
+import { workMail, assessRequest, recordRequest } from './mail-request.mjs';
+import { containsCode, createEvidence, originals } from './evidence.mjs';
 import { hermesHeaders } from './hermes-headers.mjs';
 import { editTree } from './tree.mjs';
 import { replyContextFor } from '../../hermes/lib/classify.mjs';
@@ -15,6 +18,16 @@ function personRow(node, nodes) {
   const person = d.person || d.fields?.person, waitingOn = d.waitingOn || d.fields?.['waiting on'];
   if (person && waitingOn) return { id:node.id, person, waitingOn, line:d.line,
     section:d.section || nodes.find(n => n.id === node.parent)?.title };
+}
+
+// A late answer must never close a replacement commitment with the same ID.
+function waitVersion(tree,node) {
+  return hash(personRow(node,tree.nodes),node.title,node.parent,tree.waitReopenedAt?.[node.id]);
+}
+
+export function currentWait(tree,question) {
+  const node=tree.nodes.find(n=>n.id===question.rowId && n.state==='waiting');
+  return Boolean(node && (!question.waitVersion || question.waitVersion===waitVersion(tree,node)));
 }
 
 // Echo publishes the hashed conversation and message identity, not the
@@ -44,8 +57,7 @@ export function reviewedDelivery(tree,record,nodes) {
     e.record?.direction==='incoming' && e.reviewed?.[key]===scope);
 }
 
-export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex, now = Date.now, stop }) {
-  const evidence = createEvidence({endpoint,fetcher,model});
+export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = reviewJSON, now = Date.now, stop }) {
   const read = () => trees.read('gtd');
   const save = fn => trees.transaction('gtd',fn);
   async function request(route, result) {
@@ -76,8 +88,10 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
     if (item.category === 'code' || item.sent || item.fromMe || item.direction === 'outgoing') return;
     const source = providerOf(item);
     const personal = source === 'whatsapp' && replyContextFor(item) !== 'professional';
+    const mail = workMail(item,source);
+    const identity = mail && mailIdentity(item,source);
     const version = hash(item.conversationId,item.messageIds,item.category,item.subject,item.summary,item.attachments,item.files,
-      ...(source === 'whatsapp' && !personal ? ['professional'] : []));
+      ...(mail || (source === 'whatsapp' && !personal) ? ['professional'] : []));
     const key = hash(source,item.account,item.mailbox,item.id,version);
     while (true) {
       stop?.throwIfAborted();
@@ -88,7 +102,11 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
         row && snapshot.hermes.observed[hash(row)] < item.date);
       const observed = source === 'whatsapp' && new Map(rows.map(row=>[row.id,snapshot.hermes.observed[hash(row)]]));
       const reviewed = {};
-      const assessments = await evidence.assessMessage({item,rows,observed,
+      const evaluate = mail && !snapshot.hermes.requests?.[identity];
+      const messages = (evaluate || rows.length) && await originals(item,fetcher,endpoint);
+      const reader = createEvidence({endpoint,fetcher,model,source:()=>messages});
+      const task = evaluate && await assessRequest(item,messages,model,snapshot.definition.instructions);
+      const assessments = await reader.assessMessage({item,rows,observed,guide:snapshot.definition.instructions,
         reviewed:personal ? (messages,batch)=>{
           // A burst may include older messages ineligible for some rows.
           // Only a complete checked batch can cover a later Echo review.
@@ -102,31 +120,38 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
           }
         } : undefined});
       const decisions = personal ? assessments.filter(d => d.outcome === 'fulfilled') : assessments;
+      // Re-read under the current grant after a potentially long assessment.
+      // No checkpoint or mutation if the original disappeared or changed.
+      if (messages && hash(messages)!==hash(await originals(item,fetcher,endpoint)))
+        throw Error('Original message changed during assessment');
       const record = {source,id:item.id,version,account:item.account,mailbox:item.mailbox,
         direction:'incoming',conversationId:item.conversationId,messageIds:item.messageIds};
       if (save((tree,definition) => {
-        if (tree.revision !== snapshot.revision) return;
+        if (tree.revision !== snapshot.revision || definition.instructions !== snapshot.definition.instructions) return;
         const affected = [];
         for (const [qid,q] of Object.entries(tree.echo.requests)) {
-          if (q.record?.direction === 'incoming' && q.record.source === source && q.record.account === item.account &&
+          if (!q.mailRequest && q.record?.direction === 'incoming' && q.record.source === source && q.record.account === item.account &&
               q.record.mailbox === item.mailbox && q.record.id === item.id) delete tree.echo.requests[qid];
         }
         for (const decision of decisions) {
           const id = decision.rowId;
           if (decision.outcome === 'fulfilled') {
             editTree(tree.nodes,definition,{op:'transition',id,state:'resolved'});
+            if (identity) tree.nodes.find(n=>n.id===id).details.mailDelivery=identity;
             affected.push(id);
             for (const [qid,q] of Object.entries(tree.echo.requests)) if (q.rowId === id) delete tree.echo.requests[qid];
           } else if (decision.outcome === 'clarify') {
             const qid = hash(key,id);
             tree.echo.requests[qid] = {...rows.find(row=>row.id===id),id:qid,rowId:id,
+              waitVersion:waitVersion(snapshot,snapshot.nodes.find(n=>n.id===id)),
               question:decision.question,reason:decision.reason,source,sourceId:item.id,record,
               commands:[{op:'transition',id,state:'resolved'}]};
           }
         }
+        if (evaluate) recordRequest(tree,definition,task,identity,item,record,affected);
         tree.echo.evidence[key] = {...record,record,affected,...(Object.keys(reviewed).length && {reviewed}),
-          outcome:affected.length?'apply':decisions.some(d=>d.outcome==='clarify')?'clarify':'keep',
-          reason:decisions.map(d=>d.reason).join(' ') || 'No eligible person wait'};
+          outcome:affected.length?'apply':task?.clarify || decisions.some(d=>d.outcome==='clarify')?'clarify':'keep',
+          reason:[task?.reason,...decisions.map(d=>d.reason)].filter(Boolean).join(' ') || (evaluate?'No new request':'No eligible person wait')};
         return {};
       })) return;
     }
@@ -201,7 +226,7 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
       await request('/api/mail/waiting/'+event.id+'/done'+scope,receipt.result);
     }
   }
-  return async function poll() {
+  async function poll() {
     stop?.throwIfAborted();
     observe();
     const state = read().hermes, since = state.since ?? 0;
@@ -257,5 +282,6 @@ export function hermesWaiting({ trees, endpoint, fetcher = fetch, model = codex,
     });
     if (state.since === null) await outgoing(account);
     return {gmailAllowed:batch.gmailRead?.allowed};
-  };
+  }
+  return poll;
 }

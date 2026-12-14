@@ -25,3 +25,34 @@ export async function collectVersions(root,artifact,feedback) {
     lines.join('\n'),'## Feedback',...feedback];
   await atomicText(root,target+'Context.md',text.join('\n\n')+'\n');
 }
+
+// A later click revises the same proposal. Keep examples independently of
+// the mutable conversation and never infer approval from a missing response.
+export function decisionExample(record) {
+  if (record.source!=='hestia' || record.kind!=='turn' || !record.threadId || !record.id) return;
+  const {threadId,ts,decision,confirmation,replyTo}=record;
+  if (record.author==='system' && record.automated && decision && Number.isSafeInteger(decision.revision) &&
+      ['unanswered','answered','superseded'].includes(decision.status) && decision.question && record.text) {
+    return {key:key(record.id),threadId,ts,topic:'Athena',question:decision.question,
+      advice:record.text,answer:decision.answer,status:decision.status,result:decision.result};
+  }
+  if (record.author==='user' && !record.automated && confirmation?.line && replyTo?.author==='assistant' &&
+      replyTo.id && replyTo.text && ['', 'yes','no'].includes(confirmation.answer)) {
+    const {group,line,answer}=confirmation;
+    return {key:key(JSON.stringify([threadId,replyTo.id,group,line])),threadId,ts,topic:'Hestia',question:line,
+      advice:replyTo.text,answer,status:answer?'answered':'withdrawn'};
+  }
+}
+
+export async function collectDecision(root,examples,record) {
+  const example=decisionExample(record);
+  if (!example || examples[example.key]?.ts>example.ts) return;
+  const first=examples[example.key];
+  const date=berlin.format(example.ts);
+  const target=first?.target || 'Decisions/'+date+' '+example.key+'.md';
+  if(!/^Decisions\/\d{4}-\d{2}-\d{2} [0-9a-f]{64}\.md$/.test(target)) throw Error('Invalid decision path');
+  const body=['# '+example.topic+' decision',example.question,'## Recommendation shown',example.advice,
+    '## Response',example.status,example.answer,example.result && 'Athena result · '+example.result].filter(Boolean).join('\n\n');
+  await atomicText(root,target,body+'\n');
+  examples[example.key]={target,ts:example.ts,status:example.status,topic:example.topic,result:example.result};
+}

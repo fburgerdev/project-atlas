@@ -116,3 +116,15 @@ test('thematic projection links exact GTD notes both ways and preserves links fr
   assert.match(await f.read('Knowledge/Source.md'),/Trees\/GTD\/0\.%20Office\/Trial.md/);
   assert.match(await f.read('Productivity/Office/Trial/Overview.md'),/Knowledge\/Trees\/GTD\/0\.%20Office\/Trial.md/);
 });
+
+test('Athena outcome enriches advice without placing it in the human input index',async t=>{
+  const f=await fixture(t);
+  await f.write('Core/Topic.md','# Topic');
+  const record={threadId:'t',id:'hestia:t:advice-0',source:'hestia',kind:'turn',author:'system',automated:true,
+    ts:50,text:'Keep waiting.',decision:{revision:0,question:'Wait?',status:'answered',answer:'keep'}};
+  await f.render({records:[record],ownerRecords:[{source:'athena',author:'system',kind:'review-result',id:'hestia:t:answer',outcome:'keep'}]});
+  const [name]=await fs.readdir(path.join(f.outputDir,'Echo/records'));
+  assert.equal(JSON.parse(await f.read('Echo/records/'+name)).decision.result,'keep');
+  assert.deepEqual(JSON.parse(await f.read('Echo/athena.json')),[]);
+  assert.deepEqual(JSON.parse(await f.read('Echo/mnemo.json')),[]);
+});

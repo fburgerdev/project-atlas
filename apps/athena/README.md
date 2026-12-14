@@ -69,7 +69,7 @@ During an Atlas restart, Athena finishes the active record in each source
 and stops before the next one. After 30 seconds it cancels outstanding
 provider work. Uncommitted records retry from the previous cursor.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
-signed-in Codex CLI on the machine running Athena. A paired standby reads the active
+selected [model provider](../model-provider.mjs) on the machine running Athena. A paired standby reads the active
 publisher through Atlas. It can read the local Mnemo checkout for clarification context.
 User turns marked as coding threads get a no-change receipt without a model
 call. Previous clarification requests for these turns stay in Athena's history
@@ -77,12 +77,25 @@ and no longer appear in Hestia's waiting work.
 The Athena diff includes Hestia user turns and answers, plus incoming and sent WhatsApp
 messages from Hermes, in event order. The first indexed publication honors the previous
 Echo boundary. Thread renames and delivery receipts do not replay old instructions.
-Incoming messages can resolve a matching wait. The current implementation still requires
-confirmation for new work. The [workspace decision on clear requests](../../docs/architecture/interactions.md#an-email-changes-my-work)
-calls for automatic task creation with a way to correct mistakes.
+Incoming Echo messages can resolve a matching wait. Other changes from a correspondent
+still require a decision. Professional mail has a separate, narrower rule on the original.
 A clarification requests targeted context before creating a card.
 Hestia displays the pending requests from `GET /api/waiting/work`. Athena consumes replies
 to its questions through Echo and applies waiting changes to its own tree.
+
+Hestia's `review_work_mail` tool calls `POST /api/mail/review` with an empty JSON object.
+It joins the scheduled round. The response reports each source's check status.
+Hestia reads its own [digest](../hermes/docs/inbox-feed.md#professional-digest) separately.
+
+After the first baseline, [mail request review](lib/mail-request.mjs) reads a new professional
+Gmail or Outlook original even with no open waits. The current GTD guide informs both
+the delivery check and the independent follow-up check. A clear request with an exact
+quote becomes one short next action with an optional due date. Prefer an unambiguous
+matching project or area. Without a project label, use the common parent of the waits
+this delivery resolved, if there is one. Otherwise leave the action standalone.
+A questionable request opens an inbox question. The mailbox, conversation and original
+message identify the request across later edits. Recheck the original before committing.
+See [mail replay and corrections](test/work-mail.test.mjs) and [live wait checks](test/waiting.test.mjs).
 
 The same round checks [Hermes Waiting For evidence](lib/hermes-waiting.mjs) directly
 at `HERMES_URL` (default loopback port 4950). Athena tracks the categorized inbox
@@ -131,9 +144,12 @@ other source catches up. See the [two arrival orders](test/chat-review.test.mjs)
   commands can reopen a resolved GTD wait. The original evidence stays
   visible and the correction time prevents older evidence closing it again.
 - `GET /api/next-actions` returns available actions with id, text, show and project.
+  A linked action also has a threadId. Opening work keeps it active.
   `POST /api/next-actions/wake` accepts id and threadId. `POST /api/next-actions/defer`
   accepts threadId, text, project and optional operationId. A retry of the same operation
-  returns the existing action identity.
+  returns the existing action identity. A linked defer also sends the action id.
+- Correct a deadline via an explicit instruction in Hestia or a revision-checked tree
+  command with `op` set to `due`, the action `id` and `day` as YYYY-MM-DD or null to clear.
 - `GET /api/dashboard` and `POST /api/dashboard/refresh` return graph, instructions,
   recent changes, connection status, settings URL and panel errors.
 
@@ -153,7 +169,7 @@ An exact copy of the subsequent bundled workflow receives the manual wait
 correction rule after verification of a local backup in
 `gtd-before-wait-correction.json`.
 
-Run the service as the user signed in to Codex. Athena checks `ATHENA_CODEX_BIN`,
+Run the service as the user signed in to the selected provider. For Codex, Athena checks `ATHENA_CODEX_BIN`,
 `APP_AI_CODEX_BIN`, Hestia's installed Codex CLI and then `codex` on PATH.
 `ATHENA_MODEL` selects the model. The [tree store](lib/tree.mjs) and
 [HTTP handlers](lib/http.mjs) implement optimistic revisions and loopback access checks.

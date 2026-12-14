@@ -73,7 +73,7 @@ export async function listenCompany({config,home,echo,athena,workspace}) {
   checkSettings(settings);
   const store=records(path.join(home,'apps/agora/Company'));
   check(store.load('organization.json')?.workspace===workspace);
-  const api=sources({home,echo,athena,ktesios:process.env.KTESIOS_URL});
+  const api=sources({home,echo,athena,workflow:settings.workflow,ktesios:process.env.KTESIOS_URL});
   api.send=delivery(store,[
     ...(settings.outlook || []).map(a=>({...a,provider:'Outlook'})),
     ...(settings.gmail || []).map(a=>({...a,provider:'Gmail'}))

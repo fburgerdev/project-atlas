@@ -57,7 +57,7 @@ test('the runner needs a drain receipt and a clean exit from the same child', as
 
 test('real Athena remains fenced across runner restart and another app keeps running', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-transfer-'));
-  for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/chronos/lib/model.mjs', 'apps/clarification-key.mjs', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+  for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/chronos/lib/model.mjs', 'apps/clarification-key.mjs', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
     fs.cpSync(path.join(source, rel), path.join(root, rel), { recursive: true });
   for (const name of ['athena', 'dio']) {
     const file = path.join(root, 'apps', name, 'atlas.json');

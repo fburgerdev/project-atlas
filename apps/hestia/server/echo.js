@@ -36,6 +36,24 @@ export function committedRecords() {
       records.push({ id: 'hestia:' + thread.id + ':' + key, threadId: thread.id, source: 'hestia',
         project: redact(thread.project || ''), title: redact(thread.title || ''), kind, author, text: redact(text), ts, ...metadata });
     };
+    if (thread.kind==='clarification' && thread.card?.source==='athena') {
+      // Only the first complete, visible recommendation for each question revision.
+      // Keep tool calls and the discussion out of feedback and human instructions.
+      const published=new Set();
+      for (const m of store.readMessages(thread.id)) {
+        const revision=m.reviewFor?.revision;
+        if (m.role!=='assistant' || !Number.isSafeInteger(revision) || published.has(revision)) continue;
+        const advice=redact((m.parts || []).filter(p=>p.type==='text').map(p=>p.text).join('\n\n')).trim();
+        if (!advice || inspectText(advice)) continue;
+        published.add(revision);
+        const current=revision===(thread.clarificationRevision || 0) && !thread.withdrawn;
+        const answer=current && thread.card.answer;
+        add('advice-'+revision,'turn','system',advice.slice(0,8000),m.ts,{
+          automated:true,decision:{revision,question:redact(m.reviewFor.question),status:!current?'superseded':
+            answer?'answered':'unanswered',...(answer && {answer:redact(answer.text || answer.choice)})}
+        });
+      }
+    }
     if (thread.card?.type === 'clarification' && thread.card.answer) {
       const { choice, text } = thread.card.answer;
       add('answer', 'clarification-answer', 'user', text || choice, thread.doneAt, {

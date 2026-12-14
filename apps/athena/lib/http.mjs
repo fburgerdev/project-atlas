@@ -84,8 +84,9 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         return json(200,service.actions());
       }
       if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
-      const assignments = trees && pathname==='/api/trees/oater/delegations';
-      if (assignments && req.method==='GET') return json(200,trees.read('oater').delegations || []);
+      const assignments = trees && pathname.match(/^\/api\/trees\/([a-z0-9][a-z0-9-]*)\/delegations$/);
+      if (assignments && assignments[1]==='gtd') return json(404,{error:'Company workflow required'});
+      if (assignments && req.method==='GET') return json(200,trees.read(assignments[1]).delegations || []);
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
       // Local revisions remain accessible during handover and before the first
       // import. The importer merges against the latest committed tree.
@@ -96,8 +97,9 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
       const calendar=service.calendar && ['/api/calendar','/api/calendar/classify'].includes(pathname);
       if (calendar && pathname==='/api/calendar' && req.method==='GET') return json(200,service.calendar.read());
       const action = pathname.match(/^\/api\/next-actions\/(wake|defer)$/);
+      const review = pathname === '/api/mail/review';
       const instruction = pathname === '/api/instructions';
-      if (req.method === 'POST' && (assignments || calendar || tree || action || instruction || pathname === '/api/waiting/applied')) {
+      if (req.method === 'POST' && (assignments || calendar || tree || action || instruction || review || pathname === '/api/waiting/applied')) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { error: 'JSON required' });
         req.setEncoding('utf8');
         let body = '';
@@ -108,8 +110,9 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
         if (calendar) return json(200,pathname.endsWith('/classify') ? await service.calendar.classify(receipt) : service.calendar.save(receipt));
-        if (assignments) return json(200,delegate(trees,'oater',receipt));
+        if (assignments) return json(200,delegate(trees,assignments[1],receipt));
         payload.request = receipt;
+        if (review) return json(200,await service.reviewMail());
         if (instruction) return json(200, await service.instruct(receipt));
         if (action) {
           await service.ready();

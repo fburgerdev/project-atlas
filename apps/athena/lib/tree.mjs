@@ -69,6 +69,16 @@ export function editTree(nodes, definition, command, {manual = false} = {}) {
   }
   const node = find(id);
   switch (op) {
+    case 'due': {
+      requireValue(node.type === 'next-action', 'Only a next action has a due date');
+      const day = command.day;
+      requireValue(day === null || (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+        Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day), 'Invalid due date');
+      if (day === null) {
+        if (node.details) delete node.details.due;
+      } else (node.details ||= {}).due = day;
+      break;
+    }
     case 'rename':
       node.title = label(command.title, 'Title');
       if (node.details) delete node.details.instruction;

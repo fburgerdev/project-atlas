@@ -7,7 +7,7 @@ import { echoClient } from './lib/echo-client.mjs';
 import { hermesWaiting } from './lib/hermes-waiting.mjs';
 import { treeStore, workflowDirectory } from './lib/tree.mjs';
 import { dashboardService } from './lib/dashboard.mjs';
-import { codex } from './lib/evidence.mjs';
+import { reviewJSON } from '../model-provider.mjs';
 import { createInspector } from '../../packages/lib-ui/inspector-server.mjs';
 import { catalog, dataChildren, observedFetch } from './lib/inspector.mjs';
 import { workCalendar } from './lib/calendar.mjs';
@@ -26,7 +26,7 @@ const stop = new AbortController(), deadline = new AbortController();
 const fetchPeer = observedFetch(inspector,(url,options={})=>fetch(url,{
   ...options, signal:options.signal ? AbortSignal.any([options.signal,deadline.signal]) : deadline.signal,
 }));
-const model = (instructions,data)=>inspector.outgoing('assess',()=>codex(instructions,data,deadline.signal));
+const model = (instructions,data,format)=>inspector.outgoing('assess',()=>reviewJSON(instructions,data,format,{signal:deadline.signal}));
 const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS));
 const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'http://127.0.0.1:' + (env.ATLAS_PORT || 4700);
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';

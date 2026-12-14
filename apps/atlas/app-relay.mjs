@@ -35,7 +35,7 @@ function serviceOperation(client, app, method, path, headers) {
   }
   if (client !== 'hestia' || app !== 'athena') return false;
   if (method === 'GET') return ['/api/trees/gtd','/api/waiting/work','/api/next-actions'].includes(path);
-  return method === 'POST' && ['/api/instructions','/api/next-actions/defer','/api/next-actions/wake'].includes(path)
+  return method === 'POST' && ['/api/mail/review','/api/instructions','/api/next-actions/defer','/api/next-actions/wake'].includes(path)
     && headers['content-type']?.split(';')[0] === 'application/json';
 }
 function fail(res, status) {

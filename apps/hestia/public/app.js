@@ -318,7 +318,7 @@ async function api(method, path, body, signal) {
     });
   } catch { throw new Error(AWAY); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `The app answered with an error (${res.status}).`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `The app answered with an error (${res.status}).`), { status: res.status, retryToken:data.retryToken });
   return data;
 }
 
@@ -756,10 +756,10 @@ function nextNodes(withHead = false) {
   if (!n) return withHead ? [] : [h('p', { class: 'tree-note' }, 'Nothing in Next Actions.')];
   const wake = async (a, button) => {
     // Once more, in place: the first click only arms it.
-    if (armedWake !== a.text) {
-      armedWake = a.text;
+    if (armedWake !== (a.id || a.text)) {
+      armedWake = a.id || a.text;
       renderTree();
-      setTimeout(() => { if (armedWake === a.text) { armedWake = ''; renderTree(); } }, 4000);
+      setTimeout(() => { if (armedWake === (a.id || a.text)) { armedWake = ''; renderTree(); } }, 4000);
       return;
     }
     armedWake = '';
@@ -767,7 +767,7 @@ function nextNodes(withHead = false) {
     try {
       const out = await api('POST', '/api/next-actions/wake', { id: a.id, project: a.project, text: a.text });
       S.threads.set(out.thread.id, out.thread);
-      S.next = { ...S.next, actions: S.next.actions.filter((x) => x !== a) };
+      S.next = { ...S.next, actions: a.id ? S.next.actions.map(x=>x.id===a.id ? {...x,threadId:out.thread.id} : x) : S.next.actions.filter((x) => x !== a) };
       openThread(out.thread.id);
       renderTree();
     } catch (err) { toast(err.message); button.disabled = false; }
@@ -784,13 +784,13 @@ function nextNodes(withHead = false) {
     return null;
   };
   const line = (a) => {
-    const armed = armedWake === a.text;
+    const armed = armedWake === (a.id || a.text);
     const area = areaOf(a.project);
-    const sub = armed ? 'Click + again to start it' : a.project && a.project !== area?.name ? a.project : !a.project ? 'no project' : '';
+    const sub = armed ? 'Click again to open' : a.project && a.project !== area?.name ? a.project : !a.project ? 'no project' : '';
     return h('div', { class: `out${armed ? ' is-armed' : ''}`, dataset: { id: `na-${a.text.slice(0, 40)}` } },
-      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\nAsleep in Next Actions. Click to read it; + wakes it into a thread that opens with a brief.`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
+      h('button', { class: 'out-row', type: 'button', title: `${a.show}\n${a.project || 'No project'}\n${a.threadId ? 'Resume the linked thread.' : 'Open a thread with a brief.'}`, onclick: () => openPanel({ kind: 'note', link: 'Next Actions' }) },
         h('span', { class: 'out-main' }, h('span', { class: 'out-name is-long' }, a.show), sub ? h('span', { class: 'out-sub' }, sub) : null)),
-      h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to start it' : 'Wake it: a thread in the inbox, opening with a brief', 'aria-label': 'Wake this next action', onclick: (e) => wake(a, e.currentTarget) }, armed ? '→' : '+'));
+      h('button', { class: 'out-plus', type: 'button', title: armed ? 'Click again to open' : a.threadId ? 'Resume this thread' : 'Open a thread with a brief', 'aria-label': a.threadId ? 'Resume this next action' : 'Wake this next action', onclick: (e) => wake(a, e.currentTarget) }, armed ? '→' : a.threadId ? '↗' : '+'));
   };
   const buckets = new Map();
   for (const a of asleep) {
@@ -1561,20 +1561,21 @@ async function updateBrain(only = '') {
 const googleOn = () => S.config.fake || S.connections?.google?.connected;
 
 // A sibling's send or autosave should leave this draft and its controls alone.
-const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mail?.sentAt, info?.mail?.draftAt, googleOn()]);
+const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mail?.sentAt, info?.mail?.draftAt, Boolean(info?.mail?.pendingDelivery), googleOn()]);
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
 function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
   const mail = parseMail(text);
   const sent = info?.mail?.sentAt;
-  const latest = info?.versions.at(-1)?.v || 1;
+  let pending = Boolean(info?.mail?.pendingDelivery);
+  let latest = info?.versions.at(-1)?.v || 1;
   const field = (label, key, placeholder = '') => h('label', { class: 'mail-field' }, h('span', {}, label),
-    h('input', { type: 'text', value: mail[key], placeholder, disabled: Boolean(sent), spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
+    h('input', { type: 'text', value: mail[key], placeholder, disabled: Boolean(sent || pending), spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
   // Without a `from:` line Gmail sends from the connected account, so that is what the card shows.
   const account = S.connections?.google?.email || '';
   const sender = () => mail.from.trim() || account || 'your Gmail account';
-  const body = h('textarea', { class: 'mail-body', rows: '4', disabled: Boolean(sent), spellcheck: 'true', oninput: (e) => { mail.body = e.target.value; grow(e.target); changed(); } });
+  const body = h('textarea', { class: 'mail-body', rows: '4', disabled: Boolean(sent || pending), spellcheck: 'true', oninput: (e) => { mail.body = e.target.value; grow(e.target); changed(); } });
   body.value = mail.body;
   keepGrown(body);
   const status = h('span', { class: 'mail-status' });
@@ -1586,7 +1587,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     attached.hidden = !mail.attach.length;
     attached.replaceChildren(h('span', {}, 'Attached'), ...mail.attach.map((file) => h('span', { class: 'mail-file', title: file },
       file.split('/').pop(),
-      sent ? null : h('button', { type: 'button', class: 'mail-file-off', title: 'Do not attach this file', 'aria-label': `Do not attach ${file}`, onclick: () => { mail.attach = mail.attach.filter((f) => f !== file); drawAttached(); changed(); } }, '×'))));
+      sent || pending ? null : h('button', { type: 'button', class: 'mail-file-off', title: 'Do not attach this file', 'aria-label': `Do not attach ${file}`, onclick: () => { mail.attach = mail.attach.filter((f) => f !== file); drawAttached(); changed(); } }, '×'))));
   };
   drawAttached();
   let dirty = false;
@@ -1596,9 +1597,10 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     if (!dirty) return saving;
     dirty = false;
     status.textContent = 'Saving…';
-    saving = api('POST', `/api/threads/${threadId}/artifact/save`, { name, content: serializeMail(mail) })
-      .then(() => { status.textContent = 'Your edit is saved'; })
-      .catch((err) => { status.textContent = ''; toast(err.message); });
+    const content = serializeMail(mail);
+    saving = saving.then(() => api('POST', `/api/threads/${threadId}/artifact/save`, { name, content }))
+      .then(out => { latest=out.artifact.versions.at(-1).v; status.textContent = 'Your edit is saved'; })
+      .catch((err) => { dirty=true; status.textContent = ''; toast(err.message); });
     return saving;
   };
   const saveSoon = debounce(save, 700);
@@ -1610,14 +1612,23 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
   const act = async (path, okText) => {
     if (acting) return;
     acting = true;
-    for (const b of actions.querySelectorAll('button')) b.disabled = true;
-    status.textContent = path === 'send' ? 'Sending…' : 'Putting it in Gmail…';
+    for (const b of el.querySelectorAll('button, input, textarea')) b.disabled = true;
+    status.textContent = pending ? 'Checking Sent…' : path === 'send' ? 'Sending…' : 'Putting it in Gmail…';
     if (!status.isConnected) actions.append(status);
     let ok = false;
     try {
       await save();
       await saving;
-      const out = await api('POST', `/api/threads/${threadId}/mail/${path}`, { name, reason: reason ? reason() : '' });
+      if (dirty) throw Error('Save your latest edit before continuing.');
+      const submit = retryToken=>api('POST', `/api/threads/${threadId}/mail/${path}`, { name, version:latest, checkPending:pending, retryToken, reason:reason ? reason() : '' });
+      let out;
+      try { out=await submit(); }
+      catch (err) {
+        if (path!=='send' || !err.retryToken) throw err;
+        pending=true;
+        if (!window.confirm(err.message+' Send this message again to '+mail.to+'?')) throw err;
+        out=await submit(err.retryToken);
+      }
       ok = true;
       toast([
         okText,
@@ -1637,13 +1648,22 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     } catch (err) { toast(err.message); } finally {
       acting = false;
       // After a failure the card is as it was, so he can try again.
-      if (!ok && el.isConnected) { status.textContent = ''; drawActions(); }
+      if (!ok && el.isConnected) {
+        for (const field of el.querySelectorAll('input, textarea, .mail-file-off')) field.disabled=pending;
+        status.textContent = '';
+        drawActions();
+      }
     }
   };
 
   function drawActions(confirming = false) {
     if (sent) {
       actions.replaceChildren(h('span', { class: 'mail-sent' }, `Sent ${stamp(sent)}`));
+      return;
+    }
+    if (pending) {
+      actions.replaceChildren(h('span', { class:'mail-status' }, 'Delivery unconfirmed. Check Gmail before retrying.'),
+        h('button', {class:'btn', type:'button', disabled:!googleOn(), onclick:()=>act('send','Send confirmed.')}, 'Check Sent'));
       return;
     }
     if (confirming) {

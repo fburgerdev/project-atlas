@@ -50,8 +50,12 @@ test('roles inherit, explicit exceptions resolve per role, lending never chains 
   assert.equal(access(org,'max',root,18),0);
 });
 
-async function fixture(t,model) {
+async function fixture(t,model,workflow) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'company-'));
+  if (workflow) {
+    fs.mkdirSync(path.join(root,'trees',workflow),{recursive:true});
+    fs.writeFileSync(path.join(root,'trees',workflow,'AGENT.md'),'Track customer work');
+  }
   const trees=treeStore(path.join(root,'trees'));
   const server=waitingServer({},trees);
   server.listen(0,'127.0.0.1');
@@ -59,7 +63,7 @@ async function fixture(t,model) {
   t.after(()=>{server.close();fs.rmSync(root,{recursive:true,force:true});});
   const store=records(root);
   store.save('organization.json',setup());
-  const api={...sources({home:root,athena:'http://127.0.0.1:'+server.address().port}),
+  const api={...sources({home:root,workflow,athena:'http://127.0.0.1:'+server.address().port}),
     snapshot:async()=>({sha:'a',files:['Knowledge/Customers/Margin.md','Knowledge/Guide.md','Threads/Anna.md','System/private.md']}),
     open:async()=>({sha:'a',text:'Approved [hidden](link)'}),
     mail:async()=>[{channel:'Outlook:sales',text:'Order'},{channel:'Outlook:finance',text:'Secret'}]};
@@ -313,4 +317,22 @@ test('setup separates server credentials, rejects public listeners and cannot re
   assert.throws(()=>configure('100.80.1.1'),/Existing company policy/);
   fs.renameSync(path.join(root,'organization.json'),path.join(tmp,'organization.json'));
   assert.throws(()=>configure('100.80.1.1'),/Restore/);
+});
+
+test('one company workflow scopes hierarchy, permissions, writes and assignments together',async t=>{
+  const {act,call,store,trees}=await fixture(t,undefined,'team');
+  const org=store.load('organization.json');
+  change(org,rule('finance','Productivity/oater',2));
+  change(org,rule('sales','Productivity/team',2));
+  store.save('organization.json',org);
+  const create={kind:'create',type:'branch',title:'Customer work'};
+  await act('anna',create);
+  assert.equal((await call('anna','state')).nodes[0].title,create.title);
+  assert.deepEqual((await call('max','state')).nodes,[]);
+  await assert.rejects(call('max','preview',{action:create}));
+  await act('anna',{kind:'reminder',text:'Send quote',date:'2027-01-15'});
+  assert.equal(trees.read('team').delegations.length,1);
+  assert.equal(trees.read('oater').delegations,undefined);
+  assert.deepEqual(trees.read('oater').nodes,[]);
+  for(const workflow of ['gtd','../gtd','a/b','']) assert.throws(()=>sources({workflow}));
 });

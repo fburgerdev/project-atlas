@@ -4,6 +4,10 @@ This is an opt-in trial for a dedicated Linux server with synthetic data. A norm
 
 Read [company direction](company-workspace.md) for the intended product and [pilot checks](integration-review.md#company-pilot) before moving beyond a trial. Live employee access requires a review of the real tailnet, data, provider and operator permissions.
 
+## Selecting the company tree
+
+Choose one Athena workflow when provisioning this instance. The default is `oater`. For another tree, install its definition in Athena and set `workflow` to its lowercase slug. Scope the corresponding Agora roles to `Productivity/<slug>`. The employee view and delegation operations use that tree. Personal `gtd` is excluded. Changing this setting does not migrate work, grants or assignments. Test with two employees before enabling real data.
+
 ## Set up a fresh server
 
 1. Use a dedicated OS account on a Linux host with Node 22.13 or newer, Git, npm and authenticated GitHub CLI access. Enable Tailscale. Limit employee traffic to one TCP port on the server. Keep this port free of Serve, Funnel and reverse proxies. Configure a matching TLS certificate and arrange renewal with a service restart. Choose a different port for every instance.
@@ -26,6 +30,7 @@ Include Hermes and Ktesios in the run list when testing those integrations. The 
   "address": "100.77.1.1",
   "hostname": "trial.example.ts.net",
   "port": 9443,
+  "workflow": "oater",
   "cert": "/home/operator/tls/trial.crt",
   "key": "/home/operator/tls/trial.key",
   "admin": {

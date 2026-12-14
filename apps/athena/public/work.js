@@ -55,6 +55,7 @@ function workTree(graph, scope, query, mode, root) {
     panel.dataset.type = n.type;
     const summary = panel.firstChild;
     summary.append(el('span','work-kind',label),el('span','work-title',title));
+    if (d.due) summary.append(el('time','',d.due));
     if (w?.day) summary.append(el('time',w.past?'past':'',w.day));
     const details = el('dl');
     function field(key,value) {

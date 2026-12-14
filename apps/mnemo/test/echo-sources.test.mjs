@@ -145,3 +145,13 @@ test('current paired owners replace stale snapshots without sharing raw data or 
   await assert.rejects(laptop.read({chronos:null}),/Invalid Echo projection/);
   await assert.rejects(hub.owner('hermes'),/Unsupported Echo owner/);
 });
+
+test('a corrected deadline reaches the readable tree without exposing mail receipts',async t=>{
+  const f=await fixture(t);
+  await f.put('apps/athena/workflows/gtd.json',{types:{'next-action':{parents:[null]}}});
+  await f.put('apps/athena/trees/gtd.json',{nodes:[{id:'review',type:'next-action',title:'Review contract',
+    parent:null,state:'active',details:{due:'2026-12-21',mailRequest:'private-receipt'}}]});
+  const result=await f.read();
+  assert.match(result.nodes[0].content,/Due 2026-12-21/);
+  assert.doesNotMatch(JSON.stringify(result),/private-receipt/);
+});

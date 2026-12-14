@@ -1,3 +1,4 @@
+import { professionalDigest } from './lib/feed.mjs';
 import {suggestedContacts,decideContacts,reviewBatch} from './lib/contact-review.mjs';
 import {importPage,progress} from './lib/correspondence.mjs';
 import { supervise } from '../atlas/client/supervise.mjs';
@@ -323,6 +324,7 @@ export const server = http.createServer(async (req, res) => {
           return visibleTo(item, account) && change.changedAt > Number(gmailSince);
         });
         return send(res, 200, { changes, gmailRead,
+          ...(athenaKey===undefined && q.get('digest')==='1' && {digest:professionalDigest(Object.values(store.data.items),item=>visibleTo(item,account))}),
           fetchedAt: !withheld || q.has('gmailSince') ? Math.max(Number(since), batch.fetchedAt) : Number(since),
           gmailFetchedAt: account ? Math.max(Number(gmailSince), batch.fetchedAt) : Number(gmailSince) });
       }

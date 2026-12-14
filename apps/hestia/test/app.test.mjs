@@ -305,6 +305,9 @@ test('editing a mail makes a version of yours; the buttons put it in Gmail and s
   assert.equal(info.draftVersion, 2);
   assert.ok(info.draftId);
 
+  for (const stale of [{checkPending:true},{retryToken:'expired'},{version:1}]) {
+    assert.equal((await call('POST', `/api/threads/${mailThread}/mail/send`, {name,...stale})).status,409);
+  }
   assert.equal((await call('POST', `/api/threads/${mailThread}/mail/send`, { name })).status, 200);
   const after = await thread(mailThread);
   info = after.artifacts[0].mail;

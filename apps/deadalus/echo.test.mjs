@@ -87,3 +87,22 @@ test('evidence keeps every text version even when the working file disappears',a
     assert.ok(pages.some(f=>f.content.includes('Intermediate')));
   });
 });
+
+test('fileless choices and Athena results replace a single example across replay and restart',async t=>{
+  const advice={id:'hestia:t:advice-0',author:'system',automated:true,source:'hestia',threadId:'t',kind:'turn',
+    ts:1000,text:'Wait for the signed copy.',decision:{revision:0,question:'Keep waiting?',status:'unanswered'}};
+  const answered={...advice,decision:{...advice.decision,answer:'keep',status:'answered',result:'keep'}};
+  const click={id:'click',threadId:'t2',ts:2000,source:'hestia',author:'user',kind:'turn',
+    confirmation:{line:'Add review',answer:'yes'},replyTo:{author:'assistant',id:'proposal',text:'I recommend adding it.'}};
+  const correction={...click,id:'correction',ts:3000,confirmation:{...click.confirmation,answer:''}};
+  const add=record=>({op:'add',record});
+  await replay(t,{first:[add(advice),add(click)],later:[add(correction),add(click),{op:'edit',record:answered}],
+    again:[add(answered)]},(revision,threads,files)=>{
+    assert.deepEqual(threads,{});
+    assert.equal(files.length,2);
+    const text=files.map(f=>f.content).join('\n');
+    assert.match(text,/signed copy/);
+    if(revision==='first') assert.match(text,/unanswered/);
+    else {assert.match(text,/Athena result · keep/);assert.match(text,/withdrawn/);}
+  });
+});

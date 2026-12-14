@@ -13,7 +13,7 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
   const directory=await mkdtemp(path.join(tmpdir(),'athena-inspector-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const trees=treeStore(path.join(directory,'trees'));
-  const service={calendar:{read:()=>({entries:[]}),save:()=>({}),classify:()=>({})},instruct:async()=>({revision:1}),work:async()=>({requests:[],resolutions:[]}), applied:async()=>true, ready:async()=>{},round:async()=>{},actions:()=>({actions:[]}),act:()=>({id:'id'})};
+  const service={reviewMail:async()=>({entries:[]}),calendar:{read:()=>({entries:[]}),save:()=>({}),classify:()=>({})},instruct:async()=>({revision:1}),work:async()=>({requests:[],resolutions:[]}), applied:async()=>true, ready:async()=>{},round:async()=>{},actions:()=>({actions:[]}),act:()=>({id:'id'})};
   const dashboard={read:async()=>({}),refresh:async()=>({})};
   const inspector=createInspector({directory,catalog,children:p=>dataChildren(trees,service,p)});
   const server=waitingServer(service,trees,dashboard,inspector);
@@ -30,7 +30,7 @@ test('local handlers, peer requests and directed catalog coverage',async t=>{
     ['atlas','GET','/api/health'],['client','GET','/api/dashboard'],['client','POST','/api/dashboard/refresh'],
     ['chronos','GET','/api/calendar'],['chronos','POST','/api/calendar'],['chronos','POST','/api/calendar/classify'],
     ['chronos','GET','/api/trees'],['chronos','GET','/api/trees/:workflow'],['client','POST','/api/trees/:workflow'],
-    ['hestia','POST','/api/instructions'],['hestia','GET','/api/waiting/work'],['hestia','POST','/api/waiting/applied'],['hestia','GET','/api/next-actions'],['hestia','POST','/api/next-actions/wake'],
+    ['hestia','POST','/api/mail/review'],['hestia','POST','/api/instructions'],['hestia','GET','/api/waiting/work'],['hestia','POST','/api/waiting/applied'],['hestia','GET','/api/next-actions'],['hestia','POST','/api/next-actions/wake'],
     ['hestia','POST','/api/next-actions/defer'],['atlas','POST','/api/echo/wake'],
   ];
   const outgoing=[

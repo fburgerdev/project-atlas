@@ -8,8 +8,6 @@ import http from 'node:http';
 import { createGmailAccess, gmailAccessRoute } from '../../atlas/gmail-access.mjs';
 import { GOOGLE_TOKEN_URI } from '../../atlas/connections.mjs';
 import { openStore } from '../lib/sync.mjs';
-import { waitingService } from '../../athena/lib/waiting.mjs';
-import { createEvidence } from '../../athena/lib/evidence.mjs';
 import { hermesHeaders } from '../../athena/lib/hermes-headers.mjs';
 import { hermesWaiting } from '../../athena/lib/hermes-waiting.mjs';
 import { gtdOwner } from '../../athena/lib/gtd-owner.mjs';
@@ -71,7 +69,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   const common = { replyNeeded: true, state: 'new', date: Date.now() };
   store.data.items = {
     legacy: { ...common, id: 'legacy', subject: 'Unattributed' },
-    scoped: { ...common, id: 'scoped', subject: 'First mailbox', provider: 'gmail', account, messageId: 'm2' },
+    scoped: { ...common, id: 'scoped', replyContext:'professional', subject: 'First mailbox', provider: 'gmail', account, messageId: 'm2' },
     'wa:w': { ...common, id: 'wa:w', source: 'whatsapp', subject: 'Chat', replyContext: 'professional' },
     'outlook-m-o': { ...common, id: 'outlook-m-o', provider: 'outlook', source: 'outlook', account: 'work' },
   };
@@ -113,6 +111,9 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   assert.ok(rows.some(row=>row.operation==='broker' && row.request.action?.value==='read' && row.response.payload==='object'));
   assert.ok(!JSON.stringify(rows).includes('123456'));
   assert.deepEqual((await json(feed, delegated)).changes.map(c => c.item.id).sort(), ['outlook-m-o','scoped','wa:w']);
+  const digest=async headers=>(await json(feed+'&digest=1',headers)).digest;
+  assert.ok((await digest(delegated)).some(row=>row.subject==='First mailbox'));
+  assert.equal(await digest(athena),undefined);
   const scoped = 'gmail-' + account + '-m1';
   for (const headers of [transport, { ...delegated, authorization: 'bad' }, { ...delegated, 'x-atlas-account': 'wrong' }]) {
     const before = google.length;
@@ -121,6 +122,7 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
   }
   grant('hestia', false);
   const denied = await json(feed, delegated);
+  assert.deepEqual((await digest(delegated)).map(row=>row.subject),['Chat']);
   assert.deepEqual(denied.changes.map(c => c.item.id).sort(), ['outlook-m-o','wa:w']);
   assert.deepEqual(denied.gmailRead, { allowed: false, account: null });
   assert.equal(denied.fetchedAt, 0);
@@ -141,17 +143,6 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     const previousUrl = process.env.HERMES_URL;
     process.env.HERMES_URL = hermes;
     sub.after(() => { if (previousUrl === undefined) delete process.env.HERMES_URL; else process.env.HERMES_URL = previousUrl; });
-    const service = waitingService({
-      dir: path.join(dir, 'athena'), now: () => 1,
-      note: async () => ({ text: '# Waiting on a person\n## Design\n| Alex | Final design | Friday |' }),
-      changes: (since, gmailSince) => json('/api/mail/changes?' + new URLSearchParams({ since, gmailSince }), hermesHeaders(hermes)),
-      ...createEvidence({ model: async (_, { rows, messages }) => {
-        assert.deepEqual(messages.map(m => [m.provider, m.account, m.messageId, m.text]),
-          [['gmail', account, 'delivery', 'The final design is attached.']]);
-        return [{ rowId: rows[0].id, outcome: 'fulfilled', reason: 'Design delivered' }];
-      } }),
-    });
-    await service.poll();
     const trees = treeStore(path.join(dir,'trees'));
     const models = [];
     let failReceipt = true, matches = 0;
@@ -185,13 +176,11 @@ test('Hermes sync, Hestia delegation, Athena and mixed-provider progress under g
     assert.equal(wait.details.chaseBy,'15-03-2027');
     assert.ok(!(await json('/api/mail/waiting?account='+account,athena)).some(e=>e.id==='scoped'));
     await json('/api/sync', ui, {});
-    await service.poll();
     await owner.round();
     await owner.round();
     assert.equal(models.length,1);
     assert.equal(trees.read('gtd').nodes.find(n=>n.id===wait.id).state,'resolved');
     assert.equal(trees.read('gtd').nodes.find(n=>n.id==='trigger').state,'waiting');
-    assert.deepEqual((await service.work()).resolutions.map(r => r.waitingOn), ['Final design']);
     const exact = '/api/mail/evidence?' + new URLSearchParams({ provider: 'gmail', account, messageId: 'delivery', conversationId: 'delivery-thread' });
     const calls = google.length;
     for (const headers of [delegated, { ...delegated, ...hermesHeaders(hermes) }]) {

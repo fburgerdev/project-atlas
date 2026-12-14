@@ -106,7 +106,8 @@ test('unfiled clicks from before the cutover are replayed once', async t => {
     if (req.method === 'GET') return res.end(JSON.stringify({actions:[{ id:'old',text:'Call',project:'Office' }]}));
     let body = '';
     for await (const chunk of req) body += chunk;
-    calls.push([req.url,JSON.parse(body).threadId]);
+    const {id,threadId}=JSON.parse(body);
+    calls.push([req.url,threadId,id]);
     res.end('{}');
   });
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -122,7 +123,7 @@ test('unfiled clicks from before the cutover are replayed once', async t => {
   await reconcileEarlierClicks();
   assert.equal(retired.athenaFiled, undefined);
   assert.equal(retired.nextAction.removed, undefined);
-  assert.deepEqual(calls,[['/api/next-actions/wake',t1.id],['/api/next-actions/defer',t1.id]]);
+  assert.deepEqual(calls,[['/api/next-actions/wake',t1.id,'old'],['/api/next-actions/defer',t1.id,'old']]);
 });
 
 test('count repair cannot consume new input, malformed history or a different final prompt', () => {
@@ -156,4 +157,81 @@ test('count repair cannot consume new input, malformed history or a different fi
   assert.equal(valid.lastUserAt, 2);
   assert.equal(valid.extractedCount, 1);
   assert.equal(store.isUnfiled(valid), true);
+});
+
+test('wake resumes a linked conversation without another brief or duplicate deferred action', async t => {
+  const {wake,defer} = await import('../server/nextactions.js');
+  const thread=store.createThread({title:'Review',kind:'next-action',fields:{nextAction:{id:'a',linked:true,removed:true}}});
+  store.appendMessage(thread.id,{role:'user',text:'Here is my existing work'});
+  const calls=[];
+  const server=http.createServer(async(req,res)=>{
+    if(req.url==='/api/next-actions') return res.end(JSON.stringify({actions:[{id:'a',threadId:thread.id,show:'Review'}]}));
+    let body='';
+    for await(const part of req) body+=part;
+    calls.push(JSON.parse(body));
+    res.end('{"id":"a"}');
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  gtd.init({athena:{url:'http://127.0.0.1:'+server.address().port}});
+  await defer(thread.id,'Continue tomorrow');
+  assert.equal(calls[0].id,'a');
+  for(let i=0;i<2;i++){
+    const resumed=await wake({id:'a'});
+    assert.equal(resumed.id,thread.id);
+    assert.equal(resumed.state,'ready');
+    assert.equal(resumed.deferred,false);
+    assert.equal(resumed.messageCount,2);
+  }
+});
+
+test('mail review joins Athena but reads the digest with Hestia permissions, including revocation',async t=>{
+  const {initHermes}=await import('../server/hermes.js');
+  const {buildAppServer}=await import('../server/apptools.js');
+  const tool=(await buildAppServer({})).tools.find(tool=>tool.name==='review_work_mail');
+  process.env.ATLAS_GMAIL_ACCESS_DIR=root;
+  fs.writeFileSync(path.join(root,'hestia.key'),'key');
+  let allowed=true;
+  const digest=[{provider:'gmail',account:'demo',identity:'one',subject:'Contract'}];
+  initHermes({mail:'hermes'},{fetch:async(url,{headers})=>{
+    if(url.endsWith('/api/gmail-access')) return Response.json({accounts:[{account:'demo',grants:[
+      {app:'hestia',action:'read',allowed},{app:'hermes',action:'inbox-sync',allowed:true}]}]});
+    assert.equal(headers.Authorization,allowed?'Bearer key':undefined);
+    assert.ok(url.includes('digest=1'));
+    return Response.json({digest,gmailRead:{account:'demo',allowed:true}},{headers:{'X-Atlas-Gmail-Read':'allowed'}});
+  }});
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.pathname==='/api/mail/review') return Response.json({checks:[]});
+    assert.equal(url.pathname,'/api/trees/gtd');
+    return Response.json({revision:1,nodes:[{type:'next-action',title:'Review',details:{mailRequest:'one'}},
+      {type:'waiting-for',title:'Signed contract',state:'resolved',details:{mailDelivery:'one'}},
+      {type:'waiting-for',title:'Reopened',state:'waiting',details:{mailDelivery:'one'}}]});
+  });
+  gtd.init({athena:{url:'http://athena.test'}});
+  const run=async()=>JSON.parse((await tool.handler({})).content[0].text);
+  const [entry]=(await run()).entries;
+  assert.equal(entry.task.title,'Review');
+  assert.deepEqual(entry.resolved,['Signed contract']);
+  allowed=false;
+  assert.deepEqual((await run()).entries,[]);
+});
+
+test('advice is bound to the displayed revision, without exporting discussion or tool output',()=>{
+  const question={id:'advice',question:'Keep waiting?'};
+  reconcile('athena',[question]);
+  const thread=store.listThreads().find(t=>t.card?.id==='advice');
+  const advise=(revision,text)=>store.appendMessage(thread.id,{role:'assistant',reviewFor:{revision,question:question.question},
+    parts:[{type:'tool',text:'hidden'},{type:'text',text}]});
+  advise(0,'Check the draft');
+  advise(0,'Discussion only');
+  question.question='Keep waiting for the signed copy?';
+  reconcile('athena',[question]);
+  advise(1,'Keep waiting for a signature');
+  const rows=()=>committedRecords().filter(r=>r.threadId===thread.id && r.decision);
+  assert.deepEqual(rows().map(r=>r.decision.status).sort(),['superseded','unanswered']);
+  answer(thread,{revision:1,choice:'keep'});
+  const selected=rows().find(r=>r.decision.status==='answered');
+  assert.equal(selected.decision.answer,'keep');
+  assert.equal(selected.text,'Keep waiting for a signature');
+  assert.doesNotMatch(JSON.stringify(rows()),/hidden|Discussion/);
 });

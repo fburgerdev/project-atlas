@@ -183,12 +183,18 @@ test('a roster snippet resolves an ambiguity when the person has no dedicated no
   assert.deepEqual(await adapter.assessMessage({ item, rows }), [delivered]);
 });
 
-test('free text uses the actual request and validates the model response', async () => {
-  const request = { question: 'Do you still need the signature?' };
-  const args = { request, text: 'Yes, I do.' };
-  for (const outcome of ['fulfilled', 'clarify', 'keep', 'invalid']) {
-    const adapter = createEvidence({ model: (_, data) => { assert.deepEqual(data, args); return { outcome }; } });
-    if (outcome === 'invalid') await assert.rejects(adapter.assessAnswer(args));
-    else assert.equal(await adapter.assessAnswer(args), outcome);
+test('edited guidance preserves the structured contract and row decoding on both providers',async()=>{
+  const {reviewJSON}=await import('../../model-provider.mjs');
+  for(const provider of ['claude','codex']){
+    const model=(text,data,format)=>reviewJSON(text,data,format,{provider,run:async(prompt,opts)=>{
+      assert.match(opts.instructions,/Check signatures/);
+      assert.deepEqual(opts.schema.required,['w1']);
+      assert.equal(JSON.parse(prompt).rows[0].id,'w1');
+      return '{"w1":"unrelated"}';
+    }});
+    const result=await createEvidence({model,source:async()=>[{text:'hi'}]}).assessMessage({
+      item:{source:'mail'},rows:[{id:'owner-id'}],guide:'Check signatures'
+    });
+    assert.equal(result[0].rowId,'owner-id');
   }
 });

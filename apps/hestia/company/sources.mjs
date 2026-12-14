@@ -5,9 +5,10 @@ import {publishedMail,employeeChats} from '../../hermes/lib/correspondence.mjs';
 import {channels,access,check,inside,resource} from '../../agora/access.mjs';
 import {digest} from './store.mjs';
 
-export function sources({echo,home,athena,ktesios}) {
+export function sources({echo,home,athena,ktesios,workflow='oater'}) {
+  check(typeof workflow==='string' && /^[a-z0-9][a-z0-9-]*$/.test(workflow) && workflow!=='gtd');
   async function owner(suffix='',body) {
-    const result=await fetch(new URL('/api/trees/oater'+suffix,athena),{
+    const result=await fetch(new URL('/api/trees/'+workflow+suffix,athena),{
       redirect:'error',signal:AbortSignal.timeout(6000),
       ...(body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
     check(result.ok,'Athena unavailable or work changed. Refresh first.',result.status===409?409:503);
@@ -22,7 +23,7 @@ export function sources({echo,home,athena,ktesios}) {
       check(res.ok,'Ktesios could not file the document',409);
       return res.json();
     },
-    tree:()=>owner(),
+    tree:async()=>({...await owner(),workflow}),
     tasks:()=>owner('/delegations'),
     assign:body=>owner('/delegations',body),
     edit:body=>owner('',body),
@@ -57,7 +58,7 @@ export function visibleTree(org,id,tree) {
     if(paths.has(n.id)) return paths.get(n.id);
     check(!seen.has(n.id));
     seen.add(n.id);
-    const root=n.parent ? locate(check(tree.nodes.find(x=>x.id===n.parent)),seen) : 'Productivity/oater';
+    const root=n.parent ? locate(check(tree.nodes.find(x=>x.id===n.parent)),seen) : 'Productivity/'+tree.workflow;
     const name=resource(root+'/'+n.id);
     paths.set(n.id,name);
     return name;
@@ -104,9 +105,9 @@ export async function planCase(api,org,id,action) {
   const nodes=visibleTree(org,id,tree);
   if(action.kind==='create') {
     const parent=action.parent ? check(nodes.find(n=>n.id===action.parent && n.level===2)) : null;
-    if(!parent) check(access(org,id,'Productivity/oater')===2);
-    const type=parent ? ({process:'case',case:'card'})[parent.type] : 'process';
-    check(type && type===action.type,'Choose a valid workflow parent',409);
+    if(!parent) check(access(org,id,'Productivity/'+tree.workflow)===2);
+    const type=action.type;
+    check(Object.hasOwn(tree.definition.types,type) && tree.definition.types[type].parents.includes(parent?.type ?? null),'Choose a valid workflow parent',409);
     return {revision:tree.revision,op:'add',type,title:action.title,parent:parent?.id ?? null,
       description:'Create '+type+' “'+action.title+'”'+(parent?' in “'+parent.title+'”':'')};
   }
@@ -114,10 +115,11 @@ export async function planCase(api,org,id,action) {
   check(tree.definition.types[node.type].transitions[node.state]?.includes(action.next),'Unavailable transition',409);
   let description='Change “'+node.title+'” from '+node.state+' to '+action.next;
   check(node.state===action.state && node.title===action.title,'Work changed. Review again.',409);
-  if(node.type==='card' && action.next==='done') {
+  const rule=tree.definition.types[node.type].advanceNext;
+  if(rule && action.next===rule.on) {
     const current=tree.nodes.find(n=>n.id===node.id);
-    const next=tree.nodes.slice(tree.nodes.indexOf(current)+1).find(n=>n.type==='card' && n.parent===current.parent);
-    if(next?.state==='queued') {
+    const next=tree.nodes.slice(tree.nodes.indexOf(current)+1).find(n=>n.type===current.type && n.parent===current.parent);
+    if(next && next.state===rule.from) {
       check(nodes.some(n=>n.id===next.id && n.level===2),'Cannot advance this workflow');
       description+=' and activate “'+next.title+'”';
     }

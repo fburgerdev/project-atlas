@@ -2,7 +2,7 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
-The [nine-app consolidation audit](consolidation-audit.md) traces a missed mail request and premature task completion, identifies redundant code and proposes a [build order with release checks](consolidation-audit.md#build-order-and-release-checks).
+The [nine-app consolidation audit](consolidation-audit.md) traces a missed mail request and premature task completion, identifies redundant code and proposes a [build order with release checks](consolidation-audit.md#build-order-and-release-checks). See [implemented changes and remaining checks](consolidation-audit.md#implementation-update) before using its findings.
 
 [Hestia and human feedback](interactions.md#what-atlas-learns-in-hestia) explains what belongs in active knowledge, what counts as evidence for improving a workflow and when to change instructions.
 

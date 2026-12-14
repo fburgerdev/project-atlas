@@ -22,7 +22,7 @@ test('the app\'s tools carry no SDK and turn into SDK servers with the same tool
   const app = await buildAppServer({ spinOff: async () => 'started', showFile: async () => 'shown' });
   const mail = await google.buildGoogleServer({ saveAttachment: async () => ({}) });
   assert.equal(app.kind, 'app-tools');
-  const toolNames = ['browser_navigate', 'browser_tabs', 'show_file', 'spin_off'];
+  const toolNames = ['browser_navigate', 'browser_tabs', 'review_work_mail', 'show_file', 'spin_off'];
   assert.deepEqual(app.tools.map((t) => t.name).sort(), toolNames);
   assert.equal(await app.tools.find(t => t.name === 'spin_off').handler({ title: 't', task: 'x' }).then((r) => r.content[0].text), 'started');
 

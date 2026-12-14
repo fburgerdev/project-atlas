@@ -151,5 +151,17 @@ test('import, publication wake, restart, clarification and a concurrent manual e
   assert.deepEqual((await (await fetch(base+'/api/next-actions')).json()).actions.map(n=>n.id),[id]);
   assert.equal((await post('/api/next-actions/wake',{threadId:'t2',id})).status,200);
   assert.equal((await post('/api/next-actions/wake',{threadId:'t3',id})).status,409);
+  const revision = trees.read('gtd').revision;
+  assert.equal((await post('/api/next-actions/wake',{threadId:'t2',id})).status,200);
+  assert.equal(trees.read('gtd').revision,revision);
+  assert.equal(owner.actions().actions[0].threadId,'t2');
+  const linked = {threadId:'t2',id,operationId:'later',text:'Continue tomorrow'};
+  assert.equal((await post('/api/next-actions/defer',linked)).status,200);
+  assert.equal(owner.actions().actions.length,1);
+  const action=trees.read('gtd').nodes.find(n=>n.id===id);
+  assert.equal(action.state,'active');
+  assert.equal(trees.read('gtd').nodes.find(n=>n.id===action.parent).state,'active');
+  trees.apply('gtd',{revision:trees.read('gtd').revision,op:'transition',id,state:'done'});
+  assert.equal((await post('/api/next-actions/wake',{threadId:'t2',id})).status,409);
   assert.deepEqual(owner.actions().actions,[]);
 });

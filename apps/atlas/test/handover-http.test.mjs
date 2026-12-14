@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/retirement.mjs', 'apps/atlas/guard.mjs', 'apps/atlas/mirror.mjs', 'apps/atlas/transfer-contracts.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/retirement.mjs', 'apps/atlas/guard.mjs', 'apps/atlas/mirror.mjs', 'apps/atlas/transfer-contracts.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
@@ -123,7 +123,7 @@ for (const paired of [false, true]) test(paired
       await fs.writeFile(file,JSON.stringify({...JSON.parse(await fs.readFile(file)),port:files[id]}));
     }
     if (hestia) {
-      for (const rel of ['apps/talos'])
+      for (const rel of ['apps/talos','apps/hermes/lib/gmail-delivery.mjs'])
         await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true});
       const folder = path.join(repo,'apps/hestia');
       const file = path.join(folder,'atlas.json');

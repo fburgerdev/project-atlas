@@ -7,9 +7,9 @@ export const init = settings => { config = settings; };
 export const snapshot = () => current;
 export const legacyFixture = () => config.fake && !config.athena?.url && !process.env.ATHENA_URL;
 
-async function request(endpoint, command) {
+async function request(endpoint, command, timeout = 8000) {
   const url = new URL(endpoint, (await baseUrl(config)).replace(/\/?$/, '/'));
-  const options = { signal: AbortSignal.timeout(8000), redirect: 'error', headers: { 'X-Atlas-Client': 'hestia' } };
+  const options = { signal: AbortSignal.timeout(timeout), redirect: 'error', headers: { 'X-Atlas-Client': 'hestia' } };
   if (command) Object.assign(options, { method: 'POST', headers: { ...options.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(command) });
   const result = await fetch(url, options);
   if (!result.ok) throw Object.assign(new Error('Athena GTD returned ' + result.status), { status: result.status });
@@ -22,6 +22,13 @@ export async function refresh() {
     return current;
   }).finally(() => { read = null; });
   return read;
+}
+export async function reviewMail() {
+  const {professionalDigest}=await import('./hermes.js');
+  const {checks}=await request('api/mail/review', {}, 150000);
+  // A refresh begun before the owner committed may still be in flight.
+  if (read) await read.catch(()=>{});
+  return {checks,...await professionalDigest((await refresh()).nodes)};
 }
 export const nextActions = () => request('api/next-actions');
 export const act = (operation, payload) => request('api/next-actions/' + operation, payload);

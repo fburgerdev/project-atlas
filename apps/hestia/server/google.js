@@ -8,6 +8,7 @@
 // guests, who get Google's invitation (Florian's yes, 17-11-2026); the thread then gets a
 // note saying who was invited.
 
+import { deliverDraft } from '../../hermes/lib/gmail-delivery.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
@@ -198,9 +199,10 @@ const wrap76 = (b64) => b64.replace(/(.{76})/g, '$1\r\n').replace(/\r\n$/, '');
 // Builds the message in the form Gmail's API takes it. `attachments` are files that go
 // along: [{ name, data (a Buffer), type? }]. Without any, the message is plain text, as
 // it always was; with them it is the text followed by the files.
-export function buildRawMessage({ from, to, cc, bcc, subject, body, inReplyTo, references, attachments = [] }) {
+export function buildRawMessage({ messageId, from, to, cc, bcc, subject, body, inReplyTo, references, attachments = [] }) {
   const clean = (v) => String(v || '').replace(/[\r\n]+/g, ' ').trim();
   const headers = [];
+  if (messageId) headers.push('Message-ID: <'+clean(messageId)+'>');
   if (from) headers.push(`From: ${encodeAddresses(clean(from))}`);
   if (to) headers.push(`To: ${encodeAddresses(clean(to))}`);
   if (cc) headers.push(`Cc: ${encodeAddresses(clean(cc))}`);
@@ -348,7 +350,7 @@ export async function gmailAttachment({ messageId, part, account }) {
 }
 
 // Creates a draft, or replaces one saved earlier (so a revised mail stays one draft).
-export async function gmailSaveDraft({ draftId, replyToThreadId, from, to, cc, bcc, subject, body, attachments }) {
+export async function gmailSaveDraft({ messageId, draftId, replyToThreadId, from, to, cc, bcc, subject, body, attachments }) {
   let inReplyTo = '';
   let references = '';
   if (replyToThreadId) {
@@ -363,7 +365,7 @@ export async function gmailSaveDraft({ draftId, replyToThreadId, from, to, cc, b
       references = `${header(last, 'References')} ${inReplyTo}`.trim();
     }
   }
-  const message = { raw: buildRawMessage({ from, to, cc, bcc, subject, body, inReplyTo, references, attachments }) };
+  const message = { raw: buildRawMessage({ messageId, from, to, cc, bcc, subject, body, inReplyTo, references, attachments }) };
   if (replyToThreadId) message.threadId = replyToThreadId;
   const draft = draftId
     ? await api(`${GMAIL}/drafts/${encodeURIComponent(draftId)}`, { method: 'PUT', body: { message } })
@@ -373,11 +375,10 @@ export async function gmailSaveDraft({ draftId, replyToThreadId, from, to, cc, b
 
 // Sends a mail. Only ever called from the Send button in the app, after Florian confirms;
 // no tool Claude has leads here.
-export async function gmailSend({ draftId, replyToThreadId, from, to, cc, bcc, subject, body, attachments }) {
-  if (!String(to || '').trim()) throw new Error('The mail has no recipient.');
-  const saved = await gmailSaveDraft({ draftId, replyToThreadId, from, to, cc, bcc, subject, body, attachments });
-  const sent = await api(`${GMAIL}/drafts/send`, { method: 'POST', body: { id: saved.draftId } });
-  return { messageId: sent.id, threadId: sent.threadId };
+export async function gmailSend(mail,receipt) {
+  if (!String(mail.to || '').trim()) throw new Error('The mail has no recipient.');
+  return deliverDraft({...receipt,mail,account:googleStatus().email,saveDraft:gmailSaveDraft,
+    request:(resource,options)=>api(GMAIL+resource,options)});
 }
 
 // Archives a conversation: it leaves the Gmail inbox and stays in All Mail. A later

@@ -66,6 +66,11 @@ async function athena(io, out) {
     if (instructions) definition.instructions=instructions;
     if (definition.instructions) out.files.push({ path: 'Agent/Athena/' + workflow + '.md', content: definition.instructions + '\n' });
     const tree = await io.json('apps/athena/trees/' + filename);
+    if (workflow==='gtd') for (const e of Object.values(tree?.echo?.evidence || {})) {
+      if (e.record?.kind!=='clarification-answer' || e.source!=='hestia' ||
+          !/^hestia:[\w-]+:answer$/.test(e.id) || !['apply','keep','clarify'].includes(e.outcome)) continue;
+      out.ownerRecords.push({source:'athena',author:'system',kind:'review-result',id:e.id,outcome:e.outcome});
+    }
     const ranks=workflow==='gtd'?areaRanks(tree?.nodes || []):new Map();
     const containers = new Set(Object.values(definition.types).flatMap(type => type.parents));
     for (const n of tree?.nodes || []) {
@@ -80,7 +85,9 @@ async function athena(io, out) {
         ? {note,kind:n.type,rank:ranks.get(n.id)} : undefined;
       out.nodes.push({ id, parentId,...(knowledge && {knowledge}),
         title: n.title, terminal: !containers.has(n.type), archived: n.archived === true,
-        content: ['# ' + n.title, n.type, n.state, n.condition,n.details?.instruction,n.details?.waitingOn,n.details?.item,n.details?.trigger].filter(Boolean).join('\n\n') + '\n' });
+        content: ['# ' + n.title, n.type, n.state, n.condition,
+          n.type==='next-action' && n.details?.due && 'Due '+n.details.due,
+          n.details?.instruction,n.details?.waitingOn,n.details?.item,n.details?.trigger].filter(Boolean).join('\n\n') + '\n' });
     }
   }
 }

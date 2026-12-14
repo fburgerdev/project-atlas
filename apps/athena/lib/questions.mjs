@@ -18,6 +18,10 @@ function describe(command,nodes) {
     return 'add '+quote(command.title)+(parent?' under '+quote(parent):'');
   }
   if(!current) return;
+  if(command.op==='due') {
+    if(command.day===null) return 'clear the deadline for '+quote(current);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(command.day)) return 'set the deadline for '+quote(current)+' to '+command.day;
+  }
   if(command.op==='transition' && clean(command.state))return 'mark '+quote(current)+' as '+clean(command.state);
   if(command.op==='rename' && clean(command.title))return 'rename '+quote(current)+' to '+quote(command.title);
   if(command.op==='move' && title(command.parent))return 'move '+quote(current)+' under '+quote(title(command.parent));

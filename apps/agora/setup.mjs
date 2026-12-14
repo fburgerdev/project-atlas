@@ -3,7 +3,8 @@ import path from 'node:path';
 import {bootstrap,change,check} from './access.mjs';
 import {records} from '../hestia/company/store.mjs';
 
-export function checkSettings({address,hostname,port,cert,key,provider,outlook=[],gmail=[]}) {
+export function checkSettings({address,hostname,port,cert,key,provider,outlook=[],gmail=[],workflow='oater'}) {
+  check(typeof workflow==='string' && /^[a-z0-9][a-z0-9-]*$/.test(workflow) && workflow!=='gtd','Choose a company workflow');
   check(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(address));
   check(/^[a-z0-9.-]+\.ts\.net$/.test(hostname) && Number.isInteger(port) && port>=443 && port<65536);
   check([cert,key].every(f=>typeof f==='string' && path.isAbsolute(f)),'Absolute certificate and key paths required');

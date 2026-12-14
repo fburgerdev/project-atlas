@@ -160,3 +160,25 @@ export async function attachment({ messageId, part, account }) {
 }
 
 export const contactReview=(body,account)=>request('/api/mail/contact-review',{gmail:true,body,account});
+
+// Never use Athena's feed grant to present correspondence in a conversation.
+export async function professionalDigest(nodes) {
+  const account=await gmailAccount().catch(()=>null);
+  const end=Number.MAX_SAFE_INTEGER;
+  const route='/api/mail/changes?since='+end+'&gmailSince='+end+'&digest=1';
+  const batch=await request(route,account ? {account,mixed:true} : {});
+  if(!Array.isArray(batch.digest)) throw Error('Hermes digest unavailable');
+  const gmailAvailable=Boolean(account && batch.gmailRead?.allowed && batch.gmailRead.account===account &&
+    await gmailAccount().catch(()=>null)===account);
+  const tasks=new Map(nodes.filter(n=>n.type==='next-action' && n.details?.mailRequest).map(n=>[n.details.mailRequest,n]));
+  const entries=batch.digest.flatMap(row=>{
+    if(row.provider==='gmail' && (!gmailAvailable || row.account!==account)) return [];
+    if(!row.identity || !['gmail','outlook','whatsapp'].includes(row.provider)) return [];
+    const {provider,from,subject,summary,date}=row;
+    const task=tasks.get(row.identity);
+    const resolved=nodes.filter(n=>n.type==='waiting-for' && n.state==='resolved' &&
+      n.details?.mailDelivery===row.identity).map(n=>n.title);
+    return [{provider,from,subject,summary,date,resolved,...(task && {task:{title:task.title,state:task.state,due:task.details.due}})}];
+  });
+  return {gmailAvailable,entries};
+}

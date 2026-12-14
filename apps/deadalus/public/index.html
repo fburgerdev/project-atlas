@@ -57,6 +57,7 @@
       <div><h2>Example library</h2><p>Open a working file in Hestia to review it.</p></div>
       <input id="search" type="search" aria-label="Search files and conversations" placeholder="Find a file or conversation">
     </div>
+    <p id="decisions" style="margin-bottom:20px" role="status"></p>
     <div class="library">
       <aside><h3>File types</h3><nav aria-label="File types"></nav></aside>
       <section><p id="result" role="status">Loading examples…</p><ul id="artifacts"></ul></section>
@@ -90,6 +91,14 @@
     }
     async function load() {
       refresh.disabled = true;
+      const decisions=document.querySelector('#decisions');
+      try {
+        const response=await fetch('api/decisions',{cache:'no-store'});
+        if(!response.ok) throw Error();
+        const d=await response.json();
+        decisions.textContent=d.total ? d.total+' decisions · '+d.answered+' answered · '+d.unanswered+' unanswered · '+
+          (d.total-d.answered-d.unanswered)+' withdrawn or superseded · '+d.pending+' awaiting Athena' : '';
+      } catch { decisions.textContent='Decision counts unavailable.'; }
       try {
         const response = await fetch('api/artifacts', {cache:'no-store'});
         if (!response.ok) throw Error();

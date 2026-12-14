@@ -1,5 +1,5 @@
 import { extractCode } from '../../hermes/lib/classify.mjs';
-import { codex } from './evidence.mjs';
+import { reviewJSON } from '../../model-provider.mjs';
 
 // Only explicitly attributed records cross the decision boundary. A changed
 // Markdown file (thread, index, summary or generated dashboard) is never evidence.
@@ -56,9 +56,11 @@ Use judgment about whether further clarification is necessary. Respect the scope
 any explicit delegation in an answer. Return JSON {outcome:"apply"|"keep"|"context"|"clarify",
 reason,commands?,query?,question?}. For missing evidence request a short targeted context query
 before asking Florian. Use command objects such as {"op":"add","type":"project","title":"Pilot","parent":null}. Commands are add(type,title,parent), rename(id,title), move(id,parent,index),
-transition(id,state,condition), remove(id). Apply only the minimal warranted changes.`;
+transition(id,state,condition), remove(id), due(id,day). Only correct a next action deadline on an explicit
+human instruction in Hestia. Use YYYY-MM-DD or null to clear. For a pending mailRequest, accept by
+adding one next-action, including due only if the user corrects the proposed deadline. Apply only the minimal warranted changes.`;
 
-export function echoClient({ sources, get, atlas, mnemo, model = codex }) {
+export function echoClient({ sources, get, atlas, mnemo, model = reviewJSON }) {
   async function boundary() {
     const {revision} = await get(atlas,'/api/echo/revision');
     if (typeof revision !== 'string' || !revision) throw Error('Missing published Echo revision');

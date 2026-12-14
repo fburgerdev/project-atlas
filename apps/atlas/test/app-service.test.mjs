@@ -30,7 +30,7 @@ test('the paired service contract checks both ends and keeps browser requests fo
   await relays.set('athena',port);
   const post = (path,extra={}) => fetch(url+path,{method:'POST',
     headers:{'X-Atlas-Client':'hestia','Content-Type':'application/json',...extra},body:'{"example":true}'});
-  for (const path of ['/api/instructions','/api/next-actions/wake','/api/next-actions/defer']) {
+  for (const path of ['/api/mail/review','/api/instructions','/api/next-actions/wake','/api/next-actions/defer']) {
     assert.equal((await post(path)).status,200);
     const call = calls.at(-1);
     assert.equal(call.path,path);
@@ -49,7 +49,7 @@ test('the paired service contract checks both ends and keeps browser requests fo
     'x-atlas-path':Buffer.from(path).toString('base64url'),'content-type':'application/json'}});
   assert.equal((await direct('/api/trees/gtd')).status,403);
   assert.equal((await direct('/api/instructions','hermes')).status,403);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);
   const fromChronos={'X-Atlas-Client':'chronos'};
   assert.equal((await fetch(url+'/api/calendar',{headers:fromChronos})).status,200);
   for (const route of ['/api/calendar','/api/calendar/classify']) {

@@ -40,3 +40,13 @@ Athena also uses its credential to list open outgoing requests at `GET /api/mail
 It passes the account from the authorized feed as the `account` query parameter for Gmail.
 After saving a request it posts a JSON `result` to `/api/mail/waiting/:id/done` with the
 same account. Hermes checks authorization again before acknowledging a Gmail event.
+
+## Professional digest
+
+Personal Hestia requests `digest=1` on `GET /api/mail/changes` with high cursors to avoid downloading historical changes. Hermes returns at most 30 current, positively classified professional items, newest first. The Gmail account grant is checked on this request. The Athena credential cannot obtain this digest. Hestia checks its own grant again before displaying Gmail items.
+
+The [feed](../lib/feed.mjs) supplies the same hash of provider, account, mailbox, conversation and original message that Athena uses for a new mail task or a matched delivery. Hestia can show both without passing a service credential between owners. See [grant tests](../test/gmail-access.test.mjs).
+
+## Personal Gmail delivery
+
+Hestia owns the Send button, local OAuth connection and attachment lookup. The [delivery module](../lib/gmail-delivery.mjs) records a pending attempt before dispatch. If Gmail’s response is lost, the module searches Sent for the generated Message-ID. An unconfirmed attempt requires a new user confirmation before another send. Rechecking an earlier attempt is safe. A pending send blocks changes to that draft. Keep its saved receipt when recovering a thread.

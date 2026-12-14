@@ -8,7 +8,7 @@ import { mergeGtdImport } from './gtd-graph.mjs';
 import { askFirstAction, maintainProjects } from './gtd-projects.mjs';
 import { projectTitle } from './project-request.mjs';
 import { replyContextFor } from '../../hermes/lib/classify.mjs';
-import { eligibleDelivery, reviewedDelivery } from './hermes-waiting.mjs';
+import { currentWait, eligibleDelivery, reviewedDelivery } from './hermes-waiting.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const requireInput = (ok, message) => { if (!ok) throw new CommandError(message); };
@@ -29,7 +29,8 @@ const keep = reason => ({outcome:'keep',reason});
 // Keep upstream payloads, paths, account names and model output off the dashboard.
 function checkHelp(error) {
   const message = error?.message || '';
-  if (/Codex invocation failed/.test(message)) return 'Check the Codex CLI and sign-in on the Athena device.';
+  if (/Claude failed/.test(message)) return 'Check the Claude Code sign-in on the Athena device.';
+  if (/Codex invocation failed|ChatGPT failed/.test(message)) return 'Check the Codex CLI and sign-in on the Athena device.';
   if (/echo\/(revision|diff)/i.test(message)) return 'Check the Echo publisher in Atlas.';
   if (/Hermes waiting returned HTTP (401|403)/.test(message)) return 'Hermes denied access. Check the owner and local service credentials.';
   if (/Hermes waiting returned HTTP/.test(message)) return 'Hermes could not serve the inbox or waiting requests.';
@@ -54,9 +55,13 @@ function applyCommands(tree, definition, commands, record, request) {
   for (const raw of commands) {
     requireInput(raw && typeof raw === 'object', 'Invalid tree command');
     const command = {...raw};
+    if (command.op === 'due') requireInput(turn(record) || record.source === 'hestia' &&
+      record.kind === 'clarification-answer', 'Only a Hestia instruction can correct a deadline');
     if (command.op === 'transition' && command.state === 'resolved' && tree.waitReopenedAt?.[command.id]) {
       requireInput(record.ts > tree.waitReopenedAt[command.id],'Evidence predates the manual correction');
     }
+    if (request?.mailRequest) requireInput(commands.length===1 && command.op==='add' &&
+      command.type==='next-action', 'A mail clarification can only add the requested action');
     if (request?.rowId) requireInput(commands.length === 1 && command.id === request.rowId &&
       resolvesWait(tree.nodes, command), 'Answer must address its own wait');
     if (command.parent === '$project') {
@@ -68,6 +73,12 @@ function applyCommands(tree, definition, commands, record, request) {
         fold(n.details?.person) === fold(command.person) && fold(n.details?.waitingOn) === fold(command.waitingOn))) continue;
     const id = editTree(tree.nodes, definition, command);
     affected.push(id);
+    if (request?.mailRequest) {
+      const due=request.commands?.[0]?.due;
+      tree.nodes.find(n=>n.id===id).details={mailRequest:request.mailRequest,...(due && {due})};
+      if (Object.hasOwn(command,'due')) editTree(tree.nodes,definition,{op:'due',id,day:command.due});
+      tree.hermes.requests[request.mailRequest]={outcome:'task',id};
+    }
     if (command.op === 'add' && command.type === 'project') {
       newProject = id;
       askFirstAction(tree, id, record);
@@ -170,6 +181,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (conversational(record)) return keep('Explanation requested in conversation');
     if (restricted && (!contact(record) || !nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting')))
       return keep('No matching wait to check');
+    if (request?.mailRequest && record.choice==='keep') return keep('User declined the proposed task');
     if (request?.rowId && record.choice === 'keep') return keep('User chose to keep waiting');
     if (request?.rowId && record.choice === 'fulfilled') return {
       outcome:'apply', reason:'User confirmed delivery for this wait',
@@ -226,7 +238,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       }
       const request = answerId && snapshot.echo.requests[answerId];
       if (answerId && !request) return;
-      if (request?.rowId && !snapshot.nodes.some(n => n.id === request.rowId && n.state === 'waiting')) return;
+      if (request?.rowId && !currentWait(snapshot,request)) return;
       const prior = priorFor(snapshot, record);
       if (turn(record) && prior.at(-1)?.record?.text === record.text) return;
       if (record.source === 'whatsapp' && !contact(record)) {
@@ -243,7 +255,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         ({...node, ...(details && {details:details.text !== undefined ? {path:details.path} : details})})), instructions: snapshot.definition.instructions,
         types: snapshot.definition.types, request, prior };
       const save = decision => trees.transaction('gtd', (tree, definition) => {
-        if (tree.revision !== snapshot.revision) return;
+        if (tree.revision !== snapshot.revision || definition.instructions !== snapshot.definition.instructions) return;
         for (const [id, q] of Object.entries(tree.echo.requests)) {
           if (id === answerId || (q.source === record.source && q.sourceId === record.id && !q.firstActionFor)) delete tree.echo.requests[id];
         }
@@ -252,7 +264,8 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
         if (decision.outcome === 'clarify') tree.echo.requests[key] = { id:key, question:decision.question,
           reason:decision.reason, source:record.source, sourceId:record.id, commands, record,
           ...(request?.firstActionFor && {firstActionFor:request.firstActionFor}),
-          ...(request?.rowId && {rowId:request.rowId,person:request.person,waitingOn:request.waitingOn}) };
+          ...(request?.mailRequest && {mailRequest:request.mailRequest}),
+          ...(request?.rowId && {rowId:request.rowId,waitVersion:request.waitVersion,person:request.person,waitingOn:request.waitingOn}) };
         const addedWait = commands.some(c => c?.op === 'add' && c.type === 'waiting-for') &&
           affected.some(id => tree.nodes.some(n => n.id === id && n.type === 'waiting-for' && n.state === 'waiting'));
         // Personal conversations stay available in Hermes. No raw private
@@ -336,8 +349,9 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   }
   const round = () => running ??= checkSources().finally(() => { running = progress = undefined; });
   function actions() {
-    const { nodes } = read();
-    return { actions:nodes.filter(n => n.type === 'next-action' && n.state === 'active').map(n => ({
+    const { nodes, echo } = read();
+    return { actions:nodes.filter(n => n.type === 'next-action' && n.state === 'active' && !n.archived).map(n => ({
+      ...(echo?.wakes?.[n.id] && {threadId:echo.wakes[n.id]}),
       id:n.id, text:n.details?.instruction || n.title, show:n.title, project:nodes.find(p => p.id === n.parent)?.title || ''
     })) };
   }
@@ -345,7 +359,15 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     requireInput(typeof input?.threadId === 'string' && input.threadId.trim(), 'Missing thread identity');
     const key = digest([op,input.threadId,input.operationId || input.id]);
     const fingerprint = digest([input.id,input.project,input.text]);
-    const previous = read().echo.actions[key];
+    const snapshot = read();
+    if (op === 'wake' || input.id) {
+      const current = snapshot.nodes.find(n => n.id === input.id && n.type === 'next-action');
+      if (!current || current.archived || current.state !== 'active') throw new CommandError('Action is no longer available',409);
+      const linked = snapshot.echo.wakes?.[input.id];
+      if (op === 'wake' ? linked && linked !== input.threadId && linked !== input.previousThreadId : linked !== input.threadId)
+        throw new CommandError('Action belongs to another conversation',409);
+    }
+    const previous = snapshot.echo.actions[key];
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw new CommandError('Operation already used with different input',409);
       return {id:previous.id, revision:previous.revision};
@@ -353,10 +375,11 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     return trees.transaction('gtd', (tree, definition) => {
       let id = input.id;
       if (op === 'wake') {
-        const node = tree.nodes.find(n => n.id === id && n.type === 'next-action');
-        if (node?.state !== 'active') throw new CommandError('Action is no longer available',409);
-        editTree(tree.nodes,definition,{op:'transition',id,state:'done'});
-      } else {
+        // Opening a brief is not completion evidence. Keep the link separate
+        // from the public tree and preserve an active project across retries.
+        (tree.echo.wakes ||= {})[id] = input.threadId;
+      } else if (!id) {
+        // Only unlinked deferrals create work. A linked one keeps its due date.
         const parents = tree.nodes.filter(n => ['area','project'].includes(n.type) && n.title === input.project);
         if (parents.length > 1) throw new CommandError('Ambiguous project',409);
         id = editTree(tree.nodes,definition,{op:'add',type:'next-action',title:input.text,parent:parents[0]?.id ?? null});
@@ -370,7 +393,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     // Keep historical decisions inspectable without asking again about a
     // coding instruction. Answers to ordinary workflow questions remain live.
     return {requests:Object.values(tree.echo.requests).filter(q=>!codingTurn(q.record))
-      .filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
+      .filter(q=>!q.rowId || currentWait(tree,q))
       .map(q=>presentQuestion(q,tree.nodes)).filter(Boolean)
       .map(({id,question,reason,firstActionFor,rowId,person,waitingOn})=>{
         const item = tree.nodes.find(n => n.id === (rowId || firstActionFor));
@@ -405,5 +428,16 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (affected.size) children.push({id:parent+'/missing',title:'Items no longer in the tree · '+affected.size,hasChildren:false});
     return children;
   }
-  return { ready, round, progress:()=>progress, actions, act, work, instruct, evidenceChildren };
+  async function reviewMail() {
+    await ready();
+    // Join the scheduled reader. Echo can fail independently of Hermes.
+    const checks=await round().catch(error=>{
+      if (!error.checks) throw error;
+      return error.checks;
+    });
+    if (checks.find(check=>check.name==='Hermes')?.status!=='Last check succeeded')
+      throw new CommandError('Hermes review failed. Check Athena connection status.',503);
+    return {checks};
+  }
+  return { ready, round, reviewMail, progress:()=>progress, actions, act, work, instruct, evidenceChildren };
 }

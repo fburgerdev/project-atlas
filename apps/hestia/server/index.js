@@ -1171,6 +1171,8 @@ app.post('/api/threads/:id/artifact/save', (req, res) => {
   const name = String(req.body.name || '');
   const info = store.listArtifacts(thread.id).find((a) => a.name === name);
   if (!info) return res.status(404).json({ error: 'No such file' });
+  if (mailBusy.has(thread.id+'\n'+name) || info.mail?.pendingDelivery)
+    return res.status(409).json({error:'Check the pending Gmail send before editing this draft.'});
   if (info.mail?.sentAt) return res.status(409).json({ error: 'This mail has been sent and can no longer be changed.' });
   res.json({ artifact: store.saveArtifact(thread.id, name, String(req.body.content ?? '')) });
 });
@@ -1233,6 +1235,11 @@ async function mailFor(req, res) {
   const shown = info ? parseMail(raw) : null;
   if (!shown) { res.status(404).json({ error: 'That file is not a mail.' }); return null; }
   if (info.mail?.sentAt) { res.status(409).json({ error: 'This mail has already been sent.' }); return null; }
+  if ((req.body.version!=null && req.body.version!==info.versions.at(-1).v) ||
+      ((req.body.checkPending || req.body.retryToken) && !info.mail?.pendingDelivery) ||
+      (info.mail?.pendingDelivery && req.path.endsWith('/draft'))) {
+    res.status(409).json({error:'Check the current message and delivery status before continuing.'}); return null;
+  }
   if (!config.fake && !google.googleConnected()) { res.status(409).json({ error: 'Gmail is not connected. Connect it under Connections.' }); return null; }
   mailBusy.add(key);
   const release = () => mailBusy.delete(key);
@@ -1269,9 +1276,14 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
   if (!m.mail.to.trim()) { m.release(); return res.status(400).json({ error: 'The mail has no recipient.' }); }
   try {
     if (config.fake) await fakeGmail();
-    const out = config.fake ? { messageId: 'stand-in-message' } : await google.gmailSend({ draftId: m.info.mail?.draftId, ...m.mail });
+    const out = config.fake ? { messageId: 'stand-in-message' } : await google.gmailSend({ draftId: m.info.mail?.draftId, ...m.mail },{
+      version:m.version,previous:m.info.mail?.pendingDelivery,retry:req.body.retryToken,
+      persist:pendingDelivery=>{
+        if (!store.setMailInfo(m.thread.id,m.name,{pendingDelivery})) throw Error('Could not save the send receipt.');
+      },
+    });
     const sentAt = Date.now();
-    store.setMailInfo(m.thread.id, m.name, { sentAt, sentVersion: m.version, messageId: out.messageId, draftId: null });
+    store.setMailInfo(m.thread.id, m.name, { sentAt, pendingDelivery:null, sentVersion: m.version, messageId: out.messageId, draftId: null });
     if (m.thread.kind === 'card') {
       if (m.thread.state === 'ready' && !store.stackClosureError(m.thread)) cards.decideCard(m.thread, 'accepted', 'sent', req.body.reason);
     } else {
@@ -1309,6 +1321,7 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
     } else if (m.mail.replyToThreadId) archived = true;
     res.json({ ok: true, closed: Boolean(closed), mailProgress: progress, archived, archiveError, thread: store.getThread(m.thread.id) });
   } catch (err) {
+    if (err.retryToken) return res.status(409).json({error:err.message,retryToken:err.retryToken});
     res.status(502).json({ error: err.message });
   } finally {
     m.release();

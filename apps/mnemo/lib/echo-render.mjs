@@ -189,7 +189,13 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     attributed({source,kind,id,author,text,ts,conversationId,title,sender,group,replyContext});
   }
   // These are machine-owned snapshots. They never enter Athena's human evidence index.
+  const outcomes=new Map();
   for (const raw of projection.ownerRecords ?? []) {
+    if (raw.source==='athena' && raw.kind==='review-result' && raw.author==='system' &&
+        ['apply','keep','clarify'].includes(raw.outcome)) {
+      outcomes.set(raw.id,raw.outcome);
+      continue;
+    }
     const row = ownerContext(raw);
     if (row) attributed(row);
   }
@@ -201,6 +207,15 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     const row = { id: raw.id, source: raw.source, kind: raw.kind, author: raw.author, text: raw.text, threadId: raw.threadId };
     for (const field of ['clarificationSource', 'clarificationId', 'question', 'choice', 'project', 'title', 'filingContext']) {
       if (typeof raw[field] === 'string') row[field] = raw[field];
+    }
+    const decision=raw.decision;
+    if (raw.author==='system' && raw.automated && raw.kind==='turn' && Number.isSafeInteger(decision?.revision) &&
+        typeof decision.question==='string' && ['answered','unanswered','superseded'].includes(decision.status)) {
+      row.decision={revision:decision.revision,question:decision.question,status:decision.status};
+      if (decision.status==='answered' && typeof decision.answer==='string') {
+        row.decision.answer=decision.answer;
+        row.decision.result=outcomes.get('hestia:'+raw.threadId+':answer') || 'pending';
+      }
     }
     if (raw.kind === 'artifact') Object.assign(row,{name:raw.name,version:raw.version,working:raw.working});
     if (raw.kind==='artifact' && Array.isArray(raw.versions))
