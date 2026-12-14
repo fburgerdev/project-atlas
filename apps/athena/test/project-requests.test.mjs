@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { clarificationKey, dismissalId } from '../../clarification-key.mjs';
 import { treeStore } from '../lib/tree.mjs';
 import { gtdOwner } from '../lib/gtd-owner.mjs';
 import { projectTitle } from '../lib/project-request.mjs';
@@ -178,4 +179,22 @@ test('first action clicks work immediately in either order with Echo and reject 
   await assert.rejects(service.instruct(late),{status:409});
   await owner('r4',[late]).round();
   assert.equal(read().nodes.filter(n=>n.parent===stale.id).length,1);
+});
+
+test('Echo dismissals apply only to the exact question shown, never as task text or a choice', async t => {
+  const { owner, read, apply } = setup(t);
+  const service = owner();
+  const project = await service.instruct(turn);
+  const [original] = service.work().requests;
+  const receipt = question => ({
+    ...turn, id:dismissalId(turn.threadId,clarificationKey(question)), text:'',
+    kind:'clarification-dismissed', clarificationSource:'athena', clarificationId:question.id,
+  });
+  apply({op:'rename', id:project.id, title:'Updated project'});
+  const [current] = service.work().requests;
+  assert.notEqual(current.question, original.question);
+  await owner('r2', [receipt(original), {...receipt(current),choice:'keep'},
+    {...receipt(current),clarificationSource:'other'}]).round();
+  assert.deepEqual(service.work().requests,[current]);
+  assert.deepEqual(read().nodes.map(n=>n.title),['Updated project']);
 });

@@ -2,6 +2,7 @@ import {inspectText} from '../../atlas/guard.mjs';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import * as store from './store.js';
+import { dismissedQuestions } from './dismissals.js';
 import { redact, ensureExportRedaction } from './secrets.js';
 import { log } from './config.js';
 
@@ -27,7 +28,7 @@ function examples(thread,artifact) {
 }
 
 export function committedRecords() {
-  const records = [];
+  const records = dismissedQuestions().filter(r => !store.getThread(r.threadId));
   for (const thread of store.listThreads()) {
     if (thread.stackOf || thread.kind === 'stack-merge') continue;
     const add = (key, kind, author, text, ts, metadata = {}) => {

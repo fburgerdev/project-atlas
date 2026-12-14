@@ -67,7 +67,9 @@ You can also ask for a spin-off in the message itself: "…also spin off a new t
 
 **Try again**, in the header of a thread that stopped with an error, runs it once more from where it stopped, without your having to write. **Copy**, under a reply when the pointer is on it, copies the reply as Claude wrote it.
 
-**Delete**, in a thread's header, removes it for good after a second click: for chats that were a test, random, or nothing for the brain. What an update already filed from it stays in the brain.
+**Delete** in the header removes the chat after a second click. You can delete an app’s question without answering it, even while Hestia is preparing a reply. This stops the running turn. A routine refresh won’t recreate the same outstanding question or review batch. Work already completed and information already filed stay in their respective apps.
+
+**Done** with an empty reply box lets you close an unanswered clarification and reopen it later. Neither closing nor deleting a chat approves a proposal.
 
 | Key | What it does |
 |---|---|

@@ -138,3 +138,32 @@ test('the inbox speaks to Hermes under the original grant and submits only the c
   assert.deepEqual(applied,{ids:['a'],decision:'personal'});
   assert.deepEqual(thread.suggestion.ids,['b']);
 });
+
+test('deleting a contact review suppresses only those outstanding senders on that account',async t=>{
+  const { dismiss } = await import('../server/dismissals.js');
+  const {calendar:contacts} = setup(t);
+  let scope = 'first';
+  contacts.read = async () => ({scope, rows:contacts.rows});
+  const service = suggestionInbox({contacts});
+  const refresh = () => service.refresh('contacts');
+  await refresh();
+  const [thread] = store.listThreads();
+  dismiss(thread);
+  store.deleteThread(thread.id);
+  store.loadThreads();
+  await refresh();
+  assert.equal(store.listThreads().length,0);
+  scope = 'second';
+  await refresh();
+  assert.deepEqual(store.listThreads()[0].suggestion.ids,['item-0','item-1']);
+  scope = 'first';
+  contacts.rows.push({id:'new'});
+  await refresh();
+  assert.deepEqual(store.listThreads().find(t=>t.suggestion.scope===scope).suggestion.ids,['new']);
+  contacts.rows = [];
+  await refresh();
+  contacts.rows = [{id:'item-0'}];
+  await refresh();
+  assert.ok(store.listThreads().some(t=>t.suggestion.scope===scope && t.suggestion.ids.includes('item-0')));
+  assert.deepEqual(contacts.calls,[]);
+});

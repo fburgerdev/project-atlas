@@ -1959,7 +1959,7 @@ function deleteButton(t) {
   let armed = 0;
   button.addEventListener('click', async () => {
     if (!armed) {
-      button.textContent = 'Delete for good';
+      button.textContent = t.state === 'working' ? 'Stop and delete for good' : 'Delete for good';
       button.className = 'btn btn-danger';
       armed = setTimeout(() => { armed = 0; button.textContent = 'Delete'; button.className = 'btn btn-quiet'; }, 4000);
       return;
@@ -2098,7 +2098,7 @@ function renderHead() {
       onclick: () => setLater(t, !on),
     }, on ? 'Back to focus' : 'Later'));
   }
-  if (t.state !== 'working') actions.push('delete', deleteButton(t));
+  actions.push('delete', deleteButton(t));
   const place = rowOrder('head');
   const sorted = keyed.sort((a, b) => place.indexOf(a[0]) - place.indexOf(b[0])).map(([, el]) => el);
   els.head.replaceChildren(...[title, status, h('div', { class: 'head-actions' }, sorted), t.kind === 'card' ? null : pathEl(t.project), t.stack ? stackStrip(t, t.id) : null].filter(Boolean));
@@ -2304,7 +2304,8 @@ window.addEventListener('blur', () => { enterDown = false; if (tierAsk) tierAsk.
 function renderDoneButton() {
   const t = S.current ? S.threads.get(S.current) : null;
   const empty = !els.input.value.trim() && !attachedNow().length;
-  els.sendDone.hidden = t?.kind === 'clarification' && !t.card?.answer && !t.withdrawn;
+  // A review can be closed unanswered. Typed replies still go through Send.
+  els.sendDone.hidden = t?.kind === 'clarification' && (!empty || answersToSend().length > 0);
   els.sendDone.textContent = 'Done';
   const reason = stackDoneReason(t);
   els.sendDone.title = reason || 'Keep any message for the brain update and close the thread without a reply. (Ctrl Enter, or Alt X)';

@@ -14,6 +14,8 @@ If I keep approving the same thing, suggest a precise rule change. Keep asking u
 
 ## An inbox I can trust
 
+My inbox belongs to me. I can close or delete any conversation, including a question another app asked, without providing an answer. Routine polling must respect that choice. The app can reconsider its own question when it next reads Echo. Let it interpret my instructions in context without special phrases or a prescribed follow-up sequence.
+
 Prefer giving Hestia an MCP tool over adding a dedicated form. Let Hestia choose which tools to use to check the facts, make a recommendation and carry out my instructions. Keep decisions in the [ordinary conversation](../../docs/architecture/interactions.md#working-through-the-hestia-inbox). I can answer Yes or No inline, ask why or correct several recommendations in one sentence.
 
 Suggestions are work. Give each batch a conversation in my inbox where I can ask questions, decide on some items and return to the rest. Calendar assignments and proposed contacts get separate threads. Settings are for configuring the app.

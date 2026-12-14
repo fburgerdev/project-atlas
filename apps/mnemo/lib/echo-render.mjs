@@ -194,7 +194,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     if (row) attributed(row);
   }
   for (const raw of projection.records ?? []) {
-    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'artifact','mail-attachment'].includes(raw.kind) ||
+    if (raw?.source !== 'hestia' || !['turn', 'clarification-answer', 'clarification-dismissed', 'artifact','mail-attachment'].includes(raw.kind) ||
         !['user', 'assistant', 'system'].includes(raw.author) || typeof raw.text !== 'string' ||
         typeof raw.id !== 'string' || !raw.id || typeof raw.threadId !== 'string' || !raw.threadId)
       throw new Error('Invalid attributed Hestia record');

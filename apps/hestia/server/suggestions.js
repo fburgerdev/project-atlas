@@ -1,6 +1,7 @@
 // One ordinary inbox conversation per batch. Only opaque owner keys and
 // decision receipts persist. Resolve labels under the current grant on use.
 import * as store from './store.js';
+import { filterSuggestions } from './dismissals.js';
 import { listDrafts } from './drafts.js';
 import * as chronos from './chronos.js';
 import { contactReview, gmailAccount } from './hermes.js';
@@ -93,6 +94,7 @@ export function suggestionInbox(sources = owners) {
       const { rows, scope } = await snapshot(source);
       if (!mayRun()) return;
       const remaining = new Set(rows.map(r => r.id));
+      filterSuggestions(source, scope, remaining);
       const existing = store.listThreads().filter(t => matches(t, source, scope) && t.suggestion.ids.length)
         .sort((a,b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
       let pending = false;

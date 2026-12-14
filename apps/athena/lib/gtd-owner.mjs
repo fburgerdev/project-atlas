@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CommandError, editTree } from './tree.mjs';
+import { clarificationKey, dismissalId } from '../../clarification-key.mjs';
 import { eligible } from './echo-client.mjs';
 import { organizeImportedWaits } from './gtd-review.mjs';
 import { mergeGtdImport } from './gtd-graph.mjs';
@@ -172,7 +173,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       outcome:'apply', reason:'User confirmed delivery for this wait',
       commands:[{op:'transition',id:request.rowId,state:'resolved'}],
     };
-    if (request?.firstActionFor) {
+    if (request?.firstActionFor && record.kind === 'clarification-answer') {
       if (record.choice === 'keep') return keep('Leave project paused');
       requireInput(record.choice === 'text', 'Expected the first action or a decision to leave paused');
       return {outcome:'apply', reason:'First action supplied in Hestia',
@@ -190,6 +191,8 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     }
     requireInput(['apply','clarify','keep'].includes(decision?.outcome) &&
       typeof decision.reason === 'string' && decision.reason.trim(), 'Invalid GTD evidence decision');
+    if (record.kind === 'clarification-dismissed' && decision.outcome === 'apply')
+      return keep('Dismissal alone cannot authorize a tree change');
     if (decision.outcome === 'apply') {
       requireInput(Array.isArray(decision.commands) && decision.commands.length, 'Invalid GTD commands');
       if (contact(record) && !decision.commands.every(command => resolvesWait(nodes,command))) {
@@ -210,7 +213,14 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
       if (cursor != null) stop?.throwIfAborted();
       const snapshot = read();
       if (snapshot.echo.evidence[key]) return;
-      const answerId = record.kind === 'clarification-answer' ? record.clarificationId : undefined;
+      const dismissed = record.kind === 'clarification-dismissed';
+      const answerId = dismissed || record.kind === 'clarification-answer' ? record.clarificationId : undefined;
+      if (dismissed) {
+        // The user removed one specific version of the question. Ignore
+        // stale clicks, including a project renamed before Echo caught up.
+        const shown = work().requests.find(q => q.id === answerId);
+        if (!shown || record.id !== dismissalId(record.threadId, clarificationKey(shown))) return;
+      }
       const request = answerId && snapshot.echo.requests[answerId];
       if (answerId && !request) return;
       if (request?.rowId && !snapshot.nodes.some(n => n.id === request.rowId && n.state === 'waiting')) return;

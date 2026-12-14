@@ -1,4 +1,5 @@
 import * as store from './store.js';
+import { filterQuestions } from './dismissals.js';
 
 const cardsFor = source => store.listThreads().filter(t => t.card?.type === 'clarification' && t.card.source === source);
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -12,6 +13,7 @@ export function reconcile(source, requests) {
     if (wanted.has(id) && JSON.stringify(wanted.get(id)) !== JSON.stringify(card)) throw new Error('Conflicting clarification requests');
     wanted.set(id, card);
   }
+  filterQuestions(source, wanted);
   // A handover can sync two host-created cards for the same request. Keep the
   // earliest final decision, or the oldest open card if neither was answered.
   const existing = cardsFor(source).sort((a, b) => Number(Boolean(b.card.answer)) - Number(Boolean(a.card.answer))

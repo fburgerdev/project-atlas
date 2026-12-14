@@ -23,6 +23,8 @@ export function reviewContext(thread) {
     ? `Read athena_question. Identify the commitment, evidence and remaining uncertainty. If an update failed explain what is still open.
 For a first action suggest a specific next step or ask what it should be. Only use answer_athena when Florian has decided.
 Use text for a user-supplied answer or accepted proposal, keep for an explicit pause or continued wait, fulfilled only for a verified wait.
+For questions assessed through Echo, preserve the user's own instructions, including any discretion they grant Athena.
+A first action writes a task directly, so supply only a concrete action the user chose.
 If the question changed show the new context and ask again.`
     : `Read hermes_contacts. Recommend work, personal or later (ask again in 30 days) based on available evidence.
 Explain uncertain calls. Before the confirm list, offer a one-time choice in the normal reply format:

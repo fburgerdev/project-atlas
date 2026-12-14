@@ -27,6 +27,7 @@ import { collectConflicts, reportRejected } from './calendarconflicts.js';
 import * as handoff from './handoff.js';
 import * as waitingFor from './waitingfor.js';
 import * as clarifications from './clarifications.js';
+import { dismiss } from './dismissals.js';
 import { initReads, logRead } from './reads.js';
 import * as queue from './queue.js';
 import * as cards from './cards.js';
@@ -717,7 +718,6 @@ app.post('/api/threads/:id/spinoff', (req, res) => {
 app.post('/api/threads/:id/state', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  if (thread.card?.type === 'clarification' && !thread.card.answer && !thread.withdrawn) return res.status(409).json({ error: 'Answer the clarification.' });
   const { state } = req.body;
   const blocked = state === 'done' && store.stackClosureError(thread);
   if (blocked) return res.status(409).json({ error: blocked });
@@ -1015,14 +1015,17 @@ app.post('/api/threads/:id/repo/merge', async (req, res) => {
   } catch (err) { res.status(409).json({ error: err.message }); }
 });
 
-// Deletes a thread for good. For chats that were a test, random, or nothing for the brain.
+// The inbox belongs to the user. Closing a provider's request here does
+// not submit an answer or dispatch work to that provider.
 app.delete('/api/threads/:id', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
-  if (thread.card?.type === 'clarification') return res.status(409).json({ error: 'The provider manages this question.' });
-  if(legacyBuilder(thread) || planId(thread) || talos.inventory().some(p => p.source === thread.id || p.legacy?.queue === thread.id)) return res.status(409).json({error:'This thread still owns the active build batch.'});
+  if (legacyTalosEnabled() && (legacyBuilder(thread) || planId(thread) ||
+      talos.inventory().some(p => p.source === thread.id || p.legacy?.queue === thread.id)))
+    return res.status(409).json({error:'This thread still owns the active build batch.'});
+  dismiss(thread);
   if (thread.state === 'working') runner.stopTurn(thread.id);
-  log(`thread deleted: "${thread.title}"`);
+  log(`thread deleted: ${thread.id}`);
   repos.forget(thread.id);
   repos.dropWorktrees(thread.id).catch(() => {});
   store.deleteThread(thread.id);

@@ -127,6 +127,12 @@ test('retired builds stay frozen across restart while the source exports and rev
   assert.equal((await fetch(base + '/talos/')).status, 200);
   const oldMeta = JSON.parse(await fs.readFile(path.join(data, 'threads', olderQueue.id, 'thread.json'), 'utf8'));
   assert.deepEqual(oldMeta.waitingItems, olderQueue.waitingItems);
+  // A retired plan must not prevent its user from removing the inbox chat.
+  const removed = await fetch(base + '/api/threads/' + source.id, {
+    method:'DELETE', headers:{'Content-Type':'application/json'}, body:'{}',
+  });
+  assert.equal(removed.status,200);
+  assert.equal((await fetch(base + '/api/threads/' + source.id)).status,404);
   await stop();
 
   setBuildOwner(() => true);

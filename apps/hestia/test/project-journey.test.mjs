@@ -35,9 +35,9 @@ test('type a project in Hestia, answer its first-action card, then replay Echo a
   const publish = owner => publishEcho(output => renderDataHomeEcho(root, output, owner), {cacheDir, remote});
   await publish();
   const trees = treeStore(path.join(root, 'athena/trees'));
-  const start = () => gtdOwner({ trees, importGraph:async()=>({nodes:[]}), ...echoClient({
+  const start = model => gtdOwner({ trees, importGraph:async()=>({nodes:[]}), ...echoClient({
     get: async (_, route) => readEchoChanges(cacheDir, new URL(route,'http://fixture')),
-    model: async () => assert.fail('A precise instruction and card answer need no inference'),
+    model: model || (async () => assert.fail('A precise instruction and card answer need no inference')),
   })});
   const owner = start();
   await owner.ready();
@@ -114,6 +114,39 @@ test('type a project in Hestia, answer its first-action card, then replay Echo a
   ]);
   assert.deepEqual(owner.work().requests, []);
 
+  // A second question can be closed or deleted without answering. A
+  // later project refreshes the same feed before the next Echo update.
+  await call('threads', {text:'Create project Library'});
+  const pending = await until(async () => (await call('state')).threads.find(t =>
+    t.card?.question?.includes('Library')), 'another first-action question');
+  const pendingPath = 'threads/' + pending.id;
+  assert.equal((await call(pendingPath + '/state', {state:'done'})).thread.state, 'done');
+  assert.equal((await call(pendingPath + '/state', {state:'ready'})).thread.state, 'ready');
+  offline = true;
+  const removed = await fetch(base + '/api/' + pendingPath, {method:'DELETE',headers:{'Content-Type':'application/json'},body:'{}'});
+  assert.equal(removed.status, 200);
+  assert.equal((await fetch(base + '/api/' + pendingPath)).status,404);
+  assert.equal(owner.work().requests[0].id, pending.card.id);
+  const receipts = (await exportThread()).records.filter(r=>r.threadId === pending.id);
+  assert.deepEqual(receipts.map(r=>[r.kind, r.text, r.choice]), [['clarification-dismissed','',undefined]]);
+  assert.ok(!JSON.stringify(receipts).includes('Library'));
+  offline = false;
+  await call('threads', {text:'Create project Archive'});
+  await until(async () => (await call('state')).threads.some(t => t.card?.question?.includes('Archive')), 'new question');
+  assert.ok(!(await call('state')).threads.some(t => t.card?.id === pending.card.id));
+  await publish(exportThread);
+  let reviews = 0;
+  await start(async (_, {record,request}) => {
+    reviews++;
+    assert.equal(record.kind,'clarification-dismissed');
+    assert.equal(request.id,pending.card.id);
+    return {outcome:'apply',reason:'Unsupported guess',commands:[{op:'add',type:'someday',title:'Unrequested'}]};
+  }).round();
+  await start().round();
+  assert.equal(reviews,1);
+  assert.equal(trees.read('gtd').nodes.find(n=>n.title==='Library').state,'paused');
+  assert.equal(trees.read('gtd').nodes.length,4);
+
   offline = true;
   const {thread:later} = await call('threads', {text:'Create project Delivery'});
   const missed = await until(async () => {
@@ -121,7 +154,7 @@ test('type a project in Hestia, answer its first-action card, then replay Echo a
     return result.thread.state === 'ready' && result;
   }, 'unconfirmed instruction', 5000);
   assert.match(missed.messages.at(-1).parts[0].text, /couldn’t confirm/);
-  assert.equal(trees.read('gtd').nodes.length,2);
+  assert.equal(trees.read('gtd').nodes.length,4);
   offline = false;
   await publish(exportThread);
   await start().round();
