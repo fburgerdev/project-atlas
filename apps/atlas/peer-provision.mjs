@@ -5,9 +5,9 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 const execute = promisify(execFile);
-const codeRepo = 'fburgerdev/project-atlas';
+const codeRepos = ['fburgerdev/project-atlas','meet-project-atlas/project-atlas'];
 export function repositoryName(value) {
-  const match = /^(?:(?:https:\/\/github\.com\/|git@github\.com:))?(fburgerdev\/[a-zA-Z0-9][a-zA-Z0-9_-]*)(?:\.git)?$/.exec(value || '');
+  const match = /^(?:(?:https:\/\/github\.com\/|git@github\.com:))?(meet-project-atlas\/project-atlas|fburgerdev\/[a-zA-Z0-9][a-zA-Z0-9_-]*)(?:\.git)?$/.exec(value || '');
   if (!match) throw new Error('Bootstrap needs a named Project Atlas GitHub repository');
   return match[1];
 }
@@ -56,7 +56,7 @@ async function verifyCheckout(git,dir,remote) {
   const pushUrls = await git(dir,['config','--get-all','remote.origin.pushurl'],'No separate push URL').catch(() => '');
   if (pushUrls && pushUrls.split(/\r?\n/).some(url => repositoryName(url) !== remote))
     throw new Error('Checkout has a different push repository');
-  if (remote === codeRepo) {
+  if (codeRepos.includes(remote)) {
     const entries = ['apps/atlas/server.mjs','apps/atlas/runner.mjs'];
     await git(dir,['ls-files','--error-unmatch','--',...entries],'Checkout lacks the Atlas runner');
     for (const entry of entries) {
@@ -86,8 +86,9 @@ async function checkoutAt(git,dir,remote) {
 export async function provisionPeerRuntime({data,root,repo,configuredHome,homeDir,config,source,device,contract,serviceUnit}) {
   const dataName = repositoryName(contract.home);
   const transferName = repositoryName(contract.transfer);
+  const codeRepo = codeRepos[dataName === 'fburgerdev/project-atlas-data' ? 1 : 0];
   const {git,usesGh} = serviceGit();
-  if (dataName !== 'fburgerdev/data-project-atlas' || transferName === codeRepo)
+  if (!['fburgerdev/data-project-atlas','fburgerdev/project-atlas-data'].includes(dataName) || codeRepos.includes(transferName))
     throw new Error('Unexpected data-home or transfer repository');
   if (contract.transfer.startsWith('git@')) throw new Error('The transfer adapter requires a named GitHub repository or an HTTPS remote');
   if (configuredHome && repositoryName(configuredHome) !== dataName ||
@@ -121,7 +122,7 @@ export async function provisionPeerRuntime({data,root,repo,configuredHome,homeDi
   if (!checkout) {
     const candidate = path.resolve(root,'../..');
     const origin = await git(candidate,['config','--get','remote.origin.url'],'No monorepo origin').catch(() => '');
-    if (origin && /(?:github\.com[/:])fburgerdev\/project-atlas(?:\.git)?$/.test(origin))
+    if (origin && /(?:github\.com[/:])(?:fburgerdev|meet-project-atlas)\/project-atlas(?:\.git)?$/.test(origin))
       checkout = candidate;
     else checkout = await checkoutAt(git,path.join(data,'project-atlas'),codeRepo);
   }

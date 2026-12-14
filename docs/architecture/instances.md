@@ -50,3 +50,23 @@ Open the printed loopback URLs. Ctrl+C stops the workspace in that terminal and 
 * By default Atlas runs Chronos and Mnemo. `--run all` requests all supported server apps, including Hestia. A comma-separated list selects specific apps. Additional apps can be prepared from the dashboard, then started separately. Select Hestia during installation to configure its private working folder and checkpoint mirror. Existing Hestia history needs a running Hestia for complete Echo exports. Code Kit and Video Kit are opt-in through Hestia's own config.
 * Install age and age-keygen for credential storage. The installer generates `age.key` when possible. For an existing encrypted data repository, supply its matching identity before starting. Keep that key backed up separately. Sign in to integrations separately and register the displayed callback port with OAuth providers.
 * Workspaces only pair through explicit setup. They isolate Atlas state and endpoints within one OS account. Git, GitHub CLI, AI provider tools and external accounts can still use that account's permissions. Use separate accounts where a security boundary is required.
+
+## Adopt an existing paired personal workspace
+
+Use the [migration command](../../scripts/atlas-migration.mjs) from the laptop's updated Project Atlas checkout. It targets the existing personal and Oater installations. Use an SSH account that owns the Hub's Atlas services. The SSH host key must already be trusted. Finish pending handovers first. The first command previews the changes. The second applies them with the current GitHub CLI login.
+
+```sh
+npm run instance -- migrate --hub USER@HOST --github
+npm run instance -- migrate --hub USER@HOST --github --apply
+npm run instance -- list
+```
+
+The GitHub step needs administrative access to the five repositories and permission to transfer the code to the destination organization. The command checks immutable repository IDs, the main branch and data privacy. An accepted transfer can take time. If GitHub still reports the old owner, wait for the transfer and repeat the command. If the GitHub operations have already been completed, omit `--github` to verify the destinations and apply only the device changes. Omit `--hub` to work on just the current device.
+
+The command registers `personal` under `~/.atlas-instances` with a pointer to the existing profile. The original Windows sign-in launcher or Linux user service continues to run that profile. Use the same `list`, `start` and `autostart` commands as for `oater`. The two devices retain their existing Director journals, device IDs, ports, credentials and app ownership. Oater is updated wherever already installed. An absent installation is reported and left absent. Install a new standby from **Devices** on the existing Oater instance.
+
+Config replacements leave a private sibling backup ending in `.bak`. The migration updates Git origins in place, including explicit push URLs. Local folder names stay unchanged. No checkout is reset, pulled or deleted. Operations across GitHub and two devices are sequential. Rerun after an interruption to finish remaining changes. Restart each installed Atlas service with the updated code. Check **Devices**, **Repos** and the Director's next successful checkpoint and Echo publication.
+
+### Which copy to use
+
+The active [Director](director.md) publishes shared checkpoints and Echo. A non-publishing copy can lag behind, contain old layouts or support local work. **Inactive for publication** describes its role even when its revision happens to match. App ownership is separate. A worker can use a private profile or local files and supply app-specific state through handover, sync or Echo. This does not continuously replicate the full data home. Keep the standby checkout intact. Inspect the publisher's data for shared state and the owning app for its current working state.

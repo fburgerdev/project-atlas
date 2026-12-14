@@ -63,8 +63,8 @@ async function load(refresh = false) {
   }
   if (!res.ok) throw new Error('state ' + res.status);
   ({ registry: reg, live } = await res.json());
-  if (live.instance) {
-    document.title = 'Atlas · ' + live.instance;
+  if (live.workspace || live.instance) {
+    document.title = 'Atlas · ' + (live.workspace || live.instance);
     $('.brand span').textContent = document.title;
   }
   live.director = director;
@@ -351,9 +351,9 @@ const views = {
           <div><div class="ui-label">Installed</div><div class="installs">${list}</div></div>
           ${dev.hub && !live.instance ? `<a href="${esc(dev.hub)}" target="_blank" rel="noopener">Open Atlas Hub</a>` : ''}
           ${setup ? `<div class="card-about" role="status">${esc(setup.error || (live.instance ? 'Paired · private connection verified' : setup.hub || 'Peer identity verified'))}</div>` : ''}
-          ${live.instance && dev.self ? `<div class="card-about">${live.startup === null ? 'Startup unavailable' : live.startup ? 'Starts '+startup : 'Manual startup'}</div>` : ''}
+          ${(live.workspace || live.instance) && dev.self ? `<div class="card-about">${live.startup === null ? 'Startup unavailable' : live.startup ? 'Starts '+startup : 'Manual startup'}</div>` : ''}
           <div class="row foot">
-            ${live.instance && dev.self && live.startup !== null ? `<button class="ui-small" data-instance-boot="${!live.startup}">${live.startup ? 'Disable automatic startup' : 'Start '+startup}</button>` : ''}
+            ${(live.workspace || live.instance) && dev.self && live.startup !== null ? `<button class="ui-small" data-instance-boot="${!live.startup}">${live.startup ? 'Disable automatic startup' : 'Start '+startup}</button>` : ''}
             ${installAtlas ? `<button class="ui-small" data-setup-peer="${esc(dev.id)}">${paired ? 'Repair Atlas' : 'Install Atlas'}</button>` : ''}
             ${!live.instance && !dev.self && dev.online && (dev.hub || reg.deviceSsh?.[dev.id] || live.director?.peers?.includes(dev.id) || ['linux','windows','macos'].includes(dev.os?.toLowerCase()))
               ? `<button class="ui-small" data-setup-peer="${esc(dev.id)}">Set up Atlas peer</button>` : ''}
@@ -726,7 +726,7 @@ function install(appId, deviceId) {
         plan = p;
         const how = p.installable && p.kind === 'local'
           ? live.instance ? '<div class="card-about">Install prepares this app. Select Start in the launcher when you want it to run.</div>'
-          : '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in data-project-atlas.</div>'
+          : '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in the workspace data home.</div>'
           : p.installable && p.kind === 'standby'
           ? '<div class="card-about">This prepares a standby on the paired device. Use Hand over to move the running app.</div>'
           : live.instance ? `<div class="card-about">${esc(p.reason || 'Choose a supported app.')}</div>`

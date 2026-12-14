@@ -63,12 +63,18 @@ export function locationCards(devices, deviceName = id => id) {
   const here = devices[0];
   if (!here) return '<p class="sub">Checking repository locations…</p>';
   const rows = Object.entries(titles).map(([id,title]) => {
-    const github = here.repos[id]?.github || devices.find(d => d.director)?.repos?.[id]?.github;
+    const github = devices.find(d => d.director)?.repos?.[id]?.github || here.repos[id]?.github;
     const copies = devices.map((device,i) => {
       const copy = device.repos?.[id];
       const label = i === 0 ? 'This device' : deviceName(device.device);
       const name = i === 0 ? 'This device · ' + deviceName(device.device) : label;
-      const active = device.director && id !== 'app' ? '<span class="repo-director">Director</span>' : '';
+      const inactive = copy?.available && device.director === false && id !== 'app';
+      const active = device.director && id !== 'app' ? '<span class="repo-director">Director</span>' :
+        inactive ? '<span class="sub">Inactive for publication</span>' : '';
+      const publisher = devices.find(d => d.director);
+      const note = inactive ? (publisher ? esc(deviceName(publisher.device)) + ' publishes this repository.' :
+        'Publisher unverified.') + (id === 'data' ? ' This copy can be outdated. Local apps may still use files here.' :
+        ' This cache can be outdated.') : '';
       const revision = copy?.revision ? `<code title="${esc(copy.revision)}">${esc(copy.revision.slice(0,8))}</code>` : '';
       const path = copy?.folder ? `<code class="repo-path">${esc(copy.folder)}</code>` : '';
       const additional = copy?.github && copy.github !== github ? githubLink(copy.github) : '';
@@ -80,7 +86,7 @@ export function locationCards(devices, deviceName = id => id) {
         </div>` : '';
       return `<div class="repo-copy"><div class="repo-info">
         <div class="repo-device">${esc(name)} ${active} ${revision}</div>${path}${additional}
-        ${hint ? `<span class="sub">${hint}</span>` : ''}</div>${actions}</div>`;
+        ${hint || note ? `<span class="sub">${[note,hint].filter(Boolean).join(" ")}</span>` : ''}</div>${actions}</div>`;
     }).join('');
     const browse = Number.isInteger(here.mnemoPort) ? ` <a href="http://127.0.0.1:${here.mnemoPort}/" target="_blank" rel="noopener">Browse files in Mnemo ↗</a>` : '';
     return `<section class="ui-card repo-location">

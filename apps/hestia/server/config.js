@@ -282,6 +282,10 @@ export function loadConfig() {
     config.videoKit = { enabled:false, ...config.videoKit, port:Number(new URL(process.env.VIDEOKIT_URL).port) };
     config.codeKit = { enabled:false, ...config.codeKit, port:Number(new URL(process.env.CODEKIT_URL).port) };
   }
+  if (process.env.ATLAS_CODE_REPO === 'meet-project-atlas/project-atlas') {
+    if (!config.atlasRepo || config.atlasRepo === 'fburgerdev/project-atlas') config.atlasRepo = process.env.ATLAS_CODE_REPO;
+    if (config.repair?.repo === 'fburgerdev/project-atlas') config.repair.repo = process.env.ATLAS_CODE_REPO;
+  }
   config.remote = String(config.remote || '').trim().replace(/\/+$/, '');
   if (!config.brainDir) config.brainDir = path.join(DATA_DIR, 'brain');
   config.brainDir = path.resolve(config.brainDir);

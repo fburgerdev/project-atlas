@@ -59,6 +59,8 @@ const owner = () => config?.github?.owner || 'fburgerdev';
 export function repoName(input) {
   let s = String(input || '').trim().replace(/^`|`$/g, '');
   s = s.replace(/^(?:https?:\/\/|git@)github\.com[/:]/i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (config?.atlasRepo === 'meet-project-atlas/project-atlas' && /^(?:fburgerdev\/)?project-atlas$/i.test(s))
+    return config.atlasRepo;
   if (!s.includes('/')) s = `${owner()}/${s}`;
   return /^[\w.-]+\/[\w.-]+$/.test(s) && !s.split('/').some((p) => p === '.' || p === '..') ? s : null;
 }

@@ -95,12 +95,12 @@ export async function provisionInstance({local,remote,user,config,data,crypt,bef
     const {stdout} = await exec('age-keygen',[],{windowsHide:true,timeout:10000}).catch(()=>{
       throw Error('Install age and age-keygen on this laptop to enable encrypted handovers');
     });
-    const key = stdout.split(/\r?\n/).find(line=>/^AGE-SECRET-KEY-1[A-Z0-9]{58}$/.test(line));
+    const key = stdout.split(/\r?\n/).find(line=>/^AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58}$/.test(line));
     if (!key) throw Error('Could not generate the workspace transfer key');
     await fs.writeFile(keyFile,key+'\n',{flag:'wx',mode:0o600,flush:true});
   }
   const key = await fs.readFile(keyFile,'utf8');
-  if (!/^AGE-SECRET-KEY-1[A-Z0-9]{58}\n$/.test(key) || !(await crypt.init()).available)
+  if (!/^AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58}\n$/.test(key) || !(await crypt.init()).available)
     throw Error('Check age and the workspace transfer key on this laptop');
   const command = "node -e '" + ('('+bootstrap.toString()+')()').replaceAll("'","'\\''") + "'";
   const child = connect('ssh',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',host,command],

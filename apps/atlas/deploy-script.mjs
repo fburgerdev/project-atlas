@@ -18,7 +18,7 @@ export const MARK = '# Managed by Atlas.';
 // Only Atlas itself has a multi-device service recipe. Other apps can be
 // staged through a paired runner, which never invokes their start command.
 export function atlasServiceRecipe(repo, dir) {
-  return repo === 'fburgerdev/project-atlas' && dir === 'apps/atlas';
+  return ['fburgerdev/project-atlas','meet-project-atlas/project-atlas'].includes(repo) && dir === 'apps/atlas';
 }
 
 export async function stageRunnerInstall(name, { runner, manifest, lyra }) {

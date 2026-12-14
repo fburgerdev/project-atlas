@@ -53,7 +53,7 @@ import { createTransferData } from './transfer-data.mjs';
 import { createLyraIntegration } from './lyra-integration.mjs';
 import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraParticipation } from './lyra-adoption.mjs';
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
-import { startup } from './instance-boot.mjs';
+import { startup, profileStartup } from './instance-boot.mjs';
 import { provisionInstance, instanceTarget } from './instance-peer.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
 import { sealGoogle, acceptGoogle } from './hestia-google.mjs';
@@ -94,6 +94,9 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 // list) and ATLAS_BRAIN override it.
 const CONFIG = (() => { try { return JSON.parse(readFileSync(path.join(DATA, 'config.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; return {}; } })();
 const instance = CONFIG.instance;
+// A paired installation retains its device IDs and existing service. Its
+// display name must never replace a Director journal identity.
+const workspace = instance || CONFIG.workspaceName;
 const preparedApps = new Set(CONFIG.prepared || []);
 if (instance || process.env.ATLAS_INSTANCE) {
   if (!instance || process.env.ATLAS_INSTANCE !== instance || CONFIG.ports?.atlas !== PORT ||
@@ -119,7 +122,10 @@ const pairedMarker = path.join(DATA,'director-paired');
 const previouslyPaired = existsSync(pairedMarker);
 const directorFile = path.join(DATA, 'director.json');
 process.env.ATLAS_DIRECTOR_FILE = directorFile;
-const HOME_REPO = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
+const configuredHome = process.env.ATLAS_DATA_HOME ?? CONFIG.dataHome ?? '';
+const migrated = CONFIG.appRepo === 'meet-project-atlas/project-atlas';
+const HOME_REPO = migrated && configuredHome === 'fburgerdev/data-project-atlas'
+  ? 'fburgerdev/project-atlas-data' : configuredHome;
 function initializeDirector() {
   const legacyPeers = Object.keys(CONFIG.handoverPeers || {}).length > 0;
   const checkpointedOwners = existsSync(path.join(HOME_DIR,'apps','atlas','app-owners.json'));
@@ -372,6 +378,7 @@ const runner = PROJECT_REPO ? createRunner({
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
+    ...(migrated && {ATLAS_CODE_REPO:CONFIG.appRepo}),
     ATLAS_DEVICE_ID: CONFIG.handoverDevice || directorDevice, ...transferredEnv.get(name),
     ...(['hermes','hestia'].includes(name) && HOME_REPO && {ATLAS_RETIREMENT_HOME:HOME_DIR}),
     ...(name==='hestia' && directorPeers.length && checkpoints.hestia?.portable && {ATLAS_THREAD_RECORDS:'1'}),
@@ -415,6 +422,22 @@ async function currentDirector() {
   return owners[0];
 }
 async function readRegistry() {
+  const reg = await readCatalogue();
+  if (migrated) {
+    for (const [old,next] of [['fburgerdev/project-atlas',CONFIG.appRepo],['fburgerdev/data-project-atlas',HOME_REPO]]) {
+      if (next && reg.repoNotes?.[old]) {
+        reg.repoNotes[next] ??= reg.repoNotes[old];
+        delete reg.repoNotes[old];
+      }
+    }
+    for (const app of reg.apps) {
+      if (app.repo === 'fburgerdev/project-atlas') app.repo = CONFIG.appRepo;
+      if (app.data?.repo === 'fburgerdev/data-project-atlas') app.data.repo = HOME_REPO;
+    }
+  }
+  return reg;
+}
+async function readCatalogue() {
   if (instance) {
     const here = await selfDevice();
     const local = CONFIG.bootstrapStandby ? JSON.parse(await fs.readFile(path.join(DATA,'registry.json'),'utf8')) : await store.read();
@@ -1478,7 +1501,7 @@ async function installPlan(appId, deviceId) {
     const paired = local ? name !== 'lyra' || !!lyra && peerIds().some(installPeer) :
       installPeer(deviceId) || directorPeers.includes(deviceId) || Boolean(visibleHubs[deviceId]);
     const reason = !paired ? 'Choose a paired Atlas device' :
-      app.repo !== 'fburgerdev/project-atlas' || !name || name === 'atlas' || !manifest?.local?.start || !Number.isInteger(manifest.port)
+      !['fburgerdev/project-atlas','meet-project-atlas/project-atlas'].includes(app.repo) || !name || name === 'atlas' || !manifest?.local?.start || !Number.isInteger(manifest.port)
         ? 'This app has no supported standby recipe' : '';
     return { app, reg, kind: 'standby', manifest, target: deviceId, installable: !reason, reason };
   }
@@ -1620,7 +1643,7 @@ const tailscale = cached(20_000, async () => {
 
 const github = cached(10 * 60_000, async () => {
   const auth = await run('gh', ['auth', 'status']);
-  const owners = instance ? [...new Set([CONFIG.appRepo,HOME_REPO,CONFIG.echoRepo].filter(r=>!path.isAbsolute(r)).map(r=>r.split('/')[0]))] : ['fburgerdev', 'TheOater'];
+  const owners = instance ? [...new Set([CONFIG.appRepo,HOME_REPO,CONFIG.echoRepo].filter(r=>!path.isAbsolute(r)).map(r=>r.split('/')[0]))] : ['fburgerdev', 'TheOater', 'meet-project-atlas'];
   const lists = await Promise.all(owners.map((o) =>
     run('gh', ['repo', 'list', o, '--limit', '200', '--json', 'nameWithOwner,isPrivate,pushedAt,description,url'], 30000)));
   const repos = lists.flatMap((r) => { try { return r.ok ? JSON.parse(r.out) : []; } catch { return []; } })
@@ -1682,12 +1705,15 @@ const dashboardInstances = cached(20000, async () => {
     inspectLocal: (app, i) => local[installKey(app.id, i.device)] });
 });
 
-const bootStatus = cached(60000,async () => startup(DATA).catch(()=>null));
+const manageStartup = mode => instance ? startup(DATA,mode) : profileStartup({
+  repo:PROJECT_REPO, unit:CONFIG.workspaceUnit || CONFIG.director?.serviceUnit || 'atlas.service'
+},mode);
+const bootStatus = cached(60000,async () => manageStartup().catch(()=>null));
 async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
-    instance, ports: CONFIG.ports,
-    ...(instance && {standby:CONFIG.bootstrapStandby || null, startup:await bootStatus(force)}),
+    instance, workspace, ports: CONFIG.ports,
+    ...(workspace && {standby:CONFIG.bootstrapStandby || null, startup:await bootStatus(force)}),
     devices: ts.devices.map(d => ({...d,hub:d.online && visibleHubs[d.id] || null,
       ...(instance && {sshUser:CONFIG.instancePeers?.[d.id]?.user})})),
     selfDevice: CONFIG.handoverDevice || ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
@@ -1740,7 +1766,7 @@ async function appIcon(appId) {
 
 /* ---------- lib-ui: the copy in lib-ui/, a newer one from GitHub taken after start ---------- */
 
-const libUi = createLibUi({ bundled: path.join(ROOT, 'lib-ui'), cache: path.join(DATA, 'lib-ui'), repo: LIB_UI, dir: LIB_UI_DIR, log });
+const libUi = createLibUi({ bundled: path.join(ROOT, 'lib-ui'), cache: path.join(DATA, 'lib-ui'), repo: migrated && !process.env.ATLAS_LIB_UI ? CONFIG.appRepo : LIB_UI, dir: LIB_UI_DIR, log });
 
 /* ---------- HTTP ---------- */
 
@@ -2077,12 +2103,12 @@ async function control(req,res) {
     // controls stay on localhost, even when both devices use one account.
     if (instance && !privateRequest(req) && p !== '/api/hub/identity' && !p.startsWith('/api/handovers/peer/'))
       return send(res,403,{error:'Open Atlas on localhost'});
-    if (instance && p === '/api/instance/startup') {
+    if (workspace && privateRequest(req) && p === '/api/instance/startup') {
       if (req.headers.origin !== 'http://'+req.headers.host || req.method !== 'POST' ||
           req.headers['content-type'] !== 'application/json') return send(res,403,{error:'Use the local Atlas dashboard'});
       const {enabled} = JSON.parse(await readBody(req,256));
       if (typeof enabled !== 'boolean') throw Error('Choose a startup setting');
-      await startup(DATA,enabled ? 'enable' : 'disable');
+      await manageStartup(enabled ? 'enable' : 'disable');
       return send(res,200,{enabled:await bootStatus(true)});
     }
     if (provisioning && req.method !== 'GET' && req.method !== 'HEAD' && p !== '/api/handovers/peer/identify')
@@ -2748,7 +2774,7 @@ async function handle(req, res) {
   }
   if (req.method !== 'GET') return send(res, 405, { error: 'method' });
 
-  if (p === '/api/health') return send(res, 200, { ok: true, ...(instance && {instance}) });
+  if (p === '/api/health') return send(res, 200, { ok: true, ...(workspace && {instance:workspace}) });
   if (p.startsWith('/api/jobs/')) {
     const job = jobs.get(p.slice('/api/jobs/'.length));
     return job ? send(res, 200, job) : send(res, 404, { error: 'no such job' });

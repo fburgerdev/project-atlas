@@ -357,7 +357,7 @@ async function shipOne(threadId, full, { repair, note, approved }) {
     }
     // GitHub first, without holding the repo: other threads can work in it meanwhile.
     const managed = Boolean(planId(thread));
-    const atlasCI = full.toLowerCase() === 'fburgerdev/project-atlas' && (managed || (config?.ci?.auto !== false && repos.isParallel(full)));
+    const atlasCI = ['meet-project-atlas/project-atlas','fburgerdev/project-atlas'].includes(full.toLowerCase()) && (managed || (config?.ci?.auto !== false && repos.isParallel(full)));
     let result = atlasCI || managed ? null : await testOnGithub(threadId, full, dir, branch);
     if (result?.stale) return {}; // he answered, or the branch moved on: the next turn's end tries again
     // The repo for this thread, so no other turn changes it while it is tested: alone in a

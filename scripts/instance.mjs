@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { execFileSync, fork, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { startup } from '../apps/atlas/instance-boot.mjs';
+import { startup, profileStartup } from '../apps/atlas/instance-boot.mjs';
 import { assertPortFree } from '../apps/atlas/transfer-lifecycle.mjs';
 
 const root = path.resolve(process.env.ATLAS_INSTANCES_DIR || path.join(os.homedir(), '.atlas-instances'));
@@ -15,7 +15,8 @@ const usage = `node scripts/instance.mjs install NAME (--data OWNER/REPO --echo 
     [--app OWNER/REPO_OR_PATH] [--run chronos,mnemo,...] [--port NUMBER] [--autostart | --manual]
 node scripts/instance.mjs start NAME
 node scripts/instance.mjs autostart NAME [--disable]
-node scripts/instance.mjs list`;
+node scripts/instance.mjs list
+node scripts/instance.mjs migrate [--hub USER@HOST] [--github] [--apply]`;
 
 function source(input, writable = false) {
   if (fs.existsSync(input)) {
@@ -173,11 +174,17 @@ await import('./project-atlas/scripts/instance.mjs');
 }
 
 function show(c) {
-  console.log(c.instance, 'http://127.0.0.1:'+c.ports.atlas+'/', path.dirname(c.repo), c.run.join(','));
+  const current = c.profile ? read(path.join(c.profile,'config.json')) : c;
+  console.log(c.instance, 'http://127.0.0.1:'+c.ports.atlas+'/', c.profile || path.dirname(c.repo), (current.run || []).join(','));
 }
 
 async function start(dir) {
   const c = read(path.join(dir,'config.json'));
+  if (c.profile && c.instance === 'personal' && path.basename(dir)==='personal') {
+    if(process.platform==='win32') await assertPortFree(c.ports.atlas);
+    await profileStartup(c,'start');
+    return;
+  }
   if (c.instance !== path.basename(dir) || c.repo !== path.join(dir,'project-atlas') ||
       Object.values(c.ports).some(p => !Number.isInteger(p) || p < 1024 || p > 65535) ||
       new Set(Object.values(c.ports)).size !== Object.keys(c.ports).length)
@@ -220,15 +227,23 @@ async function start(dir) {
 
 async function main() {
   const {positionals:[action,name,...rest],values} = parseArgs({allowPositionals:true,options:{
+    hub:{type:'string'},apply:{type:'boolean'},github:{type:'boolean'},
     autostart:{type:'boolean'},manual:{type:'boolean'},disable:{type:'boolean'},
     app:{type:'string'},data:{type:'string'},echo:{type:'string'},local:{type:'boolean'},run:{type:'string'},port:{type:'string'}}});
+  if (action==='migrate' && !name && Object.keys(values).every(key=>['hub','apply','github'].includes(key))) {
+    const {migrate} = await import('./atlas-migration.mjs');
+    return migrate(values);
+  }
+  if (values.hub || values.apply || values.github) throw Error(usage);
   fs.mkdirSync(root,{recursive:true,mode:0o700});
   if (action === 'list') return installed().forEach(show);
   if (!name || !/^[a-z][a-z0-9-]{0,47}$/.test(name) || rest.length) throw Error(usage);
   const dir = path.join(root,name);
   if (action === 'start' && !Object.keys(values).length) return start(dir);
   if (action === 'autostart') {
-    const on = await startup(dir,values.disable ? 'disable' : 'enable');
+    const c = read(path.join(dir,'config.json'));
+    const mode = values.disable ? 'disable' : 'enable';
+    const on = c.profile && name==='personal' ? await profileStartup(c,mode) : await startup(dir,mode);
     console.log(name+' automatic startup '+(on ? 'enabled' : 'disabled'));
     return;
   }
@@ -268,7 +283,7 @@ export async function installStandby(spec) {
   const {name,source,target,appRepo,dataHome,echoRepo,key} = spec;
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(name) || ![source,target].every(id=>/^[a-z0-9][a-z0-9-]{0,80}$/.test(id)) ||
       source === target || ![appRepo,dataHome,echoRepo].every(r=>/^[\w-]+\/[\w-][\w.-]*$/.test(r)) ||
-      !/^AGE-SECRET-KEY-1[A-Z0-9]{58}\n$/.test(key)) throw Error('Invalid standby configuration');
+      !/^AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{58}\n$/.test(key)) throw Error('Invalid standby configuration');
   const dir = path.join(root,name);
   const lock = path.join(root,'.installing');
   fs.mkdirSync(lock);

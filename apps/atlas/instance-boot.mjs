@@ -95,3 +95,27 @@ export async function startup(dir, mode='status', {launch=false, execute=exec}={
     throw Error('Could not verify Linux startup for '+unit);
   return enabled;
 }
+
+// An adopted Director must keep the service identity checked during
+// handovers. Do not register another process against the same journals.
+export async function profileStartup(profile, mode='status', {execute=exec}={}) {
+  if (!['enable','disable','status','start'].includes(mode)) throw Error('Invalid startup request');
+  if (process.platform === 'linux') {
+    const unit=profile.unit;
+    if (!/^[\w@.-]+\.service$/.test(unit)) throw Error('Invalid Atlas unit');
+    const ctl = (...args) => execute('systemctl',['--user',...args],{timeout:30000});
+    if (mode !== 'status') await ctl(mode,unit);
+    return ctl('is-enabled',unit).then(r=>r.stdout.trim()==='enabled',()=>false);
+  }
+  if (process.platform !== 'win32') throw Error('Unsupported profile platform');
+  const script=path.join(profile.repo,'apps','atlas','deploy','windows','run.cmd');
+  await fs.access(script);
+  const file=path.join(process.env.APPDATA,'Microsoft','Windows','Start Menu','Programs','Startup','Atlas.vbs');
+  const body='CreateObject("WScript.Shell").Run """'+script+'""", 0, False';
+  const old=await fs.readFile(file,'utf8').catch(e=>{if(e.code!=='ENOENT') throw e;});
+  if (old!==undefined && old.trim().toLowerCase()!==body.toLowerCase()) throw Error('Another launcher uses Atlas.vbs');
+  if (mode==='enable' && old===undefined) await fs.writeFile(file,body+'\r\n',{flag:'wx'});
+  if (mode==='disable' && old!==undefined) await fs.unlink(file);
+  if (mode==='start') await execute('cmd.exe',['/d','/c','run.cmd'],{cwd:path.dirname(script),windowsHide:true});
+  return mode==='enable' || (mode!=='disable' && old!==undefined);
+}
