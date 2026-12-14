@@ -149,7 +149,7 @@ test('next actions sleep, wake into the inbox, and threads can be deferred back'
   assert.equal(woke.kind, 'next-action');
   assert.equal(woke.project, 'Mensa Tracker');
   const t = await ready(woke.id);
-  assert.match(t.messages[0].text, /^Florian woke this line from his Next Actions, under Mensa Tracker/);
+  assert.match(t.messages[0].text, /^Brief me on this open Athena action[\s\S]*"project":"Mensa Tracker"/);
   assert.ok((await state()).queue.order.includes(woke.id), 'in the inbox like any thread');
   assert.deepEqual((await call('GET', '/api/next-actions')).data.actions.map((a) => a.show), ['Decide on the stall date']);
   assert.equal((await call('POST', '/api/next-actions/wake', { project: 'Mensa Tracker', text: sleeping.actions[0].text })).status, 409, 'not twice');

@@ -10,12 +10,11 @@
 import * as store from './store.js';
 import * as runner from './runner.js';
 import { projectTree } from './projects.js';
-import { readPrompt } from './util.js';
 
 const KINDS = {
-  active: { prompt: 'checkin-active.md', title: (n) => `Check-in: ${n}` },
-  paused: { prompt: 'checkin-paused.md', title: (n) => `Still waiting? ${n}` },
-  areas: { prompt: 'checkin-area.md', title: (n) => `New project in ${n}?` },
+  active: { task: 'Check progress and recommend the next step', title: (n) => `Check-in: ${n}` },
+  paused: { task: 'Check the pause condition and recommend whether to resume', title: (n) => `Still waiting? ${n}` },
+  areas: { task: 'Suggest a new project for this area', title: (n) => `New project in ${n}?` },
 };
 
 export function startCheckins(which, only = '') {
@@ -33,7 +32,7 @@ export function startCheckins(which, only = '') {
   for (const name of names) {
     if (busy.has(name)) { skipped.push(name); continue; }
     const thread = store.createThread({ title: kind.title(name), kind: `checkin-${which}`, project: name });
-    runner.sendMessage(thread.id, readPrompt(kind.prompt, { name }), { auto: true });
+    runner.sendMessage(thread.id, kind.task + ' for ' + JSON.stringify(name) + '. This check-in authorizes no changes.', { auto: true });
     started.push(thread.id);
   }
   return { started: started.length, skipped: skipped.length };

@@ -34,9 +34,12 @@ test('existing Athena questions open as chat, reject stale replies and export on
   assert.equal(thread.kind,'clarification');
   t.mock.method(globalThis,'fetch',async()=>Response.json({requests:[q]}));
   const open = turn(thread,opening);
+  await assert.rejects(open('athena_question',{id:'other'}),/Could not confirm/);
   assert.equal((await open('athena_question')).waitingOn,'Signed agreement');
   await assert.rejects(open('answer_athena',{choice:'fulfilled'}),/Wait/);
   const review = turn(thread,'Mark it fulfilled');
+  await assert.rejects(review('answer_athena',{choice:'fulfilled',id:'other'}),/unrecognized/i);
+  assert.equal(thread.card.answer,undefined);
   q.reason = 'Wrong attachment';
   await assert.rejects(review('answer_athena',{choice:'fulfilled'}),/changed/);
   await review('athena_question');
@@ -68,6 +71,7 @@ test('Hermes conversation can delegate, recover a lost response and correct one 
   await inbox.refresh('contacts');
   const thread=store.listThreads().find(t=>t.kind==='suggestion');
   const open=turn(thread,opening);
+  await assert.rejects(open('hermes_contacts',{account:'other'}),/Could not confirm/);
   const items=(await open('hermes_contacts')).map(({id})=>({id,revision:0}));
   const apply={items,decision:'work'};
   await assert.rejects(open('decide_contacts',apply),/Wait/);

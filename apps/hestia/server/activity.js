@@ -62,6 +62,12 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'Agent':
     case 'Task': return `Started a helper: ${clip(input.description || 'subtask', 70)}`;
     case 'mcp__app__open_repo': return `Opened the repo ${input.repo || ''}`.trim();
+    case 'mcp__app__list_work': return 'Checked work in Athena';
+    case 'mcp__app__work_questions': return 'Checked outstanding decisions in Athena';
+    case 'mcp__app__review_work_mail': return 'Reviewed incoming work with Athena and Hermes';
+    case 'mcp__app__read_app_guide': return 'Checked workspace instructions';
+    case 'mcp__app__find_calendar_entries':
+    case 'mcp__google__calendar_entries': return 'Checked the calendar in Chronos';
     case 'mcp__review__athena_question': return 'Checked the open question in Athena';
     case 'mcp__review__answer_athena': return 'Submitting an answer to Athena';
     case 'mcp__review__hermes_contacts': return 'Checked the senders in Hermes';

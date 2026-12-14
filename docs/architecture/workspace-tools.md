@@ -13,7 +13,7 @@ The [reader](../../apps/agent-guide.mjs) takes an app ID from a fixed list. Atla
 | Run | Instructions it reads |
 | --- | --- |
 | [Athena](../../apps/athena/server.mjs) | Athena for each assessment, the selected tree for Echo and mail, and Chronos for calendar assignment. The dashboard shows the app and tree guides. |
-| [Hestia](../../apps/hestia/server/runner.js) | Hestia for personal threads and digest work. Use `read_app_guide` for another app's current text, source and SHA-256 revision. The [brain update](../../apps/hestia/server/extract.js) reads Mnemo. |
+| [Hestia](../../apps/hestia/server/runner.js) | Hestia for personal threads, action briefings, check-ins and digest work. Use `read_app_guide` for another app's current text, source and SHA-256 revision. The [brain update](../../apps/hestia/server/extract.js) reads Mnemo. |
 | [Hermes](../../apps/hermes/lib/ai.mjs) | Hermes for incoming classification, outgoing requests and [contact corrections](../../apps/hermes/lib/contacts.mjs). |
 | [Daedalus](../../apps/deadalus/server.mjs) and [Ktesios](../../apps/ktesios/filing.mjs) | Each reads its own guide when assessing closed conversations or deciding whether to file an upload. |
 | [Employee Hestia](../../apps/hestia/company/assistant.mjs) | In the company store under `apps/agora/Company`, load `AGENT.md` and `Employees/<id>/AGENT.md`. Personal workflow preferences take precedence within the employee's access. The pilot also supplies permitted activity guidance. |
@@ -27,6 +27,8 @@ The [catalog](../../apps/workspace-tools.mjs) defines names, input schemas and p
 | Caller | Available operations from this catalog |
 | --- | --- |
 | [Personal Hestia](../../apps/hestia/server/apptools.js) | `list_work`, `work_questions`, `read_app_guide`, `review_work_mail` and, with Chronos connected, `find_calendar_entries`. Claude uses the MCP adapter and Codex uses [dynamic tools](../../apps/hestia/docs/providers.md). |
+| [Personal review threads](../../apps/hestia/server/review.js) | Bind only `athena_question` for the current question or `hermes_contacts` for the current sender batch. Check the thread on each call. Answers and corrections still require a user decision and current revisions. |
+| [Personal calendar filing](../../apps/hestia/server/google.js) | With Chronos enabled and filing available, `calendar_entries` reads canonical rows with IDs and flexible dates. Employee searches stay confined to the employee projection. |
 | Athena timer | Calls `review_work_mail` as part of the owner round. Hestia calls the owner over HTTP and reads its own authorized digest. Both reach the same mail review. |
 | [Athena Echo assessment](../../apps/athena/lib/echo-client.mjs) | An eligible Hestia user turn or answer can request `list_work`, `work_questions`, `find_calendar_entries` for attached dates, or `search_knowledge` through the configured Mnemo context reader. At most two reads per assessment, followed by a final decision. Mail assessment and correspondent messages receive no such tools. |
 | [Employee Hestia](../../apps/hestia/company/assistant.mjs) | `list_work` and `find_calendar_entries` over the employee projection, `echo_find`, `echo_read`, `mail_read`, `working_file`, `propose` and optionally `calculate`. Only an administrator can propose a policy change. A proposal requires a separate authenticated decision. |

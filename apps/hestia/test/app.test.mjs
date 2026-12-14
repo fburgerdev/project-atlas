@@ -513,7 +513,7 @@ test('the outline knows paused projects and when each was dealt with; threads st
   const t = (await state()).threads.find((x) => x.kind === 'checkin-paused');
   assert.equal(t.project, 'Grant');
   assert.equal(t.title, 'Still waiting? Grant');
-  assert.match((await ready(t.id)).messages[0].text, /every paused project\. This one is for "Grant"/);
+  assert.match((await ready(t.id)).messages[0].text, /Check the pause condition.*"Grant"/);
   assert.deepEqual((await call('POST', '/api/projects/start', { which: 'paused' })).data, { started: 0, skipped: 1 }, 'not twice while one is open');
   const active = (await call('POST', '/api/projects/start', { which: 'active' })).data;
   assert.equal(active.started + active.skipped, 1, 'Motion, unless it already has an open thread');

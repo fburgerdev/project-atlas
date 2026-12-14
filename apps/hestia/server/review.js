@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineServer, defineTool, ok, fail } from './mcptools.js';
+import {workspaceTools} from '../../workspace-tools.mjs';
+import { catalogTools, defineServer, defineTool, ok, fail } from './mcptools.js';
 import * as store from './store.js';
 import { refreshQuestions } from './athena.js';
 import { answer } from './clarifications.js';
@@ -46,13 +47,20 @@ export function reviewServer(thread, config, prompt, signal) {
   const declined = !last?.typed?.trim() && last?.answers?.length &&
     last.answers.every(a => a.answer === 'no' || a.answer === "I'll review");
   const tools = [];
-  function tool(name, description, shape, handler, write = false) {
-    tools.push(defineTool(name, description, shape, async args => {
+  function verify() {
+    signal?.throwIfAborted();
+    if (store.getThread(id) !== thread || thread.state !== 'working' || thread.withdrawn) throw Error('Review closed.');
+  }
+  function lookup(name,handler) {
+    tools.push(...catalogTools(workspaceTools({[name]:handler},verify),z));
+  }
+  function decision(name,description,shape,handler) {
+    const schema=z.object(shape).strict();
+    tools.push(defineTool(name,description,shape,async args=>{
       try {
-        signal?.throwIfAborted();
-        if (store.getThread(id) !== thread || thread.state !== 'working') throw Error('Review closed.');
-        if (write && (prompt.includes(opening) || !last || declined)) throw Error('Wait for a user decision.');
-        return ok(JSON.stringify(await handler(args)));
+        verify();
+        if (prompt.includes(opening) || !last || declined) throw Error('Wait for a user decision.');
+        return ok(JSON.stringify(await handler(schema.parse(args))));
       } catch (error) { return fail(error); }
     }));
   }
@@ -62,16 +70,16 @@ export function reviewServer(thread, config, prompt, signal) {
       if (store.getThread(id) !== thread || thread.withdrawn) throw Error('Athena withdrew this question.');
       return thread.card;
     }
-    tool('athena_question', 'Read the current Athena question, evidence and saved answer.', {}, async () => {
+    lookup('athena_question', async () => {
       const card = await read();
       store.updateThread(id, { reviewRevision:thread.clarificationRevision || 0 }, { quiet:true });
       return card;
     });
-    tool('answer_athena', 'Record the user’s decision once. For text use their words or the accepted action.', {
+    decision('answer_athena', 'Record the user’s decision once. For text use their words or the accepted action.', {
       choice:z.enum(['text','keep','fulfilled']), text:z.string().optional(),
     }, async input => {
       const card = await read();
-      signal?.throwIfAborted();
+      verify();
       if (card.answer) return { saved:card.answer };
       if (revision !== (thread.clarificationRevision || 0) || thread.reviewRevision !== revision)
         throw Error('Question changed. Explain it and wait for a fresh answer.');
@@ -82,14 +90,13 @@ export function reviewServer(thread, config, prompt, signal) {
         await ensureExportRedaction();
         return { saved:true, project:await setFirstAction(thread, redact(thread.card.answer.text || input.choice)) };
       } catch { return { saved:true, status:'Athena has not confirmed. Check the project before retrying.' }; }
-    }, true);
+    });
   } else {
-    tool('hermes_contacts', 'Read pending and previously decided senders in this batch under the current grant.', {},
-      () => reviewContacts(id));
-    tool('decide_contacts', 'Apply one classification to selected senders after approval or explicit batch delegation. Corrections require a new instruction.', {
+    lookup('hermes_contacts',()=>reviewContacts(id));
+    decision('decide_contacts', 'Apply one classification to selected senders after approval or explicit batch delegation. Corrections require a new instruction.', {
       items:z.array(z.object({id:z.string(),revision:z.number().int().nonnegative()})).min(1).max(50),
       decision:z.enum(['personal','work','later']),
-    }, input => reviewContacts(id, input, signal), true);
+    }, input => reviewContacts(id, input, signal));
   }
   return defineServer({ name:'review', tools });
 }

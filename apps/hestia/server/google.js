@@ -12,7 +12,8 @@ import { deliverDraft } from '../../hermes/lib/gmail-delivery.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GOOGLE_TOKEN_FILE, log } from './config.js';
-import { defineServer, defineTool } from './mcptools.js';
+import {workspaceTools} from '../../workspace-tools.mjs';
+import { defineServer, defineTool, catalogTools } from './mcptools.js';
 import * as hermes from './hermes.js';
 import * as chronos from './chronos.js';
 
@@ -574,7 +575,7 @@ async function chronosTools(z, guarded, context = {}) {
     relation: z.enum(['on', 'by', 'from']).optional(), project: z.string().optional(), location: z.string().optional(), notes: z.string().optional(),
   });
   const tools = [
-    defineTool('calendar_entries', 'Read canonical calendar rows, including tasks and flexible dates. Use their Chronos id to update or delete.', {}, guarded(chronos.entries)),
+    ...catalogTools(workspaceTools({calendar_entries:chronos.entries}),z),
     defineTool('calendar_file', 'For a series use recurrence with a frequency, optional interval, until and except dates in YYYY-MM-DD. When replacing an existing rule include the first new start and end. File an authorized calendar row, update its changed fields or delete a specific confirmed row. Upcoming events, including tentative ones, publish to Google automatically. Use calendar_create only for explicitly approved invitations or Meet. Never file follow-up reminders. Check calendar_entries first to avoid filing a date twice.',
       { op: z.enum(['create', 'update', 'delete']), id: z.string().optional(), changes: changes.optional(),
         source: z.string().describe('Stable source message id or thread and decision date for this request') },
