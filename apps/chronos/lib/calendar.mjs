@@ -23,10 +23,6 @@ function columns(line) {
   return cells;
 }
 const plain = (s) => s.trim().replace(/\\\|/g, '|');
-const cell = (value) =>
-  String(value)
-    .replace(/\r?\n/g, ' ')
-    .replace(/(?<!\\)\|/g, '\\|');
 const dmy = /(\d{2})-(\d{2})-(\d{4})/g;
 const isoDates = (text) => text.replace(dmy, '$3-$2-$1');
 // Imported Waiting For dates can carry a Markdown footnote or provenance.
@@ -68,9 +64,8 @@ export function document(text, chase = false) {
   const rows = new Map(),
     counts = new Map();
   let head,
-    firstTable,
     section = '';
-  for (const [i, line] of lines.entries()) {
+  for (const line of lines) {
     if (/^#{1,4} /.test(line))
       section = line
         .trim()
@@ -89,11 +84,9 @@ export function document(text, chase = false) {
       if (idx.title >= 0 && idx.when >= 0 && (!chase || names[idx.when] === 'chase by')) {
         head = idx;
         if (chase) head.person = names.indexOf('person');
-        firstTable ||= { head, count: cells.length, after: i + 1 };
       }
       continue;
     }
-    if (head === firstTable.head) firstTable.after = i + 1;
     const value = (k) => plain(cells[head[k]] || '');
     if (/^:?-+/.test(value('when')) || !value('when')) continue;
     const desc = value('title'),
@@ -130,89 +123,7 @@ export function document(text, chase = false) {
       relation: when.match(/^(by|from|on)\s/i)?.[1].toLowerCase() || meta.relation || 'on',
       readOnly: chase,
     };
-    rows.set(id, { entry, i, cells, head });
+    rows.set(id, entry);
   }
-  const byLine = new Map([...rows.values()].map((row) => [row.i, row]));
-  function encode(entry, head, row) {
-    const meta = { ...entry };
-    delete meta.title;
-    delete meta.visibleTitle;
-    delete meta.readOnly;
-    if (head.project >= 0) delete meta.project;
-    if (/[\r\n]/.test(entry.title)) {
-      meta.title = entry.title;
-      meta.visibleTitle = plain(cell(entry.title));
-    }
-    const tag = ' <!--chronos:' + Buffer.from(JSON.stringify(meta)).toString('base64') + '-->';
-    const title =
-      row && row.entry.title === entry.title
-        ? row.cells[head.title].trim().replace(marker, '').trimEnd()
-        : cell(entry.title);
-    return {
-      when: cell(entry.when),
-      title: title + tag,
-      project: entry.project ? cell(entry.project) : '',
-      kind: entry.kind,
-    };
-  }
-  function insert(entries) {
-    if (!entries.length) return text;
-    const nl = text.includes('\r\n') ? '\r\n' : '\n',
-      out = [...lines];
-    const table = firstTable || {
-      head: { when: 0, title: 1, project: 2, kind: 3 },
-      count: 4,
-      after: out.length,
-    };
-    if (!firstTable) {
-      if (out.length) out.push(nl);
-      out.push('| When | What | Project | Type |' + nl, '| --- | --- | --- | --- |' + nl);
-      table.after = out.length;
-    }
-    const existing = [...rows.values()].filter((r) => r.head === table.head);
-    const sorted = [...entries].sort((a, b) => (a.start || '~').localeCompare(b.start || '~'));
-    for (const entry of sorted.reverse()) {
-      const values = encode(entry, table.head);
-      const cells = Array(table.count).fill('');
-      for (const [k, index] of Object.entries(table.head)) if (index >= 0) cells[index] = values[k];
-      const at = existing.find((r) => entry.start && r.entry.start > entry.start)?.i ?? table.after;
-      out.splice(at, 0, '| ' + cells.join(' | ') + ' |' + nl);
-    }
-    return out.map((line, i) => (i < out.length - 1 && !/[\r\n]$/.test(line) ? line + nl : line)).join('');
-  }
-  return {
-    entries: [...rows.values()].map((r) => r.entry),
-    insert,
-    identify() {
-      return lines
-        .map((line, i) => {
-          const row = byLine.get(i);
-          if (!row || marker.test(row.cells[row.head.title].trim())) return line;
-          const cells = [...row.cells];
-          const idTag =
-            ' <!--chronos:' + Buffer.from(JSON.stringify({ id: row.entry.id })).toString('base64') + '-->';
-          cells[row.head.title] = cells[row.head.title].replace(/\s*$/, (suffix) => idTag + suffix);
-          return line.replace(/\|.*\|/, () => '|' + cells.join('|') + '|');
-        })
-        .join('');
-    },
-    edit(id, entry) {
-      const row = rows.get(id);
-      if (!entry) {
-        if (row) lines.splice(row.i, 1);
-        return lines.join('');
-      }
-      if (!row) return insert([entry]);
-      const values = encode(entry, row.head, row);
-      {
-        const { cells, head, i } = row;
-        for (const [key, index] of Object.entries(head))
-          if (index >= 0 && (key === 'title' || entry[key] !== row.entry[key])) {
-            cells[index] = cells[index].replace(/^(\s*)[\s\S]*?(\s*)$/, (_, a, b) => a + values[key] + b);
-          }
-        lines[i] = lines[i].replace(/\|.*\|/, () => '|' + cells.join('|') + '|');
-        return lines.join('');
-      }
-    },
-  };
+  return { entries: [...rows.values()] };
 }

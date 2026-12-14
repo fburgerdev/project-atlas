@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalise, fromGoogle, parseProjectsIndex, validDate } from '../lib/model.mjs';
+import { normalise, parseProjectsIndex, validDate } from '../lib/model.mjs';
 import { columns, weekStart, ymd, isoLocal } from '../public/layout.js';
 
 test('normalise fills defaults and rejects bad entries', () => {
@@ -13,14 +13,6 @@ test('normalise fills defaults and rejects bad entries', () => {
   assert.throws(() => normalise({ title: 'x', allDay: true, start: '2026-02-30' }), /start date/);
   assert.throws(() => normalise({ title: 'x', start: '2026-12-08T10:00:00Z', guests: ['nope'] }), /mail address/);
   assert.equal(validDate('2026-12-31'), true);
-});
-
-test('fromGoogle maps timed and all-day events and drops cancelled ones', () => {
-  assert.equal(fromGoogle({ status: 'cancelled', id: 'x' }), null);
-  const t = fromGoogle({ id: 'g', summary: 'Call', start: { dateTime: '2026-12-08T10:00:00+01:00' }, end: { dateTime: '2026-12-08T11:00:00+01:00' }, attendees: [{ email: 'me@x.de', self: true }, { email: 'a@b.de' }] });
-  assert.deepEqual([t.allDay, t.guests, t.source], [false, ['a@b.de'], { google: 'g' }]);
-  const d = fromGoogle({ id: 'h', start: { date: '2026-12-24' }, end: { date: '2026-12-25' } });
-  assert.deepEqual([d.allDay, d.title, d.start], [true, '(no title)', '2026-12-24']);
 });
 
 test('parseProjectsIndex reads areas and their projects', () => {

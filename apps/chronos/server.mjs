@@ -69,11 +69,10 @@ export function createServer(opts = {}) {
     dir,
     core,
     provider: opts.provider || googleProvider((url,init) => {
-      const item = !new URL(url).pathname.endsWith('/events');
-      const id = {GET:item?'read':'list',POST:'create',PATCH:'update',DELETE:'delete'}[init.method];
+      const id = {POST:'create',PATCH:'update',DELETE:'delete'}[init.method];
       return tracedFetch(id,url,init);
     },()=>accessToken('google',(url,init)=>tracedFetch('renew',url,init))),
-    writeCalendar: opts.writeCalendar,
+    now: opts.now,
     peer:opts.peer || (atlas!=='off' ? calendarPeer(atlas,tracedFetch) : undefined),
     atlas,
     lookups: opts.lookups || atlasSources(atlas,tracedFetch),

@@ -99,26 +99,6 @@ export function parseProjectsIndex(md) {
   return out;
 }
 
-// A Google Calendar event as an entry (or null for cancelled / unusable ones).
-export function fromGoogle(ev) {
-  if (!ev || ev.status === 'cancelled') return null;
-  const allDay = !!ev.start?.date;
-  const start = allDay ? ev.start.date : ev.start?.dateTime;
-  const end = allDay ? ev.end?.date : ev.end?.dateTime;
-  if (!start) return null;
-  return {
-    title: ev.summary || '(no title)',
-    allDay,
-    start,
-    end,
-    location: ev.location || '',
-    notes: ev.description || '',
-    guests: (ev.attendees || []).filter((a) => !a.self && a.email).map((a) => a.email),
-    kind: 'landscape',
-    source: { google: ev.id },
-  };
-}
-
 // iCalendar feed of all entries, for any calendar app that subscribes to a URL.
 export function toICS(entries, now = new Date()) {
   const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');

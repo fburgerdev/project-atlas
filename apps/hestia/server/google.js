@@ -528,6 +528,10 @@ export async function buildGoogleServer({ onInvite, saveAttachment, calendarOnly
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }
   };
+  if (calendarContext?.conflict) {
+    const {hasReply}=await import('./calendarconflicts.js');
+    if (!hasReply(calendarContext)) calendarReadOnly=true;
+  }
   const calendarTools = chronos.enabled() && !calendarReadOnly ? await chronosTools(z, guarded, calendarContext) : [];
   return defineServer({
     name: 'google',

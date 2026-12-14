@@ -16,28 +16,25 @@ test('calendar tools, Events moves, conflict answers and brain filing share one 
   const file = path.join(DATA_DIR, 'Calendar.md');
   await fs.writeFile(file, '# Calendar\n\n| When | What | Project |\n| --- | --- | --- |\n');
   const remotes = new Map(), writes = [];
-  let online = false;
+  let online = false, rejectEdit = false;
   const provider = {
     connected: () => online,
-    list: async () => structuredClone([...remotes.values()]),
-    get: async id => structuredClone(remotes.get(id)),
     async write(id, patch, etag, create, req) {
       const old = remotes.get(id);
-      assert.equal(etag, old?.etag);
+      assert.equal(etag, null);
       writes.push(req);
+      if (rejectEdit) throw Object.assign(Error('Provider refused edit'),{status:412});
       if (!patch) return remotes.delete(id);
       const entry = { ...old?.entry, ...patch, ...patch.schedule, source: { google: id },
         guests: req.guests || old?.entry.guests || [], meet: req.meet ? 'https://meet.example/fixture' : old?.entry.meet };
       delete entry.schedule;
-      remotes.set(id, { id, etag: String(writes.length), entry });
+      remotes.set(id, { id, entry });
+      return {attendees:entry.guests.map(email=>({email})),hangoutLink:entry.meet};
     },
   };
   const serviceKey = randomUUID();
   const server = createServer({ dataDir: DATA_DIR, core: DATA_DIR, serviceKey, provider,
-    async writeCalendar({ beforeHash, text }) {
-      assert.equal(beforeHash, chronos.digest(await fs.readFile(file, 'utf8')));
-      await fs.writeFile(file, text);
-    } });
+    atlas:'off',now:()=>new Date('2026-12-01') });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   process.env.CHRONOS_URL = 'http://127.0.0.1:' + server.address().port;
@@ -58,12 +55,13 @@ test('calendar tools, Events moves, conflict answers and brain filing share one 
   assert.equal(queued.queued, true);
   assert.equal(invites.length, 0);
   online = true;
+  await chronos.refresh();
   const applied = await invoke(tools, 'calendar_create', create);
   assert.deepEqual(applied.invited, create.guests);
   assert.equal(applied.meet, 'https://meet.example/fixture');
   assert.equal((await invoke(tools, 'calendar_create', create)).replayed, true);
   assert.equal((await google.calendarCreate(create, { ...context, scope: 'thread-12-msg-4' })).replayed, true);
-  assert.equal(invites.length, 1);
+  assert.equal(invites.length, 0, 'a receipt replay must not announce another invitation');
   assert.equal(writes.length, 1);
   const [event] = await invoke(tools, 'calendar_list', { from: '2027-01-01', to: '2027-02-01', query: 'Call', max: 1 });
   assert.notEqual(event.id, event.chronosId);
@@ -73,20 +71,25 @@ test('calendar tools, Events moves, conflict answers and brain filing share one 
   assert.equal(store.getThread(thread.id).event.chronosId, event.chronosId);
   assert.equal(writes.length, 2);
 
-  const remote = remotes.get(event.id);
-  remote.entry.title = 'Google edit';
-  remote.etag = 'changed';
-  const conflict = await invoke(tools, 'calendar_file', { id: event.chronosId, op: 'update', changes: { title: 'Our edit' }, source: 'message 3' });
-  assert.deepEqual(conflict.conflict.fields, ['title']);
+  rejectEdit=true;
+  const edit={ id:event.chronosId, op:'update', changes:{title:'Our edit'}, source:'message 3' };
+  await assert.rejects(invoke(tools,'calendar_file',edit));
+  rejectEdit=false;
+  const conflict=await invoke(tools,'calendar_file',edit);
+  assert.deepEqual(conflict.conflict.fields,['delivery']);
   const asked = [];
   const dispatch = (id, text) => { asked.push(id); store.appendMessage(id, { role: 'user', text, auto: true }); };
   await collectConflicts(dispatch);
   await collectConflicts(dispatch);
   assert.equal(asked.length, 1);
   const [brief] = store.readMessages(asked[0]);
-  for (const phrase of ['Our edit', 'Google edit', context.source]) assert.ok(brief.text.includes(phrase));
-  const answerTools = await google.buildGoogleServer({ calendarContext: { ...context, conflict: store.getThread(asked[0]).calendarConflict } });
-  await assert.rejects(chronos.mutate({ op: 'resolve', id: event.chronosId, resolution: 'delete', expectedConflictHash: 'superseded', requestId: 'stale-answer' }), /conflict changed/);
+  for (const phrase of ['Our edit', 'delivery', context.source]) assert.ok(brief.text.includes(phrase));
+  const conflictContext={...context, threadId:asked[0],conflict:store.getThread(asked[0]).calendarConflict};
+  const openingTools=await google.buildGoogleServer({calendarContext:conflictContext,calendarOnly:true});
+  assert.deepEqual(openingTools.tools.map(t=>t.name),['calendar_list']);
+  store.appendMessage(asked[0],{role:'user',text:'Update this to Settled now.'});
+  const answerTools = await google.buildGoogleServer({calendarContext:conflictContext});
+  await assert.rejects(chronos.mutate({ op: 'resolve', id: event.chronosId, resolution: 'delete', expectedConflictHash: 'superseded', requestId: 'stale-answer' }), /conflict changed/i);
   const answer = await invoke(answerTools, 'calendar_resolve', { resolution: 'update', changes: { title: 'Settled' } });
   assert.equal(answer.entry.title, 'Settled');
   assert.equal((await invoke(answerTools, 'calendar_resolve', { resolution: 'update', changes: { title: 'Settled' } })).replayed, true);
@@ -103,7 +106,7 @@ test('calendar tools, Events moves, conflict answers and brain filing share one 
   assert.equal(tasks.length, 1);
   await invoke(tools, 'calendar_file', { op: 'delete', id: tasks[0].id, source: 'message 5' });
   assert.ok(!(await chronos.entries()).some(e => e.id === tasks[0].id));
-  assert.equal(writes.length, 3, 'filing a vault-only task never writes Google');
+  assert.equal(writes.length, 4, 'filing a flexible task never writes Google');
   await invoke(tools, 'calendar_file', { op: 'delete', id: event.chronosId, source: 'message 6' });
   await syncCalendarThreads();
   assert.equal(store.getThread(thread.id).kind, 'chat', 'keeps the existing discussion after its appointment is removed');

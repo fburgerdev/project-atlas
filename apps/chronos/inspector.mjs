@@ -37,7 +37,7 @@ const operations = (rows,inbound) => rows.map(([id,peer,method,route,title,descr
 export const catalog = {app:'chronos',nodes:Object.entries({chronos:'Chronos',atlas:'Atlas',calendar:'Calendar readers',google:'Google',hestia:'Hestia',athena:'Athena',agora:'Agora',hermes:'Hermes'}).map(([id,title])=>({id,title})),
   operations:[...operations(incoming,true),...operations(outgoing,false)]};
 for (const op of catalog.operations) {
-  op.inputs = {'assign-batch':'Review keys and an Athena target or null',events:'from and to timestamps, optional query and max',entries:'Optional from, to, chase, athena and agora filters',entry:'Chronos entry ID',feed:'Optional chase flag',mutate:'JSON calendar mutation',tree:'Workflow name',renew:'OAuth client and refresh grant',list:'Calendar list query and page cursor',read:'Google event ID',create:'Google event JSON',update:'Google event ID and JSON changes',delete:'Google event ID'}[op.id] || 'No parameters.';
+  op.inputs = {'assign-batch':'Review keys and an Athena target or null',events:'from and to timestamps, optional query and max',entries:'Optional from, to, chase, athena and agora filters',entry:'Chronos entry ID',feed:'Optional chase flag',mutate:'JSON calendar mutation',tree:'Workflow name',renew:'OAuth client and refresh grant',create:'Google event JSON',update:'Google event ID and JSON changes',delete:'Google event ID'}[op.id] || 'No parameters.';
   op.access = ['refresh','mutate','conflicts','assign-batch'].includes(op.id) ? 'Trusted service bearer credential.' :
     ['view-refresh','assign'].includes(op.id) ? 'Trusted Chronos UI origin.' :
     op.to === 'google' ? (op.id === 'renew' ? 'Configured Google OAuth credentials.' : 'Authorized Google Calendar account.') :

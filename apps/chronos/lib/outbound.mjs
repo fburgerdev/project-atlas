@@ -31,7 +31,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       const when=n.details?.chaseBy;
       if (n.type!=='waiting-for' || n.archived || n.state!=='waiting' || !when) continue;
       rows.push({id:'chase-'+n.id,when,...chaseSchedule(when),title:n.details.waitingOn||n.title,
-        person:n.details.person,kind:'task',relation:'on',readOnly:true,guests:[],project:''});
+        person:n.details.person,...(n.parentId && {assignments:{athena:n.parentId}}),kind:'task',relation:'on',readOnly:true,guests:[],project:''});
     }
     return assignEntries(rows,sources,filters);
   }
@@ -42,6 +42,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     if ((prev && prev.google!==googleId(e.id)) || (e.source?.google && e.source.google!==googleId(e.id))) return;
     if (prev && version(prev.value)===version(value)) return;
     s.pending[e.id]={value,google:googleId(e.id),create:!prev,
+      ...(request.origin && {origin:request.origin}),
       ...(request.guests?.length && {guests:request.guests}),...(request.meet && {meet:true})};
   }
 
@@ -54,8 +55,11 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     for (const [id,job] of Object.entries(s.pending)) {
       if (only && id!==only || s.conflicts[id]) continue;
       const e=state.entries.find(row=>row.id===id);
+      const deliveryConflict=()=>({id,fields:['delivery'],local:e || job.removed,request:{
+        op:job.create?'create':job.value?'update':'delete',origin:job.origin,guests:job.guests,meet:job.meet,
+      }});
       if (job.value && (!permitted(e) || !upcoming(e,now()) && !e.closedSeries)) {
-        if (job.guests?.length || job.meet) s.conflicts[id]={id,fields:['delivery'],local:e,request:{op:'create'}};
+        if (job.guests?.length || job.meet) s.conflicts[id]=deliveryConflict();
         else delete s.pending[id];
         continue;
       }
@@ -63,7 +67,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       // Never resolve uncertainty by reading Google, issuing a new ID or
       // automatically sending another invitation.
       if (job.attempted && (job.guests?.length || job.meet)) {
-        s.conflicts[id]={id,fields:['delivery'],local:e,request:{op:'create'}};
+        s.conflicts[id]=deliveryConflict();
         await store.saveSync(s);
         continue;
       }
@@ -75,14 +79,14 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       } catch (error) {
         if (job.value || ![404,410].includes(error.status)) {
           if ([409,412].includes(error.status) || job.guests?.length || job.meet)
-            s.conflicts[id]={id,fields:['delivery'],local:e,request:{op:job.create?'create':'update'}};
+            s.conflicts[id]=deliveryConflict();
           s.googleError=error.message;
           await store.saveSync(s);
           throw error;
         }
       }
       if (job.guests?.some(email=>!result?.attendees?.some(a=>a.email?.toLowerCase()===email.toLowerCase()))) {
-        s.conflicts[id]={id,fields:['delivery'],local:e,request:{op:'create'}};
+        s.conflicts[id]=deliveryConflict();
         await store.saveSync(s);
         throw fail(503,'Google did not confirm the requested guests');
       }
@@ -165,6 +169,15 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       if (!conflict || req.expectedConflictHash && req.expectedConflictHash!==hash(JSON.stringify(conflict))) throw fail(409,'Conflict changed');
       if (!['update','delete','create'].includes(req.resolution)) throw fail(400,'Missing resolution');
       delete s.conflicts[id];
+      // The local removal already committed before Google rejected the delete.
+      // Retry only that same provider ID after the user settles this conflict.
+      const pending=s.pending[id];
+      if (!old && req.resolution==='delete' && pending?.value===null && pending.google===googleId(id)) {
+        s.done[req.requestId]={id,fingerprint};
+        await store.saveSync(s);
+        await publish(state,id);
+        return {id,queued:!!s.pending[id],conflict:s.conflicts[id]};
+      }
       delete s.pending[id];
       req={...req,op:req.resolution};
     }
@@ -226,7 +239,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     } else if(!closed) {
       state.entries.splice(state.entries.indexOf(old),1);
       if (s.bases[id]?.google===googleId(id) && upcoming(old,now()))
-        s.pending[id]={google:googleId(id),create:false,value:null};
+        s.pending[id]={google:googleId(id),create:false,value:null,origin:req.origin,removed:{id,title:old.title,when:old.when}};
     }
     s.done[req.requestId]={id,fingerprint};
     await store.commit(state);

@@ -5,20 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.mjs';
 import { calendarService } from '../lib/service.mjs';
-import { document, hash } from '../lib/calendar.mjs';
+import { hash } from '../lib/calendar.mjs';
 
 const markdown =
   '# Calendar\r\n\r\n| When | What | Unknown | Project |\r\n| --- | --- | --- | --- |\r\n| early 02-2027 | Call [[A|alias]] | leave this alone | [[Moon]] |\r\n\r\nProse.\r\n';
-const remoteEntry = {
-  title: 'Call',
-  start: '2026-12-10',
-  end: '2026-12-11',
-  allDay: true,
-  location: '',
-  notes: '',
-  guests: [],
-  source: { google: 'abc' },
-};
 async function setup(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'chronos-')),
     file = path.join(dir, 'Calendar.md');
@@ -31,27 +21,16 @@ async function setup(t) {
     await fs.rm(dir, { recursive: true, force: true });
   });
   await fs.writeFile(file, markdown);
-  const remote = new Map(),
-    writes = [];
+  const writes = [];
   const provider = {
-    online: true,
-    connected() {
-      return this.online;
-    },
-    async list() {
-      return structuredClone([...remote.values()]);
-    },
-    async get(id) {
-      return structuredClone(remote.get(id));
-    },
-    async write(id, patch, etag, create) {
-      writes.push({ id, patch, etag, create });
-      const old = remote.get(id);
-      assert.equal(etag, old?.etag);
-      if (!patch) return remote.delete(id);
-      const entry = { ...old?.entry, ...patch, ...patch.schedule, source: { google: id } };
-      delete entry.schedule;
-      remote.set(id, { id, entry, etag: 'v' + (writes.length + 2) });
+    online: true, email:'calendar@example.org',
+    account() { return this.email; },
+    connected() { return this.online; },
+    async write(id,patch,etag,create,request) {
+      assert.equal(etag,null);
+      assert.equal(request.outbound,true);
+      writes.push({id,patch,create});
+      if (this.error) throw this.error;
     },
   };
   const opts = {
@@ -60,12 +39,11 @@ async function setup(t) {
     dir,
     provider,
     serviceKey: 'unit-test-secret',
-    async writeCalendar({ beforeHash, text }) {
-      assert.equal(hash(await fs.readFile(file, 'utf8')), beforeHash);
-      await fs.writeFile(file, text);
-    },
+    atlas:'off', now:()=>new Date('2026-12-01T10:00:00Z'),
+    lookups:async()=>({athena:{enabled:true,nodes:[{id:'one',type:'waiting-for',state:'waiting',
+      title:'Reply',details:{chaseBy:'2026-12-12',person:'A',waitingOn:'Reply'}}]}}),
   };
-  return { opts, start: () => server = createServer(opts), service: calendarService(opts), dir, file, remote, writes, provider };
+  return { opts, start: () => server = createServer(opts), service: calendarService(opts), dir, file, writes, provider };
 }
 
 test('row edit preserves unknown cells, loose dates, wiki aliases and CRLF', async (t) => {
@@ -80,18 +58,15 @@ test('row edit preserves unknown cells, loose dates, wiki aliases and CRLF', asy
     id: row.id,
     changes: { title: 'Later | maybe' },
   });
-  const after = await fs.readFile(file, 'utf8');
-  assert.equal(after.replace(/Later \\\| maybe <!--chronos:.*?-->/, 'Call [[A|alias]]'), markdown);
-  assert.equal(document(after).entries[0].id, row.id);
-  assert.equal(document(after).entries[0].title, 'Later | maybe');
+  assert.equal(await fs.readFile(file,'utf8'),markdown);
+  const [changed]=await service.entries();
+  assert.equal(changed.id,row.id);
+  assert.equal(changed.title,'Later | maybe');
+  assert.equal(changed.when,'early 02-2027');
 });
 
 test('public calendar is read only and trusted service controls mutations', async (t) => {
-  const { start, dir } = await setup(t);
-  await fs.writeFile(
-    path.join(dir, 'Waiting For.md'),
-    '## Project\n| Person | Waiting on | Chase by |\n|---|---|---|\n| A | Reply | 12-12-2026 |\n',
-  );
+  const { start } = await setup(t);
   const server = start();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const call = (route, method = 'GET', auth = false, body) =>
@@ -129,131 +104,86 @@ test('public calendar is read only and trusted service controls mutations', asyn
   assert.equal(feed.events[0].chronosId, (await created.json()).id);
 });
 
-test('provider move and trusted rename merge with a minimal conditional patch', async (t) => {
-  const { service, remote, writes } = await setup(t);
-  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
-  await service.refresh();
-  const id = (await service.entries()).find((e) => e.source.google).id;
-  remote.set('abc', {
-    id: 'abc',
-    etag: 'v2',
-    entry: { ...remoteEntry, start: '2026-12-14', end: '2026-12-15' },
-  });
-  const req = { op: 'update', id, requestId: 'rename', changes: { title: 'New name' } };
-  const result = await service.mutate(req);
-  assert.equal(result.entry.start, '2026-12-14');
-  assert.equal(result.entry.title, 'New name');
-  assert.deepEqual(writes, [{ id: 'abc', etag: 'v2', create: false, patch: { title: 'New name' } }]);
-  assert.equal((await service.mutate(req)).replayed, true);
-});
+const meeting = {op:'create',requestId:'create',changes:{title:'Meeting',start:'2026-12-09',allDay:true}};
 
-test('same-field conflict persists across restart including original request and resolves conditionally', async (t) => {
-  const { opts, service, remote, writes } = await setup(t);
-  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
-  await service.refresh();
-  const id = (await service.entries()).find((e) => e.source.google).id;
-  remote.set('abc', { id: 'abc', etag: 'v2', entry: { ...remoteEntry, title: 'Their edit' } });
-  const req = {
-    op: 'update',
-    id,
-    requestId: 'rename',
-    changes: { title: 'Our edit' },
-    reason: 'Requested in the call',
-  };
-  assert.deepEqual((await service.mutate(req)).conflict.fields, ['title']);
-  const restarted = calendarService(opts);
-  assert.deepEqual((await restarted.conflicts())[0].request, req);
-  assert.equal(writes.length, 0);
-  assert.equal(
-    (
-      await restarted.mutate({
-        op: 'resolve',
-        resolution: 'update',
-        requestId: 'resolution',
-        id,
-        changes: { title: 'Together' },
-      })
-    ).entry.title,
-    'Together',
-  );
-  assert.equal(writes[0].etag, 'v2');
-});
-
-test('offline create and failure after provider write recover using the same identity, then delete', async (t) => {
-  const { opts, service, provider, writes, remote } = await setup(t);
-  provider.online = false;
-  const req = {
-    op: 'create',
-    google: true,
-    requestId: 'create',
-    changes: { title: 'Meeting', start: '2026-12-09', allDay: true },
-  };
-  const { id, queued } = await service.mutate(req);
-  assert.equal(queued, true);
-  provider.online = true;
-  const get = provider.get;
-  let once = true;
-  provider.get = async (gid) => {
-    if (once && remote.has(gid)) {
-      once = false;
-      throw Error('offline');
-    }
-    return get(gid);
-  };
-  await assert.rejects(service.refresh(), /offline/);
-  const restored = calendarService(opts);
+test('offline changes survive restart and publish once to the original account', async t=>{
+  const {opts, service, provider, writes}=await setup(t);
+  provider.online=false;
+  const {id,queued}=await service.mutate(meeting);
+  assert.ok(queued);
+  const restored=calendarService(opts);
+  assert.ok((await restored.mutate(meeting)).replayed);
+  await assert.rejects(restored.mutate({...meeting,changes:{title:'Different'}}),/already used/);
+  provider.online=true;
   await restored.refresh();
-  assert.equal(writes.length, 1);
-  assert.equal(remote.size, 1);
-  assert.equal((await restored.entries()).find((e) => e.id === id).title, 'Meeting');
-  await restored.mutate({ op: 'delete', requestId: 'drop', id });
-  assert.equal(remote.size, 0);
-  assert.equal(
-    (await restored.entries()).some((e) => e.id === id),
-    false,
-  );
+  await restored.refresh();
+  assert.equal(writes.length,1);
+  assert.ok(writes[0].create);
+  assert.equal((await restored.mutate(meeting)).queued,false);
+  provider.email='other@example.org';
+  await assert.rejects(restored.mutate({op:'delete',requestId:'drop',id}),/account differs/);
+  assert.equal(writes.length,1);
+  provider.email='calendar@example.org';
+  await restored.refresh();
+  assert.deepEqual(writes.slice(1),[{id:writes[0].id,patch:null,create:false}]);
+  assert.ok(!(await restored.entries()).some(row=>row.id===id));
 });
 
-test('legacy JSON survives migration, repeat pulls and remote cancellation', async (t) => {
-  const { service, dir, remote } = await setup(t);
-  const legacy = JSON.stringify({
-    entries: [{ ...remoteEntry, kind: 'action', project: 'Moon', id: 'legacy-local' }],
-  });
-  const file = path.join(dir, 'entries.json');
-  await fs.writeFile(file, legacy);
-  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
-  assert.equal((await service.entries()).find((e) => e.id === 'legacy-local').legacy, true);
-  await service.refresh();
-  await service.refresh();
-  const linked = (await service.entries()).filter((e) => e.source?.google === 'abc');
-  assert.equal(linked.length, 1);
-  assert.equal(linked[0].kind, 'task');
-  assert.equal(linked[0].id, 'legacy-local');
-  remote.set('abc', { id: 'abc', etag: 'v2', entry: null, cancelled: true });
-  await service.refresh();
-  assert.equal(
-    (await service.entries()).some((e) => e.id === 'legacy-local'),
-    false,
-  );
-  assert.equal(await fs.readFile(file, 'utf8'), legacy);
+test('uncertain create retries its original identity and stops on a provider conflict',async t=>{
+  const {opts,service,provider,writes}=await setup(t);
+  provider.error=Error('offline');
+  await assert.rejects(service.mutate(meeting),/offline/);
+  const restored=calendarService(opts);
+  const {id}=await restored.mutate(meeting);
+  await assert.rejects(restored.mutate({op:'delete',requestId:'cancel',id}),/pending delivery/);
+  provider.error=Object.assign(Error('duplicate'),{status:409});
+  await assert.rejects(restored.refresh(),/duplicate/);
+  await restored.refresh();
+  assert.equal(writes.length,2);
+  assert.equal(writes[0].id,writes[1].id);
+  assert.deepEqual((await restored.mutate(meeting)).conflict.fields,['delivery']);
 });
 
-test('concurrent provider change after list retries the conditional patch against fresh state', async (t) => {
-  const { service, remote, provider, writes } = await setup(t);
-  remote.set('abc', { id: 'abc', etag: 'v1', entry: remoteEntry });
+test('unfinished legacy edits need explicit reconciliation against the current conflict',async t=>{
+  const {dir,service,opts,writes}=await setup(t);
+  const id='old', target={...meeting.changes,id,kind:'commitment',end:'2026-12-10'};
+  const legacy={entries:[target,{...target,id:'imported',source:{google:'external'}}]};
+  await fs.writeFile(path.join(dir,'entries.json'),JSON.stringify(legacy));
+  const pending={[id]:{target,request:{op:'update',id,changes:{title:'Revised'}}}};
+  await fs.writeFile(path.join(dir,'calendar-sync.json'),JSON.stringify({pending,bases:{},done:{},conflicts:{}}));
   await service.refresh();
-  const id = (await service.entries()).find((e) => e.source.google).id;
-  const write = provider.write;
-  let attempts = 0;
-  provider.write = async (...args) => {
-    if (attempts++ === 0) {
-      remote.set('abc', { id: 'abc', etag: 'v2', entry: { ...remoteEntry, location: 'Room 4' } });
-      throw Object.assign(Error('Changed'), { status: 412 });
-    }
-    return write(...args);
-  };
-  const result = await service.mutate({ op: 'update', id, requestId: 'rename', changes: { title: 'New' } });
-  assert.equal(result.entry.location, 'Room 4');
-  assert.equal(writes[0].etag, 'v2');
-  assert.equal(attempts, 2);
+  const restored=calendarService(opts);
+  assert.equal(writes.length,0);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'calendar-before-outbound.json'))).legacy,legacy);
+  const [conflict]=await restored.conflicts();
+  assert.deepEqual(conflict.fields,['migration']);
+  assert.deepEqual(conflict.request,pending[id].request);
+  const resolve={op:'resolve',id,resolution:'update',changes:{title:'Revised'},requestId:'approval'};
+  await assert.rejects(restored.mutate({...resolve,expectedConflictHash:'old'}),/Conflict changed/);
+  await restored.mutate({...resolve,expectedConflictHash:hash(JSON.stringify(conflict))});
+  assert.deepEqual(await restored.conflicts(),[]);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].patch.title,'Revised');
+});
+
+test('a refused delete preserves the meeting name and retries the same Google ID only after resolution',async t=>{
+  const {service,provider,writes}=await setup(t);
+  const {id}=await service.mutate(meeting);
+  provider.error=Object.assign(Error('Changed'),{status:412});
+  const drop={op:'delete',requestId:'cancel',id,origin:'Meeting cancellation'};
+  await assert.rejects(service.mutate(drop),/Changed/);
+  const {conflict}=await service.mutate(drop);
+  assert.equal(conflict.local.title,'Meeting');
+  assert.equal(conflict.request.origin,drop.origin);
+  assert.equal(conflict.request.op,'delete');
+  provider.error=null;
+  await service.refresh();
+  assert.equal(writes.length,2);
+  const approval={op:'resolve',resolution:'delete',id,requestId:'retry-cancel',
+    expectedConflictHash:hash(JSON.stringify(conflict))};
+  await service.mutate(approval);
+  assert.ok((await service.mutate(approval)).replayed);
+  assert.equal(writes.length,3);
+  assert.deepEqual(writes[1],writes[2]);
+  assert.deepEqual(await service.conflicts(),[]);
 });
