@@ -1,3 +1,4 @@
+import { conversational, failedQuestion, presentQuestion, proposal } from './questions.mjs';
 import { createHash } from 'node:crypto';
 import { CommandError, editTree } from './tree.mjs';
 import { clarificationKey, dismissalId } from '../../clarification-key.mjs';
@@ -166,6 +167,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     const {record, nodes, request} = data;
     const restricted = privateChat(record);
     if (codingTurn(record)) return keep('Coding thread instruction');
+    if (conversational(record)) return keep('Explanation requested in conversation');
     if (restricted && (!contact(record) || !nodes.some(n => n.type === 'waiting-for' && n.state === 'waiting')))
       return keep('No matching wait to check');
     if (request?.rowId && record.choice === 'keep') return keep('User chose to keep waiting');
@@ -196,9 +198,10 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     if (decision.outcome === 'apply') {
       requireInput(Array.isArray(decision.commands) && decision.commands.length, 'Invalid GTD commands');
       if (contact(record) && !decision.commands.every(command => resolvesWait(nodes,command))) {
-        return {outcome:'clarify',question:'Should I update your tree for this message from ' +
-          (record.sender || record.title || 'a contact') + '? ' + record.text.slice(0,240),
-          reason:'The proposed change needs your confirmation.'};
+        const change=proposal(decision.commands,nodes);
+        if (!change) return keep('No specific change to confirm');
+        return {outcome:'clarify',question:'Should I '+change+'?',
+          reason:'Message from '+(record.sender || record.title || 'a contact')+': '+record.text.slice(0,240)};
       }
     }
     if (decision.outcome === 'clarify') requireInput(typeof decision.question === 'string' &&
@@ -262,16 +265,16 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
           ...(addedWait && {addedWait}), outcome:decision.outcome, reason:decision.reason, affected, record:evidence };
         return {};
       });
+      let decision;
       try {
-        if (save(reviewed ? keep('Delivery already reviewed via Hermes') : await decide(data))) return;
+        decision=reviewed ? keep('Delivery already reviewed via Hermes') : await decide(data);
+        if (save(decision)) return;
       } catch (error) {
         // Invalid model commands cannot hold every later instruction hostage.
         // A failed transaction made no writes. Connection failures still retry.
         if (!(error instanceof CommandError)) throw error;
-        if (save(privateChat(record) ? keep('No verified change') : {
-          outcome:'clarify',
-          reason:['The update failed. Nothing changed.', request?.reason].filter(Boolean).join(' '),
-          question:request?.question || 'What should change in Athena for “' + record.text.slice(0,160) + '”?' })) return;
+        if (save(privateChat(record) ? keep('No verified change') :
+          failedQuestion(record,request,decision?.commands,nodes))) return;
       }
     }
   }
@@ -368,6 +371,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     // coding instruction. Answers to ordinary workflow questions remain live.
     return {requests:Object.values(tree.echo.requests).filter(q=>!codingTurn(q.record))
       .filter(q=>!q.rowId || tree.nodes.some(n=>n.id===q.rowId && n.state==='waiting'))
+      .map(q=>presentQuestion(q,tree.nodes)).filter(Boolean)
       .map(({id,question,reason,firstActionFor,rowId,person,waitingOn})=>{
         const item = tree.nodes.find(n => n.id === (rowId || firstActionFor));
         const who = item?.details?.person || item?.details?.fields?.person || person;

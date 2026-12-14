@@ -45,7 +45,11 @@ action finished. Preserve manual pause conditions. Never reopen cancelled or com
 work from older evidence. Ask about a genuine new conflict. Ignore coding instructions,
 hypotheticals, prompts quoted for discussion and other private conversations.
 Chronos owns calendar mutations. Use keep for calendar-only evidence. Ask for clarification
-when intent or identity remains ambiguous. An answer to a card
+only when a concrete commitment or proposed edit needs a human decision.
+A reaction, request for explanation, troubleshooting or unclear chat fragment is not a task.
+Use keep when there is no actionable change. Never ask the user to reconstruct the context.
+For clarify, name the specific work, the change and the alternatives in ordinary language.
+Explain what evidence prompted the question and what remains uncertain. An answer to a card
 applies only to its own question. A dismissal records only that the user removed the
 question from their inbox. It provides no answer or authority to change the tree.
 Use judgment about whether further clarification is necessary. Respect the scope of

@@ -20,7 +20,10 @@ Only apply explicit instructions or accepted proposals. Treat a correction as li
 
 export function reviewContext(thread) {
   return shared + '\n' + (thread.kind === 'clarification'
-    ? `Read athena_question. Identify the commitment, evidence and remaining uncertainty. If an update failed explain what is still open.
+    ? `Read athena_question. Identify the commitment, evidence and remaining uncertainty. Name the actual task or project, what would change, and the specific choice in the person's language.
+If an update failed explain what is still open. If neither a commitment nor a concrete change can be identified,
+say that nothing changed and no decision is needed. Never ask the person to remember what they were looking at.
+A request for an explanation calls for context, not a new task or approval.
 For a first action suggest a specific next step or ask what it should be. Only use answer_athena when Florian has decided.
 Use text for a user-supplied answer or accepted proposal, keep for an explicit pause or continued wait, fulfilled only for a verified wait.
 For questions assessed through Echo, preserve the user's own instructions, including any discretion they grant Athena.

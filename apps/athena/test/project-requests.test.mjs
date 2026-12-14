@@ -198,3 +198,32 @@ test('Echo dismissals apply only to the exact question shown, never as task text
   assert.deepEqual(service.work().requests,[current]);
   assert.deepEqual(read().nodes.map(n=>n.title),['Updated project']);
 });
+
+test('confused follow-ups and old failed-command placeholders stay out of Hestia',async t=>{
+  const {owner,trees,read}=setup(t,{assess:async()=>({outcome:'apply',reason:'Missing',
+    commands:[{op:'transition',id:'unknown',state:'done'}]})});
+  const message={...turn,text:'i dont understand whats happening here.',replyTo:{text:'Mark an action done?'}};
+  const service=owner('r1',[message,{...turn,id:'hestia:t:x',text:'Something went wrong.'}]);
+  await service.ready();
+  trees.transaction('gtd',tree=>{
+    tree.echo.requests.old={id:'old',record:message,question:'What should change in Athena for “'+message.text+'”?'};
+    tree.echo.requests.orphan={id:'orphan',question:'What should change in Athena for “this”?'};
+    return {};
+  });
+  await service.round();
+  assert.deepEqual(service.work().requests,[]);
+  assert.equal(read().echo.cursor,'r1');
+  assert.equal(Object.keys(read().echo.evidence).length,2);
+  assert.deepEqual(read().nodes,[]);
+});
+
+test('failed edits name the actual task and requested state without exposing IDs',async t=>{
+  const {owner,apply}=setup(t,{assess:async()=>({outcome:'apply',reason:'Finish',commands:[
+    {op:'transition',id:wait.id,state:'done'}]})});
+  const wait=apply({op:'add',type:'waiting-for',title:'Signed offer'});
+  const service=owner('r1',[{...turn,text:'Mark the signed offer done'}]);
+  await service.round();
+  const [q]=service.work().requests;
+  assert.match(q.question,/Signed offer.*done/);
+  assert.ok(!q.question.includes(wait.id));
+});
