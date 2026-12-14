@@ -1,6 +1,7 @@
 import { privateRequest } from '../../atlas/client/private-request.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { delegate } from './delegations.mjs';
 import { CommandError } from './tree.mjs';
 import { incomingId } from './inspector.mjs';
 
@@ -83,6 +84,8 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         return json(200,service.actions());
       }
       if (trees && req.method === 'GET' && pathname === '/api/trees') return json(200, { workflows: trees.workflows() });
+      const assignments = trees && pathname==='/api/trees/oater/delegations';
+      if (assignments && req.method==='GET') return json(200,trees.read('oater').delegations || []);
       const tree = trees && pathname.match(/^\/api\/trees\/([a-z0-9-]+)$/);
       // Local revisions remain accessible during handover and before the first
       // import. The importer merges against the latest committed tree.
@@ -94,7 +97,7 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
       if (calendar && pathname==='/api/calendar' && req.method==='GET') return json(200,service.calendar.read());
       const action = pathname.match(/^\/api\/next-actions\/(wake|defer)$/);
       const instruction = pathname === '/api/instructions';
-      if (req.method === 'POST' && (calendar || tree || action || instruction || pathname === '/api/waiting/applied')) {
+      if (req.method === 'POST' && (assignments || calendar || tree || action || instruction || pathname === '/api/waiting/applied')) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { error: 'JSON required' });
         req.setEncoding('utf8');
         let body = '';
@@ -105,6 +108,7 @@ export function waitingServer(service, trees, dashboard, inspector, ownerLogin =
         let receipt;
         try { receipt = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
         if (calendar) return json(200,pathname.endsWith('/classify') ? await service.calendar.classify(receipt) : service.calendar.save(receipt));
+        if (assignments) return json(200,delegate(trees,'oater',receipt));
         payload.request = receipt;
         if (instruction) return json(200, await service.instruct(receipt));
         if (action) {

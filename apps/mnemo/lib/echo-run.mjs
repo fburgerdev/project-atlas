@@ -1,3 +1,4 @@
+import {companyEcho} from './company-echo.mjs';
 import {assembleSnapshot} from './echo-layout.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,7 @@ export async function renderDataHomeEcho(dataRoot, outputDir, ownerExport, liveC
   }
   await assembleSnapshot(dataRoot,projection);
   await renderEcho({ vaultRoot, outputDir, projection });
+  await companyEcho(dataRoot,outputDir);
 }
 
 export function createEchoJob({ publish, wake = async () => {}, stateFile, now = Date.now, enabled = () => true, epoch = () => 0,

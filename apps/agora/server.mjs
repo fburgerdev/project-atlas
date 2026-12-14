@@ -63,5 +63,13 @@ export function createServer({ ownerLogin = process.env.AGORA_OWNER_LOGIN, brain
     } catch { json(503, { error: 'Agora source unavailable' }); }
   });
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  supervise(createServer()).listen(Number(process.env.PORT) || 4770, '127.0.0.1');
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const env=process.env;
+  let stop;
+  if(env.AGORA_COMPANY) {
+    const {listenCompany}=await import('./company.mjs');
+    stop=await listenCompany({config:env.AGORA_COMPANY,echo:env.AGORA_ECHO,home:env.AGORA_HOME,
+      athena:env.ATHENA_URL,workspace:env.ATLAS_INSTANCE});
+  }
+  supervise(createServer(),stop).listen(Number(env.PORT) || 4770, '127.0.0.1');
+}

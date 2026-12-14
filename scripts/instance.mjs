@@ -15,6 +15,7 @@ const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim();
 const usage = `node scripts/instance.mjs install NAME (--data OWNER/REPO --echo OWNER/REPO | --local)
     [--app OWNER/REPO_OR_PATH] [--branch NAME] [--run chronos,mnemo,...] [--port NUMBER] [--autostart | --manual]
 node scripts/instance.mjs start NAME
+node scripts/instance.mjs company NAME --setup PRIVATE_FILE
 node scripts/instance.mjs autostart NAME [--disable]
 node scripts/instance.mjs list
 node scripts/instance.mjs migrate [--hub USER@HOST] [--github] [--apply]`;
@@ -234,7 +235,7 @@ async function start(dir) {
 
 async function main() {
   const {positionals:[action,name,...rest],values} = parseArgs({allowPositionals:true,options:{
-    hub:{type:'string'},apply:{type:'boolean'},github:{type:'boolean'},
+    setup:{type:'string'},hub:{type:'string'},apply:{type:'boolean'},github:{type:'boolean'},
     autostart:{type:'boolean'},manual:{type:'boolean'},disable:{type:'boolean'},
     app:{type:'string'},branch:{type:'string'},data:{type:'string'},echo:{type:'string'},local:{type:'boolean'},run:{type:'string'},port:{type:'string'}}});
   if (action==='migrate' && !name && Object.keys(values).every(key=>['hub','apply','github'].includes(key))) {
@@ -246,6 +247,13 @@ async function main() {
   if (action === 'list') return installed().forEach(show);
   if (!name || !/^[a-z][a-z0-9-]{0,47}$/.test(name) || rest.length) throw Error(usage);
   const dir = path.join(root,name);
+  if (action==='company' && values.setup && Object.keys(values).length===1) {
+    const {setupCompany}=await import('../apps/agora/setup.mjs');
+    setupCompany(dir,values.setup);
+    console.log('Company settings installed. Restart this server to activate employee HTTPS.');
+    return;
+  }
+  if(values.setup) throw Error(usage);
   if (action === 'start' && !Object.keys(values).length) return start(dir);
   if (action === 'autostart') {
     const c = read(path.join(dir,'config.json'));

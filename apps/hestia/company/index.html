@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hestia · Company</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><img src="/icon.svg" alt="" width="34"><strong>Hestia</strong><span id="workspace"></span><span id="person"></span><button id="refresh">Refresh</button></header>
+<div id="notice" role="status"></div>
+<div class="layout"><aside>
+<button id="new" class="primary">＋ New thread</button>
+<nav id="views"></nav><h2>Inbox</h2><div id="queue"></div>
+</aside>
+<main><section id="content"></section>
+<form id="chat"><textarea required maxlength="8000" placeholder="Ask Hestia or give an instruction…" aria-label="Message"></textarea>
+<div><button type="button" id="share">Pass along</button><button class="primary">Send to Hestia</button></div></form>
+</main></div>
+<dialog id="dialog"><section id="review"></section><div><button id="cancel">Cancel</button><button class="primary" id="approve">Confirm</button></div></dialog>
+<script type="module" src="/app.js"></script></body></html>

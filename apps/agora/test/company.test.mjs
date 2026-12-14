@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import {once} from 'node:events';
+import {bootstrap,access,change,identify,lend,channels} from '../access.mjs';
+import {handler} from '../company.mjs';
+import {company} from '../../hestia/company/workspace.mjs';
+import {records} from '../../hestia/company/store.mjs';
+import {sources} from '../../hestia/company/sources.mjs';
+import {waitingServer} from '../../athena/lib/http.mjs';
+import {treeStore} from '../../athena/lib/tree.mjs';
+import {calculate} from '../../hestia/company/assistant.mjs';
+
+const identity=id=>({login:id+'@example.org',device:id+'-laptop'});
+const person=(id,roles)=>({kind:'employee',id,name:id,login:identity(id).login,devices:[id+'-laptop',id+'-phone'],roles});
+const rule=(role,path,level)=>({kind:'rule',role,path,level});
+function setup() {
+  const org=bootstrap('pilot',person('admin',['company']));
+  for(const a of [
+    {kind:'role',id:'sales',name:'Sales',parent:'company',channels:['Outlook:sales']},
+    {kind:'role',id:'accounts',name:'Accounts',parent:'sales'},
+    {kind:'role',id:'finance',name:'Finance',parent:'company'},
+    person('anna',['accounts']),person('max',['finance']),person('alex',['sales','finance']),
+    rule('company','Knowledge/Guide.md',1),rule('sales','Knowledge/Customers',2),
+    rule('sales','Knowledge/Customers/Margin.md',0),rule('finance','Knowledge/Customers/Margin.md',1)
+  ]) change(org,a);
+  return org;
+}
+test('roles inherit, explicit exceptions resolve per role, lending never chains or survives revocation',()=>{
+  const org=setup(),margin='Knowledge/Customers/Margin.md';
+  assert.equal(identify(org,{...identity('anna'),device:'anna-phone'}),'anna');
+  assert.throws(()=>identify(org,{...identity('anna'),device:'max-phone'}));
+  assert.equal(access(org,'anna',margin),0);
+  assert.equal(access(org,'alex',margin),1);
+  assert.equal(access(org,'anna','Knowledge/Customers/Scope.md'),2);
+  assert.equal(access(org,'max','Knowledge/Customers/Scope.md'),0);
+  assert.deepEqual(channels(org,'anna'),['Outlook:sales']);
+  assert.throws(()=>access(org,'anna','Knowledge/Customers/../Margin.md'));
+  assert.throws(()=>change(org,{kind:'role',name:'Sales',id:'sales',parent:'accounts'}));
+  const root='Knowledge/Customers';
+  lend(org,'anna',{to:'max',path:root,until:20},10);
+  assert.equal(access(org,'max',root,15),1);
+  assert.throws(()=>lend(org,'max',{to:'alex',path:root,until:20},15));
+  assert.equal(access(org,'max',root,20),0);
+  change(org,rule('sales',root,0),16);
+  change(org,rule('sales',root,2),17);
+  assert.equal(access(org,'max',root,18),0);
+});
+
+async function fixture(t,model) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'company-'));
+  const trees=treeStore(path.join(root,'trees'));
+  const server=waitingServer({},trees);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.close();fs.rmSync(root,{recursive:true,force:true});});
+  const store=records(root);
+  store.save('organization.json',setup());
+  const api={...sources({home:root,athena:'http://127.0.0.1:'+server.address().port}),
+    snapshot:async()=>({sha:'a',files:['Knowledge/Customers/Margin.md','Knowledge/Guide.md','Threads/Anna.md','System/private.md']}),
+    open:async()=>({sha:'a',text:'Approved [hidden](link)'}),
+    mail:async()=>[{channel:'Outlook:sales',text:'Order'},{channel:'Outlook:finance',text:'Secret'}]};
+  const service=company({store,api,workspace:'pilot',model});
+  const call=(who,op,data={})=>service.dispatch(identity(who),{op,...data});
+  const act=async(who,action,thread)=>{
+    const {token}=await call(who,'preview',{action,thread});
+    return call(who,'confirm',{token});
+  };
+  return {call,act,store,service,api,trees};
+}
+
+test('two employees, one Athena assignment, two clarification rounds and one private result after replay',async t=>{
+  const {call,act,store,api}=await fixture(t);
+  const a=await call('anna','state');
+  assert.deepEqual(a.files,['Knowledge/Guide.md']);
+  assert.deepEqual(a.mail.map(m=>m.text),['Order']);
+  await assert.rejects(call('anna','read',{path:'Knowledge/Customers/Margin.md'}));
+  assert.equal((await call('anna','read',{path:'Knowledge/Guide.md'})).text,'Approved ');
+  const {thread}=await call('anna','chat',{body:'Private notes'});
+  const {task}=await act('anna',{kind:'delegate',to:'max',text:'Check price'},thread);
+  const max=(await call('max','state')).threads[0];
+  assert.notEqual(thread,max.id);
+  assert.doesNotMatch(JSON.stringify(max),/Private notes/);
+  await assert.rejects(call('max','close',{thread}));
+  await assert.rejects(call('anna','state',{as:'max'}));
+  for(let i=1;i<=3;i+=2) {
+    await act('max',{kind:'clarify',id:task,text:'Which item?',revision:i},max.id);
+    assert.equal((await api.tasks())[0].owner,'anna');
+    await act('anna',{kind:'answer',id:task,text:'Oats',revision:i+1},thread);
+  }
+  await act('max',{kind:'complete',text:'Approved',id:task,revision:5},max.id);
+  for(let i=0;i<2;i++) {
+    const {threads,tasks}=await call('anna','state');
+    assert.equal(threads.length,1);
+    assert.equal(tasks.length,1);
+    assert.equal(tasks[0].state,'done');
+    assert.equal(threads[0].messages.filter(m=>m.body==='Approved').length,1);
+  }
+  const restart=company({store,api,workspace:'pilot'});
+  assert.equal((await restart.dispatch(identity('anna'),{op:'state'})).threads[0].id,thread);
+});
+
+test('policy preview is principal, device and revision bound, admin acting as an employee has that scope',async t=>{
+  const {call,act}=await fixture(t);
+  const action={kind:'policy',change:rule('finance','Knowledge/Guide.md',2)};
+  await assert.rejects(call('anna','preview',{action}));
+  await assert.rejects(call('admin','preview',{as:'anna',action}));
+  const {token}=await call('admin','preview',{action});
+  await assert.rejects(call('max','confirm',{token}));
+  await act('admin',{kind:'policy',change:rule('finance','Knowledge/Guide.md',0)});
+  await assert.rejects(call('admin','confirm',{token}));
+  await act('admin',{kind:'policy',change:{...person('anna',['sales']),active:false}});
+  await assert.rejects(call('anna','state'));
+});
+
+test('change during model turn discards stale result and a scheduled assignment uses personal instructions',async t=>{
+  const inputs=[];
+  let resolve;
+  const {call,act,service}=await fixture(t,async messages=>{
+    inputs.push(JSON.stringify(messages));
+    if(inputs.length===1)return {content:'Draft'};
+    return new Promise(r=>resolve=r);
+  });
+  await call('max','preferences',{instructions:'Use tables',background:true});
+  await act('anna',{kind:'delegate',to:'max',text:'Check the quote'});
+  await service.review();
+  assert.match(inputs[0],/Use tables/);
+  assert.doesNotMatch(inputs[0],/Order/);
+  const pending=call('max','chat',{body:'Read it'});
+  while(!resolve)await new Promise(r=>setTimeout(r,5));
+  await act('admin',{kind:'policy',change:rule('finance','Knowledge/Customers/Margin.md',0)});
+  resolve({content:'Stale result'});
+  await pending;
+  assert.doesNotMatch(JSON.stringify(await call('max','state')),/Stale result/);
+});
+
+test('employee HTTP boundary ignores forwarded identity, rejects cross-site writes and direct app routes',async t=>{
+  const {service}=await fixture(t);
+  const server=http.createServer((req,res)=>handler(service,'http://127.0.0.1:'+server.address().port,()=>identity('anna'))(req,res));
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const origin='http://127.0.0.1:'+server.address().port;
+  const post=site=>fetch(origin+'/api',{method:'POST',headers:{origin:site,'content-type':'application/json','tailscale-user-login':'admin'},body:'{"op":"state","id":"admin"}'});
+  assert.equal((await post('https://other.invalid')).status,403);
+  assert.equal((await (await post(origin)).json()).id,'anna');
+  assert.equal((await fetch(origin+'/api/state')).status,403);
+});
+
+test('offline calculation sees only selected working files',{skip:!process.env.ATLAS_TEST_BWRAP},async()=>{
+  assert.equal(await calculate('import os;print(os.listdir(),os.path.exists("/etc/passwd"))',[{name:'Draft.md',body:'test'}]),"['Draft.md'] False\n");
+});
+
+test('employee knowledge invalidates exclusions and exported conversations omit them',async t=>{
+  const {companyEcho}=await import('../../mnemo/lib/company-echo.mjs');
+  const {knowledge,reviewNotes}=await import('../../mnemo/lib/company-review.mjs');
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'company-echo-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const root=path.join(home,'apps/agora/Company');
+  fs.mkdirSync(root,{recursive:true});
+  const store=records(root);
+  store.save('organization.json',setup());
+  const thread=store.create('anna','Secret');
+  store.append(thread,'user','Secret','anna');
+  const run=()=>reviewNotes(store,'anna',async messages=>({content:messages.at(-1).content}),()=>{});
+  assert.equal(await run(),1);
+  assert.equal(await run(),0);
+  thread.messages[0].excluded=true;
+  store.append(thread,'user','Public decision','anna');
+  assert.deepEqual(knowledge(store,'anna'),[]);
+  await run();
+  assert.doesNotMatch(knowledge(store,'anna').join(),/Secret/);
+  const out=path.join(home,'out');
+  await companyEcho(home,out);
+  const file=fs.readdirSync(out,{recursive:true}).find(f=>f.endsWith('.md'));
+  const published=fs.readFileSync(path.join(out,file),'utf8');
+  assert.match(published,/Public decision/);
+  assert.doesNotMatch(published,/Secret|@example.org/);
+});
+
+test('outgoing delivery is scoped and an unconfirmed response blocks replay',async t=>{
+  const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
+  const {store}=await fixture(t);
+  const send=delivery(store,[{mailbox:'test@example.org',tokenFile:import.meta.filename}],async()=>{throw Error('offline');});
+  const msg={channel:'Outlook:test@example.org',to:'test@example.org',subject:'Test',body:'Hello'};
+  await assert.rejects(send({...msg,channel:'other'},'a'),/No sending/);
+  await assert.rejects(send(msg,'b'),/unconfirmed/);
+  await assert.rejects(send(msg,'c'),/duplicate/);
+});

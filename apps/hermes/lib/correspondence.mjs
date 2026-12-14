@@ -72,7 +72,7 @@ export function progress(rows) {
 
 // Resolve only completed, hash-verified body imports. Neither the provider's
 // inbox nor a caller-supplied path can act as a file export.
-export async function publishedMail(io,prefix='') {
+export async function publishedMail(io,prefix='',{connections}={}) {
   const store=await io.json(prefix+'items.json');
   if (!store) return [];
   const mail=[];
@@ -87,7 +87,9 @@ export async function publishedMail(io,prefix='') {
     if (row.id!==id || provider!==row.provider || (account && account!==row.account) ||
         row.key!==digest(JSON.stringify([provider,row.account,id])) || !eligibleMessage(row)) throw Error('Invalid message identity');
     const {key,date,sent,subject,from,to,cc}=row;
-    mail.push({key,provider,date,sent,subject,from,to,cc,text:row.text});
+    const channel=provider+':'+row.account;
+    if (connections && (!row.account || !connections.includes(channel))) return;
+    mail.push({key,provider,date,sent,subject,from,to,cc,text:row.text,...(connections && {channel})});
   }
   for (const [account,history] of Object.entries(store.gmailHistory || {}))
     for (const [id,m] of Object.entries(history.messages || {})) await add(id,m,'Gmail',account);
