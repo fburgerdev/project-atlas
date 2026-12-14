@@ -6,7 +6,7 @@ The [nine-app consolidation audit](consolidation-audit.md) traces a missed mail 
 
 [Hestia and human feedback](interactions.md#what-atlas-learns-in-hestia) explains what belongs in active knowledge, what counts as evidence for improving a workflow and when to change instructions.
 
-[How an app gets work done](interactions.md#how-an-app-gets-work-done) describes the proposed common tool catalog and editable instructions. [Every decision includes a recommendation](workspace-contract.md#every-decision-includes-a-recommendation) sets the rule for asking a person to choose and learning from their response.
+[How an app gets work done](interactions.md#how-an-app-gets-work-done) describes the design. [Workspace tools and editable instructions](workspace-tools.md) lists the operations available to each run and the guides it reads. [Every decision includes a recommendation](workspace-contract.md#every-decision-includes-a-recommendation) sets the rule for asking a person to choose and learning from their response.
 
 ## Designing for a company
 

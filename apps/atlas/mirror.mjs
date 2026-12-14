@@ -101,6 +101,7 @@ async function pool(items, n, fn) {
 
 export function createMirror({ app, from, to, exclude, portable, enabled, maxBytes = MAX_BYTES, log = () => {} }) {
   from = path.resolve(String(from || ''));
+  const guide=rel=>/^AGENT\.md$/i.test(rel) || (app==='athena' && /^trees\/[^/]+\/AGENT\.md$/i.test(rel));
   const excluded = excludeMatcher(exclude ?? DEFAULT_EXCLUDES[app] ?? []);
   const status = { app, from, lastPass: null, files: 0, bytes: 0, copied: 0, deleted: 0, skipped: [], error: null };
 
@@ -120,6 +121,8 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
       const want = new Set();
       const skipped = [];
       let copied = 0, bytes = 0;
+      // The data checkout owns the workspace guide. A stale local profile
+      // must never replace it during a mirror pass.
       await pool(listed.filter((rel) => !excluded(rel) && !blocked(rel)), 16, async (rel) => {
         const src = path.join(from, ...rel.split('/'));
         let s;
@@ -133,6 +136,14 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
           const parent = path.dirname(dst);
           await fs.mkdir(parent, { recursive:true });
           if (path.relative(await fs.realpath(parent),parent)) throw new Error('Linked checkpoint directory');
+        }
+        if (guide(rel)) {
+          // Seed missing guides only. A concurrent edit must win even if it
+          // appeared after listing this profile.
+          await fs.mkdir(path.dirname(dst),{recursive:true});
+          try { await fs.copyFile(src,dst,fs.constants.COPYFILE_EXCL); copied++; }
+          catch (err) { if (err.code!=='EEXIST') throw err; }
+          return;
         }
         const d = await fs.stat(dst).catch(() => null);
         if (d && d.size === s.size && Math.abs(d.mtimeMs - s.mtimeMs) < 1) return;
@@ -160,7 +171,7 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
         for (const e of entries) {
           const r = rel ? `${rel}/${e.name}` : e.name;
           const p = path.join(d, e.name);
-          if (r==='AGENT.md' || checkpointFolder(app,r)) continue;
+          if (guide(r) || checkpointFolder(app,r)) continue;
           if (e.isDirectory()) {
             if (portable && !portable.directories?.test(r)) continue;
             await sweep(p, r);

@@ -73,7 +73,7 @@ async function fixture(t,model,workflow) {
     const {token}=await call(who,'preview',{action,thread});
     return call(who,'confirm',{token});
   };
-  return {call,act,store,service,api,trees};
+  return {call,act,store,service,api,trees,root};
 }
 
 test('two employees, one Athena assignment, two clarification rounds and one private result after replay',async t=>{
@@ -187,8 +187,10 @@ test('employee knowledge invalidates exclusions and exported conversations omit 
 
 test('outgoing delivery is scoped and an unconfirmed response blocks replay',async t=>{
   const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
-  const {store}=await fixture(t);
-  const send=delivery(store,[{mailbox:'test@example.org',tokenFile:import.meta.filename}],async()=>{throw Error('offline');});
+  const {store,root}=await fixture(t);
+  const tokenFile=path.join(root,'mock-token');
+  fs.writeFileSync(tokenFile,'fixture');
+  const send=delivery(store,[{mailbox:'test@example.org',tokenFile}],async()=>{throw Error('offline');});
   const msg={channel:'Outlook:test@example.org',to:'test@example.org',subject:'Test',body:'Hello'};
   await assert.rejects(send({...msg,channel:'other'},'a'),/No sending/);
   await assert.rejects(send(msg,'b'),/unconfirmed/);
@@ -273,9 +275,11 @@ test('workflow proposals bind the parent and revision, including the next card t
 
 test('Gmail sends only the reviewed text on the configured connection and records acceptance once',async t=>{
   const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
-  const {store}=await fixture(t);
+  const {store,root}=await fixture(t);
+  const tokenFile=path.join(root,'mock-token');
+  fs.writeFileSync(tokenFile,'fixture');
   let attempts=0;
-  const send=delivery(store,[{provider:'Gmail',mailbox:'trial@example.org',tokenFile:import.meta.filename}],async(url,request)=>{
+  const send=delivery(store,[{provider:'Gmail',mailbox:'trial@example.org',tokenFile}],async(url,request)=>{
     assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/trial%40example.org/messages/send');
     const mime=Buffer.from(JSON.parse(request.body).raw,'base64url').toString();
     assert.match(mime,/To: recipient@example.org\r\n/);
@@ -335,4 +339,28 @@ test('one company workflow scopes hierarchy, permissions, writes and assignments
   assert.equal(trees.read('oater').delegations,undefined);
   assert.deepEqual(trees.read('oater').nodes,[]);
   for(const workflow of ['gtd','../gtd','a/b','']) assert.throws(()=>sources({workflow}));
+});
+
+test('employee catalog scopes queries to the projection and rechecks access after reads',async()=>{
+  const {employeeTools}=await import('../../hestia/company/assistant.mjs');
+  let authorized=true;
+  const scope=employeeTools({
+    api:{open:async()=>{authorized=false;return {sha:'current',text:'revoked'};}},
+    projection:{sha:'current',files:['Knowledge/Team.md'],mail:[],
+      nodes:[{id:'one',title:'Quote',path:'restricted parent',type:'card',level:2}],
+      calendar:[{title:'Appointment',start:'2026-12-15',notes:'private detail'}]},
+    files:[],verify:()=>{if(!authorized) throw Error('revoked');}
+  });
+  const missing=employeeTools({projection:{unavailable:['Athena','Assignments']}});
+  for(const name of ['list_work','find_calendar_entries']) assert.ok(!missing.tools.some(t=>t.name===name));
+  const call=(name,args)=>scope.call({name,arguments:args});
+  assert.deepEqual(scope.tools.map(t=>t.name).sort(),['echo_find','echo_read','find_calendar_entries','list_work','mail_read','propose','working_file']);
+  for (const name of ['calculate','read_app_guide','review_work_mail','__proto__']) await assert.rejects(call(name,{}));
+  await assert.rejects(call('list_work',{query:'',role:'admin'}));
+  await assert.rejects(call('propose',{action:'{"kind":"policy"}'}));
+  const result=await call('list_work',{query:'Quote'});
+  assert.deepEqual(JSON.parse(result.content[0].text).items,[{id:'one',title:'Quote',type:'card'}]);
+  assert.doesNotMatch(JSON.stringify(await call('find_calendar_entries',{query:'2026'})),/private detail/);
+  await assert.rejects(call('echo_read',{path:'Knowledge/Team.md'}),/revoked/);
+  await assert.rejects(call('list_work',{query:''}),/revoked/);
 });

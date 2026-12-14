@@ -1,3 +1,4 @@
+import {guideText} from '../../agent-guide.mjs';
 import { projectTitle } from '../../athena/lib/project-request.mjs';
 import { ownership, protectedTreePaths, context as gtdContext, createProject, legacyFixture } from './gtd.js';
 // Moves threads through their states.
@@ -838,7 +839,7 @@ function threadInstructions(thread) {
   const repo = thread.repo
     ? `This thread's repo is ${thread.repo}${thread.repoBranch ? `; its work so far is on the branch \`${thread.repoBranch}\`` : ''}. Call \`open_repo\` before doing direct repository work. Use inspect_build_repo for planning.`
     : 'This thread has no repo yet.';
-  return readPrompt('thread.md', {
+  return guideText('hestia',DATA_DIR) + readPrompt('thread.md', {
     repo,
     calendarRouting: chronos.enabled() ? 'The calendar tools use Chronos. Check calendar_entries before filing a confirmed date. Use calendar_create for a new Google event, calendar_file for a vault row or an authorized update or deletion, and move_event for an Events thread. Report queued sync, conflicts, invitations and Meet links exactly as returned. A conflict thread uses calendar_resolve to apply the settled answer.' : 'move_event changes only the app. Tell Florian if the Google Calendar entry still needs moving.',
     today: todayLine(),
@@ -907,7 +908,7 @@ async function runTurn(threadId, prompt) {
   let turnProvider = 'claude';
   const onEvent = (ev) => {
     if (ev.type === 'session') {
-      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, codexWorkbenchTool: Boolean(ev.codexWorkbenchTool), codexMailTool: Boolean(ev.codexMailTool) });
+      store.updateThread(threadId, { sessionId: ev.sessionId, sessionProvider: turnProvider, codexToolRevision: ev.codexToolRevision });
     } else if (ev.type === 'text-start') {
       run.parts.push({ type: 'text', text: '' });
       activity('Writing');
@@ -1315,13 +1316,10 @@ async function runTurn(threadId, prompt) {
       turnProvider = p;
       base.effort = p === 'claude' && !['low', 'medium', 'high'].includes(tier.effort) ? 'high' : tier.effort;
       store.updateThread(threadId, { runningTier: { provider: p, label: tier.label, model: tier.model, effort: base.effort } });
-      // Codex fixes the tool list at thread/start. Replay the transcript once when
-      // upgrading an existing session that gains a new tool.
-      const needsWorkbench = p === 'codex' && base.secretsKey && base.artifactsShell && !thread.codexWorkbenchTool;
-      const needsMailTool = p === 'codex' && base.planMailDrafts && !thread.codexMailTool;
-      const resume = needsMailTool || needsWorkbench || (review && p === 'codex' && !thread.reviewTools) ? undefined : sessionOf(p);
+      const resume = sessionOf(p);
       const cold = !resume && store.readMessages(threadId).length > 1;
-      let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume });
+      let out = await runAgent({ ...base, provider: p, prompt: cold ? recap(threadId, ask) : ask, resume,
+        ...(p === 'codex' && resume && {codexToolRevision:thread.codexToolRevision,recapForTools:()=>recap(threadId,ask)}) });
       if (resume && out.error && /no conversation found|session.*(not found|does not exist)/i.test(out.error)) {
         log(`session ${resume} is gone; continuing thread ${threadId} from its transcript`);
         run.parts.length = 0;
@@ -1334,7 +1332,6 @@ async function runTurn(threadId, prompt) {
     if (review && abort.signal.aborted && thread.state === 'done') return;
     const result = await turnOn(threadProvider(tier));
     if (review && abort.signal.aborted && thread.state === 'done') return;
-    if (review && turnProvider === 'codex' && !result.error) store.updateThread(threadId, { reviewTools:true }, { quiet:true });
 
     // How big the conversation is now and when it was last read: Claude keeps what it
     // has read ready for an hour, per model (stickyTier below).
@@ -1634,7 +1631,7 @@ export function spokenDigest(threadId, lang = 'en') {
       const result = await runAgent({
         prompt: `The reply to turn into speech:\n\n---\n\n${reply.slice(0, 30_000)}`,
         cwd: DATA_DIR,
-        systemAppend: readPrompt('digest.md', { language: LANGUAGES[lang] || 'English' }),
+        systemAppend: guideText('hestia',DATA_DIR) + readPrompt('digest.md', { language: LANGUAGES[lang] || 'English' }),
         model: config.voice.digestModel,
         mode: 'plain',
         fake: config.fake,

@@ -1,3 +1,4 @@
+import {readGuide} from '../../agent-guide.mjs';
 import { shortTitle } from './gtd-storage.mjs';
 import { reviewGtd } from './gtd-review.mjs';
 import { replaceSnapshot } from './replace.mjs';
@@ -10,8 +11,7 @@ function shared(task) {
   return () => running ??= Promise.resolve().then(task).finally(() => { running = undefined; });
 }
 
-export function dashboardService({ dir, service, trees, settingsUrl, readCalendar, echoMinutes,
-  appFile = new URL('../AGENTS.md', import.meta.url) }) {
+export function dashboardService({ dir, service, trees, settingsUrl, readCalendar, echoMinutes }) {
   const file = path.join(dir, 'dashboard-history.json');
   let state = { changes: [], graph: null };
   let historyError, saveError;
@@ -126,8 +126,8 @@ export function dashboardService({ dir, service, trees, settingsUrl, readCalenda
     else errors.push(...roundErrors);
     if (refresh) record(errors.length ? 'Refresh incomplete: ' + errors.join('. ') : 'Refreshed GTD, checked the feed and reconsidered answers');
     const instructions = { app: '', workflow: '' };
-    try { instructions.app = readFileSync(appFile, 'utf8').trim(); }
-    catch { errors.push('Cannot read Athena AGENTS.md'); }
+    try { instructions.app = readGuide('athena',dir).text; }
+    catch { errors.push('Cannot read Athena AGENT.md'); }
     try {
       const value = trees.readDefinition('gtd').instructions;
       if (typeof value !== 'string') throw new Error();

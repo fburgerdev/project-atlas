@@ -48,7 +48,7 @@ export function friendlyError(text) {
 }
 
 export async function run({ prompt, cwd, resume, systemAppend, model, effort, mode, artifactsDir, readDirs, protectedPaths, shell, artifactsShell, workDir, planMailDrafts, showFile, piShell, moveEvent, signal, title, onEvent, mcpServers: givenServers, spinOff, stackTools, repoTools, repoDir, reposDir, repoRoots, repoShared, secretsKey, useDocument, continueLater, steer, markPressing, vaultWrite, rerunBrain, holdEverything }) {
-  const mcpServers = spinOff && mode === 'thread' ? { ...(givenServers || {}), app: await buildAppServer({ spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : givenServers;
+  const mcpServers = spinOff && mode === 'thread' ? { ...(givenServers || {}), app: await buildAppServer({ signal, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : givenServers;
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const abortController = new AbortController();
   if (signal) {

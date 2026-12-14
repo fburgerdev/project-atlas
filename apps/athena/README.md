@@ -71,6 +71,7 @@ provider work. Uncommitted records retry from the previous cursor.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
 selected [model provider](../model-provider.mjs) on the machine running Athena. A paired standby reads the active
 publisher through Atlas. It can read the local Mnemo checkout for clarification context.
+The [workspace catalog](../../docs/architecture/workspace-tools.md) supplies bounded reads for eligible Hestia user instructions. The owner validates the decision. Mail reviews from Hestia and the timer read the same Athena and tree guides. Edits apply on the next assessment.
 User turns marked as coding threads get a no-change receipt without a model
 call. Previous clarification requests for these turns stay in Athena's history
 and no longer appear in Hestia's waiting work.

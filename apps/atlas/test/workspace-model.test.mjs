@@ -56,3 +56,45 @@ test('paired Echo reads the current calendar and ignores a stale seed', async t 
   assert.equal((await ownerProjection(root,'chronos',{paired:true})).ownerRecords[0].title,'paired-apps');
   assert.equal((await ownerProjection(root,'chronos')).ownerRecords[0].title,'apps');
 });
+
+test('guides seed once, reload edits and stay scoped to the current data checkout',async t=>{
+  const {defaultGuide,readGuide,guidedApps}=await import('../../agent-guide.mjs');
+  const {planWorkspace}=await import('../layout-data.mjs');
+  const root=fixture(t);
+  const names=new Set(guidedApps.map(id=>'apps/'+id+'/seed'));
+  const plan=()=>planWorkspace({names,text:async()=>null});
+  const first=await plan();
+  for (const app of guidedApps) {
+    const rel='apps/'+app+'/AGENT.md';
+    assert.equal(first.get(rel).content.trim(),defaultGuide(app));
+    names.add(rel);
+  }
+  assert.equal((await plan()).has('apps/hestia/AGENT.md'),false);
+  const app=path.join(root,'apps','hestia');
+  fs.mkdirSync(app,{recursive:true});
+  const file=path.join(app,'AGENT.md');
+  const read=()=>readGuide('hestia',null,path.join(root,'apps'));
+  assert.equal(read().source,'default');
+  fs.writeFileSync(file,'First guide');
+  const firstEdit=read();
+  assert.equal(firstEdit.source,'workspace');
+  fs.writeFileSync(file,'Second guide');
+  assert.notEqual(read().revision,firstEdit.revision);
+  assert.equal(read().text,'Second guide');
+  assert.equal(readGuide('hestia',app,root).source,'default');
+  assert.throws(()=>readGuide('../hestia',app),/Unknown/);
+  for (const invalid of [' ',Buffer.from([255]),'a'.repeat(65537)]) {
+    fs.writeFileSync(file,invalid);
+    assert.throws(read,/AGENT.md/);
+  }
+  fs.unlinkSync(file);
+  const outside=path.join(root,'outside');
+  fs.writeFileSync(outside,'Must stay private');
+  fs.linkSync(outside,file);
+  assert.throws(read,/AGENT.md/);
+  if(process.platform!=='win32') {
+    fs.unlinkSync(file);
+    fs.symlinkSync(outside,file);
+    assert.throws(read,/AGENT.md/);
+  }
+});

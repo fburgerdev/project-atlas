@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {defaultGuide,guidedApps} from '../agent-guide.mjs';
 import {catalogueEntries} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
@@ -5,18 +7,9 @@ import {segment,json,digest,conversation} from '../record-files.mjs';
 import {areaRanks,reviewGtd} from '../athena/lib/gtd-review.mjs';
 import {publishedChats} from '../mnemo/lib/echo-sources/hermes.mjs';
 
-export const guides={
-  atlas:'Track installed apps, owners and registered devices. Hand over explicitly. Investigate unavailable owners. Keep credentials encrypted and keys local.',
-  athena:'Read the selected tree guide. Use the current revision and the Athena API. Link each item once. Ask via Hestia before guessing an assignment or changing priorities.',
-  chronos:'Read Calendars/Personal for private dates and Calendars/Work for independent work dates. Athena owns attached dates. Publish upcoming calendar events one way, excluding waits and chases. Keep tentative slots available.',
-  mnemo:'Maintain current knowledge and the reasons behind decisions. Distinguish exploration from decisions. Ask before adding an inferred personal lesson. Preserve useful context before retiring a note.',
-  hestia:'Use the owning app for each action. Treat past messages as evidence. Personal conversations are silent context. Ask before starting new work or sending anything. Check uncertain deliveries before offering to retry.',
-  hermes:'Each conversation has one original. Use contact indexes for navigation. Keep personal traffic silent and archived chats out. Never send without approval in Hestia.',
-  deadalus:'Use instructions by app and capability. Preserve original, final and intermediate evidence. Distinguish feedback on the proposal from feedback on the content. Iterate only when approved.',
-  ktesios:'Keep the catalogue aligned with authoritative files. Wait for a cleanup decision and verify the configured archive before removal. Use recoverable trash when none is configured.',
+const otherGuides={
   odysseus:'Keep sessions per device and credentials per profile. Never record private or sensitive visits. Respect pins and manual placement.'
 };
-const gtd='Area priority follows numbered folders starting at zero. Unordered areas have no priority. Keep one area.json per area and one project.json per project. Prefer project actions. Use .action, .wait and .calendar files inside the relevant project or area. Put independent waits in Waiting For and ideas in Someday. No active action means pause, including when waiting. Resume only if the missing action was the only condition. Keep background in Mnemo. Use explicit instructions for projects and priorities. Ask about ambiguous links. Never replay a historical request.';
 const berlin=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=value=>Number.isFinite(+new Date(value)) ? berlin.format(new Date(value)) : 'Undated';
 const fileDay=value=>day(value).replaceAll('-','/');
@@ -40,10 +33,10 @@ export async function planWorkspace({names,text}) {
   if (installed.size) installed.add('atlas');
   if (installed.has('athena')) installed.add('mnemo');
   if ([...names].some(n=>/^devices\/[^/]+\/odysseus\//.test(n))) installed.add('odysseus');
-  for (const [app,guide] of Object.entries(guides)) {
+  for (const app of [...guidedApps,...Object.keys(otherGuides)]) {
     const file='apps/'+app+'/AGENT.md';
     if (installed.has(app) && !names.has(file))
-      put(file,'# '+app+'\n\n'+guide+'\n');
+      put(file,(otherGuides[app] ? '# '+app+'\n\n'+otherGuides[app] : defaultGuide(app))+'\n');
   }
   const registry=await read('apps/atlas/registry.json');
   if (registry) {
@@ -70,7 +63,7 @@ export async function planWorkspace({names,text}) {
     if (['duplicateId','cycle','missingParent'].some(k=>findings.issues[k].length))
       throw Error('Repair the GTD tree before moving its records');
     const guide=gt+'AGENT.md';
-    if (!names.has(guide)) put(guide,'# GTD\n\n'+gtd+'\n');
+    if (!names.has(guide)) put(guide,readFileSync(new URL('../athena/gtd-default.md',import.meta.url),'utf8'));
     const ranks=areaRanks(nodes);
     const active=nodes.filter(n=>!ended(n));
     const targets=new Set(active.filter(n=>n.type==='project').map(n=>n.id));

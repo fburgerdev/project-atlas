@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {guidedReview} from '../../agent-guide.mjs';
 import {treeStore} from '../lib/tree.mjs';
 import {gtdOwner} from '../lib/gtd-owner.mjs';
 import {hermesWaiting} from '../lib/hermes-waiting.mjs';
@@ -34,12 +35,12 @@ async function fixture(t,{wait=false}={}) {
     return Response.json({provider:'gmail',account:'demo',messageId:'m1',conversationId:'thread',date:15,text:state.text});
   }
   function owner(){
-    const pollHermes=hermesWaiting({trees,endpoint:'https://fixture.invalid',now:()=>state.time,fetcher,model:async(prompt,input)=>{
+    const pollHermes=hermesWaiting({trees,endpoint:'https://fixture.invalid',now:()=>state.time,fetcher,model:guidedReview('athena',dir,async(prompt,input)=>{
       state.calls.push(prompt);
       if(state.revoke) state.allowed=false;
       if(input.rows) return [{rowId:'w',outcome:'fulfilled',reason:'Signed contract arrived'}];
       return state.decision;
-    }});
+    })});
     return gtdOwner({trees,pollHermes,boundary:async()=>'base',changes:async cursor=>state.answer && cursor!=='answered' ? {cursor:'answered',records:[state.answer]} : {cursor,records:[]},
       assess:async ({request})=>({outcome:'apply',reason:'The requested deadline was corrected',
         commands:[{...request.commands[0],due:'2026-12-21'}]}),
@@ -49,16 +50,17 @@ async function fixture(t,{wait=false}={}) {
   await owner().round();
   state.time=20;
   const digest=()=>professionalDigest([{...item,threadId:'thread',messageId:'m1'}],()=>state.allowed);
-  return {state,trees,read,owner,item,guide,digest};
+  return {state,trees,read,owner,item,guide,digest,dir};
 }
 
 test('manual and scheduled checks share one task, one current digest and one delivery across restart',async t=>{
-  const {state,read,owner,item,trees,guide,digest}=await fixture(t,{wait:true});
+  const {state,read,owner,item,trees,guide,digest,dir}=await fixture(t,{wait:true});
   guide('Review every contract');
   const service=owner();
+  writeFileSync(path.join(dir,'AGENT.md'),'Current app rules');
   await Promise.all([service.reviewMail(),service.round()]);
   assert.equal(state.calls.length,2);
-  assert.ok(state.calls.every(prompt=>prompt.includes('Review every contract')));
+  assert.ok(state.calls.every(prompt=>prompt.includes('Review every contract') && prompt.includes('Current app rules')));
   assert.equal(read().nodes.find(n=>n.id==='w').state,'resolved');
   assert.equal(digest().length,1);
   assert.equal(service.work().requests.length,0);
@@ -154,4 +156,16 @@ test('an inbox answer corrects a proposed deadline and replay cannot add another
   assert.deepEqual(owner().work().requests,[]);
   assert.equal(read().nodes.length,1);
   assert.equal(read().nodes[0].details.due,'2026-12-21');
+});
+
+test('changing the workspace guide mid-review rejects the stale answer',async t=>{
+  const {dir}=await fixture(t);
+  const file=path.join(dir,'AGENT.md');
+  writeFileSync(file,'Propose changes');
+  const review=guidedReview('athena',dir,async prompt=>{
+    writeFileSync(file,'Wait for confirmation');
+    return prompt;
+  });
+  await assert.rejects(review('Check work'),/AGENT.md changed/);
+  assert.match(await review('Check work'),/Wait for confirmation/);
 });

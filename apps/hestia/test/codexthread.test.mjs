@@ -279,3 +279,26 @@ test('a ChatGPT button works in ordinary, filing and stack threads', () => {
   assert.equal(threadProvider(tiers[q.id], { filesItself: true }), 'codex');
   assert.equal(threadProvider(tiers[q.id], { stackOf: 'lead' }), 'codex');
 });
+
+test('older threads pick up changed tools once and keep the same session on ordinary turns',async()=>{
+  let recaps=0;
+  const events=[];
+  const run=(codexToolRevision,mcpServers)=>runThread(params({
+    resume:'old-session',codexToolRevision,mcpServers,
+    onEvent:event=>{if(event.type==='session') events.push(event);},
+    recapForTools:()=>{recaps++;return 'Saved conversation';}
+  }),{bin,slug:'test',...helpers});
+  const first=await run(undefined,tools);
+  assert.equal(first.error,'');
+  assert.equal(first.sessionId,'th-codex');
+  const revision=events[0].codexToolRevision;
+  assert.match(revision,/^[0-9a-f]{64}$/);
+  const resumed=await run(revision,tools);
+  assert.equal(resumed.error,'');
+  assert.equal(resumed.sessionId,'old-session');
+  assert.equal(recaps,1);
+  const changed=await run(revision,{});
+  assert.equal(changed.error,'');
+  assert.equal(recaps,2);
+  assert.notEqual(events[1].codexToolRevision,revision);
+});

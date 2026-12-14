@@ -151,3 +151,21 @@ test('professional context is independent of importance or a request for an answ
     assert.equal((await aiAsks(input, { create })).asks, expect === 'professional');
   }
 });
+
+test('the classifier re-reads this workspace guide on each call',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'hermes-guide-'));
+  const previous=process.env.HERMES_DATA;
+  t.after(()=>{
+    if(previous===undefined) delete process.env.HERMES_DATA; else process.env.HERMES_DATA=previous;
+    rmSync(dir,{recursive:true,force:true});
+  });
+  process.env.HERMES_DATA=dir;
+  for(const guide of ['Check invoices first','Prioritize suppliers']) {
+    writeFileSync(path.join(dir,'AGENT.md'),guide);
+    const out=await aiSort({}, {provider:'codex',model:async prompt=>{
+      assert.ok(prompt.includes(guide));
+      return JSON.stringify(decision);
+    }});
+    assert.equal(out.category,'project');
+  }
+});

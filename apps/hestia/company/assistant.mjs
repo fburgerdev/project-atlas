@@ -1,3 +1,4 @@
+import {workspaceTools,workTools} from '../../workspace-tools.mjs';
 import {knowledge} from '../../mnemo/lib/company-review.mjs';
 import {execFile} from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -38,42 +39,34 @@ export function completion({url,model,token}) {
   };
 }
 
-const tool=(name,description,properties)=>({name,description,inputSchema:{
-  type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
-const string={type:'string'};
-
 // The model can check facts and prepare an action. Only a separate, authenticated
 // browser decision can invoke the mutation path. A document cannot approve itself.
 export function employeeTools({api,projection,files,verify,python,admin}) {
-  const tools=[
-    tool('echo_find','Find authorized knowledge paths by name or folder',{query:string}),
-    tool('echo_read','Read an authorized knowledge note',{path:string}),
-    tool('mail_read','Read an assigned message',{key:string}),
-    tool('working_file','Read a personal working file',{name:string}),
-    tool('propose','Prepare one action for approval. Pass JSON in action.',{action:string}),
-    ...(python?[tool('calculate','Run an offline Python calculation with working files in /work',{script:string})]:[])
-  ];
   let proposal;
+  const available=source=>!projection.unavailable?.includes(source);
+  const scope=workspaceTools({
+    ...workTools({work:available('Athena') && (()=>projection.nodes),
+      calendar:available('Assignments') && (()=>projection.calendar)}),
+    echo_find:({query})=>{
+      const term=text(query,200).toLowerCase();
+      return projection.files.filter(f=>f.toLowerCase().includes(term)).slice(0,100);
+    },
+    echo_read:({path})=>readNote(api,projection,path),
+    mail_read:({key})=>check(projection.mail.find(m=>m.key===key)),
+    working_file:({name})=>check(files.find(f=>f.name===name)).body,
+    ...(python && {calculate:({script})=>calculate(script,files)}),
+    propose:args=>{
+      const action=JSON.parse(text(args.action,14000));
+      check(['note','delegate','answer','clarify','complete','document','lend','advance','create','email','exclude','file','reminder',
+        ...(admin?['policy']:[])].includes(action.kind));
+      proposal=action;
+      return 'Proposed only. Explain the effect and ask the person to decide.';
+    }
+  },verify);
   return {
-    tools,proposal:()=>proposal,
+    tools:scope.tools,proposal:()=>proposal,
     async call({name,arguments:args}) {
-      verify();
-      let value;
-      if(name==='echo_find') {
-        const query=text(args.query,200).toLowerCase();
-        value=projection.files.filter(f=>f.toLowerCase().includes(query)).slice(0,100);
-      } else if(name==='echo_read') value=await readNote(api,projection,args.path);
-      else if(name==='mail_read') value=check(projection.mail.find(m=>m.key===args.key));
-      else if(name==='working_file') value=check(files.find(f=>f.name===args.name)).body;
-      else if(name==='calculate' && python) value=await calculate(args.script,files);
-      else if(name==='propose') {
-        const action=JSON.parse(text(args.action,14000));
-        check(['note','delegate','answer','clarify','complete','document','lend','advance','create','email','exclude','file','reminder',
-          ...(admin?['policy']:[])].includes(action.kind));
-        proposal=action;
-        value='Proposed only. Explain the effect and ask the person to decide.';
-      } else check(false);
-      verify();
+      const value=await scope.call(name,args);
       return {content:[{type:'text',text:JSON.stringify(value).slice(0,48000)}]};
     }
   };

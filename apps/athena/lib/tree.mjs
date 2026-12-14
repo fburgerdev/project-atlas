@@ -144,27 +144,46 @@ export function workflowDirectory(dataHome, override) {
   return directory;
 }
 
-export function treeStore(directory, definitions = bundled) {
+export function treeStore(directory, definitions = bundled, guideRoot) {
   const root=path.dirname(directory);
   const native=path.basename(directory)==='trees' && paired(root);
-  function guideFiles() {
+  function scanGuides(folder) {
     const guides=new Map();
-    if (!lstatSync(directory,{throwIfNoEntry:false})?.isDirectory()) return guides;
-    for (const entry of readdirSync(directory,{withFileTypes:true})) {
+    if (!lstatSync(folder,{throwIfNoEntry:false})?.isDirectory()) return guides;
+    for (const entry of readdirSync(folder,{withFileTypes:true})) {
       const key=treeKey(entry.name);
       if (!key || !entry.isDirectory()) continue;
-      const file=path.join(directory,entry.name,'AGENT.md');
-      if (!lstatSync(file,{throwIfNoEntry:false})?.isFile()) continue;
+      const file=path.join(folder,entry.name,'AGENT.md');
+      if (!lstatSync(file,{throwIfNoEntry:false})) continue;
       if (guides.has(key)) throw new CommandError('Ambiguous tree name');
       guides.set(key,file);
     }
+    return guides;
+  }
+  function guideFiles() {
+    const guides=scanGuides(directory);
+    if (!guideRoot) return guides;
+    const owner=path.join(guideRoot,'athena'), trees=path.join(owner,'trees');
+    requireValue(path.isAbsolute(guideRoot),'Invalid guide directory');
+    for (const folder of [guideRoot,owner,trees]) {
+      const stat=lstatSync(folder,{throwIfNoEntry:false});
+      if (!stat) return guides;
+      requireValue(stat.isDirectory(),'Invalid guide directory');
+    }
+    for (const [key,file] of scanGuides(trees)) guides.set(key,file);
     return guides;
   }
   function readDefinition(workflow) {
     requireValue(/^[a-z0-9][a-z0-9-]*$/.test(workflow), 'Invalid workflow name');
     const filename = workflow + '.json';
     const file=guideFiles().get(workflow);
-    const instructions=file && readFileSync(file,'utf8').trim();
+    let instructions;
+    if (file) {
+      const stat=lstatSync(file);
+      requireValue(stat.isFile() && stat.nlink===1 && stat.size<=65536,'Invalid tree AGENT.md');
+      instructions=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(file)).trim();
+      requireValue(instructions && !instructions.includes('\0'),'Invalid tree AGENT.md');
+    }
     const source = definitions instanceof URL ? new URL(filename, definitions) : path.join(definitions, filename);
     try {
       const definition = JSON.parse(readFileSync(source, 'utf8'));

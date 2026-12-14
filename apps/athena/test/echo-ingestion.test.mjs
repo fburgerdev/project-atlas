@@ -10,7 +10,7 @@ import { renderDataHomeEcho } from '../../mnemo/lib/echo-run.mjs';
 import { consumer, consumers } from '../../echo-consumers.mjs';
 import { treeStore } from '../lib/tree.mjs';
 import { gtdOwner } from '../lib/gtd-owner.mjs';
-import { echoClient } from '../lib/echo-client.mjs';
+import { echoClient,withReviewTools } from '../lib/echo-client.mjs';
 
 test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in order and updates the tree once', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'athena-ingest-'));
@@ -44,7 +44,12 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
       url.searchParams.set('limit',1);
     }
     return readEchoChanges(cacheDir,url);
-  },model:async (_, {record,nodes}) => {
+  },model:async (_, {record,nodes,tools,toolResults}) => {
+    if (record.source==='hestia') {
+      assert.ok(tools.some(t=>t.name==='list_work'));
+      if (!toolResults.length) return {outcome:'tool',name:'list_work',arguments:{query:'Review'}};
+      assert.equal(JSON.parse(toolResults[0].result).total,0);
+    } else assert.equal(tools,undefined);
     seen.push([record.source,record.author]);
     const apply = command => ({outcome:'apply',reason:'Confirmed in fixture',commands:[command]});
     if (record.source === 'hestia') return apply({op:'add',type:'next-action',title:'Review'});
@@ -53,6 +58,7 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
     return apply({op:'add',type:'project',title:'Unconfirmed'});
   }});
   const trees = treeStore(path.join(root,'trees'));
+  client.assess=withReviewTools(client.assess,{context:client.context});
   const owner = gtdOwner({trees,...client,importGraph:async()=>({nodes:[]})});
   const tick = consumer('athena',root,async()=>{await owner.round();return trees.read('gtd').echo.cursor;},()=>now);
   await tick();

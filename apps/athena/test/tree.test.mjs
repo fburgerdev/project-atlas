@@ -88,3 +88,22 @@ test('named tree uses its own guide, preserving GTD transition rules',t=>{
   assert.equal(trees.read('gtd').definition.instructions,'Rules for GTD');
   assert.throws(()=>trees.apply('gtd',{op:'add',revision:0,title:'Paper',type:'branch'}),/Unknown node type/);
 });
+
+test('Atlas workspace tree guides override a stale runtime copy only for that instance',t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'athena-guide-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'apps'),live=path.join(dir,'profile','trees');
+  const gtd=path.join(root,'athena','trees','GTD');
+  for(const folder of [gtd,path.join(live,'GTD')]){
+    mkdirSync(folder,{recursive:true});
+    writeFileSync(path.join(folder,'AGENT.md'),'Original');
+  }
+  const store=treeStore(live,undefined,root);
+  for(const guide of ['Edited','Edited again']){
+    writeFileSync(path.join(gtd,'AGENT.md'),guide);
+    assert.equal(store.readDefinition('gtd').instructions,guide);
+    assert.equal(treeStore(live).readDefinition('gtd').instructions,'Original');
+  }
+  writeFileSync(path.join(gtd,'AGENT.md'),'');
+  assert.throws(()=>store.readDefinition('gtd'),/Invalid tree/);
+});

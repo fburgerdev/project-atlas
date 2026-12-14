@@ -1,3 +1,4 @@
+import {guideText} from '../../agent-guide.mjs';
 // The brain update: files what happened in the app into the brain vault.
 //
 // Think of every thread as having a water level: everything above it is in the brain.
@@ -769,7 +770,7 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       provider,
       resume,
       cwd: brain.brainDir(),
-      systemAppend: ownership + ' Artifacts is read-only, even when vault instructions ask for edits. Hestia logs card outcomes itself. You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
+      systemAppend: guideText('mnemo',brain.brainDir()) + ownership + ' Artifacts is read-only, even when vault instructions ask for edits. Hestia logs card outcomes itself. You are running inside Florian\'s inbox app as its brain update. The run\'s instructions are in the user message.',
       model: state.model,
       effort: state.effort,
       mode: 'extract',

@@ -1,9 +1,11 @@
+import {workspaceTools} from '../workspace-tools.mjs';
+import {guidedReview} from '../agent-guide.mjs';
 import { consumer, consumers } from '../echo-consumers.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
 import { gtdOwner } from './lib/gtd-owner.mjs';
-import { echoClient } from './lib/echo-client.mjs';
+import { echoClient,withReviewTools } from './lib/echo-client.mjs';
 import { hermesWaiting } from './lib/hermes-waiting.mjs';
 import { treeStore, workflowDirectory } from './lib/tree.mjs';
 import { dashboardService } from './lib/dashboard.mjs';
@@ -26,8 +28,9 @@ const stop = new AbortController(), deadline = new AbortController();
 const fetchPeer = observedFetch(inspector,(url,options={})=>fetch(url,{
   ...options, signal:options.signal ? AbortSignal.any([options.signal,deadline.signal]) : deadline.signal,
 }));
-const model = (instructions,data,format)=>inspector.outgoing('assess',()=>reviewJSON(instructions,data,format,{signal:deadline.signal}));
-const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS));
+const model = guidedReview('athena',dir,(instructions,data,format)=>
+  inspector.outgoing('assess',()=>reviewJSON(instructions,data,format,{signal:deadline.signal})));
+const trees = treeStore(path.join(dir, 'trees'), workflowDirectory(dir, env.ATHENA_WORKFLOWS),env.ATLAS_GUIDE_ROOT);
 const atlasUrl = env.ATLAS_URL && env.ATLAS_URL !== 'off' ? env.ATLAS_URL : 'http://127.0.0.1:' + (env.ATLAS_PORT || 4700);
 const mnemo = env.MNEMO_URL || 'http://127.0.0.1:4730';
 const echo = echoClient({ sources: consumers.athena.sources, get, atlas:atlasUrl, mnemo, model });
@@ -52,13 +55,17 @@ if (env.ATHENA_CONTEXT_VAULT && !env.MNEMO_URL) {
 const pollHermes = hermesWaiting({trees, endpoint:env.HERMES_URL || 'http://127.0.0.1:4950',
   fetcher:fetchPeer,model,stop:stop.signal});
 const calendar = workCalendar(dir,trees,model);
+echo.assess=withReviewTools(echo.assess,{
+  calendar:()=>calendar.read().entries,context:echo.context,questions:()=>service.work().requests
+},deadline.signal);
 const service = gtdOwner({ trees, ...echo, pollHermes, importGraph, stop:stop.signal });
 const readCalendar=calendar.read;
 const dashboard = dashboardService({ dir, trees, service, readCalendar,
   echoMinutes:Number(env.ATHENA_INTERVAL_MINUTES ?? consumers.athena.minutes), settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer({...service,calendar}, trees, dashboard, inspector);
+const scheduled=workspaceTools({review_work_mail:dashboard.round},()=>deadline.signal.throwIfAborted());
 const automatic = consumer('athena', dir, async () => {
-  const checks = await dashboard.round();
+  const checks = await scheduled.call('review_work_mail');
   try { await compactImport(trees,dir,importGraph,stop.signal); }
   catch { console.warn('Athena kept the imported context because its sources or backup could not be verified.'); }
   if (checks.some(check => check.name === 'Echo' && check.status === 'Check failed')) throw Error('Echo check failed');

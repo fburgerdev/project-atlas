@@ -114,7 +114,7 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
-    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/retirement.mjs', 'apps/atlas/guard.mjs', 'apps/atlas/mirror.mjs', 'apps/atlas/transfer-contracts.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
+    for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/retirement.mjs', 'apps/atlas/guard.mjs', 'apps/atlas/mirror.mjs', 'apps/atlas/transfer-contracts.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/workspace-tools.mjs', 'apps/agent-guide.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
       for (const rel of ['apps/attachment-access.mjs','apps/ktesios'])
@@ -143,7 +143,7 @@ for (const paired of [false, true]) test(paired
     const fresh = !paired && id === 'b';
     const entry = fresh ? path.join(repo,'apps','atlas','server.mjs') : fileURLToPath(new URL('../server.mjs',import.meta.url));
     if (fresh) {
-      for (const rel of ['apps/atlas'])
+      for (const rel of ['apps/atlas','apps/mnemo/agent-default.md','apps/hermes/agent-default.md','apps/deadalus/agent-default.md'])
         await fs.cp(path.join(rootDir,rel),path.join(repo,rel),{recursive:true,filter:f => !['test','node_modules'].includes(path.basename(f))});
       run('init','-b','main',repo);
       run('-C',repo,'add','.');

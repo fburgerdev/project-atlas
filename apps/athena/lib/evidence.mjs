@@ -10,11 +10,8 @@ is primary. Distinguish the sender's words from quoted correspondence. Return a 
 each supplied row id. For a completely unrelated row return "unrelated". Otherwise return an object
 with outcome, concise reason, and question (empty unless clarifying). Unrelated rows and promises of
 future delivery stay open (keep). Close (fulfilled) only on actual delivery of what that row requests.
-The same sender or thread discussing another subject does not count. An older quoted reply,
-forwarded text, a subject line or a summary cannot establish a fresh confirmation.
-Attachment metadata can corroborate delivery but never establishes document contents. Inline logos
-are not deliverables. When partial delivery or uncertainty over scope matters, use clarify and a short,
-specific question for Florian. On reassessment use the relevant notes to resolve that ambiguity first.
+A quote, subject or summary alone cannot establish delivery. Do not infer the contents of attachments.
+On reassessment use the relevant notes to resolve ambiguity before asking. Include a recommendation and reason.
 Return only JSON.`;
 // Never ask the model to transcribe dozens of opaque tree IDs. Bind a short
 // key to each row for this snapshot only and require every key in the response.

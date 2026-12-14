@@ -19,7 +19,8 @@ The findings below describe the source revision at the top. For current behavior
 
 - Personal Hestia can request the same Athena mail review that runs on a schedule. The [owner tests](../../apps/athena/test/work-mail.test.mjs) exercise delivery, a task with a deadline, replay and user correction. The [Hestia tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover resuming work, advice and digest access.
 - The [structured model runner](../../apps/model-provider.mjs) replaces the parallel launcher. The [waiting tests](../../apps/athena/test/waiting.test.mjs) exercise the production owner. The unused Markdown waiting service and vault calendar writer have been removed. The injected Chronos calendar engine still has separate test callers.
-- [Personal Gmail recovery](interactions.md#sending-a-message) uses a Hermes module with Hestia’s local transport. Further work includes common company delivery receipts, distributed mailbox grants, calendar choice and reply recovery, full editable guide coverage and a common tool catalog with caller-specific authority. No company rollout is implied.
+- [Personal Gmail recovery](interactions.md#sending-a-message) uses a Hermes module with Hestia’s local transport. Further work includes common company delivery receipts, distributed mailbox grants and calendar choice and reply recovery. No company rollout is implied.
+- [Workspace tools and editable guides](workspace-tools.md) now cover the mail review, shared work and calendar reads and several app judgments. The audit below predates these changes. Specialist tools, proposed guide updates and full revision tracking remain open.
 
 ## Why the first email fails
 

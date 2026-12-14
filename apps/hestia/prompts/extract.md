@@ -10,8 +10,6 @@ Hestia records card decisions in `Artifacts/Opportunities/Log.md` automatically.
 
 Review the supplied batch under `AGENTS.md` and "The Workflow" in `Agent/Instructions.md`. This authorizes filing in the vault. Running the update itself grants no additional permission. Repeated approvals of individual tasks do not change a standing rule. Only record a rule change Florian explicitly approved, limited to the exact action and context he approved. Use decision time and attribution when evidence conflicts. Older material processed late cannot overrule his current decision.
 
-When Florian clearly changes a decision, update the active note and preserve his stated reason. Keep exploration separate. If you infer a broader lesson, put it under Questions and wait for his approval in a later turn before adding it to active knowledge.
-
 Everything to file is in `{{transcriptsDir}}`:
 
 {{material}}

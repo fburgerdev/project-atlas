@@ -165,3 +165,22 @@ test('paired backups follow ownership and copy only contract files, preserving o
   await hestia.pass();
   assert.deepEqual(files(to),['inbox-feed/1.json','local-history.json','messages.json','threads/item/messages.jsonl']);
 });
+
+test('a stale private app profile never overwrites the editable workspace guide',async t=>{
+  const root=mkdtempSync(path.join(tmpdir(),'atlas-guide-mirror-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const from=path.join(root,'profile'),to=path.join(root,'workspace');
+  put(from,'AGENT.md','outdated profile copy');
+  put(from,'state.json','{}');
+  put(to,'AGENT.md','latest workspace instructions');
+  put(from,'trees/GTD/AGENT.md','old');
+  put(to,'trees/GTD/AGENT.md','new');
+  put(from,'trees/Board/AGENT.md','seed');
+  put(to,'trees/Other/AGENT.md','local');
+  await createMirror({app:'athena',from,to}).pass();
+  assert.equal(readFileSync(path.join(to,'trees/GTD/AGENT.md'),'utf8'),'new');
+  assert.equal(readFileSync(path.join(to,'trees/Board/AGENT.md'),'utf8'),'seed');
+  assert.equal(readFileSync(path.join(to,'trees/Other/AGENT.md'),'utf8'),'local');
+  assert.equal(readFileSync(path.join(to,'AGENT.md'),'utf8'),'latest workspace instructions');
+  assert.equal(readFileSync(path.join(to,'state.json'),'utf8'),'{}');
+});

@@ -16,6 +16,7 @@
 // Checked against codex-cli 0.172.0 on the Pi, 01-12-2026 (docs/providers.md).
 
 import os from 'node:os';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
@@ -183,14 +184,22 @@ export function connect({ command, args, env, cwd, onNotification, onRequest, on
 // One turn of a thread. `bin` is Codex's program, `slug` and `reasoning` the model and
 // effort already mapped (codex.js), `codexNote` what the app tells ChatGPT on top.
 export async function runThread(params, { bin, slug, reasoning, friendlyError, limitFromError, unavailable, codexNote }) {
-  const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
-  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
+  let { prompt, resume } = params;
+  const { cwd, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
+  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ signal, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
   if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }
   const policy = buildPolicy({ mode, cwd, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, google: Boolean(servers.google), repoDir, reposDir, repoRoots, repoShared, vaultWrite: Boolean(vaultWrite) });
   if (mode === 'extract') servers.extract = extractFiles({ cwd, readDirs, policy });
   const { specs, handlers } = toDynamicTools(servers);
+  // Codex persists dynamic tools at thread/start. Rebuild an older thread
+  // from Hestia's transcript once when capabilities or schemas change.
+  const codexToolRevision = createHash('sha256').update(JSON.stringify(specs)).digest('hex');
+  if (mode === 'thread' && resume && params.recapForTools && params.codexToolRevision !== codexToolRevision) {
+    prompt = params.recapForTools();
+    resume = undefined;
+  }
 
   let sessionId = resume || null;
   let turnId = null;
@@ -395,7 +404,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     } else {
       const started = await conn.request('thread/start', { ...threadSettings, dynamicTools: specs });
       sessionId = started?.thread?.id || null;
-      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script'), codexMailTool: handlers.has('app/plan_mail_drafts') });
+      if (sessionId) onEvent?.({ type: 'session', sessionId, codexToolRevision });
     }
     const t = await conn.request('turn/start', { threadId: sessionId, input: [{ type: 'text', text: String(prompt || ''), text_elements: [] }], ...(reasoning ? { effort: reasoning } : {}) });
     turnId = t?.turn?.id || turnId;

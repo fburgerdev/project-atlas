@@ -18,3 +18,16 @@ export function defineServer({ name, version = '1.0.0', instructions = '', tools
 }
 
 export const isToolServer = (s) => s?.kind === 'app-tools';
+
+// The shared catalog owns validation and invocation, including for Codex
+// dynamic calls that do not pass through the Claude SDK's Zod validation.
+export function catalogTools(scope,z) {
+  return scope.tools.map(({name,description,inputSchema})=>{
+    const shape=Object.fromEntries(Object.entries(inputSchema.properties).map(([field,schema])=>
+      [field,z.string().max(schema.maxLength)]));
+    return defineTool(name,description,shape,async args=>{
+      try { return ok(JSON.stringify(await scope.call(name,args))); }
+      catch { return fail('Could not confirm '+name+'. Check the current owner and access before reporting a result.'); }
+    });
+  });
+}

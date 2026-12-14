@@ -1,6 +1,8 @@
 # AI providers
 
-The app runs every model call through one function, `runAgent` in `server/agent.js`. It hands the turn to a provider adapter in `server/providers/`, picked by `params.provider` (Claude when none is named). Today there is one adapter, `claude.js`; a second, for ChatGPT through OpenAI's Codex, goes in beside it. Florian's decision, 30-11-2026: the app should not depend on one AI provider, and ChatGPT runs through Codex on his ChatGPT subscription.
+Personal Hestia uses `runAgent` in `server/agent.js` to select Claude or Codex. Both adapters receive the same app tools. The [workspace catalog](../../../docs/architecture/workspace-tools.md) supplies shared operations through `catalogTools`. Its handlers validate inputs on both paths and check cancellation before returning results. Employee Hestia binds its own authorized handlers to the same catalog.
+
+Codex stores tool definitions with the provider session. Hestia saves a hash of the registered definitions. If a conversation predates the hash or its tools have changed, the next turn starts a fresh provider session with the existing conversation recap in the same Hestia thread. For transcripts over 300,000 characters, that recap keeps the first 40,000 and last 260,000 characters. The saved thread stays intact. Unchanged tools allow a normal resume. The hash never grants permissions.
 
 ## Where things live
 

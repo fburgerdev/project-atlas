@@ -30,6 +30,7 @@ export async function reviewMail() {
   if (read) await read.catch(()=>{});
   return {checks,...await professionalDigest((await refresh()).nodes)};
 }
+export const questions = async () => (await request('api/waiting/work')).requests.slice(0,100);
 export const nextActions = () => request('api/next-actions');
 export const act = (operation, payload) => request('api/next-actions/' + operation, payload);
 export function groups() {
