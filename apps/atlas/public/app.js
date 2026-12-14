@@ -291,7 +291,7 @@ const views = {
     const installs = (app.installs || []).map((i) => installRow(app, i, deviceName(i.device),
       me && i.device === here
         ? '<span class="ui-label" title="Atlas can’t remove itself from the device it runs on">running here</span>'
-        : `<button class="ui-quiet ui-small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
+        : live.instance && i.device !== here ? '' : `<button class="ui-quiet ui-small icon" title="Take off this device" data-uninstall="${esc(app.id)}" data-device="${esc(i.device)}">×</button>`)).join('')
       || '<div class="card-about">Not on any device yet.</div>';
     const tile = `
       <article class="ui-card card ${unmet.length ? 'alert' : ''} ${me ? 'self' : ''}">
@@ -316,7 +316,7 @@ const views = {
         }).join('')}
         ${unmet.length ? `<div class="card-about danger-text">Missing connection for ${unmet.map((c) => esc((CAPABILITIES[c] || c).toLowerCase())).join(', ')}.</div>` : ''}
         <div class="row foot">
-          <button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>
+          ${live.instance && me ? '<a href="#devices">Install Atlas on another device</a>' : `<button class="ui-small" data-install-app="${esc(app.id)}">Install on device</button>`}
           ${librarySetup(app)}
           ${app.path === 'apps/hestia' || ['dot', 'hestia'].includes(app.id) ? '<a href="#apps/hestia/access">Hestia access</a>' : ''}
           ${app.repo && live.instance && !/^[\w-]+\/[\w.-]+$/.test(app.repo) ? `<span class="repo">${esc(app.repo)}</span>` : app.repo ? `<a class="repo" href="https://github.com/${esc(app.repo)}${app.path ? `/tree/main/${esc(app.path)}` : ''}" target="_blank" rel="noopener">${esc(app.repo)}${app.path ? `/${esc(app.path)}` : ''}</a>` : ''}
@@ -336,6 +336,10 @@ const views = {
         || '<div class="card-about">No apps yet.</div>';
       const status = dev.missing ? 'not in Tailscale' : dev.online ? 'online' : 'offline';
       const setup = live.handovers?.setup?.[dev.id];
+      const paired = live.handovers?.autoPaired?.includes(dev.id);
+      const linux = dev.os?.toLowerCase() === 'linux';
+      const installAtlas = live.instance && !live.standby && !dev.self && dev.online && linux && dev.nodeId;
+      const startup = dev.os?.toLowerCase().startsWith('win') ? 'at sign-in' : 'on boot';
       return `
         <article class="ui-card card">
           <div class="card-head">
@@ -345,13 +349,16 @@ const views = {
           </div>
           <div class="ui-label">${esc(dev.dns || dev.id)}${dev.ip ? ' · ' + esc(dev.ip) : ''}${reg.deviceSsh?.[dev.id] ? ' · ssh ' + esc(reg.deviceSsh[dev.id]) : ''}</div>
           <div><div class="ui-label">Installed</div><div class="installs">${list}</div></div>
-          ${dev.hub ? `<a href="${esc(dev.hub)}" target="_blank" rel="noopener">Open Atlas Hub</a>` : ''}
-          ${setup ? `<div class="card-about" role="status">${esc(setup.error || setup.hub || 'Peer identity verified')}</div>` : ''}
+          ${dev.hub && !live.instance ? `<a href="${esc(dev.hub)}" target="_blank" rel="noopener">Open Atlas Hub</a>` : ''}
+          ${setup ? `<div class="card-about" role="status">${esc(setup.error || (live.instance ? 'Paired · private connection verified' : setup.hub || 'Peer identity verified'))}</div>` : ''}
+          ${live.instance && dev.self ? `<div class="card-about">${live.startup === null ? 'Startup unavailable' : live.startup ? 'Starts '+startup : 'Manual startup'}</div>` : ''}
           <div class="row foot">
-            ${!dev.self && dev.online && (dev.hub || reg.deviceSsh?.[dev.id] || live.director?.peers?.includes(dev.id) || ['linux','windows','macos'].includes(dev.os?.toLowerCase()))
+            ${live.instance && dev.self && live.startup !== null ? `<button class="ui-small" data-instance-boot="${!live.startup}">${live.startup ? 'Disable automatic startup' : 'Start '+startup}</button>` : ''}
+            ${installAtlas ? `<button class="ui-small" data-setup-peer="${esc(dev.id)}">${paired ? 'Repair Atlas' : 'Install Atlas'}</button>` : ''}
+            ${!live.instance && !dev.self && dev.online && (dev.hub || reg.deviceSsh?.[dev.id] || live.director?.peers?.includes(dev.id) || ['linux','windows','macos'].includes(dev.os?.toLowerCase()))
               ? `<button class="ui-small" data-setup-peer="${esc(dev.id)}">Set up Atlas peer</button>` : ''}
-            <button class="ui-small" data-install-device="${esc(dev.id)}">Install an app here</button>
-            <button class="ui-quiet ui-small" data-rename-device="${esc(dev.id)}">Edit</button>
+            ${!live.instance || !live.standby && (dev.self || paired) ? `<button class="ui-small" data-install-device="${esc(dev.id)}">Install an app here</button>` : ''}
+            ${live.instance ? '' : `<button class="ui-quiet ui-small" data-rename-device="${esc(dev.id)}">Edit</button>`}
           </div>
         </article>`;
     }).join('');
@@ -693,7 +700,7 @@ async function planFor(app, device) {
 }
 
 function install(appId, deviceId) {
-  const devices = knownDevices();
+  const devices = knownDevices().filter(d=>!live.instance || d.self || live.handovers.autoPaired.includes(d.id));
   const firstApp = appId || reg.apps.find((a) => !(a.installs || []).some((i) => i.device === deviceId))?.id || reg.apps[0]?.id;
   if (!firstApp) return toast('Add an app first');
   plans.clear();
@@ -720,16 +727,20 @@ function install(appId, deviceId) {
         const how = p.installable && p.kind === 'local'
           ? live.instance ? '<div class="card-about">Install prepares this app. Select Start in the launcher when you want it to run.</div>'
           : '<div class="card-about">Atlas runs it on this machine from project-atlas: starts it, restarts it if it stops, deploys every new version, and keeps its data in data-project-atlas.</div>'
+          : p.installable && p.kind === 'standby'
+          ? '<div class="card-about">This prepares a standby on the paired device. Use Hand over to move the running app.</div>'
+          : live.instance ? `<div class="card-about">${esc(p.reason || 'Choose a supported app.')}</div>`
           : p.installable && p.kind === 'desktop'
           ? '<div class="card-about">Atlas installs this desktop app on this machine from project-atlas (it builds it first, which takes a few minutes).</div>'
           : p.installable
           ? `<div class="card-about">Atlas installs it over SSH (<span class="mono">${esc(p.target)}</span>): clone, set up, start as a service, publish on the tailnet, check it answers.</div>`
           : `<div class="card-about">Atlas can't install it there itself (${esc(p.reason)}), so it records where the app runs.</div>`;
         $('#plan-line').innerHTML = how;
-        form.elements.url.closest('label').hidden = !!p.installable;
+        form.elements.url.closest('label').hidden = !!p.installable || !!live.instance;
+        if (live.instance) $('#dlg-ok').disabled = !ok || !p.installable;
         form.elements.port.closest('label').hidden = !p.installable || p.kind !== 'ssh';
         if (p.installable && p.manifest?.port && !form.elements.port.value) form.elements.port.value = p.manifest.port;
-        $('#dlg-ok').textContent = p.installable ? 'Install' : 'Record';
+        $('#dlg-ok').textContent = p.installable || live.instance ? 'Install' : 'Record';
       };
       form.elements.port.closest('label').hidden = true;
       planFor(v.app, v.device).then(showPlan);
@@ -748,7 +759,7 @@ function install(appId, deviceId) {
       if (existing) lines.push(`<div class="card-about">Already on ${esc(deviceName(v.device))}; this updates it.</div>`);
       lines.push('<div id="plan-line"><div class="card-about">Checking whether Atlas can install it there…</div></div>');
       $('#install-check').innerHTML = `<div class="check">${lines.join('')}</div>`;
-      $('#dlg-ok').disabled = !ok;
+      $('#dlg-ok').disabled = !ok || !!live.instance;
     },
     onSave(v) {
       const app = appById(v.app);
@@ -758,6 +769,7 @@ function install(appId, deviceId) {
           .catch((e) => toast('Could not install: ' + e.message, true));
         return;
       }
+      if (live.instance) return;
       app.installs ||= [];
       const existing = app.installs.find((i) => i.device === v.device);
       if (existing) existing.url = v.url; else app.installs.push({ device: v.device, url: v.url });
@@ -929,6 +941,34 @@ document.addEventListener('click', (e) => {
     b.disabled = true;
     post('/api/repo-locations/open',{id:d.openRepo}).catch(e => toast(e.message,true)).finally(() => { b.disabled = false; });
     return;
+  }
+  if (d.instanceBoot !== undefined) {
+    b.disabled = true;
+    return post('/api/instance/startup',{enabled:d.instanceBoot === 'true'})
+      .then(() => load(true)).catch(e => toast(e.message,true)).finally(()=>{b.disabled=false;});
+  }
+  if (d.setupPeer && live.instance) {
+    const target = d.setupPeer, instance = live.instance;
+    const remote = live.devices.find(device=>device.id === target);
+    const repair = live.handovers.autoPaired.includes(target);
+    return openDialog({
+      title:(repair ? 'Repair ' : 'Install ')+instance+' on '+deviceName(target),
+      okText:repair ? 'Repair and verify' : 'Install and pair',
+      fields:[{name:'setup-info',type:'html'},
+        {name:'user',label:'SSH account on '+target,value:remote.sshUser,placeholder:'Use my SSH configuration'}],
+      onChange() {
+        $('#setup-info').textContent = 'Only continue if you trust '+remote.dns+'. Atlas will use SSH to install a private copy of this workspace, including its data and handover key. It will enable startup and keep this Linux account’s services running after logout. Both devices will use private Tailscale routes. Apps stay where they run until you move them.';
+      },
+      async onSave({user}) {
+        b.disabled = true;
+        b.textContent = 'Setting up Atlas…';
+        try {
+          await post('/api/handovers/setup',{target,user,instance,nodeId:remote.nodeId});
+          toast(instance+' is paired and starts on boot. Move apps from the Apps tab.');
+        } catch (error) { toast(error.message,true); }
+        finally { b.disabled = false; b.textContent = repair ? 'Repair Atlas' : 'Install Atlas'; await load(true).catch(error=>toast(error.message,true)); }
+      }
+    });
   }
   if (d.setupPeer) {
     b.disabled = true;

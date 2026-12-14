@@ -158,7 +158,7 @@ This repo is the one that runs and gets changed. On the laptop, Hestia runs from
 
 ### Independent workspaces
 
-Run `npm run instance -- install personal --local` and then `npm run instance -- start personal`. Repeat with another name to run a second workspace. The [installer guide](docs/architecture/instances.md) covers GitHub repositories, choosing apps, ports and credentials.
+Run `npm run instance -- install personal --local` and then `npm run instance -- start personal`. Repeat with another name to run a second workspace. The [installer guide](docs/architecture/instances.md) covers one-command GitHub installation, automatic startup, and adding a Linux Hub through **Devices → Install Atlas**.
 
 ### Trying it next to the live apps
 

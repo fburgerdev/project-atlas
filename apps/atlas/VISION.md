@@ -25,7 +25,7 @@ When the connection returns I can use the same bookmark again. This scenario cal
 
 | Concern | Current implementation and limits |
 | --- | --- |
-| Separate workspaces | The [installer guide](../../docs/architecture/instances.md) describes independent single-device installations and their limits. Pairing is a separate capability. |
+| Separate workspaces | The [installer guide](../../docs/architecture/instances.md) covers one-command installation, startup, Linux Hub pairing from Devices and the limits of standby operation. |
 | Install and hand over | The [dashboard](public/app.js) uses the [catalogue](catalogue.mjs) and app capabilities. The [transfer rules](transfer-contracts.mjs) distinguish portable app state from device-local files and logins. See [device coordination](../../docs/architecture/director.md). |
 | Manage connections | Atlas manages grants such as [Gmail access](docs/gmail-access.md). Some providers require a separate sign-in on the destination. |
 | Investigate an outage | The [local relay](app-relay.mjs) can return a generic “App route unavailable” or pass through a peer error. The browser experience described above is a gap. See the [interaction map](../../docs/architecture/interactions.md#an-app-on-another-device-stops-responding). |

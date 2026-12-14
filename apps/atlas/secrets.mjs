@@ -39,8 +39,7 @@ function pipe(bin, args, input) {
   });
 }
 
-export function createSecrets() {
-  const identity = findIdentity();
+export function createSecrets(identity = findIdentity()) {
   let recipient = process.env.ATLAS_AGE_RECIPIENT || null;
   const state = { available: false, reason: '', recipient: null };
 

@@ -53,6 +53,8 @@ import { createTransferData } from './transfer-data.mjs';
 import { createLyraIntegration } from './lyra-integration.mjs';
 import { inspectStandaloneLyra, adoptLyraPair, verifyAdoptionPair, auditLyraParticipation } from './lyra-adoption.mjs';
 import { verifyLyraWriteAccess } from './lyra-shared.mjs';
+import { startup } from './instance-boot.mjs';
+import { provisionInstance, instanceTarget } from './instance-peer.mjs';
 import { sshTransfer } from './transfer-ssh.mjs';
 import { sealGoogle, acceptGoogle } from './hestia-google.mjs';
 import { VAULT_LIMIT, acceptVault, exportVault } from './vault-transfer.mjs';
@@ -109,6 +111,8 @@ if (instance || process.env.ATLAS_INSTANCE) {
   });
 }
 if (CONFIG.bootstrapGitHubCli) Object.assign(process.env,githubCredentialEnvironment(process.env));
+// The single-writer journal keeps its original instance name. Handovers
+// use the physical Tailscale device, pinned on first setup.
 const directorDevice = instance ?? CONFIG.director?.device ?? CONFIG.handoverDevice ?? os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
 const directorPeers = Array.isArray(CONFIG.director?.peers) ? CONFIG.director.peers : [];
 const pairedMarker = path.join(DATA,'director-paired');
@@ -355,7 +359,7 @@ const runner = PROJECT_REPO ? createRunner({
     const record = transfers.records()[name];
     if (record && localUnitFile(name)) return false;
     if (supervised(name)) await relays.set(name,null);
-    const pair = record ? (record.to === directorDevice ? record.from : record.to) : httpPeers().find(autoPaired);
+    const pair = record ? (record.to === (CONFIG.handoverDevice || directorDevice) ? record.from : record.to) : httpPeers().find(autoPaired);
     if (pair && !transferredEnv.has(name)) {
       // A restart while offline must still allow the owner to run locally.
       // Without a verified identity, the app rejects forwarded requests.
@@ -368,7 +372,7 @@ const runner = PROJECT_REPO ? createRunner({
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
-    ATLAS_DEVICE_ID: directorDevice, ...transferredEnv.get(name),
+    ATLAS_DEVICE_ID: CONFIG.handoverDevice || directorDevice, ...transferredEnv.get(name),
     ...(['hermes','hestia'].includes(name) && HOME_REPO && {ATLAS_RETIREMENT_HOME:HOME_DIR}),
     ...(name==='hestia' && directorPeers.length && checkpoints.hestia?.portable && {ATLAS_THREAD_RECORDS:'1'}),
     ...(!process.env.ATLAS_URL && {ATLAS_URL:'http://127.0.0.1:' + server.address().port}),
@@ -412,18 +416,25 @@ async function currentDirector() {
 }
 async function readRegistry() {
   if (instance) {
-    const reg = reconcileCatalogue(await store.read(),shippedApps);
+    const here = await selfDevice();
+    const local = CONFIG.bootstrapStandby ? JSON.parse(await fs.readFile(path.join(DATA,'registry.json'),'utf8')) : await store.read();
+    const reg = reconcileCatalogue(local,shippedApps);
     // A data clone can contain URLs from another machine or an older installation.
     reg.deviceSsh = {};
-    reg.deviceNames = {[instance]:instance};
+    reg.deviceNames = {};
     for (const app of reg.apps) {
       const name = folderOf(app);
       if (!name) { app.installs = []; continue; }
       app.repo = CONFIG.appRepo;
       const port = CONFIG.ports[name];
       app.installs = port && (name === 'atlas' || runner?.has(name))
-        ? [{device:instance, local:true, managed:true, port, url:'http://127.0.0.1:' + port + '/'}]
-        : preparedApps.has(name) ? [{device:instance,local:true,managed:true,prepared:true,port,url:''}] : [];
+        ? [{device:here, local:true, managed:true, port, url:'http://127.0.0.1:' + port + '/'}]
+        : preparedApps.has(name) ? [{device:here,local:true,managed:true,prepared:true,port,url:''}] : [];
+      for (const id of httpPeers()) {
+        const running = verifiedWorkers.get(id)?.has(name);
+        if (name === 'atlas' || running || peerPrepared.get(id)?.has(name))
+          app.installs.push({device:id,managed:true,prepared:name !== 'atlas' && !running,url:''});
+      }
     }
     return reg;
   }
@@ -500,7 +511,7 @@ function startJob(title, target, script, onDone) {
 
 /* ---------- Installing on this machine (the laptop, Windows too): Atlas runs the app itself ---------- */
 
-const selfDevice = async () => CONFIG.director?.device || CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || os.hostname().toLowerCase();
+const selfDevice = async () => CONFIG.director?.device || CONFIG.handoverDevice || (await tailscale()).devices.find((d) => d.self)?.id || instance || os.hostname().toLowerCase();
 const folderOf = (app) => (app.path && /^apps\/[a-z0-9-]+$/.test(app.path) ? app.path.split('/')[1] : null);
 
 // HTTP peers are paired in local configuration. SSH peers use Atlas's device
@@ -533,7 +544,7 @@ const httpPeers = () => Object.keys(configuredPeers).filter(id => {
       && !Object.entries(configuredPeers).some(([other, value]) => other !== id && peerToken(value) === peerToken(peer));
   } catch { return false; }
 });
-const peerIds = () => [...new Set([...httpPeers(), ...sshPeers.keys()])].filter(id => id !== directorDevice);
+const peerIds = () => [...new Set([...httpPeers(), ...sshPeers.keys()])].filter(id => id !== (CONFIG.handoverDevice || directorDevice));
 async function verifyPeerRoute(url, options) {
   const peer = Object.keys(configuredPeers).find(id => !originalHttpPeers.has(id) &&
     options.headers.Authorization === 'Bearer '+peerToken(configuredPeers[id]));
@@ -563,6 +574,7 @@ const directorTransport = createDirectorTransport({device:directorDevice, peers:
 const manualServices = Object.fromEntries([...originalHttpPeers].map(id => [id, configuredPeers[id].services || {}]));
 const peerServices = {...manualServices};
 const verifiedServices = Object.create(null);
+const peerPrepared = new Map();
 const verifiedWorkers = new Map();
 const autoPaired = id => Object.hasOwn(configuredPeers,id) && !originalHttpPeers.has(id);
 // The persistent registry remains editable. Operational readers use current
@@ -607,9 +619,9 @@ async function localRouteReport(peer) {
   const services = {atlas:server.address().port};
   for (const app of shippedApps) {
     const name = folderOf(app);
-    if (name && name !== 'atlas') services[name] = localManifest(app)?.port;
+    if (!instance && name && name !== 'atlas') services[name] = localManifest(app)?.port;
   }
-  return {device:await localDevice(), dns, relays:relayApps(peer), runtimeConfigured:Boolean(PROJECT_REPO && HOME_REPO),
+  return {device:await localDevice(), dns, ...(instance && {workspace:instance,prepared:[...preparedApps]}), relays:relayApps(peer), runtimeConfigured:Boolean(PROJECT_REPO && HOME_REPO),
     runtimeReady:Boolean(runnerReady && homeReady && (!directorPeers.length || director.status().phase !== 'inactive')),
     workers:runnerReady ? runner.names().filter(name => supportsTransferData(name) && ownsRunningApp(name)) : [],
     services:publishedServices(serve.ok ? JSON.parse(serve.out) : {}, dns, services)};
@@ -624,7 +636,7 @@ function ensurePublished(name, peer, legacyActive = false) {
     // Never add a separate Serve listener to a private or legacy process.
     if (!supervised(name) || !autoPaired(peer)) {
       if (contractFor(name)?.privateProfile || legacyActive) throw Error(name + ' needs a paired Atlas Hub route');
-      await publishService(run,local.dns,name,port);
+      await publishService(run,local.dns,name,port,{allowSudo:!!instance && process.platform === 'linux'});
       return localRouteReport(peer);
     }
     if (!local.services.atlas) throw Error('The paired Atlas Hub route is unavailable');
@@ -637,32 +649,70 @@ function ensurePublished(name, peer, legacyActive = false) {
   return work;
 }
 const peerSetups = new Map();
-function setupPeer(target) {
-  if (!peerSetups.has(target)) peerSetups.set(target,preparePeer(target).finally(() => peerSetups.delete(target)));
+function setupPeer(target,options) {
+  if (instance && !options) throw Error('Install Atlas from Devices first');
+  if (!peerSetups.has(target)) peerSetups.set(target,preparePeer(target,options).finally(() => peerSetups.delete(target)));
   return peerSetups.get(target);
 }
-async function preparePeer(target) {
+async function preparePeer(target,options) {
   if (!homeReady || !runnerReady) throw new Error('Run setup from the Atlas Hub with the ready runner and shared data home');
   if (typeof target !== 'string' || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(target) || target in Object.prototype)
     throw new Error('Invalid peer device');
   if (originalHttpPeers.has(target) && !httpPeers().includes(target))
     throw new Error('Existing peer configuration requires its original credential');
-  if (httpPeers().includes(target)) {
+  if (!instance && httpPeers().includes(target)) {
     let verified = false;
     try { verified = (await discoverPeerRoutes(target)).runtimeReady; }
     catch (error) { if (originalHttpPeers.has(target)) throw error; }
     if (verified) return completePeerSetup(target);
   }
-  const remote = (await tailscale(true)).devices.find(d => d.id === target && d.online && !d.self);
+  const network = await tailscale(true);
+  const remote = network.devices.find(d => d.id === target && d.online && !d.self);
   if (!remote?.dns) throw new Error('Peer is offline or missing its Tailscale DNS name');
+  const source = network.devices.find(d => d.self);
+  if (instance) {
+    if (!active() || CONFIG.bootstrapStandby || !network.running || !source?.dns ||
+        remote.nodeId !== options.nodeId || options.instance !== instance ||
+        CONFIG.handoverDevice && CONFIG.handoverDevice !== source.id)
+      throw Error('Check the workspace owner and Tailscale device identity, then refresh Devices');
+    instanceTarget(target,options.user);
+    if (!source.nodeId || !remote.nodeId || remote.os?.toLowerCase() !== 'linux') throw Error('Choose a Linux device with a Tailscale identity');
+    const previous = CONFIG.instancePeers?.[target];
+    if (previous && (previous.nodeId !== remote.nodeId || previous.user !== options.user))
+      throw Error('The saved Tailscale device or SSH account has changed. Check the original pairing before trying again.');
+  }
   const local = await ensurePublished('atlas');
   if (!local.services.atlas) throw new Error('Local Hub needs a private Tailscale HTTPS route');
-  const registry = await readRegistry().catch(() => store.read()).catch(() => ({}));
-  const ssh = registry.deviceSsh?.[target] || CONFIG.director?.ssh?.[target] || sshPeers.get(target) ||
+  const registry = instance ? {} : await readRegistry().catch(() => store.read()).catch(() => ({}));
+  const named = instance && await provisionInstance({local:source,remote,user:options.user,config:CONFIG,data:DATA,crypt:transferSecrets,
+    beforeGrant() {
+      if (CONFIG.instancePeers?.[target]) return;
+      const file = path.join(DATA,'config.json');
+      const current = JSON.parse(readFileSync(file,'utf8'));
+      current.handoverDevice = source.id;
+      current.instancePeers = {...current.instancePeers,[target]:{nodeId:remote.nodeId,user:options.user}};
+      const tmp = file+'.'+randomUUID();
+      writeFileSync(tmp,JSON.stringify(current,null,2),{flag:'wx',mode:0o600,flush:true});
+      renameSync(tmp,file);
+      CONFIG.handoverDevice = source.id;
+      CONFIG.instancePeers = current.instancePeers;
+    }
+  });
+  const ssh = named?.host || registry.deviceSsh?.[target] || CONFIG.director?.ssh?.[target] || sshPeers.get(target) ||
     (target === 'hub' ? 'flo@hub' : remote.dns);
-  const claim = {target,dns:remote.dns,source:local.services.atlas};
+  const claim = {target,dns:remote.dns,source:local.services.atlas,...(named && {workspace:named.claim})};
   const identify = () => sshTransfer(ssh,local.device,'identify',claim);
-  let identity = await identify();
+  let identity;
+  if (named) {
+    const until = Date.now()+60000;
+    let last;
+    do {
+      try { identity = await identify(); } catch (error) { last = error.message; }
+      if (identity?.runtimeReady) break;
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    } while (Date.now() < until);
+    if (!identity?.runtimeReady) throw Error('Hub installed. Waiting for the workspace service. '+(last || 'Retry setup.'));
+  } else identity = await identify();
   if (identity.device !== target || identity.dns !== remote.dns || typeof identity.instance !== 'string')
     throw new Error('Remote Hub identity disagrees');
   if (!identity.runtimeConfigured) {
@@ -707,6 +757,12 @@ async function preparePeer(target) {
   return completePeerSetup(target);
 }
 async function completePeerSetup(target) {
+  if (instance) {
+    const result = await requestTransfer(target,'routes',{verify:true});
+    if (result.workspace !== instance || result.device !== target || !result.runtimeReady)
+      throw Error('Hub did not verify the paired workspace');
+    return {device:target,services:verifiedServices[target],lyraInstalled:false};
+  }
   const here = await localDevice();
   checkEnrollment(here);
   const remote = await requestTransfer(target,'enroll-lyra',{device:target});
@@ -762,6 +818,8 @@ async function readPeerRoutes(id, publish) {
   const device = (await tailscale()).devices.find(d => !d.self && d.id === id);
   if (!device?.online || !device.dns || report.device !== id || report.dns !== device.dns)
     throw new Error('Remote Atlas identity disagrees with Tailscale');
+  if (instance && report.workspace !== instance) throw Error('Paired workspace identity changed');
+  if (instance) peerPrepared.set(id,new Set(report.prepared || []));
   const discovered = Object.create(null);
   for (const [name, address] of Object.entries(report.services)) {
     const url = new URL(address);
@@ -793,8 +851,10 @@ const appIntegration = directorPeers.length ? createAppIntegration({
   registry:routingRegistry, peerServices, port:() => server.address().port, records:() => transfers.records(), activating,
 }) : null;
 const secrets = createSecrets();
+const transferSecrets = instance ? createSecrets(path.join(DATA,'transfer.key')) : secrets;
+if (instance && existsSync(path.join(DATA,'transfer.key'))) await transferSecrets.init();
 const transferData = createTransferData({
-  repo: CONFIG.handoverRepo || HOME_REPO, stateDir: path.join(DATA, 'transfer-data'), secrets,
+  repo: CONFIG.handoverRepo || HOME_REPO, stateDir: path.join(DATA, 'transfer-data'), secrets:transferSecrets,
   dataFor: runnerDataDir,
   withExclusive: home?.withExclusive,
 });
@@ -920,7 +980,7 @@ async function checkTransfer(name, role, peer, legacy) {
     const relative = path.relative(HOME_DIR,dir);
     if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative))
       throw Error('Hestia requires a private profile outside the data checkout');
-    if (role === 'target' && !existsSync(dir + '.atlas-managed') && existsSync(path.join(dir,'config.json')))
+    if (role === 'target' && !(instance && MIRRORS.hestia?.from === dir) && !existsSync(dir + '.atlas-managed') && existsSync(path.join(dir,'config.json')))
       throw Error('Destination has an independent Hestia profile');
   } else await checkConnections(app);
   // A replay of a saved 'checking' transfer can race the newly spawned
@@ -937,7 +997,7 @@ async function checkTransfer(name, role, peer, legacy) {
     }
   }
   const remote = String(CONFIG.handoverRepo || HOME_REPO).replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '');
-  return createHash('sha256').update(JSON.stringify([name, remote, secrets.state.recipient])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([name, remote, transferSecrets.state.recipient])).digest('hex');
 }
 async function requestTransfer(id, op, record) {
   if (!peerIds().includes(id)) throw new Error('Unconfigured device');
@@ -1041,7 +1101,7 @@ async function handoverState() {
   const destinations = [...new Set([...httpPeers(), ...directorPeers, ...Object.keys(visibleHubs).filter(id => visibleHubs[id])])].filter(id => id !== device);
   const apps = {};
   for (const name of transferApps) {
-    if (!localManifest({path:'apps/' + name})?.transfer) continue;
+    if ((instance && name === 'lyra') || !localManifest({path:'apps/' + name})?.transfer) continue;
     const record = records[name];
     const contract = contractFor(name);
     if (!appIntegration && !contract.publication) {
@@ -1400,9 +1460,15 @@ async function installPlan(appId, deviceId) {
   const app = reg.apps.find((a) => a.id === appId);
   if (!app) return { error: 'no such app' };
   const local = deviceId === await selfDevice();
+  if (instance && !local) {
+    const manifest = localManifest(app);
+    const reason = !installPeer(deviceId) ? 'Install Atlas on this device first' :
+      !supportsTransferData(folderOf(app)) || !manifest?.transfer ? 'No standby recipe for this app' : '';
+    return {app,reg,kind:'standby',manifest,target:deviceId,installable:!reason,reason};
+  }
   if (instance) {
     const manifest = localManifest(app);
-    const reason = !local ? 'Select this instance' : !manifest?.local?.start ? 'No local server' :
+    const reason = !manifest?.local?.start ? 'No local server' :
       folderOf(app) === 'hestia' && !MIRRORS.hestia ? 'Enable the Hestia mirror before starting Hestia' : '';
     return {app,reg,kind:'local',manifest,installable:!reason,reason};
   }
@@ -1533,14 +1599,15 @@ function cached(ttlMs, fn) {
 }
 
 const tailscale = cached(20_000, async () => {
-  if (instance) return {running:false, devices:[{id:instance,hostname:os.hostname(),self:true,online:true,os:process.platform}]};
+  const offline = {running:false, devices:instance ? [{id:CONFIG.handoverDevice || instance,hostname:os.hostname(),self:true,online:true,os:process.platform}] : []};
   const r = await run('tailscale', ['status', '--json']);
-  if (!r.ok) return { running: false, devices: [] };
+  if (!r.ok) return offline;
   try {
     const j = JSON.parse(r.out);
+    if (j.BackendState !== 'Running' || !j.Self) return offline;
     const host = (p) => (p.DNSName || p.HostName || '').split('.')[0].toLowerCase();
     const dev = (p, self) => ({
-      id: host(p), hostname: p.HostName, dns: (p.DNSName || '').replace(/\.$/, ''), os: p.OS,
+      id: host(p), nodeId:p.ID, hostname: p.HostName, dns: (p.DNSName || '').replace(/\.$/, ''), os: p.OS,
       ip: (p.TailscaleIPs || [])[0] || '', online: self ? true : !!p.Online, self,
       lastSeen: p.LastSeen && !p.LastSeen.startsWith('0001') ? p.LastSeen : null,
     });
@@ -1548,7 +1615,7 @@ const tailscale = cached(20_000, async () => {
       running: j.BackendState === 'Running',
       devices: [dev(j.Self, true), ...Object.values(j.Peer || {}).map((p) => dev(p, false))],
     };
-  } catch { return { running: false, devices: [] }; }
+  } catch { return offline; }
 });
 
 const github = cached(10 * 60_000, async () => {
@@ -1615,11 +1682,14 @@ const dashboardInstances = cached(20000, async () => {
     inspectLocal: (app, i) => local[installKey(app.id, i.device)] });
 });
 
+const bootStatus = cached(60000,async () => startup(DATA).catch(()=>null));
 async function liveState(force = false) {
   const [ts, gh, pr] = await Promise.all([tailscale(force), github(force), probes(force)]);
   return {
     instance, ports: CONFIG.ports,
-    devices: ts.devices.map(d => ({...d,hub:d.online && visibleHubs[d.id] || null})),
+    ...(instance && {standby:CONFIG.bootstrapStandby || null, startup:await bootStatus(force)}),
+    devices: ts.devices.map(d => ({...d,hub:d.online && visibleHubs[d.id] || null,
+      ...(instance && {sshUser:CONFIG.instancePeers?.[d.id]?.user})})),
     selfDevice: CONFIG.handoverDevice || ts.devices.find(d => d.self)?.id || os.hostname().toLowerCase(),
     repos: gh.repos,
     checks: { tailscale: ts.running, github: gh.loggedIn },
@@ -2003,6 +2073,18 @@ async function forwardShared(msg) {
 async function control(req,res) {
   const p = new URL(req.url,'http://localhost').pathname;
   try {
+    // Named Serve routes carry authenticated peer traffic only. Admin
+    // controls stay on localhost, even when both devices use one account.
+    if (instance && !privateRequest(req) && p !== '/api/hub/identity' && !p.startsWith('/api/handovers/peer/'))
+      return send(res,403,{error:'Open Atlas on localhost'});
+    if (instance && p === '/api/instance/startup') {
+      if (req.headers.origin !== 'http://'+req.headers.host || req.method !== 'POST' ||
+          req.headers['content-type'] !== 'application/json') return send(res,403,{error:'Use the local Atlas dashboard'});
+      const {enabled} = JSON.parse(await readBody(req,256));
+      if (typeof enabled !== 'boolean') throw Error('Choose a startup setting');
+      await startup(DATA,enabled ? 'enable' : 'disable');
+      return send(res,200,{enabled:await bootStatus(true)});
+    }
     if (provisioning && req.method !== 'GET' && req.method !== 'HEAD' && p !== '/api/handovers/peer/identify')
       return send(res,409,{error:'Destination Atlas is preparing its service restart'});
     if (p === '/api/repo-locations' || p === '/api/repo-locations/open') {
@@ -2050,7 +2132,7 @@ async function control(req,res) {
       const peer = CONFIG.bootstrapStandby;
       if (peer && !directorPeers.length) {
         const row = transfers.records().hestia;
-        if (instance || !autoPaired(peer) || row?.phase !== 'here' || row.from !== peer || !ownsRunningApp('hestia'))
+        if (!autoPaired(peer) || row?.phase !== 'here' || row.from !== peer || !ownsRunningApp('hestia'))
           return send(res,403,{error:'A running Hestia handed over by the data Director is required'});
         const input = JSON.parse(await readBody(req,8192));
         return await transfers.localWrite('hestia',async () => {
@@ -2169,7 +2251,7 @@ async function handle(req, res) {
     const source = url.searchParams.get('source'), nonce = url.searchParams.get('nonce');
     if (source && Object.hasOwn(configuredPeers,source) && !originalHttpPeers.has(source) && /^[a-f0-9-]{36}$/.test(nonce))
       res.setHeader('X-Atlas-Route-Proof',routeProof(peerToken(configuredPeers[source]),source,device,nonce));
-    return send(res,200,{protocol:'atlas-hub-v1',device,dns:self.dns});
+    return send(res,200,{protocol:instance ? 'atlas-instance-v1' : 'atlas-hub-v1',device,dns:self.dns});
   }
   if (p === '/api/gmail-access' || p.startsWith('/api/gmail-access/')) {
     if (!gmailAccess) return send(res, 503, { error: 'Local Gmail access unavailable' });
@@ -2218,6 +2300,13 @@ async function handle(req, res) {
         const [checkout,data] = await Promise.all([PROJECT_REPO ? fs.realpath(PROJECT_REPO) : null,fs.realpath(DATA)]);
         if (checkout !== msg.paths?.checkout || data !== msg.paths?.data)
           throw new Error('SSH and running Atlas disagree on checkout or data path');
+        if (CONFIG.instance || msg.workspace) {
+          const w = msg.workspace;
+          if (!CONFIG.instance || !w || w.name !== CONFIG.instance || CONFIG.bootstrapStandby !== id ||
+              w.appRepo !== CONFIG.appRepo || w.dataHome !== CONFIG.dataHome || w.echoRepo !== CONFIG.echoRepo ||
+              !transferSecrets.state.available || transferSecrets.state.recipient !== w.recipient)
+            throw Error('Workspace or transfer identity mismatch');
+        }
         const instance = createHash('sha256').update(JSON.stringify([local.device,local.dns,checkout,data,loopbackToken])).digest('hex');
         if (p.endsWith('/identify')) return send(res,200,{device:local.device,dns:local.dns,instance,
           runtimeConfigured:local.runtimeConfigured,runtimeReady:local.runtimeReady});
@@ -2284,7 +2373,7 @@ async function handle(req, res) {
           return forwardToWorker(req,res,{port,login,origin});
         }
         if (peerRoute[1] === 'vault-merge') {
-          if (instance || sshLocal || directorPeers.length || !autoPaired(id) || !active() || !homeReady)
+          if (sshLocal || directorPeers.length || !autoPaired(id) || !active() || !homeReady)
             return send(res,403,{error:'A paired original Atlas Director with a ready data home is required'});
           const status = await run('tailscale',['status','--json']);
           const login = status.ok && sameAccountLogin(JSON.parse(status.out),id);
@@ -2354,6 +2443,7 @@ async function handle(req, res) {
           const query = new URL(message.url,'http://localhost');
           return send(res,200,await director.run(() => readEchoChanges(echoCache,query)));
         }
+        if (instance && peerRoute[1].includes('lyra')) throw Error('Separate Lyra pairing is unavailable for named workspaces');
         if (peerRoute[1] === 'enroll-lyra') {
           if (message.device !== await localDevice()) throw new Error('Lyra enrollment target disagrees');
           if (!runnerReady || !homeReady) throw new Error('Destination runner and shared data home must be ready');
@@ -2363,6 +2453,7 @@ async function handle(req, res) {
         }
         if (peerRoute[1] === 'routes') {
           if (message.publish && !supervised(message.publish)) throw new Error('Unsupported peer service');
+          if (instance && message.verify) await discoverPeerRoutes(id);
           if (!message.publish) return send(res,200,await localRouteReport(id));
           const name = message.publish;
           const legacy = await destinationService(name,id);
@@ -2374,7 +2465,9 @@ async function handle(req, res) {
         }
         if (peerRoute[1] === 'stage-install') {
           if (!installPeer(id)) return send(res, 403, {error: 'Paired Atlas required for standby installation'});
-          return send(res, 200, await stageInstall(message.app));
+          const result = await stageInstall(message.app);
+          if (instance) { preparedApps.add(message.app); saveRunList(); }
+          return send(res, 200, result);
         }
         if (peerRoute[1] === 'prepare-lyra') {
           await transfers.localWrite('lyra', () => requireLyra().prepare());
@@ -2421,11 +2514,12 @@ async function handle(req, res) {
         return send(res, 200, await requestTransfer(await lyra.owner(), 'request-lyra', {}));
       }
       if (p === '/api/handovers/setup') {
-        const {target} = JSON.parse(await readBody(req));
+        const options = JSON.parse(await readBody(req,2048));
+        const {target} = options;
         if (!(await tailscale(true)).devices.some(d => !d.self && d.online && d.id === target))
           throw new Error('Choose an online Tailscale peer');
         try {
-          const {lyraInstalled,...setup} = await setupPeer(target);
+          const {lyraInstalled,...setup} = await setupPeer(target,options);
           if (lyraInstalled !== false && home && localManifest({path:'apps/lyra'})) {
             try {
               const adoption = await adoptExistingLyra(setup.device,undefined,true);
@@ -2582,6 +2676,10 @@ async function handle(req, res) {
         const result = body.device === await selfDevice() ? await stageInstall(name)
           : await requestTransfer(body.device, 'stage-install', { app: name });
         if (!result.prepared || !Number.isInteger(result.port)) throw new Error('Target did not confirm preparation');
+        if (instance) {
+          await discoverPeerRoutes(body.device);
+          return line('Prepared on '+body.device);
+        }
         const reg = await readRegistry();
         const app = reg.apps.find(a => a.id === body.app);
         app.installs ||= [];
@@ -2650,7 +2748,7 @@ async function handle(req, res) {
   }
   if (req.method !== 'GET') return send(res, 405, { error: 'method' });
 
-  if (p === '/api/health') return send(res, 200, { ok: true });
+  if (p === '/api/health') return send(res, 200, { ok: true, ...(instance && {instance}) });
   if (p.startsWith('/api/jobs/')) {
     const job = jobs.get(p.slice('/api/jobs/'.length));
     return job ? send(res, 200, job) : send(res, 404, { error: 'no such job' });
@@ -2840,7 +2938,7 @@ const refreshRoutes = cached(60000,async () => {
   for (const id of Object.keys(visibleHubs)) if (!online.has(id)) delete visibleHubs[id];
   const registry = await store.read().catch(() => ({}));
   const installs = registry.apps?.filter(app => folderOf(app) === 'atlas').flatMap(app => app.installs || []) || [];
-  await Promise.all(network.devices.filter(d => online.has(d.id) && !autoPaired(d.id)).map(async d => {
+  if (!instance) await Promise.all(network.devices.filter(d => online.has(d.id) && !autoPaired(d.id)).map(async d => {
     const candidates = [configuredPeers[d.id]?.url,peerServices[d.id]?.atlas,
       ...installs.filter(i => i.device === d.id).map(i => i.url)].filter(Boolean);
     visibleHubs[d.id] = await locateHub(d,candidates);

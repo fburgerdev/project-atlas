@@ -70,7 +70,7 @@ export async function locateHub(device, candidates, request = fetch) {
   return null;
 }
 
-export async function publishService(run, dns, name, localPort) {
+export async function publishService(run, dns, name, localPort, {allowSudo=false}={}) {
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 ||
       !/^[a-z0-9.-]+\.ts\.net$/i.test(dns)) throw new Error('Missing local service port or Tailscale DNS name');
   async function inspect() {
@@ -88,7 +88,12 @@ export async function publishService(run, dns, name, localPort) {
   const port = [443,8443,10000,...Array.from({length:32},(_,i) => 10001+i)].find(p => !used.has(p));
   if (!port) throw new Error('No unused Tailscale Serve port available');
   const args = ['serve','--bg','--https='+port,'http://127.0.0.1:'+localPort];
-  const result = await run('tailscale',args);
+  let result = await run('tailscale',args);
+  if (!result.ok && allowSudo && /permission|access denied|must be root|operation not permitted|sudo/i.test(result.err || '')) {
+    if (JSON.stringify((await inspect()).status) !== JSON.stringify(status)) throw Error('Serve mappings changed. Retry setup.');
+    result = await run('sudo',['-n','tailscale',...args]);
+    if (!result.ok) throw Error('The Hub account needs permission to manage Tailscale Serve. Check its operator or sudo permissions and retry.');
+  }
   if (!result.ok) {
     if (/permission|access denied|must be root|operation not permitted|administrator|sudo/i.test(result.err || '')) {
       const command = 'tailscale ' + args.join(' ');

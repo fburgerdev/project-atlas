@@ -82,3 +82,18 @@ test('private app access requires matching untagged Tailscale users', async () =
   remote.Tags = ['tag:server'];
   assert.equal(sameAccountLogin(status,'laptop'),null);
 });
+
+test('named Linux setup retries a denied Serve operation without a password prompt and verifies the mapping',async()=>{
+  const dns = 'hub.test.ts.net';
+  const status = {TCP:{443:{HTTPS:true}},Web:{}};
+  const run = async (command,args)=>{
+    if (args[1]==='status') return {ok:true,out:JSON.stringify(status)};
+    if (command==='tailscale') return {ok:false,err:'Permission denied'};
+    assert.equal(command,'sudo');
+    assert.deepEqual(args,['-n','tailscale','serve','--bg','--https=8443','http://127.0.0.1:14000']);
+    status.TCP[8443]={HTTPS:true};
+    status.Web[dns+':8443']={Handlers:{'/':{Proxy:args.at(-1)}}};
+    return {ok:true};
+  };
+  assert.equal(await publishService(run,dns,'atlas',14000,{allowSudo:true}),'https://hub.test.ts.net:8443/');
+});

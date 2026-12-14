@@ -1,6 +1,35 @@
 # Independent Atlas workspaces
 
-Use Node 22.13 or later, Git and npm. From the project root, install once and start in separate terminals.
+## Install on the laptop
+
+Use Node 22.13 or later, Git, npm and the GitHub CLI. Sign in with `gh auth login` and configure Git with `gh auth setup-git`. Create dedicated private data and Echo repositories on main. Give the data repository a first commit, such as a README. Leave Echo empty. Atlas will replace its published files with the generated snapshot.
+
+Clone the app repository and run one command from its root. Substitute your own repositories and name.
+
+```sh
+npm run instance -- install studio --data my-org/studio-data --echo my-org/studio-echo --run hestia,chronos,mnemo,athena,agora --port 14000
+```
+
+With GitHub data on Windows or Linux, the installer registers automatic startup, starts Atlas and verifies the printed dashboard URL. Use `--manual` to install without starting or changing startup settings. Choose that option to restore a matching private key before first launch.
+
+In **Devices**, use the local card to enable or disable startup for an existing workspace. Windows uses a per-user shortcut at sign-in. Linux uses a systemd user service with restart on failure and login lingering so it can also run before sign-in. Turning off startup leaves the current session running and preserves other services. From the CLI, use `npm run instance -- autostart studio` or append `--disable`.
+
+## Install on a Linux Hub
+
+1. Open the instance's local dashboard and select **Devices**. Check the workspace name and the device's Tailscale DNS name.
+2. Select **Install Atlas**. Specify the SSH username or leave it blank to use your SSH configuration. Confirm **Install and pair** only for a trusted account. It receives a private copy of the workspace data and the workspace's encrypted handover key material.
+3. Wait for verification. The Hub gets its own port range, checkout, profile, credentials folder and `atlas-instance-studio.service`. Initial setup starts only Atlas. The laptop remains responsible for shared checkpoints and Echo.
+4. In **Apps**, use **Hand over** to move an eligible worker. The usual laptop address relays traffic over the private connection. **Bring here** moves ownership back. The laptop still has to be reachable for shared publication and some context reads.
+5. After an interrupted setup, repeat **Install Atlas** or **Repair Atlas** with the same account. Atlas checks the workspace, repositories and transfer identity before reusing a standby. Keep the existing instance folder and its journals.
+
+Both machines need Tailscale with DNS, private HTTPS Serve and permission to publish a free route. Install `age` and `age-keygen` on both. The laptop must already trust the Hub's SSH host key and have noninteractive SSH access. The Hub's SSH account needs Node 22.13+, npm and Git on its PATH, a systemd user session with permission to enable lingering, read access to the app repo and push access to the data repo. It can use its existing GitHub CLI login. Atlas can use an existing passwordless sudo grant for lingering or Serve. It cannot grant itself access or complete account sign-in. Address the reported prerequisite and retry from Devices.
+
+The Hub checks the laptop's app revision against main. The SSH session verifies the two Tailscale identities before receiving the dedicated transfer key. Each device keeps its own `age.key`, provider logins and local files. Back up the private instance folders separately. Only authenticated peer routes and identity checks are available over the named instance's Serve endpoint. Open the administrative dashboard on localhost. This flow supports Linux destinations and the standard runner handovers. Separate Lyra library migration and moving the data Director are outside this flow.
+
+## Local development
+
+Use `--local` for two disposable bare repositories per workspace. Local installs default to manual startup. Use separate terminals for the foreground launchers or opt in with `--autostart`.
+
 
 ```sh
 npm run instance -- install personal --local
@@ -10,20 +39,14 @@ npm run instance -- start personal
 npm run instance -- start work
 ```
 
-Open the printed loopback URLs. Ctrl+C stops the workspace in that terminal and asks Atlas to checkpoint its data. Each installation also has a standalone launcher. For example, run `node ~/.atlas-instances/work/start.mjs` on Linux or macOS. In Windows PowerShell use `node "$HOME\.atlas-instances\work\start.mjs"`. No login tasks, shortcuts, system services or machine-wide ports are changed.
+Open the printed loopback URLs. Ctrl+C stops the workspace in that terminal and asks Atlas to checkpoint its data. Each installation also has a standalone launcher. For example, run `node ~/.atlas-instances/work/start.mjs` on Linux or macOS. In Windows PowerShell use `node "$HOME\.atlas-instances\work\start.mjs"`.
 
 ## Choosing repositories
 
-`--local` creates two new bare Git repositories inside the instance. For GitHub, sign in with `gh auth login`, configure Git with `gh auth setup-git`, and supply dedicated private repositories on main. Initialize the data repository with a README. Echo replaces the published file tree with a derived snapshot on every update. Give it a dedicated, preferably empty repository. Starting Atlas enables automatic publication.
-
-```sh
-npm run instance -- install studio --app my-org/atlas --data my-org/studio-data --echo my-org/studio-echo --run hestia,chronos,mnemo,hermes
-```
-
-* Omit `--app` to use this checkout. A GitHub owner/repo or local Git path can supply a different compatible Atlas version. Each instance clones the source independently. Local checkout installs include tracked edits, excluding untracked files. Atlas's normal deployment checks follow the clone's origin on main.
+* With GitHub data, omitting `--app` uses the clone's GitHub origin when available. Specify `--app my-org/atlas` to choose another compatible repo or an explicit local path to include tracked local edits. Each workspace follows its own app clone's origin on main. Hub setup requires GitHub repositories for all three roles.
 * Data and Echo also accept absolute paths to separate bare repositories. Never point them at a running single-instance deployment, another machine's writable home or a paired Director group. The installer checks for reuse among installations in the same instance directory. It cannot detect other computers writing to those repositories.
 * Installations live under `~/.atlas-instances/NAME`. Set `ATLAS_INSTANCES_DIR` consistently to use a different parent outside Git. Keep the instance folder private. It contains credentials, private files and settings that Git alone cannot restore.
 * The installer allocates a free range starting at 12000, skipping installed ranges even while stopped. `--port 14000` requests a specific starting port. The mapping in `config.json` includes the dashboard, all local services, Hestia's optional kits and a launcher lock. Startup rejects an occupied range without terminating other processes.
 * By default Atlas runs Chronos and Mnemo. `--run all` requests all supported server apps, including Hestia. A comma-separated list selects specific apps. Additional apps can be prepared from the dashboard, then started separately. Select Hestia during installation to configure its private working folder and checkpoint mirror. Existing Hestia history needs a running Hestia for complete Echo exports. Code Kit and Video Kit are opt-in through Hestia's own config.
 * Install age and age-keygen for credential storage. The installer generates `age.key` when possible. For an existing encrypted data repository, supply its matching identity before starting. Keep that key backed up separately. Sign in to integrations separately and register the displayed callback port with OAuth providers.
-* These workspaces are single-device deployments. They do not automatically pair with other Atlas hubs or manage the system Odysseus installation. They isolate Atlas state and endpoints within one OS account. Git, GitHub CLI, AI provider tools and external accounts can still use that account's permissions. Use separate accounts where a security boundary is required.
+* Workspaces only pair through explicit setup. They isolate Atlas state and endpoints within one OS account. Git, GitHub CLI, AI provider tools and external accounts can still use that account's permissions. Use separate accounts where a security boundary is required.

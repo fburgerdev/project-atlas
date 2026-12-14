@@ -65,6 +65,12 @@ Read the [workspace contract](workspace-contract.md) for the rules shared by the
 
 **Existing evidence.** The [legacy deletion test](../../apps/hestia/test/talos-deletion.test.mjs) covers dispatch and dependent plans. The [retirement test](../../apps/hestia/test/talos-retirement.test.mjs) checks that the old executor stays frozen. Neither exercises the proposed recovery.
 
+## Add a Hub to a named workspace
+
+The laptop's [installer](../../scripts/instance.mjs) starts one workspace. From Devices, the operator confirms the workspace, trusted Linux account and Tailscale device. [Setup](../../apps/atlas/instance-peer.mjs) checks the selected device and revision, provisions a standby, and enables [startup](../../apps/atlas/instance-boot.mjs). Both endpoints must verify their private routes before setup succeeds. The existing laptop remains the publisher. Preparing a device or app never transfers ownership. A separate handover does.
+
+The [operator guide](instances.md) describes prerequisites and boundaries. The [browser test](../../apps/atlas/test/instance-ui.test.mjs) checks the confirmation. The [device simulation](../../apps/atlas/test/instance-hub.test.mjs) covers a second workspace on the Hub, retries, handover, a Hub restart, the original localhost address and return.
+
 ## An app on another device stops responding
 
 **Intended experience.** Follow the [Atlas vision](../../apps/atlas/VISION.md). A Hestia bookmark on Laptop should lead to a useful explanation and a way to investigate in Atlas even when the Hestia process on Hub cannot be reached.

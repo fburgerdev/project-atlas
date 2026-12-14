@@ -6,7 +6,7 @@ import net from 'node:net';
 import { contractFor, lifecycleFor } from './transfer-contracts.mjs';
 
 export function localUnitFile(name, env = process.env) {
-  if (process.platform !== 'linux' || !contractFor(name)) return null;
+  if (env.ATLAS_INSTANCE || process.platform !== 'linux' || !contractFor(name)) return null;
   const file = path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd/user/app-' + name + '.service');
   return fs.lstatSync(file, { throwIfNoEntry:false }) ? file : null;
 }

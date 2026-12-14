@@ -11,7 +11,11 @@ export function sshTransfer(target, id, op, record, execute = execFile) {
     let dir = process.env.ATLAS_DATA || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), '.local', 'share'), 'atlas');
     let repo = process.env.ATLAS_PROJECT_REPO;
     let serviceCwd = process.cwd();
-    if (!process.env.ATLAS_DATA && process.platform === 'linux') {
+    if (record.workspace && ['identify','bootstrap'].includes(op)) {
+      if (!/^[a-z][a-z0-9-]{0,47}$/.test(record.workspace.name)) throw Error('Invalid workspace');
+      dir = path.join(require('node:os').homedir(),'.atlas-instances',record.workspace.name);
+      repo = path.join(dir,'project-atlas');
+    } else if (!process.env.ATLAS_DATA && process.platform === 'linux') {
       for (const unit of ['atlas.service','app-atlas.service']) {
         const service = require('node:child_process').spawnSync('systemctl',['--user','show',unit,'-p','MainPID','--value'],{encoding:'utf8',timeout:3000});
         const pid = service.stdout?.trim();
