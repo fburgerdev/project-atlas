@@ -83,6 +83,18 @@ The [operator guide](instances.md) describes prerequisites and boundaries. The [
 
 **Acceptance example.** With Hestia on Hub, interrupt the private connection and visit the usual local bookmark. Check the app name, the explanation and the link to the correct workspace on a non-default port. Check another managed web app too. Restore the connection and reload the original URL. The [handover tests](../../apps/atlas/test/handover-http.test.mjs) exercise real relay traffic and the [instance tests](../../apps/atlas/test/instances.test.mjs) cover independent port ranges. The [service test](../../apps/atlas/test/app-service.test.mjs) checks the page, non-default port, app details link and API behavior.
 
+## How an app gets work done
+
+**Proposed architecture.** An app contributes its own data, MCP tools for working with it and editable instructions for how to do the work. Atlas starts a run on a schedule, an event or a person's request. The run reads the relevant app's `AGENT.md` first, then uses the current evidence and tools needed for that task. “Athena's AI” describes a run doing Athena's work. Its continuity comes from the app's records and instructions.
+
+- **One tool catalog.** A scheduled Athena review and a Hestia conversation draw from the same catalog, including tools from other apps. With the same authority and approvals, either can perform the same operation. The owner checks [current access and approval](workspace-contract.md#permission-to-do-more) on every call. Starting a background job confers no extra rights.
+- **One editable source for behavior.** Install a starting `AGENT.md` from the app's defaults. Subsequent runs use the workspace's version. Preserve edits during updates and show improvements to the defaults as proposed changes. Existing [company and personal instructions](employee-hestia.md#whose-instructions-apply) and approved Daedalus guidance remain visible and editable in their scopes. Avoid a second hidden set of workflow rules in prompts.
+- **Execution.** Code handles triggers, tool schemas, authorization, valid state changes, retries and receipts. Keep deterministic operations such as Echo publication independent of model availability. When judgment is needed, the instructions guide the choice. Route unresolved decisions to Hestia with [a recommendation](workspace-contract.md#every-decision-includes-a-recommendation).
+
+**First comparison.** Run the same review of a supplier wait from Hestia and on Athena's schedule. Both should consult the same authorized Hermes evidence and apply the same Athena instructions. Change the instructions once and verify both paths pick up the change. Replaying a delivery resolves the wait at most once. Revoke mailbox access and verify neither path can read it.
+
+**Current gap.** [Athena](../../apps/athena/lib/tree.mjs) can read tree instructions, but its [Echo assessment](../../apps/athena/lib/echo-client.mjs) still embeds workflow rules and directs the model to use no tools. [Personal Hestia](../../apps/hestia/server/apptools.js) and the [company pilot](../../apps/hestia/company/assistant.mjs) assemble different tool sets. A shared runtime remains a proposal.
+
 ## What Atlas learns in Hestia
 
 Hestia is where a person gets work done and where they can intervene when an app makes a poor decision. The same conversation can teach Atlas two different things. Preserve what the person saw, what they changed and any reason they gave so that each app can interpret the right part of the exchange.
@@ -94,6 +106,8 @@ Suppose Hestia offers to chase a supplier. I say “They sent the document yeste
 | What changed in the work? | The document arrived. Resolve the matching wait. | Athena owns the wait. Mnemo can retain the relevant project context from the attributed conversation. |
 | What did the intervention teach us about the workflow? | The suggestion came too late. Its wording may have been perfectly good. | Daedalus keeps the proposal, correction, reason and outcome together as one example about when to propose a follow-up. |
 | Did I explicitly change how to work next time? | Check the project inbox before future suggestions. | Record the standing instruction in the relevant personal `AGENT.md` within the person's authority. Apply it on the next eligible occasion. |
+
+[Every decision includes a recommendation](workspace-contract.md#every-decision-includes-a-recommendation). The [thread prompt](../../apps/hestia/prompts/thread.md) and [review tools](../../apps/hestia/server/review.js) already ask for advice in some flows. The [Daedalus reader](../../apps/deadalus/server.mjs) still focuses on artifact threads. Recording advice and the corresponding choice across ordinary conversations remains a gap.
 
 For quantitative review, compare how often people correct premature follow-ups with how often they accept them in similar circumstances. Count each proposal once. Track unanswered proposals separately and keep the original examples available to explain the numbers.
 
@@ -107,7 +121,7 @@ In company mode [each employee has their own inbox](employee-hestia.md). Automat
 
 **Design decision (14 December 2026).** Prefer an MCP tool that Hestia can use during a conversation over a new fixed form. The owning app supplies authorized context, validates changes and reports the result. Hestia chooses how to investigate and explain the decision. Reuse [inline Yes/No replies and Yes to all](../../apps/hestia/public/markdown.js) for concrete proposals. Keep the composer available for questions, corrections and delegation.
 
-- **Athena** should identify the commitment, the evidence and what remains uncertain. For example, “You were waiting for the signed agreement. The supplier sent a draft. Should I keep waiting for the signed copy? [Yes] [No]” If a change fails, look up the original item and check its current state before asking again. A previous answer like “fulfilled” alone cannot identify the task.
+- **Athena** should identify the commitment, the evidence and what remains uncertain. For example, “I recommend keeping the wait open because the supplier sent a draft. Keep waiting for the signed copy? [Yes] [No]” If a change fails, look up the original item and check its current state before asking again. A previous answer like “fulfilled” alone cannot identify the task.
 - **Hermes** should let me say “You decide for this batch.” Make the calls using the available evidence, show the reasons and let me correct exceptions in chat. For example, “Keep the university contact personal and ask me about the rest again in 30 days.” Distinguish proposals from changes already made. Delegation for one batch grants no standing rule.
 
 **Acceptance checks for the intended experience.** After a failed Athena update, verify that the thread still identifies the wait and explains what happened. For Hermes, delegate one batch, correct one sender, then replay the original request. Check that the correction survives, no change runs twice and a new batch inherits no delegation. Without delegation, verify that a follow-up question leaves proposals pending and Yes applies only to the stated scope.

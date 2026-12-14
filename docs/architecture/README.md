@@ -4,6 +4,8 @@ Start with the [workspace vision](../vision.md) and [interaction map](interactio
 
 [Hestia and human feedback](interactions.md#what-atlas-learns-in-hestia) explains what belongs in active knowledge, what counts as evidence for improving a workflow and when to change instructions.
 
+[How an app gets work done](interactions.md#how-an-app-gets-work-done) describes the proposed common tool catalog and editable instructions. [Every decision includes a recommendation](workspace-contract.md#every-decision-includes-a-recommendation) sets the rule for asking a person to choose and learning from their response.
+
 ## Designing for a company
 
 The [company journey](interactions.md#one-company-workspace) uses one Atlas instance per company and an independent Hestia environment per participant. Start with the [private pilot guide](company-pilot.md) for what works today, its limits and how to run it. The regular Hestia server still uses a shared thread list.

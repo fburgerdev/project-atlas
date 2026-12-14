@@ -6,6 +6,8 @@ On a normal day I barely open another app. I work through Hestia, where I can as
 
 In a [company workspace](../../docs/architecture/interactions.md#one-company-workspace) I sign in through my browser. A button opens a read-only overview built from the Atlas records I can access. I handle suggestions and decisions in inbox threads.
 
+Whenever Atlas asks me to make a decision, give me a recommendation and the main reason for it. If the evidence is weak, tell me what you would check or why you would wait. Keep the [recommendation I actually saw](../../docs/architecture/workspace-contract.md#every-decision-includes-a-recommendation) alongside my choice so we can learn from the difference.
+
 ## What my interventions teach Atlas
 
 I want to get through my work without having to document the same decision again or fill in a feedback form. In one conversation I can tell Atlas something it didn't know about a project and show it how to help me better next time.

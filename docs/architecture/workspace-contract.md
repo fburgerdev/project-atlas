@@ -26,6 +26,16 @@ A new Mnemo note derived from that conversation can appear in the next Echo. Pre
 
 **Delivery is different.** A saved “send this” conversation never substitutes for [Send in Hestia](interactions.md#sending-a-message). If a response goes missing after Send, check the provider for evidence of delivery first. If delivery is confirmed, show the result and stop. If it is still uncertain, explain the risk of a duplicate and ask before attempting another send. Keep the original account, recipients, content and attachments visible. Recovery for other operations needs its own evidence and approval rules.
 
+## Every decision includes a recommendation
+
+**Product decision.** Whenever any Atlas app asks a person to choose, give a specific recommendation before the answer and briefly explain why. In a batch, make the recommendation clear for each choice. If evidence is insufficient, recommend a concrete next step such as checking a particular source or leaving the current state in place until a specified fact is known. Keep uncertainty visible. Asking someone to supply a missing fact requires no invented answer.
+
+For example, “I’d keep the wait open. The supplier sent a draft and we need the signed agreement. Keep waiting or close it?” If there is no identifiable commitment or decision, [resolve the missing context](interactions.md#working-through-the-hestia-inbox) before interrupting the person.
+
+Preserve each recommendation as shown, its reason and the evidence available at that point. Link the person's response to the version they saw. Keep the original advice when a correction leads to a second recommendation. Record what actually happened separately when known. A recommendation carries no authority to act. Dismissal, silence and a request for explanation convey no decision.
+
+[Daedalus](interactions.md#what-atlas-learns-in-hestia) can then compare initial advice, corrections and outcomes across comparable cases. Count a decision once across retries. Distinguish an initial miss from agreement after discussion. Agreement measures alignment with the person. Check outcomes separately to judge whether the advice worked.
+
 ## Permission to do more
 
 Separate [authority from autonomy](company-workspace.md#what-decides-whether-an-action-can-happen). An employee controls their own Hestia prompts within existing authority. An administrator can also relax a specific administration prompt. Recheck the underlying access on each operation, including delayed jobs. Losing access takes effect even when an approval still exists. Keep an authorized exception distinguishable from a standing grant.
