@@ -134,6 +134,23 @@ For a company, use [incremental reviews and exclusions](employee-hestia.md#what-
 
 **Intended experience.** Follow the [Mnemo vision](../../apps/mnemo/VISION.md). When a decision changes, a future assistant should find the current direction and the lesson that explains it. It should be possible to resume the work from Echo with no running Atlas services.
 
+### Peer Echos
+
+**Decided direction for separate instances.** Agora determines the relationship and what each side may see. Echo code automatically makes the authorized [peer views](data-layout.md#echo) available locally. Mnemo reviews their changes alongside local changes during the usual scheduled review or **Update Brain**. Each Mnemo writes only its own active knowledge.
+
+Direction describes where the peer sits relative to the reader. The same relationship has two labels.
+
+| Reader | Peer | What Mnemo does with the diff |
+| --- | --- | --- |
+| Oater | Anna · Downwards | Incorporate important findings into the appropriate company or role note. Respect [exclusions and audience](employee-hestia.md#what-the-brain-carries-forward). |
+| Anna | Oater · Upwards | When the shared note covers a local fact, prune that duplicate locally. Keep any distinct reasoning, exceptions and unfinished work. |
+
+For example, Anna documents a better cleaning procedure and a pending test on an older machine. Oater adopts the procedure in its Engineering guidance. When Anna sees the published guidance in her next diff, her Mnemo can replace the repeated procedure with a reference and keep the pending test. The original conversation survives. Oater keeps the procedure when Anna's duplicate disappears.
+
+**Check the round trip.** Replay both diffs and expect no new copy or repeated edit. If the upper note is unavailable, conflicts with the local finding or omits a qualification, preserve the unresolved information. A missing file or lost permission gives no evidence that a fact was adopted. Requests for another instance to act belong in Hermes's internal Atlas inbox. Reading peer evidence never authorizes an action.
+
+**Current gap.** The [Echo builder](../../apps/mnemo/lib/echo-run.mjs) and [knowledge reader](../../apps/mnemo/lib/knowledge-echo.mjs) work within a single workspace. The [company pilot](company-pilot.md) filters local data. Connecting peer Echos and transporting internal Atlas messages remain future work.
+
 ### A decision changes
 
 | Boundary | Current implementation | What remains to verify or build |
@@ -270,7 +287,7 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 **Company direction, 14 December 2026.** Follow the [company architecture](company-workspace.md) and [employee experience](employee-hestia.md). The following is a target. Read the [implementation gaps](#current-code-and-implementation-gaps) before planning an employee pilot.
 
 - **Entry.** Atlas keeps the company running, including publication, when the administrator closes their laptop. Employees use Hestia through private Tailscale HTTPS. [Installing a Linux standby](instances.md#install-on-a-linux-hub) leaves publication on the original device.
-- **Knowledge.** Mnemo maintains one brain, primarily for company and role knowledge. The employee's read-only Echo view, direct queries and MCP tools must agree on what they may use. A role change affects fresh access immediately.
+- **Knowledge.** Mnemo maintains one shared company brain. Separate instances maintain their own knowledge through [peer Echos](#peer-echos). The employee's read-only Echo view, direct queries and MCP tools must agree on what they may use. A role change affects fresh access immediately.
 - **Work.** Athena maintains one logical tree organized around the work. Agora connects people and roles to resources. A reassignment leaves a task in its case. Reading a case gives no responsibility for it.
 - **Personal experience.** Hestia applies personal instructions and Daedalus guidance over company defaults. Hermes correspondence follows assigned connections. Ktesios considers generated files automatically. Chronos shows the employee's commitments. A change in one person's access must reach all these paths.
 - **Overview.** A button in Hestia opens a read-only company view built from authorized Atlas records. Start a conversation from it. Decisions and suggestions stay in inbox threads. Apps apply changes to their own records. The first sections and the future of the existing Intranet are open.

@@ -8,7 +8,7 @@ Use this page for deployment, identity and access. Follow [Hestia for each emplo
 
 A Sales employee opens Hestia on a laptop. On the way to a customer they resume the same thread on their phone. They can ask about a case, inspect their team's part of the company overview, prepare a document and use the Sales mailbox. They cannot see Finance correspondence about that same customer. Their assistant has exactly the same boundary, including when preparing something in the background.
 
-The company has **one Mnemo brain and one logical Athena tree**. Knowledge stays with the company and relevant roles as people change jobs. The tree follows projects or processes and cases. Reassigning work preserves the record and history. Each employee has their own Hestia. The company overview is a view of records that the apps already maintain. Personal Atlas continues to work independently without an employee directory.
+The company has **one shared Mnemo brain and one logical company Athena tree**. Where employees have separate Atlas instances, [peer Echos](interactions.md#peer-echos) let each Mnemo maintain its own knowledge. The relationship alone grants no blanket access to employee conversations. Knowledge stays with the company and relevant roles as people change jobs. The tree follows projects or processes and cases. Reassigning work preserves the record and history. Each employee has their own Hestia. The company overview is a view of records that the apps already maintain. Personal Atlas continues to work independently without an employee directory.
 
 ## Deployment and updates
 
