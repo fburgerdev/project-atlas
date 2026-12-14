@@ -1,5 +1,7 @@
 # Independent Atlas workspaces
 
+These instructions isolate running installations. Employee access is a separate [company design](company-workspace.md#identity-from-a-device-to-an-employee). Installing Agora with the command below still leaves Hestia with one shared thread list. Keep the installation private until the [pilot checks](integration-review.md#company-pilot) pass.
+
 ## Install on the laptop
 
 Use Node 22.13 or later, Git, npm and the GitHub CLI. Sign in with `gh auth login` and configure Git with `gh auth setup-git`. Create dedicated private data and Echo repositories on main. Give the data repository a first commit, such as a README. Leave Echo empty. Atlas will replace its published files with the generated snapshot.

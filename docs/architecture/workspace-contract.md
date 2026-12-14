@@ -1,8 +1,10 @@
 # How Atlas earns trust across apps
 
-These are workspace decisions from 13 December 2026. The [interaction map](interactions.md) describes the individual journeys. The implementation notes below distinguish what a chat can rely on today from behavior that still needs work.
+These workspace decisions include the company extension of 14 December 2026. The [interaction map](interactions.md) describes the individual journeys. The implementation notes below distinguish what a chat can rely on today from behavior that still needs work.
 
 ## Two ways work reaches an app
+
+In a company both paths preserve the workspace, acting employee or authorized service, source and current access. The [inbox](employee-hestia.md#three-ways-apps-cooperate) carries questions and results to individuals. Delivery of a question never implies a Yes.
 
 | Path | Who acts | What Hestia can tell me |
 | --- | --- | --- |
@@ -26,13 +28,15 @@ A new Mnemo note derived from that conversation can appear in the next Echo. Pre
 
 ## Permission to do more
 
+Separate [authority from autonomy](company-workspace.md#what-decides-whether-an-action-can-happen). An employee controls their own Hestia prompts within existing authority. An administrator can also relax a specific administration prompt. Recheck the underlying access on each operation, including delayed jobs. Losing access takes effect even when an approval still exists. Keep an authorized exception distinguishable from a standing grant.
+
 Repeated approvals give Hestia a reason to suggest a narrower set of prompts. Show the exact proposed action, when it applies and what will still require approval. Keep the existing rule until I explicitly accept the proposal. Silence, dismissing the suggestion, approving one task and granting a one-off exception leave the standing rule intact.
 
 For example, authorizing preparation of a particular recurring report for one project would leave other reports and projects unchanged. Sending that report would still need Send. A learned preference in [Daedalus](interactions.md#learning-from-my-work) cannot grant permission. The same scope must hold after a restart, a handover and a background review.
 
 ## Inspecting and reversing changes
 
-I should be able to ask Hestia, “What did Atlas change automatically for Pilot since yesterday?” Each owner should be able to show the relevant changes, what triggered them, whether I approved them, the result, the current state and what can be reversed. I can also inspect that app directly. [Utility inspectors](utility-inspectors.md) help me build confidence until I rarely need to open them. Keep these views available even then.
+I should be able to ask Hestia, “What did Atlas change automatically for Pilot since yesterday?” Each owner should be able to show the relevant changes, what triggered them, whether I approved them, the result, the current state and what can be reversed. In a personal workspace I can also inspect that app directly. Company employees need an authorized account of the change inside Hestia. [Utility inspectors](utility-inspectors.md) help me build confidence until I rarely need to open them. Keep these views available even then.
 
 For “Undo those changes”, identify the affected records across apps and check for dependencies and later edits. Explain concrete risks and offer a smaller correction through the owners’ normal APIs. For example, reopening a wait might leave a review task and its deadline in place. If I still want the wider reversal, carry it out wherever technically possible within my access. Preserve unrelated work and report what succeeded, what remains and why. A delivered message cannot be unsent by restoring a database. Any corrective message needs its own approval.
 

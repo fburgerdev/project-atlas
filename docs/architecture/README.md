@@ -2,7 +2,16 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
-The [company workspace](interactions.md#one-company-workspace) describes browser access, role-scoped knowledge, a shared Athena tree and the Hestia overview.
+## Designing for a company
+
+The [company journey](interactions.md#one-company-workspace) connects the apps. Employee isolation is **design work**. Current installations still have a shared Hestia thread list and an Agora directory.
+
+- [Company workspace](company-workspace.md) covers deployment, Tailscale identity, roles, temporary access, connections and MCP.
+- [Hestia for each employee](employee-hestia.md) covers personal instructions, sandboxed tools, background work, handoffs, knowledge and [deferred collaboration questions](employee-hestia.md#deferred-collaboration-decisions).
+- [Company data](data-layout.md#company-data) separates shared source records from personal state and searchable Echo views.
+- [Company pilot](integration-review.md#company-pilot) lists implementation gaps and checks before admitting employees.
+
+## Working in the repository
 
 The [data layout and Echo design](data-layout.md) records the agreed migration target, ownership boundaries and recovery checks.
 

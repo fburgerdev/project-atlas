@@ -34,6 +34,8 @@ In a team workspace Athena keeps the work and its progress. [Agora](../agora/VIS
 
 At Oater the [company shares one logical tree](../../docs/architecture/interactions.md#one-company-workspace). Different people see different parts of a case. Assigning a card to someone else keeps its identity, position and history.
 
+Even an individual reminder can live in the shared tree with its calendar entry assigned to that person. Keep [assignment, visibility and the requester's view](../../docs/architecture/employee-hestia.md#deferred-collaboration-decisions) distinct. Workflow tasks go through Athena. Hestia carries the conversation.
+
 ## When I open Athena
 
 I open a tree of areas, projects, next actions and linked waits. Separate lists hold waits without a project and Someday. Short titles and structured details keep the work legible. Long background lives in Mnemo.

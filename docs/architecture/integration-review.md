@@ -1,8 +1,10 @@
-# Integration review · 13 December 2026
+# Integration review
 
 A check should end at the app where the user expects to see the result. A successful health probe, publication or queued action proves only one step. Use [the impact command](development.md#check-the-impact-of-a-change) to trace callers, evidence and tests. The checks below use disposable data, simulated providers and local device processes. They do not measure freshness or sign-in status on a live installation.
 
 ## Repairs and how to verify them
+
+The personal workspace review of 13 December 2026 is separate from the [company pilot](#company-pilot).
 
 | Experience | Verified path | Boundary still worth checking |
 | --- | --- | --- |
@@ -25,3 +27,20 @@ This is an engineering recommendation. Follow explicit decisions in the [workspa
 5. **Complete the remaining maintenance loops.** Test an approved [Daedalus improvement](interactions.md#learning-from-my-work) against the next Hestia draft. For [Ktesios cleanup](interactions.md#keeping-useful-files), test an unanswered proposal and an unavailable archive before enabling removals.
 
 Lyra and Dio stay outside this product review. They remain in the manifest inventory and shared regression suite.
+
+## Company pilot
+
+**Design review, 14 December 2026.** This is a recommended build order with future acceptance tests. The tests above exercise individual parts of the personal workspace. They do not prove the [company architecture](company-workspace.md). Use disposable instances, synthetic employee data and simulated deliveries. Keep live employee access closed until the boundaries below hold together.
+
+| Build step | Starting points in the repository | What to demonstrate |
+| --- | --- | --- |
+| 1. Independent installation | [Installer](../../scripts/instance.mjs), [runner](../../apps/atlas/runner.mjs), [Director](director.md) | Two installations on one host. Update the test app branch, restart both, turn the original laptop off. Confirm the company server alone still checkpoints and publishes its own Echo. Check for cross-instance paths, routes and credentials. |
+| 2. Identity and access | [Agora service](../../apps/agora/server.mjs), [directory tests](../../apps/agora/test/inspector.test.mjs) | Map two devices to one employee and a third to a second employee. Reject an unknown identity. Revoke one device. Exercise nested roles, multiple memberships, a protected child, a permitted exception and a temporary grant. Lose Agora and restart without opening the combined inbox. |
+| 3. Restricted reads and actions | [Echo generation](../../apps/mnemo/lib/echo-run.mjs), [publication](../../apps/atlas/echo-publish.mjs), [Hestia tools](../../apps/hestia/server/apptools.js), [mail feed](../../apps/hermes/docs/inbox-feed.md) | Exercise the same employee through ordinary file search, model input, MCP, links and queued work. Remove a grant between preparation and execution. Check cached answers, summaries, previews, counts and delivery. A hidden file must stay protected even during a parent move or deletion. |
+| 4. Personal Hestia | [State and live updates](../../apps/hestia/server/index.js), [storage](../../apps/hestia/server/store.js), [suggestions](../../apps/hestia/server/suggestions.js), [review tools](../../apps/hestia/server/review.js) | Open two browsers simultaneously. Use different instructions, queues, drafts and approval scopes. Close a suggestion in one, reconnect the other, resume on a phone. Check that events, artifacts, notifications and agent tools follow the intended person. Check administrator actions under both identities. |
+| 5. Work and knowledge | [Athena editor](../../apps/athena/lib/tree.mjs), [Oater workflow](../../apps/athena/workflows/oater.json), [transcripts](../../apps/hestia/server/echo.js), [filing](../../apps/hestia/server/extract.js) | Run the [handoff](interactions.md#a-handoff-that-needs-clarification) through two clarification rounds and replay an old message. Check task identity, result routing and confidentiality. Continue a processed thread, exclude a passage, revise a decision and rebuild. Verify eligible knowledge survives without the excluded passage. |
+| 6. Overview and migration | [Company journey](interactions.md#one-company-workspace), [migration checks](data-layout.md#migration-checks) | Compare two views of the same case. Follow a card into Hestia and back after a concurrent edit. Restore a disposable backup on a new host, verify identity bindings, grants, expiry, thread ownership and publication before retiring the old writer. |
+
+**Smallest useful demonstration.** Give Sales and Finance separate Hestia sessions and one shared case. Only Finance has the margin note and its mailbox. Sales asks for a price check. Finance sees its own thread and prepares an answer. Send only the approved conclusion. Verify Sales can act on the result without seeing the source, another employee's thread or a private contact history. Revoke Finance access while work is pending and repeat. Inspect exactly what each model received. Repeat the personal-mode journeys with Agora absent.
+
+This demonstration can use explicit assignees and preconfigured grants. It leaves [unanswered collaboration choices](employee-hestia.md#deferred-collaboration-decisions) open.

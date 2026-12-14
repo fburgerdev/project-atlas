@@ -84,6 +84,8 @@ The [operator guide](instances.md) describes prerequisites and boundaries. The [
 
 ## Working through the Hestia inbox
 
+In company mode [each employee has their own inbox](employee-hestia.md). Automatic preparation of assigned work and approval of a new initiative are separate decisions. Never share a thread between people.
+
 **Design decision (14 December 2026).** Prefer an MCP tool that Hestia can use during a conversation over a new fixed form. The owning app supplies authorized context, validates changes and reports the result. Hestia chooses how to investigate and explain the decision. Reuse [inline Yes/No replies and Yes to all](../../apps/hestia/public/markdown.js) for concrete proposals. Keep the composer available for questions, corrections and delegation.
 
 - **Athena** should identify the commitment, the evidence and what remains uncertain. For example, “You were waiting for the signed agreement. The supplier sent a draft. Should I keep waiting for the signed copy? [Yes] [No]” If a change fails, look up the original item and check its current state before asking again. A previous answer like “fulfilled” alone cannot identify the task.
@@ -126,6 +128,8 @@ The [queue](../../apps/hestia/server/queue.js) ranks ready threads using the tim
 **Verification today.** [Inbox tests](../../apps/hestia/test/app.test.mjs) exercise ranking and spin-off, [event tests](../../apps/hestia/test/events.test.mjs) cover Focus and legacy deferral, [Athena integration tests](../../apps/hestia/test/gtd-cutover.test.mjs) cover retries after a lost response and [thread export tests](../../apps/hestia/test/threads.test.mjs) cover inherited context. Timed return, partial deferral and combining two conversations still need their own tests.
 
 ## Keeping knowledge useful beyond Atlas
+
+For a company, use [incremental reviews and exclusions](employee-hestia.md#what-the-brain-carries-forward). A complete server-side recovery snapshot and an employee’s authorized Echo view serve different audiences.
 
 **Intended experience.** Follow the [Mnemo vision](../../apps/mnemo/VISION.md). When a decision changes, a future assistant should find the current direction and the lesson that explains it. It should be possible to resume the work from Echo with no running Atlas services.
 
@@ -183,6 +187,8 @@ The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next q
 **Decided on 12 December 2026.** [Hermes](../../apps/hermes/VISION.md) owns communication channels, contact details and conversation history. [Hestia](../../apps/hestia/VISION.md) is where I handle professional messages. A summary several times a day covers incoming professional communication, including messages that require no action. Conversations with friends and family stay available for context but are excluded from the summary and automatic reply drafting. I read and answer them myself. The distinction depends on the conversation, even within one account or channel.
 
 ### From receipt to attention
+
+In company mode, [connection grants](company-workspace.md#connections-and-mcp-tools) determine which correspondence enters each person's view. Shared mailbox assignment remains open.
 
 | Incoming evidence | Intended outcome |
 | --- | --- |
@@ -258,11 +264,13 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 
 ## One company workspace
 
-**Oater direction, 14 December 2026.** The company runs its own [Atlas](../../apps/atlas/VISION.md) instance on company infrastructure. Employees use [Hestia](../../apps/hestia/VISION.md) in a browser. The target is for the company server to keep the workspace running, including shared publication, when the administrator closes their laptop. [Installing a Linux standby](instances.md#install-on-a-linux-hub) alone leaves publication on the original device.
+**Company direction, 14 December 2026.** Follow the [company architecture](company-workspace.md) and [employee experience](employee-hestia.md). The following is a target. Read the [implementation gaps](#current-code-and-implementation-gaps) before planning an employee pilot.
 
-- **Knowledge.** Keep one [Mnemo](../../apps/mnemo/VISION.md) brain. Shared knowledge can be company-wide or limited to roles. When someone changes jobs, the knowledge stays available to the role. Keep any employee-specific knowledge small. Its precise scope and administrator visibility remain open.
-- **Work.** Use one logical [Athena](../../apps/athena/VISION.md) tree across the company. Organize it around the work. [Agora](../../apps/agora/VISION.md) connects records to roles and employees, applies cascading permissions and tracks the individual responsible for each task. A reassignment leaves the task in its case. Access to a case does not make everyone responsible for it.
-- **Overview.** A button in Hestia opens a read-only company view built from Atlas records. Employees can inspect the status of work and start a conversation about it. Decisions and suggestions stay in inbox threads. The apps that own the records apply authorized changes. The first sections of this view and the timing of any change to the existing Intranet are open.
+- **Entry.** Atlas keeps the company running, including publication, when the administrator closes their laptop. Employees use Hestia through private Tailscale HTTPS. [Installing a Linux standby](instances.md#install-on-a-linux-hub) leaves publication on the original device.
+- **Knowledge.** Mnemo maintains one brain, primarily for company and role knowledge. The employee's read-only Echo view, direct queries and MCP tools must agree on what they may use. A role change affects fresh access immediately.
+- **Work.** Athena maintains one logical tree organized around the work. Agora connects people and roles to resources. A reassignment leaves a task in its case. Reading a case gives no responsibility for it.
+- **Personal experience.** Hestia applies personal instructions and Daedalus guidance over company defaults. Hermes correspondence follows assigned connections. Ktesios considers generated files automatically. Chronos shows the employee's commitments. A change in one person's access must reach all these paths.
+- **Overview.** A button in Hestia opens a read-only company view built from authorized Atlas records. Start a conversation from it. Decisions and suggestions stay in inbox threads. Apps apply changes to their own records. The first sections and the future of the existing Intranet are open.
 
 **Example.** A Sales employee completes a card in a shared case. The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next queued card, which belongs to a Finance employee. Finance sees the new work in Hestia. Sales can see the agreed case status without seeing a restricted margin calculation. Both views refer to the same case. If the Finance employee hands the task to a colleague, check the colleague's access separately.
 
@@ -272,7 +280,7 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 
 ## Working together through Agora
 
-**Decided on 12 December 2026.** [Agora](../../apps/agora/VISION.md) is optional. In a team workspace everyone works through a personal Hestia inbox. Company records stay with the app responsible for them. Agora keeps the relationships between those records, employees and roles. **The current directory does not enforce this design.** Keep Agora out of routine personal workflows.
+**Revised 14 December 2026.** [Agora](../../apps/agora/VISION.md) is optional. In a team workspace everyone works through a personal Hestia inbox. Company records stay with the app responsible for them. Agora keeps the relationships between those records, employees and roles. **The current directory does not enforce this design.** Keep Agora out of routine personal workflows.
 
 ### What the other apps need from Agora
 
@@ -280,14 +288,14 @@ These are intended operations. There are no corresponding team endpoints yet.
 
 | Interaction | What the caller needs | What stays with the caller |
 | --- | --- | --- |
-| Join the workspace | The sole administrator invites an employee, associates their GitHub account and assigns one or more roles through Hestia. Apply clear admin instructions immediately. Ask only when the person, account, role or intended action is unclear. | Hestia owns the conversation. A matching name in Hermes or a calendar entry cannot establish identity. |
+| Join the workspace | The administrator associates verified Tailscale access with one employee and assigns the specific roles needed. Show the effective change for approval by default. | Hestia owns the conversation. A matching name in Hermes or a calendar entry cannot establish identity. |
 | Find my work | Given a workspace and employee, identify the records for which that person is responsible. Each task has exactly one owner even if the owner holds several roles. | Athena keeps the task, workflow position and progress. Hestia shows the responsible person their inbox. |
-| Read or act | Given the employee, requested action and resource, determine whether any role permits that action. Apply the result before giving content to a person or an agent. | Mnemo keeps notes, Ktesios keeps files, Hermes keeps correspondence, Chronos keeps appointments and Hestia keeps threads. Each app still applies its own rules, including send confirmation. |
+| Read or act | Given the employee, requested action and resource, evaluate effective roles, explicit exceptions and applicable connection assignments. Apply the result before giving content to a person or an agent. | Mnemo keeps notes, Ktesios keeps files, Hermes keeps correspondence, Chronos keeps appointments and Hestia keeps threads. Each app still applies its own rules, including send confirmation. |
 | Delegate or clarify | Identify the delegated task and its current owner, then move responsibility to the next individual. Replaying a request must preserve one assignment and one task. | Hestia presents the question and reply. Athena tracks the separate task. The original conversation remains with its author. |
 
 ### A document inside a restricted folder
 
-The administrator configures folder and document rules by role. For a given action, apply inherited rules and more specific exceptions **within each role**. Then allow the action if any of the person’s roles grants it. Someone may be told that restricted information exists. That alone gives no access to the contents. A colleague can separately choose to share context in a [specific handoff](#a-handoff-that-needs-clarification).
+Follow [role and resource inheritance](company-workspace.md#roles-and-resources). Resolve folder and file exceptions within each effective role. Use the strongest grant across roles. Hide restricted resources from discovery by default. Deliberately sending selected information in a [specific handoff](#a-handoff-that-needs-clarification) and granting [temporary Read](company-workspace.md#three-different-ways-to-help-a-colleague) have different effects.
 
 | Resource | Sales role | Finance role | Person with both roles |
 | --- | --- | --- | --- |
@@ -300,17 +308,17 @@ The administrator configures folder and document rules by role. For a given acti
 
 ### A handoff that needs clarification
 
-1. Max keeps his original task and thread. He delegates a separate inspection to Anna. Max can add a summary or share the full thread. Hestia scans the proposed content for potentially confidential information before Anna receives it. If anything is flagged, ask Max whether to **Leave out** the flagged material or **Send anyway**. Anna receives the task with the context Max chose.
+1. Max keeps his original task and thread. He delegates a separate inspection to Anna. Max can add a summary or selected information. Hestia scans the proposed content for potentially confidential information before Anna receives it. If anything is flagged, ask Max whether to **Leave out** the flagged material or **Send anyway**. Anna receives the task with the context Max chose in her own inbox thread.
 2. Anna sends the inspection back with a question. Max owns it while he clarifies it. Anna’s question remains attached to that inspection.
 3. Max answers. The inspection returns to Anna with the answer. A second round follows the same path. A retry of an earlier request must neither duplicate the inspection nor reverse a later handoff.
 
-**Proposed scope of the sharing exception.** Treat Max’s decision as applying to the selected content and recipient in this handoff. Anna can read what Max knowingly shared, including flagged passages if he chose **Send anyway**. The handoff itself grants no standing role or direct access to a linked source document.
+**Scope of the sharing exception.** Treat Max’s decision as applying to the selected content and recipient in this handoff. Anna can read what Max knowingly shared, including flagged passages if he chose **Send anyway**. The handoff itself grants no standing role or direct access to a linked source document.
 
 **Future check.** Give Max access to the margin analysis and Anna only the Sales role. Include a margin figure in the thread. Test both choices. With **Leave out**, the figure must be absent from the shared context, including quoted replies and the model input for Anna. With **Send anyway**, Anna sees the shared figure. In both cases the original thread stays intact and Anna still cannot open the restricted analysis.
 
-**Assignment.** If the intended assignee is unclear, the role lead owns the work until it can be assigned. If no lead is known, the administrator owns it. Automatic selection with an optional decision by the role lead is the leading proposal. The default has not been settled.
+**Assignment.** If the intended assignee is unclear, the role lead owns the work until it can be assigned. If no lead is known, the administrator owns it. Use AI judgment informed by responsibilities, prior work and availability. Keep [assignment and access questions](employee-hestia.md#deferred-collaboration-decisions) separate.
 
-**Administration check.** A clear instruction from the administrator to assign Sales to one identified employee takes effect in Hestia without another confirmation. With two employees of the same name and no other identifying information, ask which one first and change neither. An ordinary employee giving the same command has no administrative authority.
+**Administration check.** For a clear instruction to assign Sales, show the administrator the change and its inherited effects. Expect a Yes before applying it unless the administrator has explicitly relaxed this exact prompt. A No or an unanswered proposal leaves membership unchanged. With two employees of the same name and no other identifying information, ask which one first and change neither. An ordinary employee giving the same command has no administrative authority.
 
 ### Workspace transitions
 
@@ -331,7 +339,7 @@ The administrator configures folder and document rules by role. For a given acti
 - [Athena’s tree API](../../apps/athena/lib/http.mjs) exposes workflow nodes and revisions. The [tree editor](../../apps/athena/lib/tree.mjs) has no Agora assignment exchange. [Mnemo queries](../../apps/mnemo/server.mjs), [Echo publication](../../apps/atlas/echo-publish.mjs) and [Ktesios file access](../../apps/ktesios/README.md) need a consistent policy for direct and derived content. Existing device or owner checks cannot express employee roles.
 - [Atlas handover](../../apps/atlas/transfer-contracts.mjs) names an Agora data directory. When employee state is introduced, verify that the mode, administrator, rules and assignments survive restart, backup and moving the service to another device.
 
-**Evidence today.** [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The team scenarios above are acceptance checks for future implementation.
+**Evidence today.** See the [company pilot checks](integration-review.md#company-pilot) for the missing end-to-end coverage. [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The team scenarios above are acceptance checks for future implementation.
 
 ## Learning from my work
 

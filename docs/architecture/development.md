@@ -27,6 +27,8 @@ Use this as a starting point for code search. Some local tools, file transfers a
 
 ## Working in parallel
 
+For company features, start with [access and ownership](company-workspace.md) and [employee workflows](employee-hestia.md). Check [deferred choices](employee-hestia.md#deferred-collaboration-decisions) before fixing a schema or making policy. Verify the [pilot scenarios](integration-review.md#company-pilot) affected by your change. A personal-mode test cannot establish employee isolation.
+
 You can also start directly in Codex. The common reference for all sessions is the repository on main. A plan captures the context when it was written. Check what has landed since then.
 
 1. **Start with the decision.** Read the [workspace vision](../vision.md), the affected app visions in the [index](README.md) and the relevant [interaction](interactions.md). Record an explicit change of direction on main as soon as it is decided. Keep unresolved proposals separate. If the copied plan and main disagree, check which decision superseded the other. Ask about any remaining product conflict before implementing that part.

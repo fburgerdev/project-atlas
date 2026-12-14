@@ -38,7 +38,11 @@ I can tell Hestia to create a project or move it to another area. [Athena](../at
 
 ## Working with colleagues
 
-With [Agora](../agora/VISION.md) enabled, I have my own inbox. I can delegate a separate task with an optional summary or the full thread. Hestia flags potentially confidential material before sharing and asks whether to omit it or send it anyway. I can answer clarification questions on the same task. Hestia uses the permissions of the person it is helping. See [the delegation example](../../docs/architecture/interactions.md#working-together-through-agora).
+With [Agora](../agora/VISION.md) enabled, I have [my own Hestia](../../docs/architecture/employee-hestia.md) across devices. I can turn features on and off, adapt the interface and set my own workflows and autonomy. My `AGENT.md` is read alongside the company instructions. My workflows override company defaults. My assistant works with my access inside an isolated environment.
+
+I can delegate a separate Athena task with selected context. Hestia flags potentially confidential material and asks whether to omit it or send it anyway. The recipient gets their own inbox thread. My thread stays mine. We can clarify the same task without sharing either conversation. See [the delegation example](../../docs/architecture/interactions.md#a-handoff-that-needs-clarification).
+
+When someone assigns me work, my Hestia can research, calculate and prepare a draft before I open the inbox. Lasting changes and delivery need the applicable approval. Both app events and scheduled personal checks can start preparation.
 
 ## Looking after my files
 

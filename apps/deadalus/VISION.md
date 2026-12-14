@@ -28,6 +28,8 @@ Daedalus can create and organize types as data. The useful distinctions may be a
 
 In a team, everyone develops their own preferences. The [Agora](../agora/VISION.md) administrator may choose to give new employees a starting copy of the administrator’s instructions. Each person’s instructions evolve independently after that.
 
+The administrator can select whose existing evidence contributes to company rounds. Keep the examples attributed to their original owners. Apply both company and personal guidance for the activity, with personal guidance taking precedence. See [employee instructions](../../docs/architecture/employee-hestia.md#whose-instructions-apply).
+
 ## When I open Daedalus
 
 Show me which types exist, how many examples each has and where to configure them. The everyday conversation about improving a type happens in Hestia.

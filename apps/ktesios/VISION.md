@@ -24,6 +24,8 @@ If I choose to keep a file, leave it in place. If I approve removal and there is
 
 I can ask Hestia to send a particular revision as an attachment, create a download link, grant ongoing folder access or share an editable document. I approve anything that reaches another person, including a colleague. [Agora](../agora/VISION.md) applies the same inherited permissions and exceptions to folders and files as it does to knowledge in Mnemo.
 
+Automatically consider files generated in an employee’s [Hestia workspace](../../docs/architecture/employee-hestia.md#what-the-agent-can-reach) for filing. Preserve the audience through catalogue entries, search and copies. Considering a file gives no permission to share it.
+
 For collaboration, create a separate editable copy. If a colleague edits a proposal in Google Drive, those edits stay there until I ask Hestia to bring them back. Keep the shared copy out of routine one-way updates so my colleague’s changes survive.
 
 ## When I open Ktesios

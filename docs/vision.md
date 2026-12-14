@@ -10,6 +10,8 @@ If I have to remember what might have gone wrong and check it all myself, automa
 
 I want to open a utility app like Athena or Hermes and understand what it knows, what it changed and why. As I come to trust it, I expect to spend almost all my time in Hestia. Keep the ability to check for myself.
 
+In a [company](architecture/company-workspace.md), I get the same Hestia in my browser on my laptop and phone. I want to work from one shared picture of the company while keeping my conversations, preferences and working files separate from my colleagues’. I can inspect what happened through Hestia without needing server or repository access. My assistant only sees what I can see.
+
 I can ask Hestia to review and undo automatic changes across apps. If a broad reversal could break something, explain the risk and propose a narrower correction through the apps’ own APIs. If I still want the wider undo, proceed wherever possible and tell me what remains. See the [workspace contract](architecture/workspace-contract.md).
 
 ### When information comes in

@@ -8,6 +8,8 @@ On a normal day I handle professional communication in Hestia. Hermes connects t
 
 [Ktesios](../ktesios/VISION.md) can file useful attachments from these conversations. Hermes keeps the correspondence and its context. Filing a document does not give anyone else access to it.
 
+In a company, [access follows the connection](../../docs/architecture/company-workspace.md#connections-and-mcp-tools). I can retrieve both sides of conversations on my assigned mailboxes and numbers. A combined contact view must respect those boundaries. I can address a message to anyone from an authorized channel. Hestia can advise me about responsibilities. Who handles a shared inbox request remains open.
+
 ## What gets my attention
 
 I want a short summary in Hestia several times a day covering all incoming professional messages, including ones that need no reply. The exact timing is open. A button to request a fresh summary is an option. I should be able to tell what arrived, what the system already handled and where it needs me. Seeing a message in that overview and being asked to act on it are separate things.

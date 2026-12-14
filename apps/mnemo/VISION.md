@@ -20,7 +20,11 @@ Mnemo keeps the record coherent. If two accounts disagree about what I decided, 
 
 The [company workspace](../../docs/architecture/interactions.md#one-company-workspace) has one brain. Keep durable knowledge with the company or relevant roles. Keep any employee-specific knowledge minimal.
 
-With [Agora](../agora/VISION.md) enabled, what Hestia can use depends on whose question it is answering. The same document permissions apply to search results, project context, earlier versions and summaries. A restricted document can be acknowledged without revealing its contents. A complete recovery snapshot needs separate protection from everyday employee access.
+With [Agora](../agora/VISION.md) enabled, what Hestia can use depends on whose question it is answering. The same document permissions apply to search results, project context, earlier versions and summaries. Hide unauthorized documents from discovery by default. A complete recovery snapshot needs separate protection from everyday employee access.
+
+Role responsibilities are company knowledge. Agora’s `AGENT.md` tells it where to look. Keep personal Hestia instructions in Hestia. Create individual Mnemo knowledge only as useful facts arise.
+
+A thread can continue after an update. Consider new material in context and respect a request to keep a discussion out of company knowledge across updates. See [incremental review and correction](../../docs/architecture/employee-hestia.md#what-the-brain-carries-forward).
 
 ## If Atlas stopped working tomorrow
 

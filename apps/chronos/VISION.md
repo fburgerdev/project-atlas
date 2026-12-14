@@ -6,6 +6,8 @@ I open Chronos to see what is fixed, what is due and what I might want to attend
 
 ## What appears on my calendar
 
+In a company, an Athena commitment assigned to me belongs on my calendar. [Availability, booking and calendar privacy](../../docs/architecture/employee-hestia.md#deferred-collaboration-decisions) remain open. The personal workspace rules below do not settle what colleagues may see or schedule.
+
 - Add confirmed meetings and appointments, clear deadlines and confirmed travel automatically.
 - Show relevant events I might attend automatically and make their tentative status obvious. When someone offers a meeting at the same time, Hestia flags the overlap and keeps the slot available.
 - A deadline tells me when work is due. If a review due Friday will take four hours, Hestia prompts me about the workload. Leave the calendar unchanged by that estimate.

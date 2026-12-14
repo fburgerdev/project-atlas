@@ -1,6 +1,6 @@
 # Workspace data and Echo
 
-Product decisions, 13 December 2026. This is the target for migration. The [interaction map](interactions.md) and [data service notes](../data.md) describe existing behavior. Check the owning app before relying on any target path. Names in the examples illustrate the layout.
+Product decisions through 14 December 2026. This is the target for migration. The [interaction map](interactions.md) and [data service notes](../data.md) describe existing behavior. Check the owning app before relying on any target path. Names in the examples illustrate the layout.
 
 ## Where to make a change
 
@@ -100,8 +100,50 @@ devices/<device>/odysseus/
 
 - **Atlas** retains registered devices until explicitly removed. Track current ownership and investigate discrepancies. Placement changes by explicit handover. Keep operational history limited. Eliminate runtime contract management from Atlas. Maintain design guidance here in the code repository.
 - Keep transferable credentials encrypted per instance. The proposed split gives Atlas the connection overview and credential availability checks. Each consuming app handles its provider protocol and live sessions. Check authentication on the destination before completing a transfer and surface necessary reauthentication. Keep private keys local.
-- **Agora** is deferred to a company instance. Use a free hierarchy rooted at `Roles/Company/`, with `role.json` and `Role.md` per role, employee records and central permissions. People can have multiple roles. A grant from either role suffices. Apply folder inheritance and explicit file exceptions. Preserve departing employees' records unless explicitly purged. Athena and Hestia own delegation. No mandatory external contact creation.
+- **Agora** is optional in personal mode. See [company data](#company-data) for roles and access. Creating an employee never requires creating an external contact.
+
 - Leave Lyra and Dio outside this redesign. Talos stays retired. Preserve outstanding useful work in Hestia before clearing obsolete plans and inspector records from active data.
+
+## Company data
+
+These are **proposed paths** for the [company design](company-workspace.md). Personal installations keep the simple layout above. Preserve stable employee and record IDs across display-name changes, moves and handovers. Folder names below illustrate the structure. They do not specify a migration or a required on-disk schema.
+
+```text
+apps/
+  agora/
+    AGENT.md
+    Roles/Company/role.json
+    Roles/Company/Engineering/role.json
+    Roles/Company/Engineering/Software/role.json
+    Employees/<employee>/
+    Permissions/
+  hestia/
+    AGENT.md
+    Employees/<employee>/
+      AGENT.md
+      Threads/YYYY/MM/DD Title/
+        thread.json
+        messages.jsonl
+        Artifacts/Versions/
+      Inbox/
+      Working Files/
+    System/
+  mnemo/
+    Knowledge/
+      <company-defined role guidance>/
+      Employees/<employee>/
+  deadalus/
+    Company/<app>/<activity>/
+    Employees/<employee>/<app>/<activity>/
+```
+
+- **Agora** stores the role hierarchy, explicit memberships, active employee identities, device associations, connection assignments and central resource rules. Keep expiry and issuer for delegated Read. Compute inherited access. Never copy every ancestor role into the employee record. Put role descriptions in Mnemo. Agora's `AGENT.md` explains how to find them. Avoid a fixed knowledge path on each role.
+- **Hestia** partitions by employee before date. Retain the same per-thread history and supporting files described above. Keep personal drafts, queue state, approvals and background jobs scoped to the same person. Cross-person delivery carries approved information into a recipient-owned thread. Correlate by source and task IDs. Never mount another person's thread.
+- **Mnemo and Daedalus** separate facts from instructions and examples. Create employee knowledge only when useful. Preserve original evidence ownership when a company round draws on selected employees. Include only authorized guidance and evidence in a person's view.
+- **Athena and Chronos** keep one logical productivity tree. Associate commitments with the appropriate person. A personal reminder can live in that tree. Physical assignment fields, visibility of calendars and delegated work representation remain [open](employee-hestia.md#deferred-collaboration-decisions).
+- **Hermes and Ktesios** keep their canonical hierarchies. Resolve access to correspondence through the specific account or number, including when a contact index combines accounts. An attachment filed in Ktesios needs a source reference and an appropriate audience.
+
+**Echo is derived.** The server can organize the complete export by employee and date under `Threads/`. The [employee projection](employee-hestia.md#what-the-agent-can-reach) includes that person's own conversations, permitted resources, applicable instructions and permitted correspondence. Generate its map, links, search data and any machine records from the same authorized set. Never expose the company Git history. Do not copy the operational inbox or raw credentials into a projection. Test both a full rebuild and a permissions change between publications.
 
 ## Echo
 
