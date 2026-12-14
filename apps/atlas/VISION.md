@@ -13,6 +13,8 @@ I open Atlas to set up a workspace, install an app, hand it over to another devi
 
 ## When the workspace has a team
 
+The [company workspace](../../docs/architecture/interactions.md#one-company-workspace) should run on company infrastructure and keep working when the administrator shuts down their laptop. Employees sign in to Hestia through their browsers.
+
 [Agora](../agora/VISION.md) is optional. If it is enabled, losing the connection to it pauses work that requires its access decisions. Only an explicit administrator action can switch back to a combined inbox without employee sign-in. That choice belongs to the workspace and must survive an app handover.
 
 ## A broken connection

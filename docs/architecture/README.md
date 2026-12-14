@@ -2,6 +2,8 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
+The [company workspace](interactions.md#one-company-workspace) describes browser access, role-scoped knowledge, a shared Athena tree and the Hestia overview.
+
 The [data layout and Echo design](data-layout.md) records the agreed migration target, ownership boundaries and recovery checks.
 
 Use [the impact command](development.md#check-the-impact-of-a-change) to trace callers, consumers and tests. The [integration review](integration-review.md) records verified repairs and the remaining cross-app work.

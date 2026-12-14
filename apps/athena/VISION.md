@@ -32,6 +32,8 @@ The workspace selects the workflow. Personal GTD can leave the next step undecid
 
 In a team workspace Athena keeps the work and its progress. [Agora](../agora/VISION.md) links each task to one person. Returning a delegated task for clarification changes who is responsible while preserving the task and its history.
 
+At Oater the [company shares one logical tree](../../docs/architecture/interactions.md#one-company-workspace). Different people see different parts of a case. Assigning a card to someone else keeps its identity, position and history.
+
 ## When I open Athena
 
 I open a tree of areas, projects, next actions and linked waits. Separate lists hold waits without a project and Someday. Short titles and structured details keep the work legible. Long background lives in Mnemo.

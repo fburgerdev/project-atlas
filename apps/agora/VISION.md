@@ -26,6 +26,8 @@ The administrator defines access by role. A rule on a folder applies to its cont
 
 I can know restricted material exists. Hestia must respect the same limits when it searches, reads a file, prepares a summary or asks another app to act on my behalf.
 
+In the [company workspace](../../docs/architecture/interactions.md#one-company-workspace), Agora applies the same rules to a shared Athena tree, one Mnemo brain and the company overview in Hestia.
+
 ## Running the workspace
 
 There is one administrator. I want to manage Agora from Hestia, including inviting someone with their GitHub account and initial roles, or assigning a role to an existing employee. Apply a clear instruction immediately. If the person, account, role or intended change is ambiguous, ask me to clarify before acting.

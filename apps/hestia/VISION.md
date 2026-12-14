@@ -4,6 +4,8 @@
 
 On a normal day I barely open another app. I work through Hestia, where I can ask a question, make a decision, give an instruction or correct something that happened elsewhere. Hestia brings in the relevant context and uses the other apps to carry out my intent.
 
+In a [company workspace](../../docs/architecture/interactions.md#one-company-workspace) I sign in through my browser. A button opens a read-only overview built from the Atlas records I can access. I handle suggestions and decisions in inbox threads.
+
 ## Earning my trust
 
 When I give a clear instruction, ask the owner directly. Tell me when it failed, what was saved and what can still happen on the next review. I can ask what changed automatically for one project and have Hestia reverse it across apps. Explain dependencies and suggest a narrower correction when that is safer. Respect my choice to proceed where possible.

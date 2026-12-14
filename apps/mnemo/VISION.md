@@ -18,6 +18,8 @@ Mnemo keeps the record coherent. If two accounts disagree about what I decided, 
 
 ## Shared company knowledge
 
+The [company workspace](../../docs/architecture/interactions.md#one-company-workspace) has one brain. Keep durable knowledge with the company or relevant roles. Keep any employee-specific knowledge minimal.
+
 With [Agora](../agora/VISION.md) enabled, what Hestia can use depends on whose question it is answering. The same document permissions apply to search results, project context, earlier versions and summaries. A restricted document can be acknowledged without revealing its contents. A complete recovery snapshot needs separate protection from everyday employee access.
 
 ## If Atlas stopped working tomorrow
