@@ -68,7 +68,7 @@ export function employeeTools({api,projection,files,verify,python,admin}) {
       else if(name==='calculate' && python) value=await calculate(args.script,files);
       else if(name==='propose') {
         const action=JSON.parse(text(args.action,14000));
-        check(['note','delegate','answer','clarify','complete','document','lend','advance','email','exclude','file','reminder',
+        check(['note','delegate','answer','clarify','complete','document','lend','advance','create','email','exclude','file','reminder',
           ...(admin?['policy']:[])].includes(action.kind));
         proposal=action;
         value='Proposed only. Explain the effect and ask the person to decide.';
@@ -101,6 +101,7 @@ Available action JSON examples:
 {"kind":"exclude","message":"message ID"} when asked to exclude a passage from knowledge.
 {"kind":"file","name":"Example.md","path":"Customers/Example.md"} for Ktesios.
 {"kind":"lend","to":"id","path":"Knowledge/...","until":expiryMilliseconds}
+{"kind":"create","type":"process","parent":null,"title":"..."} or type case under a process ID or card under a case ID.
 {"kind":"advance","id":"node id","title":"current title","state":"current state","next":"done"}
 {"kind":"email","channel":"Outlook:mailbox","to":"address","subject":"...","body":"..."}
 ${admin?'Administrator can propose {"kind":"policy","change":{"kind":"rule","role":"sales","path":"Knowledge/Sales","level":1}}. Levels 0 none, 1 read, 2 write. Other changes: role with id,name,parent,channels or employee with id,name,login,devices,roles,channels,active.':''}

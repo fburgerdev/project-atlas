@@ -92,17 +92,30 @@ export async function readNote(api,projection,name) {
   return file.text.replace(/!?\[[^\]\n]*\]\([^\n]*?\)|\[\[.*?\]\]/g,'').slice(0,48000);
 }
 
-export async function editCase(api,org,id,action) {
+export async function planCase(api,org,id,action) {
   const tree=await api.tree();
   const nodes=visibleTree(org,id,tree);
+  if(action.kind==='create') {
+    const parent=action.parent ? check(nodes.find(n=>n.id===action.parent && n.level===2)) : null;
+    if(!parent) check(access(org,id,'Productivity/oater')===2);
+    const type=parent ? ({process:'case',case:'card'})[parent.type] : 'process';
+    check(type && type===action.type,'Choose a valid workflow parent',409);
+    return {revision:tree.revision,op:'add',type,title:action.title,parent:parent?.id ?? null,
+      description:'Create '+type+' “'+action.title+'”'+(parent?' in “'+parent.title+'”':'')};
+  }
   const node=check(nodes.find(n=>n.id===action.id && n.level===2));
+  check(tree.definition.types[node.type].transitions[node.state]?.includes(action.next),'Unavailable transition',409);
+  let description='Change “'+node.title+'” from '+node.state+' to '+action.next;
   check(node.state===action.state && node.title===action.title,'Work changed. Review again.',409);
-  if(node.type==='card') {
+  if(node.type==='card' && action.next==='done') {
     const current=tree.nodes.find(n=>n.id===node.id);
     const next=tree.nodes.slice(tree.nodes.indexOf(current)+1).find(n=>n.type==='card' && n.parent===current.parent);
-    if(next?.state==='queued') check(nodes.some(n=>n.id===next.id && n.level===2),'Successor requires permission');
+    if(next?.state==='queued') {
+      check(nodes.some(n=>n.id===next.id && n.level===2),'Cannot advance this workflow');
+      description+=' and activate “'+next.title+'”';
+    }
   }
-  return api.edit({revision:tree.revision,op:'transition',id:node.id,state:action.next});
+  return {revision:tree.revision,op:'transition',id:node.id,state:action.next,description};
 }
 
 export function syncInbox(store,id,tasks) {

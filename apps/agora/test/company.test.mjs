@@ -220,3 +220,49 @@ test('the agent finds only authorized paths beyond its initial list',async()=>{
   const result=await tools.call({name:'echo_find',arguments:{query:'project 534'}});
   assert.deepEqual(JSON.parse(result.content[0].text),['Knowledge/Project 534.md']);
 });
+
+test('automatic revisions require explicit permission in the same thread for an unchanged file',async t=>{
+  let serial=0;
+  const {call,store}=await fixture(t,async messages=>{
+    if(messages.at(-1).role==='tool')return {content:'Draft'};
+    const action=JSON.stringify({kind:'document',name:'Plan.md',body:'Draft '+(++serial)});
+    return {tool_calls:[{id:'p',function:{name:'propose',arguments:JSON.stringify({action})}}]};
+  });
+  const start=async thread=>(await call('max','chat',{thread,body:'Please revise'})).thread;
+  const thread=await start();
+  assert.deepEqual(store.working('max'),[]);
+  const preview=()=>call('max','preview',{thread,action:store.thread('max',thread).proposal});
+  const first=await preview();
+  await call('max','confirm',{token:first.token,remember:true});
+  await start(thread);
+  assert.equal(store.working('max')[0].body,'Draft 2');
+  const other=await start();
+  assert.equal(store.working('max')[0].body,'Draft 2');
+  store.document('max',other,'Plan.md','Manual edit');
+  await start(thread);
+  assert.equal(store.working('max')[0].body,'Manual edit');
+  const stale=await preview();
+  store.document('max',other,'Plan.md','New version');
+  await assert.rejects(call('max','confirm',{token:stale.token}),/Document changed/);
+  await call('max','stopAutoDocument',{thread});
+  assert.equal(store.thread('max',thread).autoDocument,undefined);
+});
+
+test('workflow proposals bind the parent and revision, including the next card that would activate',async t=>{
+  const {act,call,trees}=await fixture(t);
+  const add=async(type,title,parent)=>(await act('admin',{kind:'create',type,title,parent})).receipt.id;
+  const process=await add('process','Sales');
+  const item=await add('case','First order',process);
+  const id=await add('card','Check order',item);
+  const next=await add('card','Send invoice',item);
+  await assert.rejects(call('max','preview',{action:{kind:'create',type:'card',title:'Hidden',parent:item}}));
+  const card={kind:'advance',id,title:'Check order',state:'queued',next:'ready'};
+  await act('admin',card);
+  const action={...card,state:'ready',next:'done'};
+  const review=await call('admin','preview',{action});
+  assert.match(review.description,/Send invoice/);
+  await add('process','Service');
+  await assert.rejects(call('admin','confirm',{token:review.token}));
+  await act('admin',action);
+  assert.equal(trees.read('oater').nodes.find(n=>n.id===next).state,'ready');
+});

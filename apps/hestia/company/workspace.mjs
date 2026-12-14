@@ -3,7 +3,7 @@ import {reviewNotes} from '../../mnemo/lib/company-review.mjs';
 import {randomUUID} from 'node:crypto';
 import {authorize,employee,change,check,channels,lend,access,text,key,Refusal} from '../../agora/access.mjs';
 import {prepare} from './assistant.mjs';
-import {view,readNote,editCase,syncInbox} from './sources.mjs';
+import {view,readNote,planCase,syncInbox} from './sources.mjs';
 import {digest} from './store.mjs';
 
 const policy='organization.json';
@@ -57,6 +57,9 @@ function assess(org,ctx,a,now) {
   } else if(a.kind==='document') {
     text(a.body,48000);
     text(a.name);
+  } else if(a.kind==='create') {
+    text(a.title,500);
+    if(a.parent!=null) key(a.parent);
   } else if(a.kind==='advance') {
     key(a.id);
     text(a.title,500);
@@ -78,6 +81,24 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     store.save('Audit/'+at+'-'+randomUUID()+'.json',{at,actor:ctx.actor,employee:ctx.id,event,...detail});
   }
 
+  const currentFile=(id,name)=>digest(store.working(id).find(f=>f.name===name) ?? null);
+  function saveDocument(ctx,thread,a,remember) {
+    const {id,org,actor}=ctx;
+    const revision=store.document(id,thread.id,a.name,a.body);
+    // A different thread editing the same file breaks the permission to
+    // continue updating it. Sharing, filing and sending are separate actions.
+    if(remember) thread.autoDocument={name:a.name,version:currentFile(id,a.name)};
+    else if(thread.autoDocument?.name===a.name) delete thread.autoDocument;
+    const folder='Employees/'+id+'/';
+    if(access(org,id,'Files/'+folder+a.name,clock())===2) {
+      const candidate=store.threads(id).find(t=>!t.closed && t.proposal?.kind==='file' && t.proposal.name===a.name && t.proposal.path===folder+a.name)
+        ?? store.create(id,'File '+a.name+' in Ktesios?');
+      candidate.proposal={kind:'file',name:a.name,path:folder+a.name};
+      store.append(candidate,'system','Review the document and its destination before filing.',actor);
+    }
+    return revision;
+  }
+
   async function agent(ctx,t,verify,projection) {
     check(model,'No company model configured',503);
     const lock=ctx.id+'/'+t.id;
@@ -97,7 +118,15 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
           t.proposal=reply.proposal;
         } catch { reply.body+='\n\nThat action needs correction before it can be proposed.'; }
       }
-      store.append(t,'assistant',reply.body,ctx.actor);
+      const a=t.proposal;
+      if(a?.kind==='document' && ctx.id===ctx.actor && t.autoDocument?.name===a.name &&
+          t.autoDocument.version===currentFile(ctx.id,a.name)) {
+        const revision=saveDocument(ctx,t,a,true);
+        audit(ctx,'automatic document revision',{revision,thread:t.id});
+        delete t.proposal;
+        store.append(t,'assistant',reply.body,ctx.actor);
+        store.append(t,'system','Saved '+a.name+' using permission for this thread.',ctx.actor);
+      } else store.append(t,'assistant',reply.body,ctx.actor);
     } finally {busy.delete(lock);}
   }
   async function dispatch(identity,input) {
@@ -133,6 +162,13 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
       check(model,'No company model configured',409);
       return {reviewed:await reviewNotes(store,id,model,verify,20)};
     }
+    if(input.op==='stopAutoDocument') {
+      const t=store.thread(id,input.thread);
+      delete t.autoDocument;
+      store.write(t);
+      audit(ctx,'stopped automatic revisions',{thread:t.id});
+      return {};
+    }
     if(input.op==='preferences') {
       store.preferences(id,input);
       return {};
@@ -167,9 +203,15 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     if(input.op==='preview') {
       const action=structuredClone(input.action);
       const preview=assess(org,ctx,action,clock());
+      if(action.kind==='document') {
+        preview.previous=store.working(id).find(f=>f.name===action.name) ?? null;
+        preview.canRemember=!!input.thread && actor===id;
+      }
+      const plan=['advance','create'].includes(action.kind) && await planCase(api,org,id,action);
+      if(plan) preview.description=plan.description;
       if(action.kind==='file') {
         preview.document=check(store.working(id).find(f=>f.name===action.name));
-        action.version=digest(preview.document);
+
       }
       if(action.kind==='exclude') {
         preview.passage=check(store.thread(id,input.thread).messages.find(m=>m.id===action.message)).body;
@@ -190,6 +232,9 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
         bind.thread=t.id;
         bind.snapshot=digest(t);
       }
+      if(plan) bind.plan=plan;
+      if(action.kind==='file') bind.version=digest(preview.document);
+      if(action.kind==='document') bind.previous=digest(preview.previous);
       pending.set(token,bind);
       return {...preview,token};
     }
@@ -203,7 +248,10 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     const thread=entry.thread && store.thread(id,entry.thread);
     if(thread) check(digest(thread)===entry.snapshot,'Conversation changed',409);
     assess(org,ctx,a,clock());
-    audit(ctx,'approved',{request,kind:a.kind,actionHash:digest(a)});
+    const remember=input.remember===true;
+    if(remember) check(thread && actor===id && a.kind==='document');
+    if(a.kind==='document') check(currentFile(id,a.name)===entry.previous,'Document changed. Review again.',409);
+    audit(ctx,'approved',{request,kind:a.kind,actionHash:digest(a),remember});
     let result={};
     if(a.kind==='policy' || a.kind==='lend' || a.kind==='withdraw') {
       if(a.kind==='policy') change(org,a.change,clock());
@@ -217,32 +265,30 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
       const target=store.create(a.to,'Message from '+employee(org,id).name,request);
       store.append(target,'handoff',a.text,id,request);
     } else if(a.kind==='document') {
-      const tid=thread?.id ?? request;
-      result.revision=store.document(id,tid,a.name,a.body);
-      const folder='Employees/'+id+'/';
-      if(access(org,id,'Files/'+folder+a.name,clock())===2) {
-        const candidate=store.create(id,'File '+a.name+' in Ktesios?');
-        candidate.proposal={kind:'file',name:a.name,path:folder+a.name};
-        store.append(candidate,'system','Review the document and its destination before filing.',actor);
-      }
+      result.revision=saveDocument(ctx,thread ?? {id:request},a,remember);
+      if(thread) store.write(thread);
     } else if(a.kind==='exclude') {
       check(thread.messages.find(m=>m.id===a.message)).excluded=true;
       store.write(thread);
     } else if(a.kind==='file') {
       const file=check(store.working(id).find(f=>f.name===a.name));
-      check(digest(file)===a.version,'File changed. Preview again.',409);
+      check(digest(file)===entry.version,'File changed. Preview again.',409);
       result.receipt=await api.file(a.path,file.body);
     } else if(a.kind==='email') {
       check(api.send,'This connection has no sending adapter.',503);
       await api.send(a,request);
-    } else if(a.kind==='advance') {
-      await editCase({...api,edit:body=>{verify();return api.edit(body);}},org,id,a);
+    } else if(entry.plan) {
+      const {description,...command}=entry.plan;
+      result.receipt=await api.edit(command);
     } else {
       const task=await api.assign({op:a.kind,from:id,to:a.kind==='reminder'?id:a.to,date:a.date,text:a.text,id:a.id,revision:a.revision,request});
       verify();
-      if(thread && ['delegate','reminder'].includes(a.kind) && !thread.task) {
-        thread.task=task.id;
-        store.write(thread);
+      if(thread && ['delegate','reminder'].includes(a.kind)) {
+        const latest=store.thread(id,thread.id);
+        if(!latest.task) {
+          latest.task=task.id;
+          store.write(latest);
+        }
       }
       syncInbox(store,id,[task]);
       result.task=task.id;

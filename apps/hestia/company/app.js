@@ -86,6 +86,9 @@ function render() {
           if(text)return preview({kind,id:task.id,text,revision:task.history.length});
         });
     }
+    if(t.autoDocument)button(content,'Stop automatic saves for '+t.autoDocument.name,async()=>{
+      await call('stopAutoDocument',{thread:t.id});await refresh();
+    });
     if(t.proposal)button(content,'Review proposed change',()=>preview(t.proposal),'primary');
     requestAnimationFrame(()=>{
       const pane=content.parentNode;
@@ -167,14 +170,34 @@ async function preview(action){
   if(decision.document)el(p,'pre',decision.document.body);
   if(decision.passage)el(p,'pre',decision.passage);
   if(decision.recipient)el(p,'p','To '+decision.recipient);
-  el(p,'pre',JSON.stringify(action,null,2));
+  if(decision.description)el(p,'p',decision.description);
+  else if(action.kind==='document') {
+    el(p,'h2',(decision.previous?'Replace ':'Save ')+action.name);
+    if(decision.previous){
+      const old=el(p,'details');
+      el(old,'summary','Current version');el(old,'pre',decision.previous.body);
+    }
+    el(p,'pre',action.body);
+    if(decision.canRemember) {
+      const label=el(p,'label');
+      const remember=el(label,'input');remember.type='checkbox';remember.id='remember';
+      el(label,'span',' Automatically save later revisions of this file from this thread. Stop at any time.');
+    }
+  } else if(['note','delegate','answer','clarify','complete','email'].includes(action.kind)) {
+    if(action.kind==='email')el(p,'small','From '+action.channel);
+    if(action.kind==='email')el(p,'p','To '+action.to);
+    else if(['delegate','note'].includes(action.kind))el(p,'p','To '+state.people.find(e=>e.id===action.to)?.name+' · '+action.to);
+    if(action.date)el(p,'p','Due '+action.date);
+    if(action.subject)el(p,'h2',action.subject);
+    el(p,'pre',action.kind==='email'?action.body:action.text);
+  } else el(p,'pre',JSON.stringify(action,null,2));
   if(decision.effects?.length)el(p,'pre',JSON.stringify(decision.effects,null,2));
   $('approve').textContent=decision.warning && action.kind!=='file'?'Send':'Confirm';
   $('dialog').showModal();
 }
 async function decide(op){
   $('approve').disabled=true;
-  try {await call(op,{token:decision.token});$('dialog').close();await refresh();}
+  try {await call(op,{token:decision.token,remember:!!$('remember')?.checked});$('dialog').close();await refresh();}
   catch(e){$('dialog').close();status(e.message);}
   finally{$('approve').disabled=false;}
 }
