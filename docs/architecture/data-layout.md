@@ -161,7 +161,7 @@ Workspace/
 System/           Sources, Records, Manifest.json
 ```
 
-**Peer views for separate instances.** Echo automatically presents authorized peers alongside the local folders above. For example, Anna might see `Peers/Upwards/Oater/` and Oater might see `Peers/Downwards/Anna/`. Each view is read-only. Publish only the instance’s own records. Exclude imported peer folders from publication so snapshots never contain nested copies of one another. Apply the same permissions to indexes, search and diffs. Track the last successfully reviewed revision separately for each peer. See [how Mnemo uses direction](interactions.md#peer-echos).
+**One company Echo.** Each employee works from an authorized view of the same publication. Keep the person's own Hestia state separate and apply Agora permissions to the view, indexes, search and diffs. [Peer Echos](interactions.md#peer-echos) between independently owned instances remain a future option. Employee onboarding creates no additional Echo repository.
 
 **Generation is code only.** Mnemo builds the snapshot and Atlas publishes it. Batch changes about every two minutes. Reconcile missed changes independently of app review schedules. Time passing alone must remove finished events, even when no app wrote a file. Preserve ongoing events and future occurrences of an older series. The calendar contains no past events, waits or chases. Historical conversations can still mention past dates.
 

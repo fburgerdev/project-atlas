@@ -8,7 +8,9 @@ Use this page for deployment, identity and access. Follow [Hestia for each emplo
 
 A Sales employee opens Hestia on a laptop. On the way to a customer they resume the same thread on their phone. They can ask about a case, inspect their team's part of the company overview, prepare a document and use the Sales mailbox. They cannot see Finance correspondence about that same customer. Their assistant has exactly the same boundary, including when preparing something in the background.
 
-The company has **one shared Mnemo brain and one logical company Athena tree**. Where employees have separate Atlas instances, [peer Echos](interactions.md#peer-echos) let each Mnemo maintain its own knowledge. The relationship alone grants no blanket access to employee conversations. Knowledge stays with the company and relevant roles as people change jobs. The tree follows projects or processes and cases. Reassigning work preserves the record and history. Each employee has their own Hestia. The company overview is a view of records that the apps already maintain. Personal Atlas continues to work independently without an employee directory.
+**One company runs one Atlas instance.** It has one data home, one published Echo, one shared Mnemo brain and one logical company Athena tree. Each person gets an independent Hestia environment with their own inbox, instructions, working files and isolated execution. Agora determines which records and connections each person can use. The apps keep the authoritative records. Two employees can work on the same order without synchronizing two copies of it.
+
+The company overview shows those same records under the viewer's permissions. Knowledge can move from an individual's notes into role or company guidance within the shared brain. Preserve any distinct context and check the audience before making a finding more widely available. A separately owned personal Atlas remains independent. [Peer Echos](interactions.md#peer-echos) are deferred to possible collaboration between independent workspaces.
 
 ## Deployment and updates
 

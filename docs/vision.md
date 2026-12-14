@@ -4,6 +4,8 @@
 
 I want to tell Atlas something once and have it matter wherever it is useful. If a message changes my plans, I should be able to act on it without carrying the details from my inbox to my task list and back. I also want to steer what happens next.
 
+Hestia is my main way to steer Atlas. The more work I can do there, the more opportunities Atlas has to [learn from my decisions](architecture/interactions.md#what-atlas-learns-in-hestia). It can build a better picture of my work and improve how it helps me. I should see the benefit the next time a similar situation arises.
+
 ### Autonomy has to be earned
 
 If I have to remember what might have gone wrong and check it all myself, automation has given me more work. Start cautiously where the rules are unclear. Seeing Hestia consistently propose what I would have done builds confidence. It can suggest relaxing a rule. I decide, and my approval applies only to the precise action and context it described.

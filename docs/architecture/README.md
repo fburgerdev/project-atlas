@@ -2,9 +2,11 @@
 
 Start with the [workspace vision](../vision.md) and [interaction map](interactions.md) to compare a user journey with its implementation and trace the apps affected by a change.
 
+[Hestia and human feedback](interactions.md#what-atlas-learns-in-hestia) explains what belongs in active knowledge, what counts as evidence for improving a workflow and when to change instructions.
+
 ## Designing for a company
 
-The [company journey](interactions.md#one-company-workspace) connects the apps. Start with the [private pilot guide](company-pilot.md) for what works today, its limits and how to run it. The regular Hestia server still uses a shared thread list.
+The [company journey](interactions.md#one-company-workspace) uses one Atlas instance per company and an independent Hestia environment per participant. Start with the [private pilot guide](company-pilot.md) for what works today, its limits and how to run it. The regular Hestia server still uses a shared thread list.
 
 - [Company workspace](company-workspace.md) covers deployment, Tailscale identity, roles, temporary access, connections and MCP.
 - [Hestia for each employee](employee-hestia.md) covers personal instructions, sandboxed tools, background work, handoffs, knowledge and [deferred collaboration questions](employee-hestia.md#deferred-collaboration-decisions).

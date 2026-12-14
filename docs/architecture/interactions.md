@@ -83,6 +83,24 @@ The [operator guide](instances.md) describes prerequisites and boundaries. The [
 
 **Acceptance example.** With Hestia on Hub, interrupt the private connection and visit the usual local bookmark. Check the app name, the explanation and the link to the correct workspace on a non-default port. Check another managed web app too. Restore the connection and reload the original URL. The [handover tests](../../apps/atlas/test/handover-http.test.mjs) exercise real relay traffic and the [instance tests](../../apps/atlas/test/instances.test.mjs) cover independent port ranges. The [service test](../../apps/atlas/test/app-service.test.mjs) checks the page, non-default port, app details link and API behavior.
 
+## What Atlas learns in Hestia
+
+Hestia is where a person gets work done and where they can intervene when an app makes a poor decision. The same conversation can teach Atlas two different things. Preserve what the person saw, what they changed and any reason they gave so that each app can interpret the right part of the exchange.
+
+Suppose Hestia offers to chase a supplier. I say “They sent the document yesterday. Stop the reminder. In future, check the project inbox before suggesting a follow-up.”
+
+| Question | What the response means | Where it goes |
+| --- | --- | --- |
+| What changed in the work? | The document arrived. Resolve the matching wait. | Athena owns the wait. Mnemo can retain the relevant project context from the attributed conversation. |
+| What did the intervention teach us about the workflow? | The suggestion came too late. Its wording may have been perfectly good. | Daedalus keeps the proposal, correction, reason and outcome together as one example about when to propose a follow-up. |
+| Did I explicitly change how to work next time? | Check the project inbox before future suggestions. | Record the standing instruction in the relevant personal `AGENT.md` within the person's authority. Apply it on the next eligible occasion. |
+
+For quantitative review, compare how often people correct premature follow-ups with how often they accept them in similar circumstances. Count each proposal once. Track unanswered proposals separately and keep the original examples available to explain the numbers.
+
+**When instructions change.** A clear standing instruction can take effect directly. A one-off correction stays scoped to the current work and can contribute evidence to an [approved improvement round](#from-examples-to-active-instructions). Neither path expands access or grants permission to send. Surface proposed changes in an inbox thread.
+
+**Acceptance check.** Repeat the exchange without the final sentence. The wait still resolves, and the intervention still counts once, even after Echo replay. No standing rule changes. Then try the full exchange in a thread with no file. On the next follow-up, verify that Hestia checks the authorized inbox or explains that it cannot. Another employee's instructions stay unchanged. See [current gaps](#current-path-and-where-it-falls-short).
+
 ## Working through the Hestia inbox
 
 In company mode [each employee has their own inbox](employee-hestia.md). Automatic preparation of assigned work and approval of a new initiative are separate decisions. Never share a thread between people.
@@ -136,20 +154,11 @@ For a company, use [incremental reviews and exclusions](employee-hestia.md#what-
 
 ### Peer Echos
 
-**Decided direction for separate instances.** Agora determines the relationship and what each side may see. Echo code automatically makes the authorized [peer views](data-layout.md#echo) available locally. Mnemo reviews their changes alongside local changes during the usual scheduled review or **Update Brain**. Each Mnemo writes only its own active knowledge.
+**Deferred to independent workspaces.** The [company architecture](company-workspace.md#a-day-at-work) uses a single Atlas instance. Employees collaborate through the shared apps and their own Hestia inboxes. Company knowledge consolidation happens within Mnemo.
 
-Direction describes where the peer sits relative to the reader. The same relationship has two labels.
+For example, Anna documents a better cleaning procedure and a pending test on an older machine. Once the procedure becomes approved Engineering guidance, Mnemo can replace the repeated passage in Anna's note with a reference. Keep her pending test, any qualifications and the source conversation. Verify she can still read the guidance before pruning. A missing file or lost permission gives no evidence that a fact was adopted.
 
-| Reader | Peer | What Mnemo does with the diff |
-| --- | --- | --- |
-| Oater | Anna · Downwards | Incorporate important findings into the appropriate company or role note. Respect [exclusions and audience](employee-hestia.md#what-the-brain-carries-forward). |
-| Anna | Oater · Upwards | When the shared note covers a local fact, prune that duplicate locally. Keep any distinct reasoning, exceptions and unfinished work. |
-
-For example, Anna documents a better cleaning procedure and a pending test on an older machine. Oater adopts the procedure in its Engineering guidance. When Anna sees the published guidance in her next diff, her Mnemo can replace the repeated procedure with a reference and keep the pending test. The original conversation survives. Oater keeps the procedure when Anna's duplicate disappears.
-
-**Check the round trip.** Replay both diffs and expect no new copy or repeated edit. If the upper note is unavailable, conflicts with the local finding or omits a qualification, preserve the unresolved information. A missing file or lost permission gives no evidence that a fact was adopted. Requests for another instance to act belong in Hermes's internal Atlas inbox. Reading peer evidence never authorizes an action.
-
-**Current gap.** The [Echo builder](../../apps/mnemo/lib/echo-run.mjs) and [knowledge reader](../../apps/mnemo/lib/knowledge-echo.mjs) work within a single workspace. The [company pilot](company-pilot.md) filters local data. Connecting peer Echos and transporting internal Atlas messages remain future work.
+If independently owned workspaces eventually connect, Agora could authorize read-only peer views. Mnemo could incorporate useful findings from peers labelled `Downwards` and prune local duplicates verified against peers labelled `Upwards`. Keep imported views out of republication. Requests to act would travel through Hermes separately. The [Echo builder](../../apps/mnemo/lib/echo-run.mjs) and [knowledge reader](../../apps/mnemo/lib/knowledge-echo.mjs) currently work within one workspace.
 
 ### A decision changes
 
@@ -287,7 +296,7 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 **Company direction, 14 December 2026.** Follow the [company architecture](company-workspace.md) and [employee experience](employee-hestia.md). The following is a target. Read the [implementation gaps](#current-code-and-implementation-gaps) before planning an employee pilot.
 
 - **Entry.** Atlas keeps the company running, including publication, when the administrator closes their laptop. Employees use Hestia through private Tailscale HTTPS. [Installing a Linux standby](instances.md#install-on-a-linux-hub) leaves publication on the original device.
-- **Knowledge.** Mnemo maintains one shared company brain. Separate instances maintain their own knowledge through [peer Echos](#peer-echos). The employee's read-only Echo view, direct queries and MCP tools must agree on what they may use. A role change affects fresh access immediately.
+- **Knowledge.** Mnemo maintains one shared company brain. Agora scopes access to the same company Echo for each participant. The employee's read-only Echo view, direct queries and MCP tools must agree on what they may use. A role change affects fresh access immediately.
 - **Work.** Athena maintains one logical tree organized around the work. Agora connects people and roles to resources. A reassignment leaves a task in its case. Reading a case gives no responsibility for it.
 - **Personal experience.** Hestia applies personal instructions and Daedalus guidance over company defaults. Hermes correspondence follows assigned connections. Ktesios considers generated files automatically. Chronos shows the employee's commitments. A change in one person's access must reach all these paths.
 - **Overview.** A button in Hestia opens a read-only company view built from authorized Atlas records. Start a conversation from it. Decisions and suggestions stay in inbox threads. Apps apply changes to their own records. The first sections and the future of the existing Intranet are open.
@@ -393,8 +402,8 @@ An [Agora administrator](../../apps/agora/VISION.md) may initialize an employee�
 
 | Boundary | Implemented today | Gap |
 | --- | --- | --- |
-| Hestia → Echo | The [store](../../apps/hestia/server/store.js) keeps attributed versions. The [mail route](../../apps/hestia/server/index.js) records the sent version. The [export](../../apps/hestia/server/echo.js) publishes an artifact reference with a version number and a working link. The [renderer](../../apps/mnemo/lib/echo-render.mjs) preserves these fields. | The working link opens the latest version. Hestia supports `GET /api/threads/:id/artifact?name=…&v=…` for a specific version. The exported reference omits version history and the sent version. |
-| Echo → Daedalus | The [consumer](../../apps/echo-consumers.mjs) reads [revision and diff pages](../../apps/atlas/echo-diff.mjs) every 15 minutes by default, filtering for Hestia. The [server](../../apps/deadalus/server.mjs) indexes artifacts by ID and user turns marked `artifactThread`. | Hestia exports the most recent user edit of a Markdown or text file as a separate turn without that flag. Daedalus misses this edit record, ordinary conversations without artifacts and structured send outcomes. It also removes a thread’s generated page when its last artifact disappears. |
+| Hestia → Echo | The [store](../../apps/hestia/server/store.js) keeps attributed versions. The [mail route](../../apps/hestia/server/index.js) records the sent version. The [export](../../apps/hestia/server/echo.js) publishes an artifact reference with a version number and a working link. The [renderer](../../apps/mnemo/lib/echo-render.mjs) preserves these fields. | The working link opens the latest version. Hestia supports `GET /api/threads/:id/artifact?name=…&v=…` for a specific version. The export includes bounded examples of Markdown and text versions. The latest version can differ from what the person sent. |
+| Echo → Daedalus | The [consumer](../../apps/echo-consumers.mjs) reads [revision and diff pages](../../apps/atlas/echo-diff.mjs) every 15 minutes by default, filtering for Hestia. The [server](../../apps/deadalus/server.mjs) indexes artifacts by ID and user turns marked `artifactThread`. Its [evidence writer](../../apps/deadalus/evidence.mjs) keeps available versions and feedback separately from the generated page. | Hestia exports the most recent user edit of a Markdown or text file as a separate turn without that flag. Daedalus misses this edit record, ordinary conversations without artifacts and structured send outcomes. It also removes a thread’s generated page when its last artifact disappears. |
 | Daedalus → Echo | For a closed thread, [extraction](../../apps/deadalus/workflows.md) asks for reusable style and method feedback. The server combines results in `Artifacts/Hestia/Pool.md` and publishes Markdown through [Mnemo](../../apps/mnemo/lib/echo-sources.mjs). | The generated pool can be overwritten. It provides neither a durable manual instruction file nor a review of original examples across threads. User turns in the same thread are not necessarily feedback on every artifact. |
 | Daedalus → Hestia | The [Daedalus page](../../apps/deadalus/public/index.html) lists links from `GET /api/artifacts`. [Hestia](../../apps/hestia/server/runner.js) loads vault instructions. | No per-person type catalogue, sample counts, configuration view, review card, approved instruction revision or delivery of the resulting instructions to Hestia is wired through this path. |
 

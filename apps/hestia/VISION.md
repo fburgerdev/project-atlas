@@ -6,6 +6,12 @@ On a normal day I barely open another app. I work through Hestia, where I can as
 
 In a [company workspace](../../docs/architecture/interactions.md#one-company-workspace) I sign in through my browser. A button opens a read-only overview built from the Atlas records I can access. I handle suggestions and decisions in inbox threads.
 
+## What my interventions teach Atlas
+
+I want to get through my work without having to document the same decision again or fill in a feedback form. In one conversation I can tell Atlas something it didn't know about a project and show it how to help me better next time.
+
+Mnemo keeps useful knowledge about the work. Daedalus keeps examples of my choices in context, including corrections to how another app worked, even when the thread produced no document. When I explicitly say how I want an app to behave from now on, update the relevant instructions. A decision about this one case stays local to the case. See [what Atlas learns in Hestia](../../docs/architecture/interactions.md#what-atlas-learns-in-hestia).
+
 ## Earning my trust
 
 When I give a clear instruction, ask the owner directly. Tell me when it failed, what was saved and what can still happen on the next review. I can ask what changed automatically for one project and have Hestia reverse it across apps. Explain dependencies and suggest a narrower correction when that is safer. Respect my choice to proceed where possible.
