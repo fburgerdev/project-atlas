@@ -287,3 +287,30 @@ test('Gmail sends only the reviewed text on the configured connection and record
   await assert.rejects(send(a,'d'),/accepted/);
   assert.equal(attempts,1);
 });
+
+test('setup separates server credentials, rejects public listeners and cannot reset an existing company',async t=>{
+  const {setupCompany}=await import('../setup.mjs');
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'pilot-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const dir=path.join(tmp,'trial'),home=path.join(dir,'data-project-atlas');
+  fs.mkdirSync(home,{recursive:true});
+  fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({instance:'trial',run:['agora','athena']}));
+  const file=path.join(tmp,'setup.json');
+  const profile={hostname:'server.test.ts.net',port:9443,cert:path.join(tmp,'cert'),key:path.join(tmp,'key'),
+    admin:person('admin',['company']),provider:{url:'https://example.test/chat',model:'test',token:'fake-token'}};
+  const configure=address=>{
+    fs.writeFileSync(file,JSON.stringify({...profile,address}));
+    setupCompany(dir,file);
+  };
+  assert.throws(()=>configure('0.0.0.0'));
+  assert.deepEqual(fs.readdirSync(home),[]);
+  configure('100.80.1.1');
+  const root=path.join(home,'apps/agora/Company');
+  const local=path.join(dir,'company.local.json');
+  assert.match(fs.readFileSync(local,'utf8'),/fake-token/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root,'organization.json'),'utf8'),/fake-token/);
+  fs.renameSync(local,local+'.backup');
+  assert.throws(()=>configure('100.80.1.1'),/Existing company policy/);
+  fs.renameSync(path.join(root,'organization.json'),path.join(tmp,'organization.json'));
+  assert.throws(()=>configure('100.80.1.1'),/Restore/);
+});

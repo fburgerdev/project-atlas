@@ -3,6 +3,7 @@ import {delivery} from '../hermes/lib/company-delivery.mjs';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
+import {checkSettings} from './setup.mjs';
 import {check,Refusal} from './access.mjs';
 import {company} from '../hestia/company/workspace.mjs';
 import {records} from '../hestia/company/store.mjs';
@@ -69,8 +70,7 @@ export function handler(service,origin,resolve=caller) {
 export async function listenCompany({config,home,echo,athena,workspace}) {
   const settings=JSON.parse(fs.readFileSync(config,'utf8'));
   const {address,hostname,port,cert,key,provider,python}=settings;
-  check(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(address));
-  check(/^[a-z0-9.-]+\.ts\.net$/.test(hostname) && Number.isInteger(port) && port>=443 && port<65536);
+  checkSettings(settings);
   const store=records(path.join(home,'apps/agora/Company'));
   check(store.load('organization.json')?.workspace===workspace);
   const api=sources({home,echo,athena,ktesios:process.env.KTESIOS_URL});

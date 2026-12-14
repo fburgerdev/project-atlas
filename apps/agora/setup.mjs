@@ -3,6 +3,21 @@ import path from 'node:path';
 import {bootstrap,change,check} from './access.mjs';
 import {records} from '../hestia/company/store.mjs';
 
+export function checkSettings({address,hostname,port,cert,key,provider,outlook=[],gmail=[]}) {
+  check(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(address));
+  check(/^[a-z0-9.-]+\.ts\.net$/.test(hostname) && Number.isInteger(port) && port>=443 && port<65536);
+  check([cert,key].every(f=>typeof f==='string' && path.isAbsolute(f)),'Absolute certificate and key paths required');
+  if(provider) {
+    const url=new URL(provider.url);
+    check((url.protocol==='https:' || url.protocol==='http:' && ['localhost','127.0.0.1'].includes(url.hostname))
+      && !url.username && !url.password && typeof provider.model==='string' && provider.model.trim(),'Check company provider configuration');
+  }
+  for(const accounts of [outlook,gmail]) {
+    check(Array.isArray(accounts) && accounts.every(a=>typeof a.mailbox==='string' && typeof a.tokenFile==='string' &&
+      path.isAbsolute(a.tokenFile)),'Supply each mailbox with an absolute token file path');
+  }
+}
+
 // Explicit, one-time bootstrap. Missing policy after setup must fail closed,
 // including after restoring the data home on another server.
 export function setupCompany(dir,source) {
@@ -10,12 +25,17 @@ export function setupCompany(dir,source) {
   check(config.instance===path.basename(dir) && !config.profile && !config.bootstrapStandby &&
     !config.director && !fs.existsSync(path.join(dir,'director-paired')) &&
     config.run.includes('agora') && config.run.includes('athena'),'Use a standalone named server with Agora and Athena');
+  const home=path.join(dir,'data-project-atlas');
+  const relative=path.relative(fs.realpathSync(home),fs.realpathSync(source));
+  check(relative.startsWith('..'+path.sep) || path.isAbsolute(relative),'Keep the setup file outside the data repository');
   const {admin,changes=[],...settings}=JSON.parse(fs.readFileSync(source,'utf8'));
+  checkSettings(settings);
   const file=path.join(dir,'company.local.json');
   check(!fs.existsSync(file),'Company already configured');
   const root=path.join(dir,'data-project-atlas/apps/agora/Company');
   const store=records(root);
   if(!store.load('organization.json')) {
+    check(!fs.existsSync(root) || fs.readdirSync(root).length===0,'Restore the existing company policy before continuing');
     check(admin,'Initial administrator required');
     const org=bootstrap(config.instance,admin);
     for(const action of changes) change(org,action);
