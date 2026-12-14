@@ -881,12 +881,27 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 .panel .md .confirm-btns, .msg-you .confirm-btns { display: none !important; }
 
 /* What he picked and has not sent: over the reply box. */
-.picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.picks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  white-space: nowrap;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
 .picks[hidden] { display: none; }
-.pick-chip { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; border: 1px solid var(--you); padding: 2px 3px 2px 9px; color: var(--text); }
-.pick-chip b { color: var(--you); font-weight: 650; }
+.picks > span { flex: none; }
+.pick-chip { display: inline-flex; align-items: baseline; gap: 4px; max-width: min(94%, 22rem); border: 1px solid var(--you); padding: 2px 3px 2px 9px; color: var(--text); }
+.pick-chip span, .pick-chip b { overflow: hidden; text-overflow: ellipsis; }
+.pick-chip b { flex: none; max-width: 50%; color: var(--you); font-weight: 650; }
 .pick-chip button { border: 0; background: none; color: var(--faint); font-size: 15px; line-height: 1; padding: 2px 5px; cursor: pointer; }
 .pick-chip button:hover { color: var(--text); }
+@container stage (max-width: 480px) {
+  .picks > span:not(.pick-chip) { display: none; }
+}
 .composer-foot .btn-agree { border-color: var(--you); color: var(--you); padding: 5px 11px; }
 .btn-agree[hidden] { display: none; }
 .msg-you .answer { margin: 0; font: 15px/1.55 var(--sans); overflow-wrap: anywhere; }

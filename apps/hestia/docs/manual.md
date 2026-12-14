@@ -32,7 +32,7 @@ Beyond switching parts off, these are yours to arrange. All are saved with the a
 ## Answering with buttons
 
 - **A question in "Your move"** carries the answers Claude offers as buttons (Yes / No, or named ones). A click only picks one; clicking it again takes it back.
-- **What you picked** shows over the reply box, and Send reads "Send 2 answers". Enter or Send sends them, with or without text. Picks you have not sent are kept on that device.
+- **What you picked** stays in one row above the reply box. Scroll sideways to review the answers or click × to take one back. The Send button counts all selected answers, including those outside the visible row. Enter or Send sends them, with or without text. Picks you have not sent are kept on that device.
 - **Yes to all** stands on a block with three or more yes-or-no lines.
 - **Yes / No on a line for your lists** counts for the brain update as soon as you click it, sent or not, so you can click and press Done. It goes to Claude with your next message.
 - **Agree** shows when nothing is typed or picked and the reply has no buttons of its own. It sends "Agree, go ahead." and never counts as a Yes to a line.

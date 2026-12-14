@@ -4977,8 +4977,8 @@ function renderPicks() {
   const text = els.input.value.trim();
   els.picks.hidden = !list.length;
   els.picks.replaceChildren(...(list.length ? [h('span', {}, 'Goes with it:')] : []), ...list.map((a) => h('span', { class: 'pick-chip', title: a.line },
-    `${a.short || a.line}: `, h('b', {}, a.confirm ? (a.answer === 'no' ? 'No' : 'Yes') : a.answer),
-    h('button', { type: 'button', title: 'Take it back', 'aria-label': 'Take it back', onclick: () => takeBack(a) }, '×'))));
+    h('span', {}, `${a.short || a.line}:`), h('b', { title: a.answer }, a.confirm ? (a.answer === 'no' ? 'No' : 'Yes') : a.answer),
+    h('button', { type: 'button', title: 'Take it back', 'aria-label': `Take back ${a.answer} for ${a.line}`, onclick: () => takeBack(a) }, '×'))));
   const verb = els.send.dataset.verb || 'Send';
   els.send.textContent = list.length ? `${verb} ${plural(list.length, 'answer', 'answers')}${text ? ' + text' : ''}` : verb;
   // An answer picked in an empty box can close the thread with Done, kept for the brain update.
