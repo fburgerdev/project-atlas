@@ -86,7 +86,8 @@ export async function prepare({api,projection,store,org,id,admin,thread,verify,p
   const context={employee:id,calendar:projection.calendar,personalFacts:knowledge(store,id).slice(-15),channels:channels(org,id),
     messageIds:thread.messages.slice(-30).map(m=>m.id),people:org.employees.filter(e=>e.active).map(({id,name})=>({id,name})),
     notes:projection.files.slice(0,500),work:projection.nodes.slice(0,200),task:projection.tasks.find(t=>t.id===thread.task),
-    files:files.map(f=>f.name),mail:projection.mail.slice(0,40).map(({key,subject,channel})=>({key,subject,channel})),
+    files:files.map(f=>f.name),mail:projection.mail.filter(m=>!thread.pending || m.replyContext!=='personal').slice(0,40)
+      .map(({key,subject,channel,replyContext})=>({key,subject,channel,replyContext})),
     unavailable:projection.unavailable,company:org.instructions,activities:instructions,personal:store.instructions(id),
     ...(admin && {roles:org.roles,rules:org.rules,employees:org.employees})};
   const messages=[{role:'system',content:`You are Hestia for one employee. Work in the user's language.
@@ -103,7 +104,8 @@ Available action JSON examples:
 {"kind":"lend","to":"id","path":"Knowledge/...","until":expiryMilliseconds}
 {"kind":"create","type":"process","parent":null,"title":"..."} or type case under a process ID or card under a case ID.
 {"kind":"advance","id":"node id","title":"current title","state":"current state","next":"done"}
-{"kind":"email","channel":"Outlook:mailbox","to":"address","subject":"...","body":"..."}
+{"kind":"email","channel":"Outlook:mailbox","to":"address","subject":"...","body":"..."} or Gmail:mailbox.
+WhatsApp is read-only. Keep personal conversations as context only and never propose replies to them.
 ${admin?'Administrator can propose {"kind":"policy","change":{"kind":"rule","role":"sales","path":"Knowledge/Sales","level":1}}. Levels 0 none, 1 read, 2 write. Other changes: role with id,name,parent,channels or employee with id,name,login,devices,roles,channels,active.':''}
 Current time ${new Date().toISOString()}. Authorized context ${JSON.stringify(context)}`},
     ...thread.messages.slice(-30).map(m=>({role:m.role==='assistant'?'assistant':'user',

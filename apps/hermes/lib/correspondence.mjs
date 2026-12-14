@@ -96,3 +96,22 @@ export async function publishedMail(io,prefix='',{connections}={}) {
   for (const [id,m] of Object.entries(store.outlookHistory || {})) await add(id,m,'Outlook');
   return mail;
 }
+
+// A chat ID identifies the other party. It is never proof of which account
+// received a message. Leave older unscoped messages out of employee views.
+export function employeeChats(chats,connections) {
+  const output=[];
+  for(const m of Object.values(chats?.messages || {})) {
+    if(typeof m?.account!=='string' || !/^\d{5,15}$/.test(m.account) ||
+        !m.id || !m.chat || m.deleted || m.generated || m.automated ||
+        m.category==='code' || typeof m.fromMe!=='boolean')continue;
+    const channel='WhatsApp:'+m.account;
+    if(!connections.includes(channel))continue;
+    const subject=m.chatName || (!m.fromMe && m.from) || m.chat;
+    const row={key:digest(JSON.stringify([channel,m.chat,m.id])),channel,subject,date:m.date,
+      sent:m.fromMe,from:m.fromMe?channel:m.from,to:m.fromMe?subject:channel,
+      text:m.text,replyContext:m.replyContext==='professional'?'professional':'personal'};
+    if(eligibleMessage(row)) output.push(row);
+  }
+  return output;
+}

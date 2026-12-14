@@ -1,7 +1,7 @@
 import {employeeCalendar} from '../../chronos/lib/employee-calendar.mjs';
 import {publishedEcho} from '../../atlas/echo-publish.mjs';
 import {reader} from '../../mnemo/lib/echo-sources/io.mjs';
-import {publishedMail} from '../../hermes/lib/correspondence.mjs';
+import {publishedMail,employeeChats} from '../../hermes/lib/correspondence.mjs';
 import {channels,access,check,inside,resource} from '../../agora/access.mjs';
 import {digest} from './store.mjs';
 
@@ -28,7 +28,14 @@ export function sources({echo,home,athena,ktesios}) {
     edit:body=>owner('',body),
     snapshot:()=>publishedEcho(echo),
     open:file=>publishedEcho(echo,file),
-    mail:connections=>connections.length ? publishedMail(reader(home),'apps/hermes/',{connections}) : [],
+    mail:async connections=>{
+      if(!connections.length) return [];
+      const io=reader(home);
+      const rows=connections.some(c=>/^(Gmail|Outlook):/.test(c)) ? await publishedMail(io,'apps/hermes/',{connections}) : [];
+      if(connections.some(c=>c.startsWith('WhatsApp:')))
+        rows.push(...employeeChats(await io.json('apps/hermes/messages.json'),connections));
+      return rows;
+    },
     guidance:async id=>{
       const io=reader(home);
       const guidance=[];

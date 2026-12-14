@@ -266,3 +266,24 @@ test('workflow proposals bind the parent and revision, including the next card t
   await act('admin',action);
   assert.equal(trees.read('oater').nodes.find(n=>n.id===next).state,'ready');
 });
+
+test('Gmail sends only the reviewed text on the configured connection and records acceptance once',async t=>{
+  const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
+  const {store}=await fixture(t);
+  let attempts=0;
+  const send=delivery(store,[{provider:'Gmail',mailbox:'trial@example.org',tokenFile:import.meta.filename}],async(url,request)=>{
+    assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/trial%40example.org/messages/send');
+    const mime=Buffer.from(JSON.parse(request.body).raw,'base64url').toString();
+    assert.match(mime,/To: recipient@example.org\r\n/);
+    assert.doesNotMatch(mime,/\r\nBcc:/i);
+    assert.equal(Buffer.from(mime.split('\r\n\r\n')[1],'base64').toString(),'Héllo!');
+    attempts++;
+    return Response.json({id:'msg-1'});
+  });
+  const a={channel:'Gmail:trial@example.org',to:'recipient@example.org',body:'Héllo!',subject:'Review'};
+  await assert.rejects(send({...a,to:'first@example.org\r\nBcc: extra@example.org'},'a'));
+  await assert.rejects(send({...a,channel:'Outlook:trial@example.org'},'b'));
+  await send(a,'c');
+  await assert.rejects(send(a,'d'),/accepted/);
+  assert.equal(attempts,1);
+});

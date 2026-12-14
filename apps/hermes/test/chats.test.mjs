@@ -205,3 +205,17 @@ test('late WhatsApp classification only replays professional activity to Athena'
   assert.deepEqual(result.changes.map(({op,record})=>[op,record.text,record.replyContext]),
     [['edit','Send quote?','professional']]);
 });
+
+test('company chat history is tied to the receiving number, never the chat or latest login',async()=>{
+  const {employeeChats}=await import('../lib/correspondence.mjs');
+  const record=(id,me,company=true)=>toMessage({key:{id,remoteJid:'49123@s.whatsapp.net',fromMe:id==='2'},
+    messageTimestamp:Date.UTC(2026,11,14)/1000,message:{conversation:'Business meeting'}},{me,company});
+  const messages=[record('1','49101:2@s.whatsapp.net'),record('2','49101@s.whatsapp.net'),
+    record('3','49102@s.whatsapp.net'),record('4','49101@s.whatsapp.net',false),record('5','49101@lid')];
+  assert.equal(messages[3].account,undefined);
+  assert.deepEqual(employeeChats({messages},['WhatsApp:49123']),[]);
+  const rows=employeeChats({messages},['WhatsApp:49101']);
+  assert.deepEqual(rows.map(m=>m.sent),[false,true]);
+  assert.equal(rows[1].from,'WhatsApp:49101');
+  assert.equal(employeeChats({messages},['WhatsApp:49102']).length,1);
+});

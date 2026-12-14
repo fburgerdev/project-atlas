@@ -43,7 +43,7 @@ const bare = (jid) => String(jid || '').split('@')[0].split(':')[0];
 // One WhatsApp message as a record for chats.mjs, his own included, or null if it is not a
 // message (status update, protocol message, reaction, empty). The whole text is kept:
 // WhatsApp cannot be fetched again later. `me` is his own number, to see mentions of him.
-export function toMessage(msg, { groupName = '', me = '', now = Date.now() } = {}) {
+export function toMessage(msg, { groupName = '', me = '', company = false, now = Date.now() } = {}) {
   const jid = msg?.key?.remoteJid || '';
   if (!msg?.key?.id || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) return null;
   const text = textOf(msg.message).trim();
@@ -57,6 +57,7 @@ export function toMessage(msg, { groupName = '', me = '', now = Date.now() } = {
     || (ctx?.participant && bare(ctx.participant) === mine));
   return {
     id: msg.key.id,
+    ...(company && /^\d{5,15}$/.test(mine) && me.endsWith('@s.whatsapp.net') && {account:mine}),
     chat: jid,
     chatName: group ? groupName : '',
     group,
@@ -133,7 +134,10 @@ export function createWhatsApp({ dir, onMessage, chats, log = () => {} }) {
     // 'notify' is what arrives live; 'append' includes what arrived while Hermes was away
     // (the laptop asleep) and what he sent from the phone. Both are taken, the batch only for
     // the last few days; chats.mjs drops a message it already has.
+    // Attribute each message to its own receiving connection, even across a reconnect.
+    const receiver=sock;
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (receiver!==sock || stopped) return;
       if (type !== 'notify' && type !== 'append') return;
       for (const msg of messages) {
         try {
@@ -146,7 +150,8 @@ export function createWhatsApp({ dir, onMessage, chats, log = () => {} }) {
             if (!groups.has(jid)) groups.set(jid, (await outgoing('wa-group', () => sock.groupMetadata(jid),{group:jid}).catch(() => null))?.subject || '');
             groupName = groups.get(jid);
           }
-          const rec = toMessage(msg, { groupName, me: sock.user?.id || '' });
+          if(receiver!==sock || stopped) return;
+          const rec = toMessage(msg, { groupName, me: receiver.user?.id || '',company:process.env.HERMES_COMPANY==='1' });
           if (rec && (!filter || filter.allow(jid,date))) onMessage(rec);
         } catch (e) { log('whatsapp message:', e.message); }
       }

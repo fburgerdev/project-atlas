@@ -74,7 +74,10 @@ export async function listenCompany({config,home,echo,athena,workspace}) {
   const store=records(path.join(home,'apps/agora/Company'));
   check(store.load('organization.json')?.workspace===workspace);
   const api=sources({home,echo,athena,ktesios:process.env.KTESIOS_URL});
-  api.send=delivery(store,settings.outlook || []);
+  api.send=delivery(store,[
+    ...(settings.outlook || []).map(a=>({...a,provider:'Outlook'})),
+    ...(settings.gmail || []).map(a=>({...a,provider:'Gmail'}))
+  ]);
   const service=company({store,api,workspace,model:provider && completion(provider),python:python===true});
   const origin=new URL('https://'+hostname+':'+port).origin;
   const server=https.createServer({cert:fs.readFileSync(cert),key:fs.readFileSync(key),minVersion:'TLSv1.2'},

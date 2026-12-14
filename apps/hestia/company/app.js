@@ -137,7 +137,7 @@ function render() {
     for(const grant of s.grants)button(content,'Withdraw access · '+grant.path+' · '+grant.to,()=>preview({kind:'withdraw',id:grant.id}));
   }
   if(page==='Mail'){
-    for(const m of s.mail)details(m.subject+' · '+m.channel,[m.from,m.to,m.text].join('\n'));
+    for(const m of s.mail)details(m.subject+' · '+m.channel,[new Date(m.date).toLocaleString(),m.from,m.to,m.text].join('\n'));
     if(!s.mail.length)el(content,'small','No mail from assigned connections.');
   }
   if(page==='Working files')for(const f of s.working)details(f.name,f.body);

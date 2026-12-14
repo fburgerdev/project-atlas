@@ -43,7 +43,8 @@ function assess(org,ctx,a,now) {
       check(a.to!==id);
     }
     if(a.kind==='email') {
-      check(channels(org,id).includes(a.channel) && /^[^\s<>,;@]+@[^\s<>,;@]+$/.test(a.to));
+      check(channels(org,id).includes(a.channel) && /^(Outlook|Gmail):/.test(a.channel) &&
+        typeof a.to==='string' && /^[a-z0-9._%+'-]+@[a-z0-9.-]+$/i.test(a.to));
       text(a.body,18000);
       text(a.subject,240);
     } else text(a.text,2200);

@@ -378,6 +378,8 @@ const runner = PROJECT_REPO ? createRunner({
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
+    ...(name==='hermes' && instance && homeReady && !CONFIG.bootstrapStandby && !previouslyPaired &&
+      !CONFIG.director && !directorPeers.length && existsSync(path.join(DATA,'company.local.json')) && {HERMES_COMPANY:'1'}),
     ...(name==='agora' && instance && homeReady && !CONFIG.bootstrapStandby && !previouslyPaired &&
       !CONFIG.director && !directorPeers.length && existsSync(path.join(DATA,'company.local.json')) && {
         AGORA_COMPANY:path.join(DATA,'company.local.json'), AGORA_ECHO:echoCache, AGORA_HOME:HOME_DIR
