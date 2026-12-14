@@ -6,6 +6,14 @@ I want to tell Atlas something once and have it matter wherever it is useful. If
 
 Hestia is my main way to steer Atlas. The more work I can do there, the more opportunities Atlas has to [learn from my decisions](architecture/interactions.md#what-atlas-learns-in-hestia). It can build a better picture of my work and improve how it helps me. I should see the benefit the next time a similar situation arises.
 
+### Design from Hestia outward
+
+Atlas began with the idea that I could work in one place. Names like Athena and Hermes help us think about [what each part does](architecture/interactions.md#how-an-app-gets-work-done). Calling something an app creates no obligation to give it a separate interface or service.
+
+When designing a capability, first imagine Hestia is the only app I open and [Echo](architecture/data-layout.md#echo) is how I see all the information available to me. What would I still need a separate view for? A project tree might reveal a missing next action at a glance. An inspector might explain why an update failed. Either view could open inside Hestia.
+
+Keep that single-app design open for future discussion. Today Echo is a generated snapshot. The apps still own their live records and validate changes.
+
 ### Autonomy has to be earned
 
 If I have to remember what might have gone wrong and check it all myself, automation has given me more work. Start cautiously where the rules are unclear. Seeing Hestia consistently propose what I would have done builds confidence. It can suggest relaxing a rule. I decide, and my approval applies only to the precise action and context it described.
