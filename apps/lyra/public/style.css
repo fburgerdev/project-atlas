@@ -228,3 +228,8 @@ body.vol-rail .screen { padding-left:30px; }
 .sheet .cover div { will-change:transform; }
 #devices .panel, #queue .panel { touch-action:pan-y; overscroll-behavior:contain; }
 #devices .panel::before, #queue .panel::before { content:""; display:block; width:36px; height:4px; border-radius:2px; background:var(--line); margin:-8px auto 10px; }
+
+#sync-state { position:fixed; z-index:55; top:calc(var(--safe-t) + 52px); right:14px; max-width:85vw; border-radius:15px; padding:5px 11px; background:var(--raised); color:var(--yellow); font-size:.78rem; box-shadow:0 2px 8px #0005; }
+#sync-state[data-phase="done"] { color:var(--teal); pointer-events:none; }
+#sync-state[data-phase="error"] { color:var(--coral); }
+#sync-state:disabled { pointer-events:none; opacity:1; }

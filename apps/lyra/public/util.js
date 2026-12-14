@@ -40,13 +40,25 @@ export const store = {
 // kept on the Pi so phone and laptop agree, and on the phone so it is there at once.
 let prefsCache = store.get('echo.prefs', {});
 export const prefs = () => prefsCache;
+let prefRevision = 0, savingPrefs = Promise.resolve();
 export async function loadPrefs() {
-  try { prefsCache = await api('/api/prefs'); store.set('echo.prefs', prefsCache); } catch { /* keep the stored ones */ }
+  const revision = prefRevision;
+  try {
+    const latest = await api('/api/prefs');
+    if (revision === prefRevision) { prefsCache = latest; store.set('echo.prefs',prefsCache); }
+  } catch { /* keep the stored ones */ }
   return prefsCache;
 }
 export async function savePrefs(patch) {
   prefsCache = { ...prefsCache, ...patch };
   store.set('echo.prefs', prefsCache);
-  try { prefsCache = await api('/api/prefs', patch); store.set('echo.prefs', prefsCache); } catch (e) { toast(e.message); }
+  const revision = ++prefRevision;
+  savingPrefs = savingPrefs.then(async () => {
+    try {
+      const latest = await api('/api/prefs',patch);
+      if (revision === prefRevision) { prefsCache = latest; store.set('echo.prefs',prefsCache); }
+    } catch (e) { toast(e.message); }
+  });
+  await savingPrefs;
   return prefsCache;
 }

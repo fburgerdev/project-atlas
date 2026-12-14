@@ -15,6 +15,7 @@ import { runDaily, isRunning, spotifyFor, localDate } from './daily.js';
 import { refillDeck, deck, swipe, undo } from './swipe.js';
 import * as hs from './hoerspiele.js';
 import * as lib from './library.js';
+import { synchronizer } from './sync.js';
 import * as queue from './queue.js';
 import * as claude from './claude.js';
 import * as spotify from './spotify.js';
@@ -41,6 +42,9 @@ lib.migrate(db);
 queue.migrate(db);
 let queueLoop = null;
 const spApi = (method, p, body) => spotify.api(db, method, p, body);
+const sync = synchronizer({ db, host:hostOutput, jobs, prepare:() => prepareOutput(audioEnv),
+  api:(method, path, body) => spotify.api(db, method, path, body, { tries:1, timeout:12000 }),
+  kick:() => queueLoop?.kick() });
 function syncHoerspiele() {
   if (!spotify.connected(db) || hs.isSyncing()) return;
   jobs.run(() => hs.sync(db, spApi, log)).catch(e => log(`hoerspiele sync: ${e.message}`));
@@ -130,6 +134,7 @@ function status() {
     },
     claude: { provider: claude.provider(), enabled: claude.enabled(), everyDays: claude.EVERY_DAYS },
     playbackHost: hostOutput,
+    playerSync: true,
   };
 }
 
@@ -227,6 +232,12 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  if (p === '/api/player/sync' && m === 'GET') return send(res, 200, sync.status(url.searchParams.get('client')));
+  if (p === '/api/player/sync' && m === 'POST') {
+    try { return send(res, 200, sync.accept(await readJson(req))); }
+    catch (e) { return send(res, e.code ? 503 : 400, {error:e.message}); }
+  }
+
   // Lyra's queue. Adding wakes the hand-over loop.
   if (p === '/api/queue' && m === 'GET') return send(res, 200, { items: queue.list(db) });
   if (p === '/api/queue' && m === 'POST') {
@@ -271,7 +282,7 @@ async function handle(req, res) {
     if (age > 60e3) refreshLibrary();
     return send(res, 202, { refreshing: true });
   }
-  // Hörspiele. The page talks to Spotify's player directly with a short-lived token.
+  // Hörspiele. The browser SDK and live state reads use a short-lived token.
   if (p === '/api/spotify/token' && m === 'GET') {
     if (!spotify.connected(db)) return send(res, 409, { error: 'Spotify is not connected' });
     const t = await spotify.accessToken(db);

@@ -39,6 +39,7 @@ export function loginUrl(db, publicUrl) {
 
 async function tokenRequest(params) {
   const res = await fetch(`${ACCOUNTS}/api/token`, {
+    signal: AbortSignal.timeout(15000),
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params),
@@ -80,9 +81,10 @@ export async function accessToken(db) {
   return getKv(db, 'spotify_tokens').access;
 }
 
-export async function api(db, method, path, body, { tries = 3 } = {}) {
+export async function api(db, method, path, body, { tries = 3, timeout } = {}) {
   const res = await fetch(path.startsWith('http') ? path : API + path, {
     method,
+    signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     headers: { authorization: `Bearer ${await accessToken(db)}`, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -95,6 +97,7 @@ export async function api(db, method, path, body, { tries = 3 } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(`Spotify ${res.status} on ${method} ${path.replace(API, '')}: ${data.error?.message || ''}`);
+    if (res.status === 429) err.retryAfter = (Number(res.headers.get('retry-after')) || 5) * 1000;
     err.status = res.status;
     throw err;
   }

@@ -25,11 +25,10 @@ do with them.
   swipe back (and a right swipe's save out of Liked Songs). The 30-second Deezer preview is
   fetched through the Pi (`/api/preview/:id`), and the page starts it at its loudest
   10 seconds (RMS over the decoded audio), so you land on the chorus rather than the intro.
-- **Hörspiele** (`server/hoerspiele.js`, `public/hoerspiele.js`): Sherlock Holmes, Die Originale
+- **Hörspiele** (`server/hoerspiele.js`, `public/listen.js`): Sherlock Holmes, Die Originale
   and Die neuen Fälle, as a library on the Pi (found by album search, weekly; one entry per
-  case). Played through Spotify without its app: the page sends play, pause, skip, ±15 s,
-  seek, volume and the choice of speaker straight to Spotify's player API (token from the
-  Pi), and can be a speaker itself ("Music AI", Web Playback SDK; not on iPhones). Where
+  case). Playback uses the same local controls and Hub worker as music.
+  The Web Playback SDK can also play audio in the browser. Where
   you are in each case is saved: by the page, and by the Pi every 30 s while it plays.
 - **Library cache** (`server/library.js`): Liked Songs, Discovery and your own playlists with
   their tracks, plus every Sherlock case's parts, stored on the Pi and on the phone. The page
@@ -50,9 +49,17 @@ do with them.
   make a new one now), Listen, Settings (Spotify login, mood line for Claude, more
   artists, last runs).
 
-## Playback on the host
+## Local-first playback
 
-Music, Hörspiele and the player sheet share the [output selector](public/player.js). The server advertises `playbackHost` in `GET /api/status` using its OS hostname as identity. A browser keeps either `local` or `host`. It refreshes the host when visible, when reopened and before resolving a remote play. An explicit host play checks for one available Connect receiver with the configured name, then calls `POST /api/host/speaker` with the expected host ID and receiver name before sending a Spotify command. A host change only updates the selector. Queue and listening progress stay with Lyra.
+Music, Hörspiele and the player sheet share the [player](public/player.js). The phone opens cached lists and tracks from IndexedDB and keeps a small list index in local storage. After the initial sync, navigation and track selection work while the library refreshes. The cache holds metadata. Streaming still requires Spotify.
+
+- **Saved here** means the phone has stored a change in its [outbox](public/sync.js). The page sends unsent changes on reconnect, on reopening and when the page becomes hidden. A phone that sleeps before delivery may need to reopen Lyra.
+- **Hub accepted** means the [HTTP handler](server/index.js) has committed the changes and their receipt together in SQLite. The user can close Lyra while the [worker](server/sync.js) applies playback on the Hub. Browser audio still needs a running browser.
+- **Applied** means Spotify has reported the requested playback state, a library write succeeded, or the Hub stored a queue edit. The Hub hands queued tracks to Spotify near the end of the current track. A failed operation shows a retry button.
+
+POST /api/player/sync accepts numbered edits, including the unsent prefix, and GET /api/player/sync returns progress. Repeated deliveries are safe. The worker merges the latest track, output, playback, volume, seek and shuffle values and guards against stale responses. It verifies the advertised host and the unique Connect receiver before preparing the speaker. It observes Spotify rate limits, retries transient failures with backoff and resumes after restart. A relative skip with an uncertain result is checked before any further skip. Playback work expires after ten minutes to avoid starting music unexpectedly much later. A rejected request or repeated errors can require a new selection or retry.
+
+Run `npm test` from apps/lyra. The [sync tests](test/sync.test.mjs) use a fake Spotify account and scheduler. On a device, select several songs, switch to Hub and move the volume. Lock the phone once Hub accepted appears. Verify the last song and volume on Spotify Connect, then reopen Lyra to check the controls.
 
 ### Android phone playback
 

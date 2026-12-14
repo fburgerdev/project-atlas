@@ -1,7 +1,7 @@
 // Music and Hörspiele & Podcasts: two tabs drawn from the library stored on this phone (and
 // on the Pi), so they show at once; updates from the Pi are merged in when they come.
 // On a song: swipe right adds it to the queue, swipe left plays it next.
-import { $, esc, mmss, icon, api, toast, store, getStatus, prefs, savePrefs, loadPrefs, logo } from './util.js';
+import { $, esc, mmss, icon, api, toast, store, prefs, savePrefs, loadPrefs, logo } from './util.js';
 import * as player from './player.js';
 
 let lib = store.get('echo.lib');      // { version, lists, tracks, hs: { series, albums, parts } }
@@ -12,12 +12,52 @@ const RAIN_URI = 'spotify:playlist:37i9dQZF1DX8ymr6UES7vc';
 const screen = tab => $(tab === 'music' ? 'screen-music' : 'screen-audio');
 
 /* ---------- the library ---------- */
+// The previous localStorage fallback discarded every track while keeping
+// the version, so even the next refresh could return "same" forever.
+let cacheDb;
+function openCache() {
+  return cacheDb ||= new Promise((resolve,reject) => {
+    const req = indexedDB.open('lyra-library',1);
+    req.onupgradeneeded = () => req.result.createObjectStore('library');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function cacheLibrary(value) {
+  try {
+    const db = await openCache();
+    const tx = db.transaction('library','readwrite');
+    tx.objectStore('library').put(value,'current');
+    tx.oncomplete = () => {
+      if (lib === value) store.set('echo.lib',{lists:value.lists, tracks:{}, hs:{series:value.hs?.series}});
+    };
+    tx.onabort = () => store.set('echo.lib',value);
+  } catch { store.set('echo.lib',value); }
+}
+async function restoreLibrary() {
+  try {
+    const db = await openCache();
+    const req = db.transaction('library').objectStore('library').get('current');
+    const saved = await new Promise((resolve,reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (!saved || lib?.version) return;
+    lib = saved;
+    render('music'); render('audio');
+  } catch { /* localStorage fallback */ }
+}
+if (lib?.lists?.length && !Object.keys(lib.tracks || {}).length) lib.version = null;
+let libraryRequest = 0;
 async function syncLib() {
+  const request = ++libraryRequest;
   try {
     const r = await api(`/api/lib?v=${encodeURIComponent(lib?.version || '')}`);
+    if (request !== libraryRequest) return;
+    if (player.hasPendingLikes()) { setTimeout(syncLib,4000); return; }
     if (!r.same) {
       lib = r;
-      if (!store.set('echo.lib', lib)) store.set('echo.lib', { ...lib, tracks: {} });
+      cacheLibrary(lib);
       render('music'); render('audio');
     }
     if (r.refreshing) setTimeout(syncLib, 8000);
@@ -56,7 +96,7 @@ player.setLikedSource(uri => {
     if (!on && i >= 0) t.splice(i, 1);
     likedFrom = null;
     if (l) l.total = Math.max(0, l.total + (on ? 1 : -1));
-    store.set('echo.lib', lib);
+    cacheLibrary(lib);
     for (const tab of ['music', 'audio']) { const v = stacks[tab].at(-1); if (v.type === 'home' || v.id === 'liked') render(tab); }
   }
   setTimeout(syncLib, 1500);
@@ -238,16 +278,15 @@ function caseView(v) {
 function playList(v, i = 0, shuffle = false) {
   const l = listMeta(v.id);
   const t = tracksOf(v.id) || [];
+  if (!t.length && (l.kind === 'liked' || l.kind === 'show')) return toast('Waiting for tracks from the Hub.');
   const start = shuffle && t.length ? Math.floor(Math.random() * t.length) : i;
   const s = t[start] || [];
-  const meta = { title: s[1] || l.name, sub: l.kind === 'show' ? l.name : s[2] || '', image: s[4], ms: s[5], context: l.name, spoken: l.kind === 'show' };
+  const meta = { uri:s[0], title: s[1] || l.name, sub: l.kind === 'show' ? l.name : s[2] || '', image: s[4], ms: s[5], context: l.name, spoken: l.kind === 'show' };
   if (l.kind === 'show') return player.play({ context_uri: `spotify:show:${l.id.slice(5)}`, offset: { uri: s[0] } }, meta, { shuffle: false, fallback: { uris: [s[0]] } });
   if (l.kind === 'liked') {
     const fallback = { uris: t.slice(start, start + 300).map(x => x[0]) };
-    return getStatus().then(st => {
-      const id = st?.spotify?.user?.id;
-      return player.play(id ? { context_uri: `spotify:user:${id}:collection`, offset: { position: start } } : fallback, meta, { shuffle, fallback });
-    });
+    const id = store.get('lyra.user');
+    return player.play(id ? { context_uri: `spotify:user:${id}:collection`, offset: { position: start } } : fallback, meta, { shuffle, fallback });
   }
   return player.play({ context_uri: `spotify:playlist:${l.id}`, offset: { position: start } }, meta, { shuffle });
 }
@@ -284,12 +323,12 @@ player.onState(s => {
   const a = albumById(it.album.id);
   a.progress = { trackUri: it.uri, n: it.track_number, positionMs: player.livePos(), done: false, at: Date.now() };
   api('/api/hs/progress', { albumId: it.album.id, trackUri: it.uri, positionMs: player.livePos() }).catch(() => {});
-  store.set('echo.lib', lib);
+  cacheLibrary(lib);
 });
 
 function markNow() {
   const state = player.current();
-  const uri = state?.item?.uri;
+  const uri = player.selectedUri() || state?.item?.uri;
   document.querySelector('[data-act="rain"]')?.classList.toggle('now', state?.context?.uri === RAIN_URI);
   for (const el of document.querySelectorAll('[data-uri]')) el.classList.toggle('now', el.dataset.uri === uri);
 }
@@ -301,7 +340,7 @@ async function clearProgress(id) {
   try {
     await api(`/api/hs/progress/${encodeURIComponent(id)}`, undefined, 'DELETE');
     a.progress = null;
-    store.set('echo.lib', lib);
+    cacheLibrary(lib);
     render('audio');
     toast('Progress cleared');
   } catch (e) { toast(e.message); }
@@ -352,13 +391,13 @@ function bind(tab) {
     if (b.dataset.act === 'back') { history.back(); return; }
     if (b.dataset.act === 'edit') { editing = !editing; render(tab); return; }
     if (b.dataset.slide) { setSlide(b.dataset.slide); return; }
-    if (b.dataset.eye) { const h = new Set(prefs().hidden || []); h.has(b.dataset.eye) ? h.delete(b.dataset.eye) : h.add(b.dataset.eye); await savePrefs({ hidden: [...h] }); render(tab); return; }
+    if (b.dataset.eye) { const h = new Set(prefs().hidden || []); h.has(b.dataset.eye) ? h.delete(b.dataset.eye) : h.add(b.dataset.eye); void savePrefs({ hidden: [...h] }); render(tab); return; }
     if (b.dataset.up || b.dataset.down) {
       const ids = orderedMusicLists().map(l => l.id);
       const id = b.dataset.up || b.dataset.down, i = ids.indexOf(id), j = b.dataset.up ? i - 1 : i + 1;
       if (j < 0 || j >= ids.length) return;
       [ids[i], ids[j]] = [ids[j], ids[i]];
-      await savePrefs({ order: ids }); render(tab); return;
+      void savePrefs({ order: ids }); render(tab); return;
     }
     if (b.dataset.act === 'rain') {
       return player.play({ context_uri: RAIN_URI }, { title: 'Regengeräusche', sub: 'Spotify Playlist', context: 'Regengeräusche' });
@@ -392,7 +431,9 @@ export async function init() {
   render('music'); render('audio');
   bind('music'); bind('audio');
   loadPrefs().then(() => { render('music'); render('audio'); });
-  const r = await player.init();
+  const started = player.init();
+  restoreLibrary().then(syncLib);
+  const r = await started;
   needsLogin = r?.needsLogin;
   player.setContextOpener(uri => {
     const [, kind, cid] = uri.split(':');
@@ -408,7 +449,6 @@ export async function init() {
     else if (uri.endsWith(':collection')) { window.echoShowTab?.('music'); push('music', { type: 'list', id: 'liked' }); }
   });
   render('music'); render('audio');
-  syncLib();
   api('/api/lib/refresh', {}).catch(() => {});
   setTimeout(syncLib, 4000);
   return r;

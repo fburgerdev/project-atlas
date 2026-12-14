@@ -9,7 +9,7 @@ import { migrate as hoerspiele } from './hoerspiele.js';
 import { migrate as queue } from './queue.js';
 
 const secretKeys = ['spotify_tokens', 'spotify_pkce'];
-const portableKeys = new Set(('claude_last_run hs_synced_at last_playlist last_playlist_on lib_refreshed_at mood paused plays_hour prefs spotify_client_id spotify_playlist_id spotify_playlist_url spotify_user swipes_since_claude').split(' '));
+const portableKeys = new Set(('player_sync claude_last_run hs_synced_at last_playlist last_playlist_on lib_refreshed_at mood paused plays_hour prefs spotify_client_id spotify_playlist_id spotify_playlist_url spotify_user swipes_since_claude').split(' '));
 const fileName = 'music.db';
 const privateFile = 'spotify.local.json';
 const migrated = '.lyra-migrated';

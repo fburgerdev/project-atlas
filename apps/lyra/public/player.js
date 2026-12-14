@@ -1,9 +1,8 @@
-// The player: everything that talks to Spotify's player. The page sends commands straight
-// to Spotify (with a short-lived token from the Pi) and can be a speaker itself ("This
-// device", Spotify's Web Playback SDK). A tap shows what is starting at once; the command
-// goes out as soon as the token and a speaker are ready.
+// Local UI and Web Playback SDK. The Hub reconciles durable changes with Spotify.
+// Older app shells can still use the direct Spotify controls during an update.
 import { $, esc, mmss, icon, toast, store, getStatus, api, prefs } from './util.js';
 
+import { outbox } from './sync.js';
 import { androidPhone, phones, matchPhone, preferredOutput, resolveHost, switchOutput } from './output.js';
 
 const PLAYBACK_SCOPES = ['user-modify-playback-state', 'user-read-playback-state', 'streaming'];
@@ -14,16 +13,87 @@ let pending = null;                 // what was tapped, shown until Spotify conf
 let pollTimer = null, tickTimer = null;
 let ready = false;
 const listeners = [];
-let host = null, switching = false;
+let host = store.get('lyra.host'), switching = false;
+let sync = null, badgeTimer, pollNumber = 0;
+const draft = () => sync?.data.view || {};
+const changing = () => Boolean(draft().playback);
+function route(role) {
+  return role === 'host' ? {role,host:host?.id,receiver:host?.receiver}
+    : {role,android:androidPhone(),phone:phone?.id,browser:localId};
+}
+function submit(op, view = {}) {
+  pollNumber++;
+  sync.add(op, {playback:true,...view});
+  if (op.body) {
+    for (const row of document.querySelectorAll('[data-uri]')) row.classList.toggle('now',row.dataset.uri === op.uri);
+  }
+}
+function syncChanged(data, result) {
+  const badge = $('sync-state');
+  if (data.view.song) pending = data.view.song;
+  clearTimeout(badgeTimer);
+  badge.classList.remove('hidden');
+  badge.dataset.phase = data.error ? 'error' : data.waiting ? 'waiting' : 'done';
+  badge.disabled = !data.error;
+  badge.textContent = data.error ? data.error + ' · Retry' : !data.waiting ? '✓ Applied'
+    : data.ops.length ? data.volatile ? 'Sending · keep open' : 'Saved here · sending…'
+    : data.offline ? 'Hub accepted · checking…' : 'Hub accepted · applying…';
+  if (!data.waiting) badgeTimer = setTimeout(() => badge.classList.add('hidden'),1800);
+  if (result) {
+    if (result.phone && androidPhone() && !phone) rememberPhone(result.phone);
+    if (result.items && JSON.stringify(result.items) !== JSON.stringify(queueItems)) {
+      queueItems = result.items;
+      store.set('lyra.queue',queueItems);
+      drawQueue();
+    }
+    if (!data.waiting) {
+      pending = null;
+      if (result.snapshot && result.rev !== lastSnapshot && result.playbackRev === result.rev) {
+        now = result.snapshot;
+        nowAt = Date.now();
+        lastSnapshot = result.rev;
+      }
+      pollNumber++;
+      setTimeout(poll, 300);
+    }
+  }
+  render();
+}
+let lastSnapshot = -1;
+function startSync() {
+  if (sync || !$('sync-state')) return;
+  sync = outbox(store, syncChanged);
+  const data = sync.data;
+  $('sync-state').onclick = () => {
+    if (!data.error) return;
+    data.error = null;
+    if (data.ops.length) {
+      if (host) for (const op of data.ops) if (op.role === 'host') Object.assign(op,route('host'));
+      sync.wake();
+    }
+    else sync.add({role:'active',retry:true});
+  };
+  if (data.waiting) {
+    pending = data.view.song || null;
+    syncChanged(data);
+    sync.wake();
+  }
+  window.addEventListener('online', sync.wake);
+  window.addEventListener('pagehide', sync.wake);
+  document.addEventListener('visibilitychange',sync.wake);
+}
 async function refreshHost() {
   const status = await getStatus(true);
   host = status.playbackHost;
+  if (host) store.set('lyra.host',host);
   renderDevice();
   return host;
 }
 
 export const onState = fn => listeners.push(fn);
 export const current = () => now;
+export const selectedUri = () => pending?.uri;
+export const hasPendingLikes = () => draft().likes;
 export const isReady = () => ready;
 
 /* ---------- token and API ---------- */
@@ -55,7 +125,9 @@ function loadSdk() {
   if (sdk || window.onSpotifyWebPlaybackSDKReady) return;
   window.onSpotifyWebPlaybackSDKReady = () => {
     sdk = new window.Spotify.Player({ name: 'Lyra', getOAuthToken: cb => getToken().then(cb).catch(() => {}), volume: 0.8 });
-    sdk.addListener('ready', ({ device_id }) => { localId = device_id; sdkWaiters.splice(0).forEach(f => f()); renderDevice(); });
+    sdk.addListener('ready', ({ device_id }) => { localId = device_id;
+      if (sync && draft().role === 'local') submit(route('local'));
+      sdkWaiters.splice(0).forEach(f => f()); renderDevice(); });
     sdk.addListener('not_ready', ({ device_id }) => {
       // Spotify dropped this phone's player (sleep, network change). Reconnect it, and if it
       // was playing, carry on where it was.
@@ -105,7 +177,7 @@ async function ensureLocal(force = false) {
 function heal() {
   if (healing || Date.now() - lastHeal < 15000) return;
   const lost = playingId;
-  const canResume = () => recentlyLocal() && playingId === lost && !pending && !switching && out() === 'local';
+  const canResume = () => !changing() && recentlyLocal() && playingId === lost && !pending && !switching && out() === 'local';
   healing = (async () => {
     try {
       if (localId === lost) {
@@ -180,6 +252,7 @@ async function withPhoneFallback(id, command) {
 }
 
 function selectedOutput() {
+  if (draft().role) return draft().role;
   if (onPhone(now?.device?.id)) return 'local';
   if (host && now?.device?.name === host.receiver) return 'host';
   if (now?.device) return 'other';
@@ -189,6 +262,13 @@ function selectedOutput() {
 export async function toggleOut() {
   if (switching) return;
   activate();
+  if (sync) {
+    const role = selectedOutput() === 'host' ? 'local' : 'host';
+    store.set('echo.out',role);
+    playingId = null;
+    submit(route(role), {role, volume:null});
+    return;
+  }
   switching = true;
   try {
     const role = selectedOutput() === 'host' ? 'local' : 'host';
@@ -222,6 +302,11 @@ async function toggleLike() {
   likedNow.set(it.uri, on);
   render();
   const meta = { name: it.name, artists: (it.artists || []).map(a => a.name).join(', '), album: it.album?.name, image: it.album?.images?.at(-1)?.url, ms: it.duration_ms };
+  if (sync) {
+    sync.add({like:it.uri,liked:on,meta},{likes:true});
+    onLikedChange(it.uri,on,meta);
+    return;
+  }
   try {
     await api('/api/like', { uri: it.uri, liked: on, meta });
     toast(on ? 'Added to Liked Songs' : 'Removed from Liked Songs');
@@ -230,13 +315,29 @@ async function toggleLike() {
 }
 
 /* ---------- Lyra's queue (kept on the Pi) ---------- */
-let queueItems = [];
+let queueItems = store.get('lyra.queue', []);
 export async function loadQueue() {
-  try { queueItems = (await api('/api/queue')).items; } catch { /* keep the last list */ }
+  const seq = sync?.data.seq;
+  try {
+    const items = (await api('/api/queue')).items;
+    if (seq === sync?.data.seq && !sync?.data.ops.some(op => op.queue)) {
+      queueItems = items;
+      store.set('lyra.queue',items);
+    }
+  } catch { /* keep the last list */ }
   drawQueue();
   return queueItems;
 }
 export async function enqueue(item, first = false) {
+  if (sync) {
+    const queued = {...item,id:-(sync.data.seq+1)};
+    if (first) queueItems.unshift(queued); else queueItems.push(queued);
+    store.set('lyra.queue',queueItems);
+    drawQueue();
+    sync.add({queue:'add',item,first});
+    toast(first ? 'Plays next' : 'Added to queue');
+    return;
+  }
   try {
     queueItems = (await api('/api/queue', { ...item, first })).items;
     toast(first ? `Plays next: ${item.name}` : `Added to queue: ${item.name}`);
@@ -263,6 +364,14 @@ async function openQueue() { $('queue').classList.remove('hidden'); drawQueue();
 export async function play(body, meta = {}, { shuffle = false, fallback = null } = {}) {
   activate();
   pending = { ...meta, at: Date.now() };
+  if (sync) {
+    const role = out();
+    userPaused = false;
+    playingId = null;
+    submit({...route(role),body,uri:meta.uri || body.offset?.uri || body.uris?.[0],shuffle,fallback},
+      {song:pending,role,playing:true,shuffle,seek:null});
+    return;
+  }
   render();
   openMini();
   try {
@@ -305,7 +414,26 @@ export function livePos() {
 export async function control(action) {
   activate();
   try {
-    const pos = livePos();
+    const pos = draft().seek ?? pending?.positionMs ?? (pending ? 0 : livePos());
+    if (sync && (action === 'next' || action === 'prev')) {
+      if (action === 'prev' && pos > 5000) return seek(0);
+      submit({role:'active',skip:action === 'next' ? 'next' : 'previous'});
+      return;
+    }
+    if (sync && ['toggle','pause','play','shuffle','fwd','back'].includes(action)) {
+      if (action === 'shuffle') {
+        const shuffle = !(draft().shuffle ?? now?.shuffle_state);
+        submit({role:'active',shuffle},{shuffle});
+      } else if (action === 'back' || action === 'fwd') {
+        seek(Math.max(0,Math.round(pos+(action === 'back' ? -15000 : 15000))));
+      } else {
+        const playing = action === 'toggle' ? !(draft().playing ?? now?.is_playing) : action === 'play';
+        userPaused = !playing;
+        const role = selectedOutput();
+        submit({...(role === 'other' ? {role:'active'} : route(role)),playing},{playing});
+      }
+      return;
+    }
     if (action === 'play' || action === 'pause') action = (action === 'play') === Boolean(now?.is_playing) ? 'none' : 'toggle';
     if (action === 'toggle') {
       if (now?.is_playing) { userPaused = true; now.is_playing = false; render(); await sp('PUT', '/me/player/pause'); }
@@ -339,13 +467,16 @@ export async function control(action) {
 }
 
 export async function pauseIfLocal() {
+  if (sync && selectedOutput() === 'local' && (draft().playing ?? now?.is_playing)) return control('pause');
   if (now?.is_playing && onPhone(now.device?.id)) { userPaused = true; try { await sp('PUT', '/me/player/pause'); } catch { /* ignore */ } }
 }
 
 export async function poll() {
-  if (!ready) return;
+  if (!ready || changing()) return;
+  const number = ++pollNumber;
   try {
     const s = await sp('GET', '/me/player?additional_types=episode');
+    if (number !== pollNumber || changing()) return;
     now = s; nowAt = Date.now();
     if (s?.device && localId && s.device.id === localId && s.is_playing) {
       playingId = localId;
@@ -384,17 +515,19 @@ function openMini() { $('mini').classList.remove('hidden'); document.querySelect
 
 export function render() {
   const v = shown();
+  if (v && draft().playing != null) v.playing = draft().playing;
+  if (v && draft().seek != null) v.pos = draft().seek;
   if (!v) { renderDevice(); $('mini').classList.add('hidden'); document.querySelectorAll('.screen').forEach(s => s.classList.remove('with-mini')); vol.draw(); return; }
   openMini();
   const mini = $('mini');
   mini.querySelector('.art').style.backgroundImage = v.image ? `url("${v.image}")` : '';
   mini.querySelector('.t1').textContent = v.title || '';
-  mini.querySelector('.t2').textContent = v.starting ? 'Starting…' : (v.sub || '');
+  mini.querySelector('.t2').textContent = v.starting ? (sync ? v.sub || 'Applying…' : 'Starting…') : (v.sub || '');
   mini.querySelector('.pp').innerHTML = icon(v.playing ? 'pause' : 'play', true);
   mini.querySelector('.line i').style.width = `${v.ms ? Math.min(100, (v.pos / v.ms) * 100) : 0}%`;
   $('sheet-cover').style.backgroundImage = v.image ? `url("${v.image}")` : '';
   $('sheet-t1').textContent = v.title || '';
-  $('sheet-t2').textContent = v.starting ? 'Starting…' : (v.sub || '');
+  $('sheet-t2').textContent = v.starting ? (sync ? v.sub || 'Applying…' : 'Starting…') : (v.sub || '');
   $('sheet-play').innerHTML = icon(v.playing ? 'pause' : 'play', true);
   wave.set(v.ms ? v.pos / v.ms : 0, v.playing && !isSpoken());
   $('sheet-pos').textContent = mmss(v.pos);
@@ -403,7 +536,7 @@ export function render() {
   $('sheet-back').classList.toggle('hidden', !spoken);
   $('sheet-fwd').classList.toggle('hidden', !spoken);
   $('sheet-shuffle').classList.toggle('hidden', !prefs().shuffleButton);
-  $('sheet-shuffle').classList.toggle('on', Boolean(now?.shuffle_state));
+  $('sheet-shuffle').classList.toggle('on', Boolean(draft().shuffle ?? now?.shuffle_state));
   $('sheet-shuffle').style.color = now?.shuffle_state ? 'var(--teal)' : '';
   vol.draw();
   const likeable = canLike(), liked = likeable && isLiked(now.item.uri);
@@ -496,12 +629,20 @@ const vol = (() => {
   const TOL = 3, MAX = 4, WAIT = 2500;
   let target = null, state = 'idle', attempts = 0, sentAt = 0, devId = null, timer = 0, failTimer = 0;
   let railDrag = null, rangeDrag = false;
-  const remoteVol = () => Boolean(now?.device && !onPhone(now.device.id) && now.device.supports_volume !== false);
-  const value = () => target ?? now?.device?.volume_percent ?? 60;
+  const remoteVol = () => draft().role ? draft().role === 'host' : Boolean(now?.device && !onPhone(now.device.id) && now.device.supports_volume !== false);
+  const value = () => draft().volume ?? target ?? (draft().role === 'host' && now?.device?.name !== host?.receiver
+    ? store.get('lyra.volume',60) : now?.device?.volume_percent ?? 60);
 
   function set(v) {
     if (!remoteVol()) return;
     v = Math.max(0, Math.min(100, Math.round(v)));
+    if (sync && selectedOutput() === 'host') {
+      if (draft().volume !== v) {
+        store.set('lyra.volume',v);
+        submit({...route('host'),volume:v},{role:'host',volume:v});
+      }
+      return;
+    }
     if (target === v && state !== 'failed') return;
     target = v; devId = now.device.id; attempts = 0; state = 'sending';
     clearTimeout(timer); clearTimeout(failTimer);
@@ -540,7 +681,7 @@ const vol = (() => {
 
   function draw() {
     const on = remoteVol();
-    const v = value(), busy = target != null && state !== 'failed';
+    const v = value(), busy = draft().volume != null || (target != null && state !== 'failed');
     const range = $('sheet-vol'), pct = $('sheet-volpct');
     range.classList.toggle('hidden', !on);
     pct.classList.toggle('hidden', !on);
@@ -552,7 +693,7 @@ const vol = (() => {
     pct.classList.toggle('pending', busy);
     // The rail: on every screen but Swipe, whenever the mini player shows.
     const rail = $('vol-rail'), mini = $('mini');
-    const railOn = on && !mini.classList.contains('hidden') && mini.style.display !== 'none';
+    const railOn = on && (draft().role === 'host' || !mini.classList.contains('hidden')) && mini.style.display !== 'none';
     rail.classList.toggle('hidden', !railOn);
     document.body.classList.toggle('vol-rail', railOn);
     if (!railOn) return;
@@ -600,6 +741,7 @@ const vol = (() => {
 export const refreshVolume = () => vol.draw();
 
 async function seek(to) {
+  if (sync) return submit({role:'active',seek:to},{seek:to});
   try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); }
   catch (e) { toast(e.message); }
 }
@@ -659,14 +801,14 @@ const wave = (() => {
         if (!dragging) return;
         dragging = false; seeking = false;
         const to = Math.round(frac * (now?.item?.duration_ms || 0));
-        try { await sp('PUT', `/me/player/seek?position_ms=${to}`); if (now) { now.progress_ms = to; nowAt = Date.now(); } render(); } catch (e) { toast(e.message); }
+        await seek(to);
       };
       c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
     },
   };
 })();
 function localLabel() {
-  if (!androidPhone() || !now?.device) return 'This device';
+  if (draft().role === 'local' || !androidPhone() || !now?.device) return 'This device';
   return native(now.device.id) ? 'Spotify app' : 'Browser';
 }
 function deviceLabel() {
@@ -678,7 +820,7 @@ export function renderDevice() {
   // The button shows where it plays (or will play); a tap moves it to the other one.
   const selected = selectedOutput();
   const remote = selected === 'host';
-  const active = selected === 'other' ? now.device.name : remote ? host?.label : localLabel();
+  const active = selected === 'other' ? now.device.name : remote ? host?.label || 'Hub' : localLabel();
   const label = host?.label || 'Lyra host';
   for (const el of document.querySelectorAll('[data-out]')) {
     el.innerHTML = `${icon(remote ? 'pi' : 'phone', false, 16)}<span>${esc(active || label)}</span>`;
@@ -715,6 +857,16 @@ export async function init() {
   $('queue').addEventListener('click', async e => {
     if (e.target === $('queue')) return $('queue').classList.add('hidden');
     const t = e.target.closest('[data-qtop]'), d = e.target.closest('[data-qdel]'), cl = e.target.closest('[data-qclear]');
+    if (sync && (t || d || cl)) {
+      const id = Number(t?.dataset.qtop || d?.dataset.qdel || 0);
+      const item = queueItems.find(q => q.id === id);
+      queueItems = cl ? [] : queueItems.filter(q => q.id !== id);
+      if (t && item) queueItems.unshift(item);
+      store.set('lyra.queue',queueItems);
+      drawQueue();
+      sync.add({queue:cl?'clear':t?'top':'remove',id});
+      return;
+    }
     try {
       if (t) queueItems = (await api(`/api/queue/${t.dataset.qtop}/top`, {})).items;
       if (d) queueItems = (await api(`/api/queue/${d.dataset.qdel}`, undefined, 'DELETE')).items;
@@ -723,9 +875,19 @@ export async function init() {
     drawQueue();
   });
   vol.bind();
+  if (document.body?.hasAttribute?.('data-player-sync')) startSync();
+  drawQueue();
 
   const s = await getStatus().catch(() => null);
-  host = s?.playbackHost;
+  host = s?.playbackHost || host;
+  if (host) store.set('lyra.host',host);
+  if (s?.spotify?.user?.id) store.set('lyra.user',s.spotify.user.id);
+  if (s?.playerSync) startSync();
+  if (sync && host && sync.data.ops.some(op => op.role === 'host' && !op.host)) {
+    for (const op of sync.data.ops) if (op.role === 'host' && !op.host) Object.assign(op,route('host'));
+    sync.data.error = null;
+    sync.wake();
+  }
   const updateHost = () => refreshHost().catch(() => {});
   setInterval(() => { if (!document.hidden) updateHost(); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) updateHost(); });
