@@ -200,3 +200,23 @@ test('personal reminders stay in Athena and only appear on the assigned calendar
   await act('max',{kind:'complete',text:'Done',id:task,revision:1});
   assert.deepEqual((await call('max','state')).calendar,[]);
 });
+
+test('open views detect access changes and company instructions stay in the shared AGENT.md',async t=>{
+  const {act,call,store}=await fixture(t);
+  const a=await call('anna','state');
+  assert.equal((await call('anna','access')).generation,a.generation);
+  await act('admin',{kind:'policy',change:{kind:'company',instructions:'Start with the decision.'}});
+  assert.equal(store.load('AGENT.md'),'Start with the decision.');
+  assert.equal((await call('admin','state')).organization.instructions,'Start with the decision.');
+  assert.notEqual((await call('anna','access')).generation,a.generation);
+  await act('admin',{kind:'policy',change:{...person('anna',['sales']),active:false}});
+  await assert.rejects(call('anna','access'));
+});
+
+test('the agent finds only authorized paths beyond its initial list',async()=>{
+  const {employeeTools}=await import('../../hestia/company/assistant.mjs');
+  const files=Array.from({length:550},(_,i)=>'Knowledge/Project '+i+'.md');
+  const tools=employeeTools({projection:{files},verify:()=>{}});
+  const result=await tools.call({name:'echo_find',arguments:{query:'project 534'}});
+  assert.deepEqual(JSON.parse(result.content[0].text),['Knowledge/Project 534.md']);
+});

@@ -677,6 +677,7 @@ function ensurePublished(name, peer, legacyActive = false) {
 }
 const peerSetups = new Map();
 function setupPeer(target,options) {
+  if (instance && existsSync(path.join(DATA,'company.local.json'))) throw Error('Company pilot requires a standalone server');
   if (instance && !options) throw Error('Install Atlas from Devices first');
   if (!peerSetups.has(target)) peerSetups.set(target,preparePeer(target,options).finally(() => peerSetups.delete(target)));
   return peerSetups.get(target);
@@ -2311,6 +2312,8 @@ async function handle(req, res) {
 
   if (p === '/api/handovers' && req.method === 'GET') return send(res, 200, await handoverState());
   if (p.startsWith('/api/handovers/')) {
+    if (instance && existsSync(path.join(DATA,'company.local.json')))
+      return send(res,409,{error:'Company pilot requires a standalone server'});
     const relay = p === '/api/handovers/peer/relay';
     if (req.method !== 'POST' || (!relay && !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')))
       return send(res, 405, { error: 'JSON POST required' });

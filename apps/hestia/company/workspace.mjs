@@ -69,6 +69,7 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
   const orgNow=()=>{
     const org=store.load(policy);
     check(org && org.workspace===workspace && org.enabled!==false,'Company access paused',503);
+    org.instructions=store.load('AGENT.md',org.instructions);
     return org;
   };
   const pending=new Map(),busy=new Set();
@@ -109,12 +110,13 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
       authorize(current,identity,id);
       check(fingerprint(current,clock())===generation,'Access changed. Refresh first.',409);
     };
+    if(input.op==='access') return {generation,actor,id};
     if(actor!==id) audit(ctx,'act as',{operation:input.op});
     if(input.op==='state') {
       const projection=await view(api,org,id);
       verify();
       syncInbox(store,id,projection.tasks);
-      return {actor,id,admin,workspace,model:!!model,
+      return {actor,id,admin,workspace,generation,model:!!model,
         ...(admin && {organization:org}),
         people:org.employees.filter(e=>e.active).map(({id,name})=>({id,name})),
         prefs:store.prefs(id),instructions:store.instructions(id),channels:channels(org,id),
@@ -208,6 +210,8 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
       else if(a.kind==='lend') { lend(org,id,a,clock()); org.version++; }
       else {org.grants=org.grants.filter(g=>g.id!==a.id);org.version++;}
       org.audit.push({actor,at:clock(),kind:a.kind,request});
+      if(a.kind==='policy' && a.change.kind==='company') store.save('AGENT.md',org.instructions);
+      delete org.instructions;
       store.save(policy,org);
     } else if(a.kind==='note') {
       const target=store.create(a.to,'Message from '+employee(org,id).name,request);

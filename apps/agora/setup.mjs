@@ -20,6 +20,8 @@ export function setupCompany(dir,source) {
     const org=bootstrap(config.instance,admin);
     for(const action of changes) change(org,action);
     fs.mkdirSync(root,{recursive:true,mode:0o700});
+    store.save('AGENT.md',org.instructions);
+    delete org.instructions;
     store.save('organization.json',org);
   } else check(!admin && changes.length===0 && store.load('organization.json').workspace===config.instance,
     'Existing company policy. Supply only the local server settings.');

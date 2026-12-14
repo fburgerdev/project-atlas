@@ -19,7 +19,8 @@ async function call(op,data={}) {
   return result;
 }
 function clear(){
-  state=null;tid=null;epoch++;
+  state=null;tid=null;decision=null;epoch++;
+  $('workspace').textContent='';$('person').textContent='';
   for(const node of [content,$('views'),$('queue'),$('review')]) node.replaceChildren();
   $('dialog').close();box.value='';chat.hidden=true;
 }
@@ -113,6 +114,12 @@ function render() {
     if(!s.nodes.length)el(content,'small','No visible workflow items yet.');
   }
   if(page==='Knowledge'){
+    const search=field(content,'Filter notes');
+    search.type='search';
+    search.oninput=()=>{
+      for(const row of content.querySelectorAll('details'))
+        row.hidden=!row.querySelector('summary').textContent.toLowerCase().includes(search.value.toLowerCase());
+    };
     if(s.model)button(content,'Update Brain',async()=>{
       const result=await call('brain');status('Reviewed '+result.reviewed+' conversations for personal knowledge.');
     });
@@ -187,6 +194,7 @@ function switchUser(id){clear();as=id;page='Chat';return refresh();}
 $('refresh').onclick=refresh;
 $('new').onclick=()=>{navigate('Chat');box.focus();};
 $('share').onclick=()=>{
+  if(!state)return;
   const to=prompt('Send to employee ID\n'+state.people.map(p=>p.name+' · '+p.id).join('\n'));
   if(!to)return;
   const body=prompt('Only this text will be sent',box.value);
@@ -206,6 +214,18 @@ chat.onsubmit=async e=>{
   }catch(e){status(e.message);}
   finally{submit.disabled=false;}
 };
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+async function revalidate() {
+  const snapshot=state;
+  if(!snapshot)return;
+  try {
+    const next=await call('access');
+    if(snapshot!==state)return;
+    if(next.generation!==snapshot.generation || next.actor!==snapshot.actor || next.id!==snapshot.id) {
+      clear();page='Chat';await refresh();
+    }
+  } catch(e) {if(snapshot===state)clear();status(e.message);}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)revalidate();});
+setInterval(()=>{if(!document.hidden)revalidate();},15000);
 setInterval(()=>{if(!document.hidden && !document.querySelector('dialog[open]') && page==='Chat' && !box.value)refresh();},30000);
 await refresh();
