@@ -106,7 +106,7 @@ devices/<device>/odysseus/
 
 ## Company data
 
-These are **proposed paths** for the [company design](company-workspace.md). Personal installations keep the simple layout above. Preserve stable employee and record IDs across display-name changes, moves and handovers. Folder names below illustrate the structure. They do not specify a migration or a required on-disk schema.
+See the [current pilot storage map](company-pilot.md#storage-and-recovery) for the implemented paths. The following **proposed paths** describe the longer-term [company design](company-workspace.md). Personal installations keep the simple layout above. Preserve stable employee and record IDs across display-name changes, moves and handovers. Folder names below illustrate the structure. They do not specify a migration or a required on-disk schema.
 
 ```text
 apps/

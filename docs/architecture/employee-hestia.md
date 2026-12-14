@@ -1,6 +1,6 @@
 # Hestia for each employee
 
-**Company design, 14 December 2026.** Read alongside [identity and access](company-workspace.md). The current [shared thread store](../../apps/hestia/server/store.js) still needs employee isolation. This page describes the intended experience and identifies the open implementation choices.
+**Company design, 14 December 2026.** Read alongside [identity and access](company-workspace.md). The [private pilot](company-pilot.md) has its own [employee store](../../apps/hestia/company/store.mjs). Keep the [personal thread store](../../apps/hestia/server/store.js) private. This page describes the intended experience and identifies the open implementation choices.
 
 ## The same Hestia on every device
 

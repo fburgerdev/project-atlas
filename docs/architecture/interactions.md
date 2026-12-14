@@ -180,6 +180,8 @@ The [personal workflow](../../apps/athena/workflows/gtd.json) uses the [GTD proj
 
 The [Oater workflow](../../apps/athena/workflows/oater.json) advances the next queued sibling card inside the same case. This uses a rule in the workflow definition. It gives no authority to invent the next step for a GTD project. The shared tree supports both definitions. The current conversation integration and dashboard still select GTD explicitly.
 
+**When a proposed edit fails.** A request to explain what happened belongs in its existing conversation. Athena should never ask someone to reconstruct an unidentified task from a fragment of chat. The [question builder](../../apps/athena/lib/questions.mjs) can name the proposed edit, keep a previous concrete question or record a failed assessment without asking. Old placeholder questions without a subject disappear on the next successful reconciliation. Hestia preserves conversations already in progress. [Regression tests](../../apps/athena/test/project-requests.test.mjs) cover ambiguous reactions and a failed change to an identified wait.
+
 **Verification.** The [clarification test](../../apps/hestia/test/athena-clarification.test.mjs) uses a simulated assessment and Echo delivery with the real Athena question endpoint, Hestia card, answer export and tree transaction. It checks that a tentative idea leaves the tree unchanged and that replaying the answer creates only one Someday item. [Tree tests](../../apps/athena/test/tree.test.mjs) cover project identity, reactivation conditions, revision conflicts and Oater successor isolation. The [project tests](../../apps/athena/test/project-requests.test.mjs) cover the direct path and replay. Live model judgment remains a separate check.
 
 ## Communication through Hestia
@@ -280,7 +282,7 @@ The [handoff tests](../../apps/hestia/test/handoff.test.mjs) show that a quiet s
 
 ## Working together through Agora
 
-**Revised 14 December 2026.** [Agora](../../apps/agora/VISION.md) is optional. In a team workspace everyone works through a personal Hestia inbox. Company records stay with the app responsible for them. Agora keeps the relationships between those records, employees and roles. **The current directory does not enforce this design.** Keep Agora out of routine personal workflows.
+**Revised 14 December 2026.** [Agora](../../apps/agora/VISION.md) is optional. In a team workspace everyone works through a personal Hestia inbox. Company records stay with the app responsible for them. Agora keeps the relationships between those records, employees and roles. The [employee service](../../apps/agora/company.mjs) enforces the [pilot subset](company-pilot.md). The directory alone supplies no employee checks. Keep Agora out of routine personal workflows.
 
 ### What the other apps need from Agora
 
@@ -333,13 +335,15 @@ Follow [role and resource inheritance](company-workspace.md#roles-and-resources)
 
 ### Current code and implementation gaps
 
+The following entries describe the personal installation and local directory. The opt-in [company pilot](company-pilot.md) adds a separate service boundary. [Role checks](../../apps/agora/access.mjs) filter the [employee projection](../../apps/hestia/company/sources.mjs) before it reaches the [assistant](../../apps/hestia/company/assistant.mjs). [Athena assignments](../../apps/athena/lib/delegations.mjs) move between two individual inboxes. [Chronos](../../apps/chronos/lib/employee-calendar.mjs) derives an assignee's calendar. [Mnemo](../../apps/mnemo/lib/company-review.mjs) invalidates an employee summary when its source changes. The employee gateway is the only supported entry to these operations.
+
 - [Agora](../../apps/agora/server.mjs) exposes `GET /api/health` and private `GET /api/directory` and `GET /api/hierarchy`. The latter returns `{nodes}` from the [people index parser](../../apps/hermes/lib/contacts.mjs). The [inspector](../../apps/agora/inspector.mjs) shows contact groups. Employee invitations, roles, status, permissions, assignments and the administration graph still need implementation.
 - [Chronos](../../apps/chronos/lib/sources.mjs) prefers Hermes for participants and falls back to Agora when Hermes is absent from discovery. Its historical `assignments.agora` key can identify multiple contacts. It cannot establish an employee’s identity, authority or task ownership.
 - [Hestia](../../apps/hestia/server/index.js) returns the shared [thread list](../../apps/hestia/server/store.js) from `GET /api/state`. Search, direct thread reads, background jobs and inbox updates all need employee context. The current spin-off copies a thread. Cross-person delegation needs a separate operation. [Thread transcripts](../../apps/hestia/server/threadexport.js) assume a single human author. The [Echo export](../../apps/hestia/server/echo.js) identifies user turns without a workspace employee ID.
-- [Athena’s tree API](../../apps/athena/lib/http.mjs) exposes workflow nodes and revisions. The [tree editor](../../apps/athena/lib/tree.mjs) has no Agora assignment exchange. [Mnemo queries](../../apps/mnemo/server.mjs), [Echo publication](../../apps/atlas/echo-publish.mjs) and [Ktesios file access](../../apps/ktesios/README.md) need a consistent policy for direct and derived content. Existing device or owner checks cannot express employee roles.
-- [Atlas handover](../../apps/atlas/transfer-contracts.mjs) names an Agora data directory. When employee state is introduced, verify that the mode, administrator, rules and assignments survive restart, backup and moving the service to another device.
+- [Athena’s tree API](../../apps/athena/lib/http.mjs) exposes workflow nodes and revisions. The pilot adds a revision-checked delegation endpoint to the Oater tree. [Mnemo queries](../../apps/mnemo/server.mjs), [Echo publication](../../apps/atlas/echo-publish.mjs) and [Ktesios file access](../../apps/ktesios/README.md) need a consistent policy for direct and derived content. Existing device or owner checks cannot express employee roles.
+- [Atlas handover](../../apps/atlas/transfer-contracts.mjs) names an Agora data directory. Before enabling company transfers, verify that the mode, administrator, rules and assignments survive restart, backup and moving the service to another device.
 
-**Evidence today.** See the [company pilot checks](integration-review.md#company-pilot) for the missing end-to-end coverage. [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The team scenarios above are acceptance checks for future implementation.
+**Evidence today.** See the [company pilot checks](integration-review.md#company-pilot) for the missing end-to-end coverage. [Agora tests](../../apps/agora/test/inspector.test.mjs) cover group membership, local reads and redacted traffic. [Chronos tests](../../apps/chronos/test/sources.test.mjs) exercise directory selection and participant matching. The [pilot tests](../../apps/agora/test/company.test.mjs) cover the implemented subset with synthetic employees.
 
 ## Learning from my work
 

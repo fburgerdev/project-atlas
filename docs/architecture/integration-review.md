@@ -30,7 +30,7 @@ Lyra and Dio stay outside this product review. They remain in the manifest inven
 
 ## Company pilot
 
-**Design review, 14 December 2026.** This is a recommended build order with future acceptance tests. The tests above exercise individual parts of the personal workspace. They do not prove the [company architecture](company-workspace.md). Use disposable instances, synthetic employee data and simulated deliveries. Keep live employee access closed until the boundaries below hold together.
+**Pilot review, 14 December 2026.** The [pilot guide](company-pilot.md) describes the available subset and the remaining deployment work. [Company tests](../../apps/agora/test/company.test.mjs) exercise synthetic device identities, changing grants, model turns, private handoffs, workflow revisions, reminders, working files, knowledge exclusions and uncertain delivery. Set `ATLAS_TEST_BWRAP=1` on a Linux test host with bubblewrap to include the offline calculation. The scenarios below still need verification on a real deployment.
 
 | Build step | Starting points in the repository | What to demonstrate |
 | --- | --- | --- |

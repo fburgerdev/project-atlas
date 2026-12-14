@@ -4,7 +4,7 @@ Start with the [workspace vision](../vision.md) and [interaction map](interactio
 
 ## Designing for a company
 
-The [company journey](interactions.md#one-company-workspace) connects the apps. Employee isolation is **design work**. Current installations still have a shared Hestia thread list and an Agora directory.
+The [company journey](interactions.md#one-company-workspace) connects the apps. Start with the [private pilot guide](company-pilot.md) for what works today, its limits and how to run it. The regular Hestia server still uses a shared thread list.
 
 - [Company workspace](company-workspace.md) covers deployment, Tailscale identity, roles, temporary access, connections and MCP.
 - [Hestia for each employee](employee-hestia.md) covers personal instructions, sandboxed tools, background work, handoffs, knowledge and [deferred collaboration questions](employee-hestia.md#deferred-collaboration-decisions).

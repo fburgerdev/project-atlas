@@ -1,6 +1,6 @@
 # Independent Atlas workspaces
 
-These instructions isolate running installations. Employee access is a separate [company design](company-workspace.md#identity-from-a-device-to-an-employee). Installing Agora with the command below still leaves Hestia with one shared thread list. Keep the installation private until the [pilot checks](integration-review.md#company-pilot) pass.
+These instructions isolate running installations. For employee access use the [standalone company pilot](company-pilot.md). Installing Agora with the command below still leaves Hestia with one shared thread list.
 
 ## Install on the laptop
 
@@ -26,7 +26,7 @@ In **Devices**, use the local card to enable or disable startup for an existing 
 
 Both machines need Tailscale with DNS, private HTTPS Serve and permission to publish a free route. Install `age` and `age-keygen` on both. The laptop must already trust the Hub's SSH host key and have noninteractive SSH access. The Hub's SSH account needs Node 22.13+, npm and Git on its PATH, a systemd user session with permission to enable lingering, read access to the app repo and push access to the data repo. It can use its existing GitHub CLI login. Atlas can use an existing passwordless sudo grant for lingering or Serve. It cannot grant itself access or complete account sign-in. Address the reported prerequisite and retry from Devices.
 
-The Hub checks the laptop's app revision against main. The SSH session verifies the two Tailscale identities before receiving the dedicated transfer key. Each device keeps its own `age.key`, provider logins and local files. Back up the private instance folders separately. Only authenticated peer routes and identity checks are available over the named instance's Serve endpoint. Open the administrative dashboard on localhost. This flow supports Linux destinations and the standard runner handovers. Separate Lyra library migration and moving the data Director are outside this flow.
+The Hub checks the laptop's app revision against the selected app branch. The SSH session verifies the two Tailscale identities before receiving the dedicated transfer key. Each device keeps its own `age.key`, provider logins and local files. Back up the private instance folders separately. Only authenticated peer routes and identity checks are available over the named instance's Serve endpoint. Open the administrative dashboard on localhost. This flow supports Linux destinations and the standard runner handovers. Separate Lyra library migration and moving the data Director are outside this flow.
 
 ## Local development
 
@@ -45,7 +45,7 @@ Open the printed loopback URLs. Ctrl+C stops the workspace in that terminal and 
 
 ## Choosing repositories
 
-* With GitHub data, omitting `--app` uses the clone's GitHub origin when available. Specify `--app my-org/atlas` to choose another compatible repo or an explicit local path to include tracked local edits. Each workspace follows its own app clone's origin on main. Hub setup requires GitHub repositories for all three roles.
+* With GitHub data, omitting `--app` uses the clone's GitHub origin when available. Specify `--app my-org/atlas` to choose another compatible repo or an explicit local path to include tracked local edits. The app branch defaults to `main`. Pass `--branch dev` at install time to track an existing test branch. Atlas records `appBranch`, verifies it when pairing and fast-forwards only the selected remote branch. Data and Echo continue on main. Hub setup requires GitHub repositories for all three roles.
 * Data and Echo also accept absolute paths to separate bare repositories. Never point them at a running single-instance deployment, another machine's writable home or a paired Director group. The installer checks for reuse among installations in the same instance directory. It cannot detect other computers writing to those repositories.
 * Installations live under `~/.atlas-instances/NAME`. Set `ATLAS_INSTANCES_DIR` consistently to use a different parent outside Git. Keep the instance folder private. It contains credentials, private files and settings that Git alone cannot restore.
 * The installer allocates a free range starting at 12000, skipping installed ranges even while stopped. `--port 14000` requests a specific starting port. The mapping in `config.json` includes the dashboard, all local services, Hestia's optional kits and a launcher lock. Startup rejects an occupied range without terminating other processes.
