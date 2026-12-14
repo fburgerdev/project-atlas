@@ -18,6 +18,8 @@ The personal workspace review of 13 December 2026 is separate from the [company 
 
 ## Next work in priority order
 
+The [14 December consolidation audit](consolidation-audit.md) turns these priorities into a [proposed sequence](consolidation-audit.md#build-order-and-release-checks) for nine apps. Start with the [reproducible Athena failures](consolidation-audit.md#reproduce-the-two-athena-failures) when changing mail intake or action state.
+
 This is an engineering recommendation. Follow explicit decisions in the [workspace contract](workspace-contract.md) and each app vision. Keep approval changes separate from implementation fixes.
 
 1. **Finish the [mail to work journey](interactions.md#an-email-changes-my-work).** Hermes, Athena and Hestia need a common source identity for a delivery plus a new request. First verify scoped evidence across devices without forwarding credentials. Replay a synthetic message twice, expect one resolved wait, one review task with a deadline, and one digest entry. Correct the deadline and replay again. Preserve the correction.
