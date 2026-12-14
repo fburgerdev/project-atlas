@@ -1,3 +1,4 @@
+import { appBranch } from '../apps/atlas/app-branch.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
@@ -12,7 +13,7 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', {mode:0o600});
 const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim();
 const usage = `node scripts/instance.mjs install NAME (--data OWNER/REPO --echo OWNER/REPO | --local)
-    [--app OWNER/REPO_OR_PATH] [--run chronos,mnemo,...] [--port NUMBER] [--autostart | --manual]
+    [--app OWNER/REPO_OR_PATH] [--branch NAME] [--run chronos,mnemo,...] [--port NUMBER] [--autostart | --manual]
 node scripts/instance.mjs start NAME
 node scripts/instance.mjs autostart NAME [--disable]
 node scripts/instance.mjs list
@@ -28,7 +29,7 @@ function source(input, writable = false) {
   const repo = input.replace(/^https:\/\/github\.com\//i,'').replace(/\.git$/i,'');
   if (!/^[\w-]+\/[\w-][\w.-]*$/.test(repo)) throw Error('Expected GitHub owner/repo or existing Git path: ' + input);
   const info = JSON.parse(execFileSync('gh', ['api','--hostname','github.com','repos/'+repo], {encoding:'utf8'}));
-  if (info.full_name.toLowerCase() !== repo.toLowerCase() || info.default_branch !== 'main' ||
+  if (info.full_name.toLowerCase() !== repo.toLowerCase() || (writable && info.default_branch !== 'main') ||
       (writable && (info.visibility !== 'private' || !info.permissions?.push)))
     throw Error('Expected main and private, writable data and Echo repositories: ' + repo);
   return info.full_name;
@@ -72,6 +73,7 @@ async function install(name, dir, options) {
   if (fs.existsSync(dir)) throw Error('Instance already exists: ' + name);
   const configs = installed();
   const standby = options.standby;
+  const branch = appBranch(standby?.branch ?? options.branch);
   let appRepo = standby?.appRepo || source(options.app || path.resolve(import.meta.dirname,'..'));
   const repo = path.join(dir,'project-atlas');
   const dataHome = standby?.dataHome || (options.local ? path.join(dir,'data.git') : source(options.data,true));
@@ -95,8 +97,13 @@ async function install(name, dir, options) {
       clone(path.resolve(import.meta.dirname,'..'),repo);
       git('-C',repo,'remote','set-url','origin','https://github.com/'+appRepo+'.git');
     } else clone(appRepo,repo);
+    if (standby || options.branch !== undefined || !path.isAbsolute(appRepo)) {
+      const remote = 'refs/remotes/origin/'+branch;
+      git('-C',repo,'show-ref','--verify',remote);
+      git('-C',repo,'checkout','-q','-B',branch,remote);
+    }
     // Include tracked working changes when installing from a local checkout.
-    if (path.isAbsolute(appRepo) && git('-C',appRepo,'rev-parse','--is-bare-repository') === 'false') {
+    if (options.branch === undefined && path.isAbsolute(appRepo) && git('-C',appRepo,'rev-parse','--is-bare-repository') === 'false') {
       const diff = execFileSync('git',['-C',appRepo,'diff','--binary','HEAD'],{maxBuffer:64<<20});
       if (diff.length) execFileSync('git',['-C',repo,'apply','-'],{input:diff});
     }
@@ -135,7 +142,7 @@ async function install(name, dir, options) {
     write(path.join(dir,'registry.json'), {apps:seed.apps.map(a=>({...a,repo:appRepo,installs:[]})),
       connections:seed.connections.map(({id,name,provides,check})=>({id,name,provides,check,status:'off'})),
       deviceNames:{},deviceSsh:{},places:[],repoNotes:{}});
-    const config = {instance:name,appRepo,repo,dataHome,echoRepo,ports,run,brain:'mnemo'};
+    const config = {instance:name,appRepo,appBranch:branch,repo,dataHome,echoRepo,ports,run,brain:'mnemo'};
     const hestia = path.join(dir,'hestia');
     const mirror = path.join(home,'apps/hestia');
     if (!standby && fs.existsSync(mirror)) fs.cpSync(mirror,hestia,{recursive:true,filter:file => {
@@ -229,7 +236,7 @@ async function main() {
   const {positionals:[action,name,...rest],values} = parseArgs({allowPositionals:true,options:{
     hub:{type:'string'},apply:{type:'boolean'},github:{type:'boolean'},
     autostart:{type:'boolean'},manual:{type:'boolean'},disable:{type:'boolean'},
-    app:{type:'string'},data:{type:'string'},echo:{type:'string'},local:{type:'boolean'},run:{type:'string'},port:{type:'string'}}});
+    app:{type:'string'},branch:{type:'string'},data:{type:'string'},echo:{type:'string'},local:{type:'boolean'},run:{type:'string'},port:{type:'string'}}});
   if (action==='migrate' && !name && Object.keys(values).every(key=>['hub','apply','github'].includes(key))) {
     const {migrate} = await import('./atlas-migration.mjs');
     return migrate(values);
@@ -292,7 +299,7 @@ export async function installStandby(spec) {
     else {
       const c = read(path.join(dir,'config.json'));
       if (c.instance !== name || c.bootstrapStandby !== source || c.handoverDevice !== target ||
-          c.appRepo !== appRepo || c.dataHome !== dataHome || c.echoRepo !== echoRepo ||
+          (c.appBranch ?? 'main') !== (spec.branch ?? 'main') || c.appRepo !== appRepo || c.dataHome !== dataHome || c.echoRepo !== echoRepo ||
           c.repo !== path.join(dir,'project-atlas') || fs.realpathSync(dir) !== dir ||
           fs.readFileSync(path.join(dir,'transfer.key'),'utf8') !== key)
         throw Error('Existing workspace has a different owner, repository or key');

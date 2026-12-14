@@ -1,3 +1,4 @@
+import { appBranch } from './app-branch.mjs';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
@@ -45,8 +46,8 @@ async function bootstrap() {
     } catch { spec.useGh = false; }
     temp = fs.mkdtempSync(path.join(root,'.prepare-'));
     step = 'The Hub account needs GitHub access to the app repository.';
-    run('git','clone','-q','--branch','main','--single-branch','https://github.com/'+spec.appRepo+'.git',temp);
-    step = 'Atlas versions differ. Update the laptop to main and retry.';
+    run('git','clone','-q','--branch',spec.branch,'--single-branch','https://github.com/'+spec.appRepo+'.git',temp);
+    step = 'Atlas versions differ. Update the laptop to the configured branch and retry.';
     if (run('git','-C',temp,'rev-parse','HEAD') !== spec.revision) throw Error();
     step = 'The Hub account needs GitHub access to the data repository on main.';
     run('git','ls-remote','--exit-code','https://github.com/'+spec.dataHome+'.git','refs/heads/main');
@@ -88,7 +89,7 @@ export async function provisionInstance({local,remote,user,config,data,crypt,bef
   if (![appRepo,dataHome,echoRepo].every(r=>/^[\w-]+\/[\w-][\w.-]*$/.test(r)))
     throw Error('Pairing requires GitHub app, data and Echo repositories');
   const revision = (await exec('git',['-C',repo,'rev-parse','HEAD'],{windowsHide:true})).stdout.trim();
-  const spec = {name,appRepo,dataHome,echoRepo,revision,source:local.id,sourceId:local.nodeId,
+  const spec = {name,branch:appBranch(config.appBranch),appRepo,dataHome,echoRepo,revision,source:local.id,sourceId:local.nodeId,
     sourceDns:local.dns,target:remote.id,targetId:remote.nodeId,dns:remote.dns};
   const keyFile = path.join(data,'transfer.key');
   if (!await fs.stat(keyFile).catch(()=>null)) {
@@ -127,7 +128,7 @@ export async function provisionInstance({local,remote,user,config,data,crypt,bef
       else throw Error(problem);
     }
     if (!await done || !installed) throw Error(problem);
-    return {host,claim:{name,dataHome,echoRepo,appRepo,recipient:crypt.state.recipient}};
+    return {host,claim:{name,branch:spec.branch,dataHome,echoRepo,appRepo,recipient:crypt.state.recipient}};
   } finally {
     lines.close();
     if (child.exitCode === null) child.kill();

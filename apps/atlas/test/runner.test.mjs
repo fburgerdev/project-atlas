@@ -227,3 +227,22 @@ test('a failed same-owner deploy retries after the previous worker exits', async
   assert.ok(await waitFor(()=>runner.list()[0].revision===g(work,'rev-parse','HEAD')));
   assert.equal(runner.status.deploy.error,null);
 });
+
+test('a configured app branch updates independently and never falls back to main',async t=>{
+  const {appBranch}=await import('../app-branch.mjs');
+  for(const name of ['HEAD','-d','refs/heads/dev','bad..name','dev:path','dev.lock']) assert.throws(()=>appBranch(name));
+  const root=mkdtempSync(path.join(tmpdir(),'atlas-branch-'));
+  const repo=path.join(root,'repo');
+  g(root,'init','-q','-b','main');
+  g(root,'commit','-qm','base','--allow-empty');
+  g(root,'switch','-qc','release/dev');
+  g(root,'clone','-q',root,repo);
+  const runner=createRunner({repo,names:[],branch:'release/dev',stateFile:path.join(root,'timers.json')});
+  g(root,'commit','-qm','dev','--allow-empty');
+  await runner.deploy();
+  assert.equal(g(repo,'rev-parse','HEAD'),g(root,'rev-parse','HEAD'));
+  g(root,'switch','-q','main');
+  g(root,'branch','-D','release/dev');
+  assert.equal(await runner.deploy(),'offline');
+  assert.equal(g(repo,'log','-1','--format=%s'),'dev');
+});

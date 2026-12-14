@@ -374,7 +374,7 @@ const runner = PROJECT_REPO ? createRunner({
     }
     return true;
   },
-  repo: PROJECT_REPO, names: RUN, ports: CONFIG.ports, brain: BRAIN, log,
+  repo: PROJECT_REPO, branch: CONFIG.appBranch, names: RUN, ports: CONFIG.ports, brain: BRAIN, log,
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
@@ -2329,7 +2329,7 @@ async function handle(req, res) {
         if (CONFIG.instance || msg.workspace) {
           const w = msg.workspace;
           if (!CONFIG.instance || !w || w.name !== CONFIG.instance || CONFIG.bootstrapStandby !== id ||
-              w.appRepo !== CONFIG.appRepo || w.dataHome !== CONFIG.dataHome || w.echoRepo !== CONFIG.echoRepo ||
+              (w.branch ?? 'main') !== (CONFIG.appBranch ?? 'main') || w.appRepo !== CONFIG.appRepo || w.dataHome !== CONFIG.dataHome || w.echoRepo !== CONFIG.echoRepo ||
               !transferSecrets.state.available || transferSecrets.state.recipient !== w.recipient)
             throw Error('Workspace or transfer identity mismatch');
         }

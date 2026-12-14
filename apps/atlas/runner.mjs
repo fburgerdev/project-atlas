@@ -1,3 +1,4 @@
+import { appBranch } from './app-branch.mjs';
 // Runs Project Atlas apps on this machine straight from the project-atlas clone, and deploys:
 //   start     each app named in config `run`, from <repo>/apps/<app>, as a child of Atlas, with its
 //             data folder from the data home (the env variable its atlas.json `local.dataEnv` names),
@@ -5,7 +6,7 @@
 //   restart   a crashed app again after 5 s, then longer, up to 5 minutes between tries
 //   timers    `local.timers` in atlas.json: { at: "06:00", post: "/api/daily" } once a day, caught up
 //             at the first chance if the machine was off; { everyMin: 60, post: "/api/plays" }
-//   deploy    every 5 minutes: fetch main, fast-forward the clone, restart only the apps whose folder
+//   deploy    every 5 minutes: fetch the configured branch, fast-forward the clone, restart only the apps whose folder
 //             in the clone differs from what they started on (npm ci first if their package files
 //             changed), whoever moved the clone. Atlas on older code than apps/atlas restarts itself
 //             (exit code 75; run.cmd starts it again). Hestia is not run here: it notices the
@@ -93,7 +94,7 @@ export function localAppManifest(repo, name, ports) {
   return {...manifest, port:ports[name]};
 }
 
-export function createRunner({ repo, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged }) {
+export function createRunner({ repo, branch: tracked, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged }) {
   const apps = new Map(); // name -> { name, manifest, port, child, state, since, restarts, error, timers }
   const status = { repo, deploy: { at: null, head: null, error: null, last: null } };
   let last = {};
@@ -357,7 +358,7 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     return out;
   }
 
-  // Takes main from GitHub into the clone and restarts what runs on older code, Atlas included.
+  // Takes the configured branch from GitHub into the clone and restarts what runs on older code, Atlas included.
   // A manual deploy can overlap the five-minute timer while a worker is draining.
   let deploying;
   function deploy() {
@@ -368,14 +369,16 @@ export function createRunner({ repo, names, ports, dataFor, brain, logDir, state
     d.at = new Date().toISOString();
     if (fs.existsSync(path.join(repo, '.git', 'index.lock'))) { d.error = 'the clone is busy (index.lock); next time'; return 'busy'; }
     const branch = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).out;
-    if (branch !== 'main') { d.error = `the clone is on ${branch}, not main`; return 'off'; }
-    if (!(await git(repo, ['fetch', '-q', 'origin', 'main'])).ok) { d.error = 'GitHub not reachable'; return 'offline'; }
+    const expected = d.branch = appBranch(tracked);
+    if (branch !== expected) { d.error = `the clone is on ${branch}, not ${expected}`; return 'off'; }
+    const remote = 'refs/remotes/origin/'+expected;
+    if (!(await git(repo, ['fetch', '-q', 'origin', '+refs/heads/'+expected+':'+remote])).ok) { d.error = 'Cannot fetch origin/'+expected; return 'offline'; }
     const head = (await git(repo, ['rev-parse', 'HEAD'])).out;
-    const next = (await git(repo, ['rev-parse', 'origin/main'])).out;
+    const next = (await git(repo, ['rev-parse', remote])).out;
     d.head = head.slice(0, 7);
     if (head !== next) {
-      if (!(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok) { d.error = 'the clone has commits GitHub does not; not touched'; return 'diverged'; }
-      const m = await git(repo, ['merge', '--ff-only', '-q', 'origin/main']);
+      if (!(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', remote])).ok) { d.error = 'the clone has commits GitHub does not; not touched'; return 'diverged'; }
+      const m = await git(repo, ['merge', '--ff-only', '-q', remote]);
       if (!m.ok) { d.error = 'could not fast-forward: ' + m.err.split('\n')[0]; return 'error'; }
       d.head = next.slice(0, 7);
     }
