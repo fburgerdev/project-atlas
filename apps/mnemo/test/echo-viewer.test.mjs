@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {headlessResult} from '../../../scripts/headless-result.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
@@ -70,7 +71,7 @@ async function exercise() {
     if (!by('dialog').open) throw Error('settings error hidden');
     document.body.dataset.result = 'passed';
   } catch (e) { document.body.dataset.result = e.message; }
-  finally { await fetch('/finished'); }
+  finally { await fetch('/finished',{method:'POST',body:document.body.dataset.result}); }
 }
 
 const browser = [process.env.CHROME_BIN, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -100,10 +101,14 @@ test('headless reader handles empty, navigation, publication, failure and persis
     const json = (body, code = 200) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (url.pathname === '/') {
       const index = await readFile(new URL('index.html', dir), 'utf8');
-      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(index.replace('</body>', '<img hidden src="/pending"><script src="/exercise.js" defer></script></body>'));
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(index.replace('</body>', '<script src="/exercise.js" defer></script></body>'));
     }
-    if (req.url === '/pending') { await done; return res.end(); }
-    if (req.url === '/finished') { release(); return res.end(); }
+    if (req.url === '/finished' && req.method==='POST') {
+      let result='';
+      for await(const chunk of req) result+=chunk;
+      release(result);
+      return res.end();
+    }
     if (req.url === '/exercise.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('(' + exercise + ')()');
     if (req.url === '/api/echo/tree') return json(await publishedEcho(cacheDir));
     if (req.url === '/api/echo/status') return json(job.status);
@@ -134,8 +139,8 @@ test('headless reader handles empty, navigation, publication, failure and persis
   t.after(() => { release(); server.close(); });
   const profile = await mkdtemp(path.join(tmpdir(), 'mnemo-viewer-'));
   t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-  const { stdout } = await promisify(execFile)(browser, ['--headless', '--disable-gpu', '--disable-background-networking',
+  const result=await headlessResult(browser,['--disable-gpu','--disable-background-networking',
     '--no-first-run', ...((process.getuid?.() === 0) ? ['--no-sandbox'] : []), '--user-data-dir=' + profile,
-    '--dump-dom', 'http://127.0.0.1:' + server.address().port], { windowsHide: true, timeout: 90000 });
-  assert.equal(stdout.match(/<body[^>]*data-result="([^"]*)"/)?.[1], 'passed');
+    'http://127.0.0.1:' + server.address().port],done);
+  assert.equal(result,'passed');
 });
