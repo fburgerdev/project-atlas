@@ -851,3 +851,25 @@ test('Try again reuses a legacy batch and only logs the card decisions present a
   assert.equal((await state()).brain.cards,0);
   assert.equal((await thread(blocked.threadId)).thread.brainBatch,null);
 });
+
+test('a batch gets its missing drafts and closes once, only after all confirmed sends', async () => {
+  const { id } = (await call('POST', '/api/threads', { text: 'MAIL-BATCH-TEST' })).data.thread;
+  const path = '/api/threads/' + id;
+  const view = await ready(id);
+  const names = ['reply.md', 'second.md', 'third.md'];
+  assert.deepEqual(view.mailProgress, { names, total: 3, sent: 0, missing: [] });
+  assert.deepEqual(view.messages.flatMap(m => m.parts || []).filter(p => p.type === 'artifact').map(p => p.name).sort(), names);
+  assert.equal(view.messages.filter(m => m.role === 'user').length, 1);
+  const send = name => call('POST', path + '/mail/send', { name });
+  const reply = (await send(names[0])).data;
+  assert.equal(reply.closed, false);
+  assert.equal(reply.thread.state, 'ready');
+  assert.equal(reply.mailProgress.sent, 1);
+  assert.equal((await send(names[0])).status, 409);
+  assert.equal((await call('POST', path + '/mail/draft', { name: names[1] })).status, 200);
+  assert.equal((await thread(id)).mailProgress.sent, 1);
+  const results = await Promise.all(names.slice(1).map(send));
+  assert.deepEqual(results.map(r => r.data.mailProgress.sent).sort(), [2,3]);
+  assert.equal(results.filter(r => r.data.closed).length, 1);
+  assert.equal((await thread(id)).thread.state, 'done');
+});

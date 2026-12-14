@@ -7,7 +7,7 @@ import { browserRequest } from './odysseus.js';
 
 // The app's own tools for a thread, free of any provider's SDK (mcptools.js); the
 // provider adapter turns them into what its agent takes. `spinOff` starts a new thread.
-export async function buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) {
+export async function buildAppServer({ spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) {
   const { z } = await import('zod');
   const tool = defineTool;
   return defineServer({
@@ -84,6 +84,9 @@ export async function buildAppServer({ spinOff, stackTools, repoTools, showFile,
       ...(piShell ? [tool('pi_shell', 'Run a shell command on Florian\'s Raspberry Pi, which is yours to administer: install and update software, read logs, manage the app\'s services (systemctl --user ... app-ai), check disk and memory. Runs as the user florian with passwordless sudo, in bash, from the home folder. Commands that would wipe a disk, delete a system or home folder, reboot it, or cut off SSH or Tailscale are refused until Florian has agreed in the thread; then call again with confirmed: true. Returns the exit code and the output.',
         { command: z.string().describe('The bash command'), confirmed: z.boolean().optional().describe('Only after Florian agreed to a command that was refused'), timeout_minutes: z.number().optional().describe('Up to 60; default 10') },
         async (args) => { try { return ok(await piShell(args)); } catch (err) { return fail(err); } })] : []),
+      ...(planMailDrafts ? [tool('plan_mail_drafts', 'Before drafting several emails, list one distinct Markdown filename per intended send. Include drafts still to write. Reuse names for edits. Replace the list only when the user changes the scope. Returns progress. No email is sent.',
+        { names: z.array(z.string()).min(1) },
+        async args => { try { return ok(await planMailDrafts(args)); } catch (err) { return fail(err); } })] : []),
       ...(showFile ? [tool('show_file', 'Show Florian a file a script or a build made: it is copied into this thread\'s artifacts folder and appears in the thread. It takes a file on the workbench, in the artifacts folder, or in the repo this turn opened (a PDF built there). Files you write into the artifacts folder with your file tools are shown already; a file a command copies there is not, so pass it here. Only once this answers "Shown to Florian" is the file in the thread. Only for files he should see: never for libraries, scripts or intermediate files.',
         { path: z.string().describe('The file, absolute or relative to the workbench'), name: z.string().optional().describe('The name he sees, if different from the file\'s; a name he would recognise') },
         async (args) => { try { return ok(await showFile(args)); } catch (err) { return fail(err); } })] : []),

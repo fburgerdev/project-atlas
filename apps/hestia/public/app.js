@@ -522,6 +522,11 @@ function stackActivity(lead, tasks = stackTasks(lead)) {
     return count ? `${count} ${state}` : '';
   }).filter(Boolean).join(', ');
 }
+function canClose(t) {
+  if (!t || t.state === 'done') return false;
+  if (t.kind === 'card') return t.card?.type === 'clarification' && t.state === 'ready';
+  return t.state === 'ready' || t.kind === 'clarification' || t.suggestion?.source === 'contacts';
+}
 function stackDoneReason(lead) {
   if (!lead?.stack) return '';
   const activity = stackActivity(lead);
@@ -1327,7 +1332,7 @@ function dropAt(x, y) {
     return { kind, zone, index, others };
   }
   if (kind === 'later') return t.state !== 'done' && !isLater(t) ? { kind, zone } : null;
-  if (kind === 'done') return t.state === 'ready' && t.kind !== 'card' && !stackDoneReason(t) ? { kind, zone } : null;
+  if (kind === 'done') return canClose(t) && !stackDoneReason(t) ? { kind, zone } : null;
   if (kind === 'folder') return t.kind !== 'card' && (t.project || '') !== zone.dataset.project ? { kind, zone, project: zone.dataset.project } : null;
   return null;
 }
@@ -1555,6 +1560,9 @@ async function updateBrain(only = '') {
 
 const googleOn = () => S.config.fake || S.connections?.google?.connected;
 
+// A sibling's send or autosave should leave this draft and its controls alone.
+const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mail?.sentAt, info?.mail?.draftAt, googleOn()]);
+
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
 function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
@@ -1613,6 +1621,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
       ok = true;
       toast([
         okText,
+        out.mailProgress?.total > 1 ? mailSummary(out.mailProgress) : '',
         out.closed ? 'The thread is done.' : '',
         out.archived ? 'Archived in Gmail.' : '',
         out.archiveError ? `Not archived in Gmail: ${out.archiveError}` : '',
@@ -1660,11 +1669,15 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     ].filter(Boolean));
   }
   drawActions();
-  const el = h('div', { class: `mail${sent ? ' is-sent' : ''}`, dataset: { name } },
+  const el = h('div', { class: `mail${sent ? ' is-sent' : ''}`, dataset: { name, revision: mailRevision(info) } },
     field('From', 'from', account || 'your Gmail account'), field('To', 'to'), field('Cc', 'cc', 'nobody'),
     mail.bcc ? field('Bcc', 'bcc') : null, field('Subject', 'subject'), attached, body, actions);
   requestAnimationFrame(() => grow(body));
   return el;
+}
+
+function mailSummary({ sent, total, missing }) {
+  return `${sent} of ${total} emails sent` + (missing.length ? ` · ${missing.length} still to draft` : '');
 }
 
 // Turns the last mention of each mail file in the thread into a live mail card.
@@ -1673,15 +1686,19 @@ async function upgradeMailCards() {
   if (!threadId || !S.view || S.threads.get(threadId)?.outlookItem) return;
   const last = new Map();
   for (const el of els.messages.querySelectorAll('.artifact-card[data-name], .mail[data-name]')) last.set(el.dataset.name, el);
+  const view = S.view;
   for (const [name, el] of last) {
     if (!name.toLowerCase().endsWith('.md')) continue;
-    const info = S.view.artifacts.find((a) => a.name === name);
-    if (!info) continue;
+    const info = view.artifacts.find((a) => a.name === name);
+    if (!info || info.versions.at(-1)?.isMail === false || el.dataset.revision === mailRevision(info)) continue;
     // Do not redraw a card he is typing in.
     if (el.classList.contains('mail') && el.contains(document.activeElement)) continue;
     try {
       const text = await (await fetch(`/api/threads/${threadId}/artifact?name=${encodeURIComponent(name)}`)).text();
-      if (threadId !== S.current || !el.isConnected) return;
+      if (view !== S.view || threadId !== S.current) return;
+      // Another artifact event may already have upgraded just this file.
+      // Keep going so later drafts still get their own Send buttons.
+      if (!el.isConnected || el.contains(document.activeElement) || !view.artifacts.includes(info)) continue;
       if (parseMail(text)) el.replaceWith(mailCard(threadId, name, text, info));
     } catch { /* stays a plain file card */ }
   }
@@ -2013,6 +2030,7 @@ function renderHead() {
   const actions = { push: (key, el) => keyed.push([key, el]) };
   if (t.kind === 'card') {
     status = h('span', { class: `status status-${t.state === 'ready' ? 'ready' : 'done'}` }, t.state === 'ready' ? kindLabel(t) : `${kindLabel(t)}, ${t.card?.outcome || 'decided'}`);
+    if (canClose(t)) actions.push('done', h('button', { class: 'btn btn-quiet', type: 'button', onclick: markDone }, 'Done'));
     if (t.state === 'ready') actions.push('requeue', h('button', { class: 'btn btn-quiet', type: 'button', onclick: requeue }, 'Requeue ', kbdFor('requeue')));
   } else if (t.state === 'working') {
     status = t.held
@@ -2063,6 +2081,8 @@ function renderHead() {
       onclick: () => { if (on) closePanel(); else openPanel({ kind: 'notes', threadId: t.id }); renderHead(); },
     }, 'Notes'));
   }
+  const progress = S.view?.mailProgress;
+  if (progress?.total > 1) status.append(h('span', { class: 'mail-progress', title: progress.missing.join(', ') }, ' · ' + mailSummary(progress)));
   const files = t.kind === 'card' ? [] : S.view?.artifacts || [];
   if (files.length) {
     actions.push('files', h('button', { class: 'btn btn-quiet', type: 'button', onclick: toggleFiles }, `${files.length} ${files.length === 1 ? 'file' : 'files'} `, kbdFor('files')));
@@ -2305,12 +2325,10 @@ window.addEventListener('blur', () => { enterDown = false; if (tierAsk) tierAsk.
 function renderDoneButton() {
   const t = S.current ? S.threads.get(S.current) : null;
   const empty = !els.input.value.trim() && !attachedNow().length;
-  // A review can be closed unanswered. Typed replies still go through Send.
-  els.sendDone.hidden = t?.kind === 'clarification' && (!empty || answersToSend().length > 0);
   els.sendDone.textContent = 'Done';
   const reason = stackDoneReason(t);
   els.sendDone.title = reason || 'Keep any message for the brain update and close the thread without a reply. (Ctrl Enter, or Alt X)';
-  els.sendDone.disabled = Boolean(reason) || empty && (!t || t.state !== 'ready');
+  els.sendDone.disabled = Boolean(reason) || empty && !canClose(t);
   renderPicks();
 }
 
@@ -2667,7 +2685,7 @@ async function openThread(id, { keepPanel = false, byQueue = false } = {}) {
   }
   if (token !== openToken) return;
   S.threads.set(id, data.thread);
-  S.view = { messages: data.messages, artifacts: data.artifacts };
+  S.view = { messages: data.messages, artifacts: data.artifacts, mailProgress: data.mailProgress };
   renderHead();
   if (data.thread.kind === 'card') { await renderCard(data.thread); return; }
   S.live = data.thread.state === 'working' ? (data.live || []) : null;
@@ -2707,11 +2725,13 @@ async function refreshThread() {
   const same = was.length === data.messages.length && was.at(-1)?.id === data.messages.at(-1)?.id;
   S.threads.set(id, data.thread);
   S.view.artifacts = data.artifacts;
+  S.view.mailProgress = data.mailProgress;
   if (data.thread.kind === 'card') return;
   const working = data.thread.state === 'working';
   if (!document.activeElement?.classList.contains('thread-title')) renderHead();
   renderComposer();
   if (same) {
+    upgradeMailCards();
     showSuggestions(data.thread);
     if (working) { S.live = data.live || []; scheduleLive(); } else if (S.live) { S.live = null; liveEl?.remove(); liveEl = null; }
     renderQueued();
@@ -2823,8 +2843,6 @@ async function send(done = false, tier = '', mode = '', say = '') {
   }
   const files = filesToSend();
   const answers = S.current ? answersToSend() : [];
-  const review = S.threads.get(S.current);
-  if ((review?.kind === 'clarification' || review?.suggestion?.source === 'contacts') && (text || answers.length || files?.length)) done = false;
   // "Done" with an empty box closes the thread. A Yes or No on a proposed line is recorded
   // already; a picked answer goes along and is kept for the brain update.
   if (done && files && !text && !files.length && !answers.some((a) => !a.confirm)) return markDone();
@@ -2942,7 +2960,7 @@ async function requeue() {
 
 async function markDone() {
   const t = S.current && S.threads.get(S.current);
-  if (!t || t.state !== 'ready' || t.kind === 'card') return;
+  if (!canClose(t)) return;
   const reason = stackDoneReason(t);
   if (reason) return toast(reason);
   try {
@@ -4047,7 +4065,7 @@ function paletteCommands() {
   return [
     { title: 'New thread', hint: keyHint('new'), run: () => openNew() },
     t?.state === 'ready' ? { title: 'Requeue this thread', hint: keyHint('requeue'), run: requeue } : null,
-    t?.state === 'ready' && t.kind !== 'card' && !stackDoneReason(t) ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
+    canClose(t) && !stackDoneReason(t) ? { title: 'Done: close this thread', hint: keyHint('done'), run: markDone } : null,
     { title: 'Update the brain', hint: keyHint('brain'), run: () => updateBrain() },
     { title: 'Catch-up or Focus', run: () => $('focus-toggle').click() },
     { title: 'Show or hide the inbox', hint: keyHint('inbox'), run: () => setRail(!els.app.classList.contains('rail-open')) },
@@ -5235,6 +5253,7 @@ function onThread(t) {
       if (!editing) renderHead();
     }
     if (S.panel?.kind === 'repo' && S.panel.threadId === t.id && before && (before.state !== t.state || before.repo !== t.repo || before.repoBranch !== t.repoBranch)) showRepo(S.panel);
+    if (JSON.stringify(t.mailPlan) !== JSON.stringify(before?.mailPlan)) onArtifacts({ threadId: t.id });
     if (t.kind === 'suggestion' && (before?.state !== t.state || JSON.stringify(before?.suggestion) !== JSON.stringify(t.suggestion))) showSuggestions(t);
     if (t.kind === 'card' && t.card?.type === 'clarification' && (before?.clarificationRevision !== t.clarificationRevision || before?.state !== t.state)) renderCard(t);
     if (t.kind !== 'card') {
@@ -5306,6 +5325,7 @@ async function onArtifacts({ threadId }) {
     const data = await api('GET', `/api/threads/${threadId}`);
     if (threadId !== S.current || !S.view) return;
     S.view.artifacts = data.artifacts;
+    S.view.mailProgress = data.mailProgress;
     if (data.thread.kind === 'card') return;
     renderHead();
     upgradeMailCards();

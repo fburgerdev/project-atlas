@@ -26,6 +26,7 @@ import { registerAttachments, privateRoot } from './attachments.js';
 import { collectConflicts, reportRejected } from './calendarconflicts.js';
 import * as handoff from './handoff.js';
 import * as waitingFor from './waitingfor.js';
+import { isReview } from './review.js';
 import * as clarifications from './clarifications.js';
 import { dismiss } from './dismissals.js';
 import { initReads, logRead } from './reads.js';
@@ -60,6 +61,7 @@ import { overview as usageOverview } from './usage.js';
 import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
+import { mailProgress } from './mail-plan.js';
 import { parseMail, closesOnSend } from './mail.js';
 import { saveToKtesios } from './ktesios.js';
 import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
@@ -640,11 +642,13 @@ app.post('/api/threads', (req, res) => {
 app.get('/api/threads/:id', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
+  const artifacts = store.listArtifacts(thread.id);
   res.json({
     thread,
     messages: store.readMessages(thread.id),
     live: runner.liveParts(thread.id) || extraction.liveParts(thread.id),
-    artifacts: store.listArtifacts(thread.id),
+    artifacts,
+    mailProgress: mailProgress(thread, artifacts),
     stack: stack.summary(thread.id),
   });
 });
@@ -656,6 +660,14 @@ function cleanAnswers(list) {
   return (Array.isArray(list) ? list : []).slice(0, 60)
     .map((a) => ({ line: line(a?.line, 400), answer: line(a?.answer, 60), short: line(a?.short, 80), group: line(a?.group, 120), mid: line(a?.mid, 40), ...(a?.confirm ? { confirm: true } : {}) }))
     .filter((a) => a.line && a.answer);
+}
+
+// Closing an inbox question cancels even an opening recommendation. A note
+// kept with Done must never launch a provider decision.
+function stopReview(thread) {
+  if (thread.state !== 'working' || !isReview(thread)) return;
+  runner.stopTurn(thread.id);
+  store.updateThread(thread.id, { state: 'ready', pending: [], held: null, activity: '', doneAfter: false });
 }
 
 app.post('/api/threads/:id/messages', (req, res) => {
@@ -674,6 +686,7 @@ app.post('/api/threads/:id/messages', (req, res) => {
   const done = req.body.done === true;
   const blocked = done && store.stackClosureError(thread);
   if (blocked) return res.status(409).json({ error: blocked });
+  if (done) stopReview(thread);
   if (thread.state === 'done') store.updateThread(thread.id, { state: 'ready' });
   queue.recordDecision(done ? 'replied and closed' : 'replied', thread);
   // While Claude works: "add" (read at its next step) or "next" (runs after the turn).
@@ -721,6 +734,7 @@ app.post('/api/threads/:id/state', (req, res) => {
   const { state } = req.body;
   const blocked = state === 'done' && store.stackClosureError(thread);
   if (blocked) return res.status(409).json({ error: blocked });
+  if (state === 'done') stopReview(thread);
   if (thread.state === 'working') return res.status(409).json({ error: 'Claude is still working on this thread.' });
   if (state === 'done') {
     queue.recordDecision('done', thread);
@@ -1268,9 +1282,11 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
         text: `[Florian sent the mail "${m.name}" (version ${m.version}) from the app on ${dateTimeDMY(sentAt)}. To: ${m.shown.to}. Subject: ${m.shown.subject}.${m.mail.attachments.length ? ` Attached: ${m.mail.attachments.map((f) => f.name).join(', ')}.` : ''}]`,
       });
     }
-    // A reply sent from a mail thread finishes that thread: it leaves the inbox, as if he
-    // had marked it done (Florian, 17-11-2026). The next brain update files and archives it.
-    const candidate = closesOnSend(store.getThread(m.thread.id), m.mail);
+    // Count confirmed sends from the current index, including any sibling
+    // sent concurrently, before deciding whether this was the last one.
+    const current = store.getThread(m.thread.id);
+    const progress = current && mailProgress(current);
+    const candidate = progress?.names.includes(m.name) && closesOnSend(current, m.mail, progress);
     const closed = candidate && !store.stackClosureError(candidate) ? candidate : null;
     if (closed) {
       queue.recordDecision('done', closed);
@@ -1291,7 +1307,7 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
         log(`mail: sent, but the conversation was not archived in Gmail: ${err.message}`);
       }
     } else if (m.mail.replyToThreadId) archived = true;
-    res.json({ ok: true, closed: Boolean(closed), archived, archiveError, thread: store.getThread(m.thread.id) });
+    res.json({ ok: true, closed: Boolean(closed), mailProgress: progress, archived, archiveError, thread: store.getThread(m.thread.id) });
   } catch (err) {
     res.status(502).json({ error: err.message });
   } finally {

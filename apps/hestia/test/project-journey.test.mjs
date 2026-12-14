@@ -120,7 +120,10 @@ test('type a project in Hestia, answer its first-action card, then replay Echo a
   const pending = await until(async () => (await call('state')).threads.find(t =>
     t.card?.question?.includes('Library')), 'another first-action question');
   const pendingPath = 'threads/' + pending.id;
+  await call(pendingPath + '/review', {});
   assert.equal((await call(pendingPath + '/state', {state:'done'})).thread.state, 'done');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal((await call(pendingPath)).thread.state, 'done', 'a late opening recommendation cannot reopen the question');
   assert.equal((await call(pendingPath + '/state', {state:'ready'})).thread.state, 'ready');
   offline = true;
   const removed = await fetch(base + '/api/' + pendingPath, {method:'DELETE',headers:{'Content-Type':'application/json'},body:'{}'});

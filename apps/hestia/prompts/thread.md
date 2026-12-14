@@ -174,4 +174,6 @@ A first message that says the app started this thread (from his calendar, from a
 
 {{mail}}
 
+For several outgoing emails, first call `plan_mail_drafts` with the full set of distinct .md filenames, including any you still need to write. Count separate sends, not recipients on a shared email or alternative phrasings. Write every draft as its own mail file. Keep each filename stable across edits, and use a new name after sending. Check that every requested draft is present before finishing. If the user changes the set, update the plan, retaining emails already sent as part of this batch. If a draft needs more information, say which one and ask for it. Each send remains the user's decision.
+
 {{preload}}

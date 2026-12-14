@@ -20,6 +20,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { THREADS_DIR, log } from './config.js';
 import { replaceFile } from './util.js';
+import { parseMail } from './mail.js';
 
 export const events = new EventEmitter();
 events.setMaxListeners(100);
@@ -599,7 +600,9 @@ export function scanArtifacts(id, by = 'claude', { serve = [] } = {}) {
     const v = (last ? last.v : 0) + 1;
     fs.mkdirSync(versionsDir(id), { recursive: true });
     fs.writeFileSync(versionFile(id, name, v), data);
-    entry.versions.push({ v, ts: Date.now(), hash, size: data.length, by });
+    const version = { v, ts: Date.now(), hash, size: data.length, by };
+    if (/\.md$/i.test(name)) version.isMail = Boolean(parseMail(data.toString('utf8')));
+    entry.versions.push(version);
     index[name] = entry;
     changed.push({ name, v });
   }

@@ -75,7 +75,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fakeBrainLimited = false;
 const failedFakeBatches = new Set();
 
-async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain, holdEverything }) {
+async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: givenMode, artifactsDir, workDir, readDirs, signal, onEvent, spinOff, stackTools, repoTools, planMailDrafts, showFile, moveEvent, continueLater, steer, title, markPressing, vaultWrite, rerunBrain, holdEverything }) {
   // In the no-tools modes the instructions are the system prompt; the stand-in reads both.
   const mode = givenMode === 'lookup' ? 'plain' : givenMode;
   const prompt = mode === 'plain' ? `${systemAppend || ''}\n${userPrompt}` : userPrompt;
@@ -419,6 +419,22 @@ async function runFake({ prompt: userPrompt, systemAppend, cwd, resume, mode: gi
     onEvent?.({ type: 'tool-input', name: revision ? 'Edit' : 'Write', input: { file_path: file } });
     onEvent?.({ type: 'tool-result' });
     const text = await say('Open clock-plan.md and use Copy to hand it to Codex.');
+    return { sessionId, text, finalText: text, error: '', aborted: false };
+  }
+
+  // The first pass produces just one reply. The follow-up supplies the
+  // other files without a Write event, as a script on the workbench would.
+  if (planMailDrafts && (/MAIL-BATCH-TEST/.test(newest) || newest.includes('The planned email drafts below'))) {
+    const names = ['reply.md', 'second.md', 'third.md'];
+    const first = /MAIL-BATCH-TEST/.test(newest);
+    if (first) planMailDrafts({ names });
+    fs.mkdirSync(artifactsDir, { recursive: true });
+    for (const name of first ? names.slice(0, 1) : names.slice(1)) {
+      const who = name.split('.')[0];
+      fs.writeFileSync(path.join(artifactsDir, name), `---\ntype: mail\nto: ${who}@example.org\nsubject: Hello ${who}\n${first ? 'reply-to-thread: T1\n' : ''}---\nHello ${who}.`);
+    }
+    onEvent?.({ type: 'tool-result' });
+    text = await say(first ? 'First draft ready.' : 'The other two are ready.');
     return { sessionId, text, finalText: text, error: '', aborted: false };
   }
 

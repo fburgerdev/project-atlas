@@ -92,7 +92,9 @@ rl.on('line', async (line) => {
     }
   }
   const change = async (id, file) => {
-    note('item/started', { threadId: tid, item: { type: 'fileChange', id, changes: [{ path: file, kind: { type: 'add' }, diff: 'x' }], status: 'inProgress' } });
+    const paths = id === 'art' ? [file, ${JSON.stringify(path.join(artifacts, 'Second.md'))}] : [file];
+    const changes = paths.map(path => ({ path, kind: { type: 'add' }, diff: 'x' }));
+    note('item/started', { threadId: tid, item: { type: 'fileChange', id, changes, status: 'inProgress' } });
     const a = await ask('item/fileChange/requestApproval', { threadId: tid, turnId: 'tu-1', itemId: id });
     said.push(id + '=' + a.decision);
     note('item/completed', { threadId: tid, item: { type: 'fileChange', id, changes: [], status: 'completed' } });
@@ -194,7 +196,8 @@ test('a turn on ChatGPT: the policy answers, the tool is called, the text stream
   assert.ok(events.filter((e) => e.type === 'text').length > 2, 'the reply streams in pieces');
   assert.ok(events.some((e) => e.type === 'session' && e.sessionId === 'th-codex'));
   assert.ok(events.some((e) => e.type === 'tool' && e.name === 'mcp__app__magic'));
-  assert.ok(events.some((e) => e.type === 'tool-input' && e.name === 'Write' && e.input.file_path.endsWith('Mail.md')));
+  assert.deepEqual(events.filter(e => e.type === 'tool-input' && e.name === 'Write').map(e => path.basename(e.input.file_path)),
+    ['Mail.md', 'Second.md'], 'all files in the approved patch, none from the declined patch');
   assert.deepEqual(out.usage, { input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 });
   assert.equal(out.cost, 0);
 });

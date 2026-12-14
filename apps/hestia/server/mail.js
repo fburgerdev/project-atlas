@@ -42,13 +42,12 @@ export function parseMail(text) {
   };
 }
 
-// The thread a sent mail closes, or null. A reply finishes the thread it was written in:
-// a thread the app opened for a mail to answer, or any other thread when the mail answers
-// a conversation in Gmail. Cards close themselves; a thread Claude is still working in or
-// already closed is left as it is.
-export function closesOnSend(thread, mail) {
+// Close a complete batch in any send order. A single email still closes
+// only a reply thread or a reply to an existing Gmail conversation.
+export function closesOnSend(thread, mail, progress) {
   if (!thread || thread.kind === 'card' || thread.state !== 'ready') return null;
-  return thread.kind === 'mail-reply' || mail?.replyToThreadId ? thread : null;
+  if (progress && progress.sent !== progress.total) return null;
+  return progress?.total > 1 || thread.kind === 'mail-reply' || mail?.replyToThreadId ? thread : null;
 }
 
 export function serializeMail(mail) {

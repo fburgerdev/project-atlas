@@ -69,7 +69,7 @@ You can also ask for a spin-off in the message itself: "…also spin off a new t
 
 **Delete** in the header removes the chat after a second click. You can delete an app’s question without answering it, even while Hestia is preparing a reply. This stops the running turn. A routine refresh won’t recreate the same outstanding question or review batch. Work already completed and information already filed stay in their respective apps.
 
-**Done** with an empty reply box lets you close an unanswered clarification and reopen it later. Neither closing nor deleting a chat approves a proposal.
+**Done** closes a clarification even while Hestia is preparing a recommendation. It keeps any note or picked answers in the conversation for the next brain update. Use **Send** to have Hestia act on a reply now. You can reopen a closed chat later.
 
 | Key | What it does |
 |---|---|
@@ -167,7 +167,8 @@ A mail Claude writes shows up in the thread as a mail card: To, Subject and the 
 
 - **Files go along** when the mail file names them, one `attach:` line each: a file Claude made in the thread, a file you attached to a message, or a document from the vault's `Files/` folder. Ask Claude ("send me the sketch as a PDF by mail", "attach the concept"). The card lists them under **Attached**; × takes one off. A name that leads to no file stops the mail, so nothing goes out missing what it promises. 15 MB together at most.
 - **Put in Gmail** saves it as a draft. After further changes the button updates that same draft.
-- **Send…** asks once, showing recipient and subject, then sends. Sending a reply archives its conversation in Gmail and closes the thread.
+- **Send…** asks once, showing recipient and subject, then sends. Sending a reply archives its conversation in Gmail. A single reply closes the thread.
+- For several emails, Hestia shows a separate draft for each and tracks progress in the thread header. Confirm each send individually. The thread stays open until the last planned email goes out, including any still waiting for a draft. You can always close it yourself with **Done**.
 - Your own edits are kept as versions marked as yours; "versions" shows what changed.
 - When you send, the thread gets a note. The next brain update files the version Claude wrote and the version you sent side by side, which is what "improve on writing mails" learns from.
 

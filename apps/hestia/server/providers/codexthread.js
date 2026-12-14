@@ -126,11 +126,11 @@ export async function decide({ method, params, policy, items }) {
 }
 
 // The app's event for an item Codex started, as Claude Code's tool names (activity.js).
-function toolOf(item) {
+function toolOf(item, change = item.changes?.[0]) {
   if (item.type === 'commandExecution') return ['Bash', { command: innerCommand(item) }];
   if (item.type === 'fileChange') {
-    const c = item.changes?.[0] || {};
-    return [c.kind?.type === 'add' ? 'Write' : 'Edit', { file_path: c.path || '', ...(c.kind?.type === 'add' ? { content: c.diff || '' } : {}) }];
+    const c = change || {};
+    return [c.kind?.type === 'add' ? 'Write' : 'Edit', { file_path: c.kind?.move_path || c.path || '', ...(c.kind?.type === 'add' ? { content: c.diff || '' } : {}) }];
   }
   if (item.type === 'dynamicToolCall') return [`mcp__${item.namespace || 'app'}__${item.tool}`, item.arguments || {}];
   if (item.type === 'mcpToolCall') return [`mcp__${item.server}__${item.tool}`, item.arguments || {}];
@@ -183,8 +183,8 @@ export function connect({ command, args, env, cwd, onNotification, onRequest, on
 // One turn of a thread. `bin` is Codex's program, `slug` and `reasoning` the model and
 // effort already mapped (codex.js), `codexNote` what the app tells ChatGPT on top.
 export async function runThread(params, { bin, slug, reasoning, friendlyError, limitFromError, unavailable, codexNote }) {
-  const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
-  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
+  const { prompt, cwd, resume, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
+  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
   if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }
@@ -271,9 +271,13 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
           onEvent?.({ type: 'text', delta: item.text });
         }
       } else if (inFlight.delete(item.id)) {
-        if (APPROVED.has(item.type) && item.status !== 'declined') {
-          const [name, input] = toolOf({ ...before, ...item, changes: item.changes?.length ? item.changes : before.changes });
-          if (name) {
+        if (APPROVED.has(item.type) && item.status !== 'declined' && !refused.has(item.id) &&
+            (item.type !== 'fileChange' || item.status === 'completed')) {
+          // A single patch can deliver several drafts. Register every file
+          // before the one tool-result event triggers the artifact scan.
+          const changes = item.type === 'fileChange' ? (item.changes?.length ? item.changes : before.changes || []) : [null];
+          for (const change of changes) {
+            const [name, input] = toolOf({ ...before, ...item }, change);
             onEvent?.({ type: 'tool-input', name, input });
             const summary = describeTool(name, input, cwd);
             if (summary) onEvent?.({ type: 'tool', name, summary, helper: false });
@@ -391,7 +395,7 @@ export async function runThread(params, { bin, slug, reasoning, friendlyError, l
     } else {
       const started = await conn.request('thread/start', { ...threadSettings, dynamicTools: specs });
       sessionId = started?.thread?.id || null;
-      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script') });
+      if (sessionId) onEvent?.({ type: 'session', sessionId, codexWorkbenchTool: handlers.has('app/run_workbench_script'), codexMailTool: handlers.has('app/plan_mail_drafts') });
     }
     const t = await conn.request('turn/start', { threadId: sessionId, input: [{ type: 'text', text: String(prompt || ''), text_elements: [] }], ...(reasoning ? { effort: reasoning } : {}) });
     turnId = t?.turn?.id || turnId;
