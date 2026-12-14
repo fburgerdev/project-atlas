@@ -60,3 +60,45 @@ test('a tentative idea stays out of Athena until the user answers its Hestia car
     assert.deepEqual(trees.read('gtd').nodes.map(n => [n.title, n.state]), [['Learn Spanish', 'someday']]);
   }
 });
+
+test('Athena retires an old failed edit in Hestia without deleting the discussion or asking about a confused reply',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'athena-withdraw-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  process.env.APP_AI_DATA=path.join(root,'hestia');
+  const {loadConfig}=await import('../server/config.js');
+  loadConfig();
+  const store=await import('../server/store.js');
+  const {reconcile}=await import('../server/clarifications.js');
+  const {refreshQuestions}=await import('../server/athena.js');
+  const {committedRecords}=await import('../server/echo.js');
+  const trees=treeStore(path.join(root,'trees'));
+  const reaction='I don’t understand what’s happening here.';
+  const source=store.createThread({title:'Plans'});
+  store.appendMessage(source.id,{role:'assistant',parts:[{type:'text',text:'Should I close this project?'}]});
+  store.appendMessage(source.id,{role:'user',text:reaction});
+  const record=committedRecords().find(r=>r.text===reaction);
+  assert.ok(record.replyTo);
+  const legacy={id:'legacy',question:'What should change in Athena for “'+reaction+'”?'};
+  reconcile('athena',[legacy]);
+  const old=store.listThreads().find(t=>t.card?.id===legacy.id);
+  store.appendMessage(old.id,{role:'user',text:'Please explain.'});
+  const owner=gtdOwner({trees,boundary:async()=>'before',importGraph:async()=>({nodes:[]}),
+    changes:async()=>({cursor:'after',records:[{...record,version:'after'}]}),
+    assess:async()=>assert.fail('The previous suggestion does not authorize an edit')});
+  await owner.ready();
+  trees.transaction('gtd',tree=>{
+    tree.echo.requests.legacy={...legacy,record};
+    return {};
+  });
+  await owner.round();
+  const server=waitingServer(owner,trees);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.drain());
+  const config={athena:{url:'http://127.0.0.1:'+server.address().port}};
+  await refreshQuestions(config);
+  await refreshQuestions(config);
+  assert.equal(store.getThread(old.id)?.withdrawn,true);
+  assert.equal(store.getThread(old.id)?.state,'done');
+  assert.equal(store.listThreads().filter(t=>t.card?.source==='athena' && !t.withdrawn && !t.card.answer).length,0);
+  assert.deepEqual(trees.read('gtd').nodes,[]);
+});
