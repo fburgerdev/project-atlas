@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,12 +16,22 @@ import { createTransferData } from '../transfer-data.mjs';
 import { createTransferCoordinator, transferAdapters } from '../transfer-coordinator.mjs';
 
 const project = fileURLToPath(new URL('../../../', import.meta.url));
-async function freePort() {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
+async function freePort(assigned) {
+  // Both runners restart on their original ports. Avoid ephemeral client ports.
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const port = randomInt(16000, 30000);
+    if (assigned.has(port)) continue;
+    const probe = net.createServer().listen(port, '127.0.0.1');
+    try { await once(probe, 'listening'); }
+    catch (error) {
+      if (error.code === 'EADDRINUSE') continue;
+      throw error;
+    }
+    await new Promise(resolve => probe.close(resolve));
+    assigned.add(port);
+    return port;
+  }
+  throw new Error('Could not allocate distinct handover test ports');
 }
 
 test('two isolated runners transfer real Athena and Git data, retry target startup and return', { timeout: 90000 }, async t => {
@@ -45,6 +55,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
     decrypt: async cipher => structuredClone(store.get(cipher)),
   };
   const destinationManifest = path.join(root, 'b', 'apps', 'athena', 'atlas.json');
+  const assignedPorts = new Set();
   for (const id of ['a', 'b']) {
     const dir = path.join(root, id);
     for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/chronos/lib/model.mjs', 'apps/clarification-key.mjs', 'apps/mnemo/lib', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/workspace-tools.mjs', 'apps/agent-guide.mjs', 'apps/dio', 'apps/atlas/client', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
@@ -52,7 +63,7 @@ test('two isolated runners transfer real Athena and Git data, retry target start
     for (const app of ['athena', 'dio']) {
       const file = path.join(dir, 'apps', app, 'atlas.json');
       const manifest = JSON.parse(await fs.readFile(file));
-      manifest.port = await freePort();
+      manifest.port = await freePort(assignedPorts);
       if (id === 'b' && app === 'athena') manifest.health = '/missing-health-endpoint';
       manifest.env = { ...manifest.env, ATLAS_URL: 'http://127.0.0.1:1', HERMES_URL: 'http://127.0.0.1:1', HESTIA_URL: 'http://127.0.0.1:1', MNEMO_URL: 'http://127.0.0.1:1' };
       await fs.writeFile(file, JSON.stringify(manifest));
