@@ -208,6 +208,16 @@ export function clearFalseErrors() {
   return cleared;
 }
 
+// Older upload tests could write a synthetic request into a managed profile.
+// Leave its history intact. A human follow-up makes the conversation eligible again.
+export function isSampleUpload(thread) {
+  if (thread.title !== 'Upload') return false;
+  const turns = readMessages(thread.id).filter(m => m.role === 'user' && !m.event && !m.auto);
+  if (turns.length !== 1 || turns[0].text !== 'Keep this' || turns[0].files?.length !== 1) return false;
+  const file = turns[0].files[0];
+  return file.name === 'note.txt' && file.hash === '426081c39e6cc60973ccf9930f3efcf7a7ace0723ca3c54aee13b7dbca6f4fe5';
+}
+
 export function listThreads() {
   return [...threads.values()];
 }

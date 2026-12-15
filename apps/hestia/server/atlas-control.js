@@ -11,19 +11,19 @@ if (!managed && !process.env.ATLAS_INSTANCE && fs.existsSync(marker)) {
   process.exit(0);
 }
 
-export function atlasControl({app, config, json, busy, server}) {
+export function atlasControl({app, config, json, busy, server, forcedDeployment}) {
   let stopping = false;
   const writes = new Set();
   const active = () => busy() || writes.size > 0;
   gate.alsoWhen(() => stopping ? 'handover' : '');
-  function drain() {
+  function drain(deployment) {
     if (stopping) return;
     stopping = true;
-    finishDrain();
+    finishDrain(forcedDeployment?.(deployment) === true);
   }
-  function finishDrain() {
+  function finishDrain(force = false) {
     function finish() {
-      if (active()) return setTimeout(finish, 200);
+      if (writes.size || (!force && busy())) return setTimeout(finish, 200);
       const listener = server();
       listener.close(() => {
         if (managed && process.connected) process.send({atlas:'drained'}, () => process.exit(0));
@@ -62,7 +62,7 @@ export function atlasControl({app, config, json, busy, server}) {
   });
   return () => {
     if (!managed) return;
-    process.on('message', msg => { if (msg?.atlas === 'drain') drain(); });
+    process.on('message', msg => { if (msg?.atlas === 'drain') drain(msg.deployment); });
     process.once('disconnect', drain);
     if (process.connected) process.send({atlas:'ready'});
     else drain();

@@ -4,6 +4,12 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 Read the [workspace contract](workspace-contract.md) for the rules shared by these journeys, including how to recover a [missed project instruction](workspace-contract.md#a-project-request-during-an-outage) and how to [inspect and reverse changes](workspace-contract.md#inspecting-and-reversing-changes).
 
+## Updating Hestia during active work
+
+The [Atlas runner](../../apps/atlas/runner.mjs) checks the incoming version before changing the checkout. If Hestia or Atlas needs to restart, [Hestia](../../apps/hestia/server/managed-update.js) shows the pending version and stays available until idle. Lock for update queues new work. Unlock releases it. Update now can interrupt active turns only for the version shown and that deployment attempt. A transfer still waits for clean shutdown. The [deployment test](../../apps/atlas/test/hestia-update.test.mjs) covers both restart paths, a changed version, and unrelated changes.
+
+[Upload tests](../../apps/ownership.test.mjs) verify their disposable data and attachment roots before creating messages. Automatic recovery, extraction and Echo skip the exact legacy upload sample unless a real follow-up arrives.
+
 ## A calendar event belongs to a cause
 
 Athena owns causes under the 40,000 ft horizon. Chronos and Hestia offer each current cause by its Athena ID alongside area and project destinations. Choosing a cause attaches the event directly to it. Athena initializes the agreed causes once on startup. Atlas exports the original horizon prose together with cause visions in Vision.md and priority order in Purpose.md at the next workspace checkpoint.

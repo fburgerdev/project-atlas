@@ -2250,11 +2250,11 @@ function renderComposer() {
 // anyway (that turn is cut off). The page reloads by itself once the app is back.
 function updateButton() {
   const out = h('span', { class: 'panel-note update-out' });
-  const go = async (force) => {
+  const go = async (force, target) => {
     button.disabled = true;
     out.textContent = force ? 'Updating…' : 'Looking…';
     try {
-      const r = await api('POST', '/api/update/check', { force });
+      const r = await api('POST', '/api/update/check', { force, target });
       const say = {
         current: 'This is the newest version.',
         updating: 'Updating. The app restarts and this page reloads in a few seconds.',
@@ -2265,9 +2265,9 @@ function updateButton() {
         error: `It did not work: ${r.status?.error || 'see the log'}.`,
       }[r.outcome];
       if (r.outcome === 'waiting') {
-        out.replaceChildren(`A new version (${r.status.available || r.status.waiting}) is there while Claude works. `,
+        out.replaceChildren(`A new version (${r.status.available || r.status.waiting}) is waiting for active work to finish. `,
           h('button', { class: 'link', type: 'button', onclick: async () => { try { await api('POST', '/api/update/lock', { on: true }); out.textContent = 'Locked: the app updates as soon as nothing runs.'; checkUpdate(); } catch (err) { out.textContent = err.message; } } }, 'Lock for update'),
-          ' (waits for it) or ', h('button', { class: 'link', type: 'button', onclick: () => go(true) }, 'update now'), ' (cuts it off).');
+          ' (waits for it) or ', h('button', { class: 'link', type: 'button', onclick: () => go(true, r.status.target) }, 'update now'), ' (cuts it off).');
         checkUpdate();
       } else out.textContent = say || r.outcome;
     } catch (err) { out.textContent = err.message; }
@@ -3755,7 +3755,7 @@ async function fillSystem(body, token) {
   if (c.app?.commit) {
     const when = (ts) => new Date(ts).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     body.append(block('Version and updates', { text: `${c.app.commit}${c.app.date ? ` · ${when(Date.parse(c.app.date))}` : ''}` },
-      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.enabled ? ` Updates itself from GitHub every ten minutes${c.app.update.waiting ? `; a new version is waiting until Claude has finished` : ''}.` : ''}`),
+      note(`${c.app.subject}.${c.app.startedAt ? ` Running since ${when(c.app.startedAt)}.` : ''}${c.app.update?.mode === 'atlas' ? ' Atlas checks for updates every five minutes and waits for active work to finish.' : c.app.update?.enabled ? ` Updates itself from GitHub every ten minutes${c.app.update.waiting ? `; a new version is waiting until Claude has finished` : ''}.` : ''}`),
       c.app.update?.enabled ? updateButton() : null));
   }
 
@@ -4660,7 +4660,7 @@ function renderUpdate() {
     try { const out = await api('POST', route, body); updateNow = out.status ? { ...updateNow, ...out.status } : updateNow; renderUpdate(); setTimeout(checkUpdate, 300); } catch (err) { toast(err.message); }
   };
   const btn = (label, onclick, { quiet = false, title = '' } = {}) => h('button', { class: `btn ${quiet ? 'btn-quiet' : ''} status-btn`, type: 'button', title, onclick }, label);
-  const now = btn('Update now', () => post('/api/update/check', { force: true }), { quiet: true, title: waits.length ? `Takes the new version at once and cuts off what runs (${waits.map((w) => w.title).join(', ')}). That carries on by itself after the restart.` : 'Takes the new version at once.' });
+  const now = btn('Update now', () => post('/api/update/check', { force: true, target:u.target }), { quiet: true, title: waits.length ? `Takes the new version at once and cuts off what runs (${waits.map((w) => w.title).join(', ')}). That carries on by itself after the restart.` : 'Takes the new version at once.' });
   let text;
   const buttons = [];
   if (u.applying) text = 'Updating: the app restarts and this page reloads in a moment.';
@@ -4670,7 +4670,7 @@ function renderUpdate() {
     buttons.push(btn('Unlock', () => post('/api/update/lock', { on: false }), { quiet: true, title: 'Work as usual again; what was queued starts now.' }));
     if (waits.length) buttons.push(now);
   } else {
-    text = `New version of the app${u.subject ? `: ${clip(u.subject, 80)}` : ''}.`;
+    text = `${u.mode === 'atlas' ? 'Update available' : 'New version of the app'}${u.subject ? `: ${clip(u.subject, 80)}` : ''}.`;
     buttons.push(btn('Lock for update', () => post('/api/update/lock', { on: true }), { title: 'What runs finishes; everything new (your messages, Claude carrying on, the brain update) waits in its own colour. As soon as nothing runs, the app restarts and starts what waited.' }));
     buttons.push(now);
   }

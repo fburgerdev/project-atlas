@@ -31,6 +31,10 @@ import { ROOT } from './util.js';
 import { report } from './repair.js';
 import { events } from './store.js';
 import * as gate from './gate.js';
+import { managedUpdates } from './managed-update.js';
+
+let managed;
+export const forcedDeployment = id => managed?.forced(id) === true;
 
 export const RESTART_CODE = 75;
 const PREV = path.join(DATA_DIR, 'update-prev.txt'); // the version to go back to
@@ -100,6 +104,7 @@ function restartSoon() {
 // check is already running), 'not-restarted' (the Pi's script did not restart the app),
 // 'error' or 'off'. `force` updates even while Claude is working: that turn is cut off.
 async function check({ force = false } = {}) {
+  if (managed) return managed.check();
   if (mode === 'off') return 'off';
   if (running) return 'busy';
   running = true;
@@ -215,16 +220,18 @@ const NOTES = {
 // "Lock for update": nothing new starts; as soon as nothing runs, the app updates.
 export function lockForUpdate() {
   if (mode === 'off') return { outcome: 'off', status: updateStatus() };
+  if (managed && (!status.target || status.applying)) return { outcome: 'busy', status:updateStatus() };
   if (gate.holder()) return { outcome: 'held', status: updateStatus() }; // Atlas holds everything (hold.js)
   gate.lockFor('update');
   status.note = '';
   log('update: locked; nothing new starts until the app has updated');
   changed();
-  drain();
+  if (!managed) drain();
   return { outcome: 'locked', status: updateStatus() };
 }
 
 export function unlockUpdate() {
+  if (managed && status.applying) return {outcome:'updating', status:updateStatus()};
   clearInterval(drainTimer);
   if (gate.status().reason === 'update') { gate.unlock(); log('update: unlocked by hand'); }
   changed();
@@ -268,13 +275,16 @@ export function startSelfUpdate(cfg, { busy: given }) {
   // It started: whatever the version before was, this one works.
   setTimeout(() => { try { fs.rmSync(PREV, { force: true }); } catch { /* fine */ } }, 60_000).unref?.();
   const hasGit = insideGit(ROOT);
-  if (config.fake) mode = 'fake';
+  if (process.env.ATLAS_MANAGED_HESTIA === '1' && process.env.ATLAS_UPDATE_IPC === '1' && process.send) {
+    mode = 'atlas';
+    managed = managedUpdates({channel:process, gate, busy, status, changed});
+  } else if (config.fake) mode = 'fake';
   else if (!hasGit || config.selfUpdate === false) mode = 'off';
   else if (config.selfUpdate === true || process.platform === 'win32') mode = 'self';
   else if (process.platform === 'linux' && fs.existsSync('/run/systemd/system')) mode = 'service';
   status.mode = mode;
   status.enabled = mode !== 'off';
-  if (mode === 'off' || mode === 'fake') return;
+  if (managed || mode === 'off' || mode === 'fake') return;
   git(ROOT, ['rev-parse', 'HEAD']).then((h) => { startedAt = h.trim(); }).catch(() => {});
   const every = Math.max(1, Number(config.selfUpdateMinutes) || 10) * 60_000;
   setTimeout(check, 30_000).unref?.();
@@ -282,8 +292,8 @@ export function startSelfUpdate(cfg, { busy: given }) {
 }
 
 // "Check for updates" in the settings, and "Update now" on the line at the top.
-export async function checkNow({ force = false } = {}) {
+export async function checkNow({ force = false, target = '' } = {}) {
   if (!status.enabled) return { outcome: 'off', status: updateStatus() };
-  const outcome = await check({ force });
+  const outcome = managed ? await managed.check(force ? target : '') : await check({ force });
   return { outcome, status: updateStatus() };
 }

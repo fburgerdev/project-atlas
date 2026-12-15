@@ -722,6 +722,7 @@ export function answerLeftOver({ mayRun = () => true, now = Date.now() } = {}) {
     // Cheap first: nothing of his since the thread was last looked at.
     if (!t.lastUserTs || now - t.lastUserTs > maxAgeMs || t.leftOverAt === t.lastUserTs) continue;
     if (!mayRun()) return started;
+    if (store.isSampleUpload(t)) continue;
     const owed = leftOver(store.readMessages(t.id), { stoppedAt: t.stoppedAt || 0, slackMs, turnStartedAt: t.turnStartedAt || 0 });
     const newest = owed.at(-1);
     if (newest && now - newest.ts < minAgeMs) continue; // too fresh to tell: looked at again

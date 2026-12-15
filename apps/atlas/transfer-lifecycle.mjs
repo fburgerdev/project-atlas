@@ -78,7 +78,7 @@ export async function assertPortFree(port) {
   });
 }
 
-export function drainChild(child, timeout = 120000) {
+export function drainChild(child, timeout = 120000, deployment) {
   return new Promise((resolve, reject) => {
     let acknowledged = false;
     const message = msg => { if (msg?.atlas === 'drained') acknowledged = true; };
@@ -93,7 +93,7 @@ export function drainChild(child, timeout = 120000) {
     }
     child.on('message', message);
     child.once('exit', exit);
-    try { child.send({ atlas: 'drain' }, err => { if (err) finish(err); }); }
+    try { child.send({ atlas: 'drain', ...(deployment ? {deployment} : {}) }, err => { if (err) finish(err); }); }
     catch (err) { finish(err); }
   });
 }

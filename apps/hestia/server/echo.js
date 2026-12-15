@@ -30,7 +30,7 @@ function examples(thread,artifact) {
 export function committedRecords() {
   const records = dismissedQuestions().filter(r => !store.getThread(r.threadId));
   for (const thread of store.listThreads()) {
-    if (thread.stackOf || thread.kind === 'stack-merge') continue;
+    if (thread.stackOf || thread.kind === 'stack-merge' || store.isSampleUpload(thread)) continue;
     const add = (key, kind, author, text, ts, metadata = {}) => {
       if (!text) return;
       records.push({ id: 'hestia:' + thread.id + ':' + key, threadId: thread.id, source: 'hestia',

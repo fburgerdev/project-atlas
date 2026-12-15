@@ -106,16 +106,34 @@ test('receipt survives lost response, cleanup waits for verified bytes',async ()
 });
 
 test('private upload is redacted for Echo and cleaned only on its recorded device',async t => {
+  // A test launched by a managed worker can inherit the production profile.
+  // Set both roots before import, then fail closed if config was already cached.
+  const sandbox = await temp(t);
+  const data = path.join(sandbox,'data'), uploads = path.join(sandbox,'uploads');
+  for (const [key,value] of Object.entries({APP_AI_DATA:data,HESTIA_PRIVATE_UPLOADS:uploads})) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if(previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  assert.equal((await import('./hestia/server/config.js')).DATA_DIR,data);
   const {registerAttachments,privateRoot} = await import('./hestia/server/attachments.js');
   const store = await import('./hestia/server/store.js');
   const {committedRecords} = await import('./hestia/server/echo.js');
   const {randomUUID} = await import('node:crypto');
+  assert.equal(privateRoot,uploads);
   const pending = path.join(privateRoot,'pending');
   await fs.mkdir(pending,{recursive:true});
   await fs.writeFile(path.join(pending,'note.txt'),'First. Second. Third.');
   const thread = store.createThread({title:'Upload'});
   const files = store.attachFiles(thread.id,[pending]);
-  store.appendMessage(thread.id,{role:'user',text:'Keep this',files});
+  store.appendMessage(thread.id,{role:'user',text:'Save this test attachment',files});
+  const sample = store.createThread({title:'Upload'});
+  store.appendMessage(sample.id,{role:'user',text:'Keep this',files});
+  assert.equal(store.isSampleUpload(sample),true);
+  assert.equal(store.isSampleUpload(thread),false);
+  assert.ok(!committedRecords().some(r=>r.threadId===sample.id));
+  store.appendMessage(sample.id,{role:'user',text:'Real follow-up'});
+  assert.equal(store.isSampleUpload(sample),false);
   const [file] = committedRecords().find(r => r.threadId === thread.id).attachments;
   assert.equal(files[0].summary,'First. Second.');
   assert.equal(file.summary,files[0].summary);

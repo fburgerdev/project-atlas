@@ -68,7 +68,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function run(cmd, args, cwd, ms) {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, shell: process.platform === 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
+    const env = { ...process.env, CI: '1' };
+    // Install hooks and local tests must never inherit the worker's live stores.
+    for (const key of ['APP_AI_DATA','APP_AI_DATA_REPO','HESTIA_PRIVATE_UPLOADS','ATLAS_APP_DATA',
+      'ATLAS_MANAGED_HESTIA','ATLAS_UPDATE_IPC','ATLAS_ATTACHMENT_KEY']) delete env[key];
+    const child = spawn(cmd, args, { cwd, shell: process.platform === 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
     let out = '';
     const add = (d) => { out = (out + d).slice(-8000); };
     child.stdout.on('data', add);

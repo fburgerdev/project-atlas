@@ -58,7 +58,7 @@ import { stats, recount as recountStats } from './stats.js';
 import * as nextActions from './nextactions.js';
 import { overview as usageOverview } from './usage.js';
 import { planNow } from './plan.js';
-import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
+import { forcedDeployment, startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { mailProgress } from './mail-plan.js';
 import { previewTimes, chooseTime } from './meeting.js';
@@ -100,7 +100,7 @@ datasync.onReload(() => { store.reloadThreads(); reloadState(); queue.reloadQueu
 
 const app = express();
 app.disable('x-powered-by');
-const atlasReady = atlasControl({ app, config, json:express.json({limit:'1kb'}),
+const atlasReady = atlasControl({ app, config, forcedDeployment, json:express.json({limit:'1kb'}),
   busy:() => isBusy(), server:() => server });
 
 // ---------- only this computer's own browser may talk to the API ----------
@@ -871,7 +871,7 @@ app.get('/api/stats', async (req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 // Check for a new version now; `force` updates even while Claude is working.
-app.post('/api/update/check', async (req, res) => res.json(await checkNow({ force: req.body?.force === true })));
+app.post('/api/update/check', async (req, res) => res.json(await checkNow({ force: req.body?.force === true, target:req.body?.target })));
 // The line at the top: a new version is there, and what the lock still waits for.
 // Passed on to the Pi when handed over, so it is always the side that does the work.
 const lockWaitsFor = () => [

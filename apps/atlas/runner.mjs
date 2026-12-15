@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appBranch } from './app-branch.mjs';
 // Runs Project Atlas apps on this machine straight from the project-atlas clone, and deploys:
 //   start     each app named in config `run`, from <repo>/apps/<app>, as a child of Atlas, with its
@@ -9,8 +10,7 @@ import { appBranch } from './app-branch.mjs';
 //   deploy    every 5 minutes: fetch the configured branch, fast-forward the clone, restart only the apps whose folder
 //             in the clone differs from what they started on (npm ci first if their package files
 //             changed), whoever moved the clone. Atlas on older code than apps/atlas restarts itself
-//             (exit code 75; run.cmd starts it again). Hestia is not run here: it notices the
-//             new code itself and restarts when it is idle.
+//             (exit code 75; run.cmd starts it again). Managed Hestia coordinates readiness over IPC.
 // Pure parts (env, timers, which apps a change touches) are exported for the tests.
 
 import { spawn, execFile } from 'node:child_process';
@@ -92,6 +92,33 @@ export function localAppManifest(repo, name, ports) {
   if (!ports) return manifest;
   if (manifest.local?.start && !Number.isInteger(ports[name])) throw Error('Missing instance port for ' + name);
   return {...manifest, port:ports[name]};
+}
+
+// A drain stops serving requests. Negotiate first, while Hestia can still serve
+// the banner, accept work, and decide whether the displayed commit may interrupt it.
+function notify(child, message) {
+  if (child?.connected) child.send(message, () => {});
+}
+
+function offerUpdate(child, offer) {
+  return new Promise((resolve, reject) => {
+    const reply = msg => {
+      if (msg?.atlas === 'update-decision' && msg.id === offer.id) finish(null, msg.ready === true);
+    };
+    const lost = () => finish(new Error('Hestia disconnected before the update decision'));
+    const timer = setTimeout(() => finish(new Error('Hestia did not confirm update readiness')), 10000);
+    function finish(error, ready) {
+      clearTimeout(timer);
+      child.off('message', reply);
+      child.off('disconnect', lost);
+      if (error) reject(error);
+      else resolve(ready);
+    }
+    child.on('message', reply);
+    child.once('disconnect', lost);
+    try { child.send(offer, err => { if (err) finish(err); }); }
+    catch (err) { finish(err); }
+  });
 }
 
 export function createRunner({ repo, branch: tracked, names, ports, dataFor, brain, logDir, stateFile, pidFile = stateFile + '.pids', checkPort = (_name, port) => assertPortFree(port), launchAllowed = () => true, runtimeEnv = () => ({}), log = () => {}, onSelfChanged }) {
@@ -213,10 +240,17 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     const out = fs.openSync(path.join(logDir, `${name}.log`), 'a');
     fs.writeSync(out, `\n=== ${new Date().toISOString()} start\n`);
     const ipc = supervised(name) && manifest.transfer?.lifecycle === lifecycleFor(name);
+    if (ipc && name === 'hestia') env.ATLAS_UPDATE_IPC = '1';
     const child = spawn(bin === 'node' ? process.execPath : bin, args, { cwd: path.join(repo, 'apps', name), env, windowsHide: true, stdio: ipc ? ['ignore', out, out, 'ipc'] : ['ignore', out, out] });
     a.ipcReady = false;
     if (ipc) child.on('message', msg => {
-      if (msg?.atlas === 'ready' && a.child === child) a.ipcReady = true;
+      if (a.child !== child) return;
+      if (msg?.atlas === 'ready') a.ipcReady = true;
+      if (name === 'hestia' && msg?.atlas === 'update-check' && a.ipcReady && !a.stopped && !stopping) {
+        const done = outcome => notify(child, {atlas:'update-result', id:msg.id, outcome});
+        deploy().then(result => done(({current:'current', deployed:'current', offline:'offline',
+          busy:'busy', waiting:'busy'})[result] || 'error'), () => done('error'));
+      }
     });
     fs.closeSync(out);
     a.child = child; a.state = 'starting'; a.since = Date.now(); a.error = null;
@@ -252,7 +286,7 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     return child;
   }
 
-  function stop(name) {
+  function stop(name, deployment) {
     const a = apps.get(name);
     if (!a) return Promise.resolve();
     a.launch = null;
@@ -262,7 +296,7 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     if (fences.held(name) && a.child) return transfer.quiesce(name);
     if (!a.child) { a.state = 'stopped'; return Promise.resolve(); }
     if (a.child.send && supervised(name)) {
-      a.drain = drainChild(a.child).finally(() => { a.drain = null; });
+      a.drain = drainChild(a.child, undefined, deployment).finally(() => { a.drain = null; });
       return a.drain;
     }
     return new Promise((resolve) => {
@@ -273,9 +307,9 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     });
   }
 
-  async function restart(name, { reinstall = false } = {}) {
+  async function restart(name, { reinstall = false, deployment } = {}) {
     if (fences.held(name)) return;
-    await stop(name);
+    await stop(name, deployment);
     const a = apps.get(name);
     a.stopped = false; a.restarts = 0;
     if (reinstall) await install(name, true);
@@ -329,16 +363,16 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     if (entry) visit(path.posix.join(folder,entry));
     return [folder,...[...visited].filter(file => !file.startsWith(folder+'/'))];
   }
-  async function runtimeVersion(paths) {
-    const result = await git(repo, ['ls-tree','HEAD','--',...paths]);
+  async function runtimeVersion(paths, ref = 'HEAD') {
+    const result = await git(repo, ['ls-tree',ref,'--',...paths]);
     return result.ok ? result.out : null;
   }
 
   // The git object id of a path at the clone's HEAD: '' when the path is not there, null when the
   // clone cannot be read (not a git repo). What runs is compared by it, not by what this runner
   // pulled, so a version another program pulled into the clone (Hestia) is deployed too.
-  async function versionOf(rel) {
-    const r = await git(repo, ['rev-parse', `HEAD:${rel}`]);
+  async function versionOf(rel, ref = 'HEAD') {
+    const r = await git(repo, ['rev-parse', `${ref}:${rel}`]);
     if (r.ok) return r.out;
     return (await git(repo, ['rev-parse', 'HEAD'])).ok ? '' : null;
   }
@@ -347,13 +381,13 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
   git(repo, ['rev-parse', 'HEAD']).then(head => { if (head.ok) status.revision = head.out; });
 
   // Apps running on code older than the clone's, and whether their dependencies changed.
-  async function stale() {
+  async function stale(ref) {
     const out = [];
     for (const a of apps.values()) {
       if ((!a.child && !a.retryDeploy) || a.version == null || fences.held(a.name)) continue;
-      const v = await runtimeVersion(a.paths);
+      const v = await runtimeVersion(a.paths, ref);
       if (v == null || (v === a.version && !a.retryDeploy)) continue;
-      out.push({ name: a.name, reinstall: (await versionOf(`apps/${a.name}/package-lock.json`)) !== a.lock || (await versionOf(`apps/${a.name}/package.json`)) !== a.pkg });
+      out.push({ name: a.name, reinstall: (await versionOf(`apps/${a.name}/package-lock.json`, ref)) !== a.lock || (await versionOf(`apps/${a.name}/package.json`, ref)) !== a.pkg });
     }
     return out;
   }
@@ -376,39 +410,70 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     const head = (await git(repo, ['rev-parse', 'HEAD'])).out;
     const next = (await git(repo, ['rev-parse', remote])).out;
     d.head = head.slice(0, 7);
-    if (head !== next) {
-      if (!(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', remote])).ok) { d.error = 'the clone has commits GitHub does not; not touched'; return 'diverged'; }
-      const m = await git(repo, ['merge', '--ff-only', '-q', remote]);
-      if (!m.ok) { d.error = 'could not fast-forward: ' + m.err.split('\n')[0]; return 'error'; }
-      d.head = next.slice(0, 7);
+    if (!/^[a-f0-9]{40,64}$/.test(next)) return 'error';
+    if (head !== next && !(await git(repo, ['merge-base', '--is-ancestor', 'HEAD', next])).ok) {
+      d.error = 'the clone has commits GitHub does not; not touched';
+      return 'diverged';
     }
     d.error = null;
-    const hit = await stale();
-    const self = await selfVersion, selfNow = await runtimeVersion(selfPaths);
+    // Inspect the incoming tree before changing static files or restarting any
+    // dependency. Also covers a checkout already advanced by another process.
+    const hit = await stale(next);
+    const self = await selfVersion, selfNow = await runtimeVersion(selfPaths, next);
     const selfOld = self != null && selfNow != null && self !== selfNow;
-    if (head === next && !hit.length && !selfOld) return 'current';
-    d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit.map((h) => h.name), at: d.at };
-    log(`deploy: ${head.slice(0, 7)} → ${next.slice(0, 7)}${hit.length ? '; restarting ' + hit.map((h) => h.name).join(', ') : ''}`);
-    // The launcher starts every owned worker again after an Atlas update.
-    // Avoid starting syncs just to drain them immediately a second time.
-    // A changed package still needs the old runner's dependency comparison.
-    for (const h of hit) {
-      if (selfOld && onSelfChanged && !h.reinstall) continue;
-      const app = apps.get(h.name);
-      if (!app || fences.held(h.name)) continue;
-      try {
-        await restart(h.name, { reinstall: h.reinstall });
-        delete app.retryDeploy;
-      } catch (error) {
-        // A late exit after the drain timeout leaves no child to compare.
-        // Retry through the usual ownership and launch checks on the next poll.
-        app.retryDeploy = true;
-        d.error = 'Could not restart ' + h.name + ': ' + error.message;
-        throw error;
+    const hestia = apps.get('hestia');
+    const child = hestia?.child;
+    const affectsHestia = hit.some(h => h.name === 'hestia') || (selfOld && onSelfChanged);
+    let deployment;
+    try {
+      if (child && affectsHestia) {
+        if (!hestia.ipcReady || hestia.stopped || fences.held('hestia')) return 'busy';
+        deployment = randomUUID();
+        const subject = (await git(repo, ['show', '-s', '--format=%s', next])).out.slice(0,200);
+        const ready = await offerUpdate(child, {atlas:'update-offer', id:deployment, target:next, subject});
+        if (!ready) {
+          log('deploy: Hestia is working, waiting for its update decision');
+          return 'waiting';
+        }
+        if (stopping || child !== hestia.child || hestia.stopped || fences.held('hestia')) return 'busy';
+      } else if (child) notify(child, {atlas:'update-clear'});
+      if (head !== next) {
+        const m = await git(repo, ['merge', '--ff-only', '-q', next]);
+        if (!m.ok) { d.error = 'could not fast-forward: ' + m.err.split('\n')[0]; return 'error'; }
+        d.head = next.slice(0, 7);
       }
+      if (head === next && !hit.length && !selfOld) return 'current';
+      d.last = { from: head.slice(0, 7), to: next.slice(0, 7), restarted: hit.map((h) => h.name), at: d.at };
+      log(`deploy: ${head.slice(0, 7)} → ${next.slice(0, 7)}${hit.length ? '; restarting ' + hit.map((h) => h.name).join(', ') : ''}`);
+      // The launcher starts every owned worker again after an Atlas update.
+      // Avoid starting syncs just to drain them immediately a second time.
+      // A changed package still needs the old runner's dependency comparison.
+      for (const h of hit) {
+        if (selfOld && onSelfChanged && !h.reinstall) continue;
+        const app = apps.get(h.name);
+        if (!app || fences.held(h.name)) continue;
+        try {
+          if (selfOld && onSelfChanged && h.name === 'hestia') {
+            await stop(h.name, deployment);
+            await install(h.name, true);
+          } else await restart(h.name, { reinstall: h.reinstall, deployment:h.name === 'hestia' ? deployment : undefined });
+          delete app.retryDeploy;
+        } catch (error) {
+          // A late exit after the drain timeout leaves no child to compare.
+          // Retry through the usual ownership and launch checks on the next poll.
+          app.retryDeploy = true;
+          d.error = 'Could not restart ' + h.name + ': ' + error.message;
+          throw error;
+        }
+      }
+      if (selfOld && onSelfChanged) {
+        onSelfChanged(deployment);
+        deployment = undefined; // shutdown owns the permit now
+      }
+      return 'deployed';
+    } finally {
+      if (deployment) notify(child, {atlas:'update-cancel', id:deployment});
     }
-    if (selfOld) onSelfChanged?.();
-    return 'deployed';
   }
 
   async function init(include = () => true) {
@@ -426,7 +491,10 @@ export function createRunner({ repo, branch: tracked, names, ports, dataFor, bra
     initialized = true;
   }
 
-  async function stopAll() { stopping = true; await Promise.all([...apps.keys()].map(stop)); }
+  async function stopAll(deployment) {
+    stopping = true;
+    await Promise.all([...apps.keys()].map(name => stop(name, name === 'hestia' ? deployment : undefined)));
+  }
 
   // Installing on this machine from Atlas: the app joins the ones run here, and starts.
   async function add(name) {

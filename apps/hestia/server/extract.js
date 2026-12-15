@@ -119,7 +119,7 @@ function setStep(step, tool = '') {
 // nothing new said: preserve its context and completion in the transcript.
 const needsFiling = (t) => store.isUnfiled(t) || (nextActions.actionThread(t) &&
   ((t.deferred && !t.archived) || (t.nextAction && !t.nextAction.removed)));
-const unfiledThreads = () => store.listThreads().filter((t) => t.kind !== 'card' && needsFiling(t));
+const unfiledThreads = () => store.listThreads().filter((t) => t.kind !== 'card' && needsFiling(t) && !store.isSampleUpload(t));
 
 // Closed threads with nothing left to file: entirely in the brain. A brain update
 // archives them, so the Done list holds only what still has to go in.

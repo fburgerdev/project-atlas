@@ -398,7 +398,7 @@ const runner = PROJECT_REPO ? createRunner({
     }),
   },
   logDir: path.join(DATA, 'logs'), stateFile: path.join(DATA, 'timers.json'),
-  onSelfChanged: () => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE); },
+  onSelfChanged: deployment => { log('deploy: Atlas itself changed; restarting'); shutdown(RESTART_CODE, '', deployment); },
 }) : null;
 
 function runnerDataDir(name) {
@@ -2057,7 +2057,7 @@ async function leasesRoute(p, req, res) {
 
 let shuttingDown = false;
 // Stops the apps Atlas runs, saves the data, and exits: code 75 = start again (run.cmd), 0 = stopped.
-async function shutdown(code = 0, reason = '') {
+async function shutdown(code = 0, reason = '', deployment) {
   if (shuttingDown) return;
   shuttingDown = true;
   echo?.stop();
@@ -2079,7 +2079,7 @@ async function shutdown(code = 0, reason = '') {
   // Let supervised workers use their full 120-second drain window on deploy.
   const force = setTimeout(() => process.exit(code), code === RESTART_CODE ? 135_000 : 25_000);
   try {
-    if (runner) await runner.stopAll();
+    if (runner) await runner.stopAll(deployment);
     if (homeReady && active()) await director.run(() => code === RESTART_CODE ? home.tick() : home.save('shutdown'));
   } catch (e) { log('stopping:', e.message); }
   clearTimeout(force);
