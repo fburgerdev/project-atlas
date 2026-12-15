@@ -10,16 +10,23 @@ function el(parent,tag,value,cls) {
 }
 function status(s) {$('notice').textContent=s;}
 async function call(op,data={}) {
-  const res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,as,...data})});
-  const result=await res.json();
+  let res,result;
+  const before=epoch;
+  try {
+    res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,as,...data})});
+    result=await res.json();
+  } catch {
+    if(before===epoch)clear();
+    throw Error('Company access unavailable. Refresh to reconnect.');
+  }
   if(!res.ok) {
-    if(res.status===403 || res.status===503) clear();
+    if(before===epoch && (res.status===403 || res.status===503)) clear();
     throw Error(result.error);
   }
   return result;
 }
 function clear(){
-  state=null;tid=null;decision=null;epoch++;
+  state=null;tid=null;decision=null;epoch++;status('');
   $('workspace').textContent='';$('person').textContent='';
   for(const node of [content,$('views'),$('queue'),$('review')]) node.replaceChildren();
   $('dialog').close();box.value='';chat.hidden=true;
@@ -163,7 +170,10 @@ function render() {
   }
 }
 async function preview(action){
-  decision=await call('preview',{thread:tid,action});
+  const snapshot=state,thread=tid;
+  const result=await call('preview',{thread,action});
+  if(!state || snapshot!==state || thread!==tid)return;
+  decision=result;
   const p=$('review');p.replaceChildren();
   el(p,'h1','Review · '+action.kind);
   el(p,'p',decision.warning);
@@ -192,12 +202,12 @@ async function preview(action){
     el(p,'pre',action.kind==='email'?action.body:action.text);
   } else el(p,'pre',JSON.stringify(action,null,2));
   if(decision.effects?.length)el(p,'pre',JSON.stringify(decision.effects,null,2));
-  $('approve').textContent=decision.warning && action.kind!=='file'?'Send':'Confirm';
+  $('approve').textContent=decision.duplicateRisk?'Send again anyway':decision.warning && action.kind!=='file'?'Send':'Confirm';
   $('dialog').showModal();
 }
 async function decide(op){
   $('approve').disabled=true;
-  try {await call(op,{token:decision.token,remember:!!$('remember')?.checked});$('dialog').close();await refresh();}
+  try {await call(op,{token:decision.token,retry:decision.duplicateRisk===true,remember:!!$('remember')?.checked});$('dialog').close();await refresh();}
   catch(e){$('dialog').close();status(e.message);}
   finally{$('approve').disabled=false;}
 }
@@ -208,10 +218,11 @@ async function refresh(){
   try {
     const next=await call('state');
     if(rev!==epoch)return;
+    if(state && (state.id!==next.id || state.actor!==next.actor || state.generation!==next.generation))clear();
     state=next;
     status(state.unavailable.length?'Unavailable · '+state.unavailable.join(', '):'');
     render();
-  } catch(e){clear();status(e.message);}
+  } catch(e){if(rev===epoch)clear();status(e.message);}
 }
 function switchUser(id){clear();as=id;page='Chat';return refresh();}
 $('refresh').onclick=refresh;

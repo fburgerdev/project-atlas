@@ -1,5 +1,14 @@
 import {createHash,randomUUID} from 'node:crypto';
 
+// The Message-ID links a provider result to an exact Atlas attempt.
+export async function findGmailSent(request,ids) {
+  for(const id of ids) {
+    const q='in:sent rfc822msgid:'+id+'@atlas.invalid';
+    const result=await request('/messages?'+new URLSearchParams({q,maxResults:'2'}));
+    if(result.messages?.[0]?.id) return {messageId:result.messages[0].id,threadId:result.messages[0].threadId};
+  }
+}
+
 // Hestia keeps its local OAuth transport. Hermes owns the delivery protocol.
 // The caller serializes access to one draft and persists the receipt alongside it.
 export async function deliverDraft({mail,version,account,previous,retry,saveDraft,request,persist}) {
@@ -9,13 +18,7 @@ export async function deliverDraft({mail,version,account,previous,retry,saveDraf
   if (previous && previous.fingerprint!==fingerprint)
     throw Error('A previous send is unconfirmed and the message or account changed. Check Sent before proceeding.');
   const attempts=previous?.attempts || [];
-  const findSent=async ids=>{
-    for(const id of ids) {
-      const q='in:sent rfc822msgid:'+id+'@atlas.invalid';
-      const result=await request('/messages?'+new URLSearchParams({q,maxResults:'2'}));
-      if(result.messages?.[0]?.id) return {messageId:result.messages[0].id,threadId:result.messages[0].threadId};
-    }
-  };
+  const findSent=ids=>findGmailSent(request,ids);
   const uncertain=token=>Object.assign(Error('Gmail could not confirm the previous send. Check Sent. Sending again could send a duplicate.'),{retryToken:token});
   if(previous) {
     const found=await findSent(attempts).catch(()=>null);

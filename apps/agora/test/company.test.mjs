@@ -50,7 +50,7 @@ test('roles inherit, explicit exceptions resolve per role, lending never chains 
   assert.equal(access(org,'max',root,18),0);
 });
 
-async function fixture(t,model,workflow) {
+async function fixture(t,model,workflow,workspace='pilot') {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'company-'));
   if (workflow) {
     fs.mkdirSync(path.join(root,'trees',workflow),{recursive:true});
@@ -62,12 +62,12 @@ async function fixture(t,model,workflow) {
   await once(server,'listening');
   t.after(()=>{server.close();fs.rmSync(root,{recursive:true,force:true});});
   const store=records(root);
-  store.save('organization.json',setup());
+  store.save('organization.json',{...setup(),workspace});
   const api={...sources({home:root,workflow,athena:'http://127.0.0.1:'+server.address().port}),
     snapshot:async()=>({sha:'a',files:['Knowledge/Customers/Margin.md','Knowledge/Guide.md','Threads/Anna.md','System/private.md']}),
     open:async()=>({sha:'a',text:'Approved [hidden](link)'}),
     mail:async()=>[{channel:'Outlook:sales',text:'Order'},{channel:'Outlook:finance',text:'Secret'}]};
-  const service=company({store,api,workspace:'pilot',model});
+  const service=company({store,api,workspace,model});
   const call=(who,op,data={})=>service.dispatch(identity(who),{op,...data});
   const act=async(who,action,thread)=>{
     const {token}=await call(who,'preview',{action,thread});
@@ -363,4 +363,151 @@ test('employee catalog scopes queries to the projection and rechecks access afte
   assert.doesNotMatch(JSON.stringify(await call('find_calendar_entries',{query:'2026'})),/private detail/);
   await assert.rejects(call('echo_read',{path:'Knowledge/Team.md'}),/revoked/);
   await assert.rejects(call('list_work',{query:''}),/revoked/);
+});
+
+test('lost Gmail acceptance is reconciled from Sent and never creates a second message',async t=>{
+  const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
+  const {store,root}=await fixture(t);
+  const tokenFile=path.join(root,'mock-token');
+  fs.writeFileSync(tokenFile,'fixture');
+  const calls=[];
+  const send=delivery(store,[{provider:'Gmail',mailbox:'trial@example.org',tokenFile}],async(url,request)=>{
+    calls.push(request.method);
+    if(request.method==='POST') {
+      const mime=Buffer.from(JSON.parse(request.body).raw,'base64url').toString();
+      assert.match(mime,/Message-ID: <attempt-1@atlas.invalid>/);
+      throw Error('lost');
+    }
+    assert.equal(new URL(url).searchParams.get('q'),'in:sent rfc822msgid:attempt-1@atlas.invalid');
+    return Response.json({messages:[{id:'confirmed'}]});
+  });
+  const a={channel:'Gmail:trial@example.org',to:'recipient@example.org',body:'Hello',subject:'Review'};
+  await send(a,'attempt-1');
+  await assert.rejects(send(a,'attempt-2'),/accepted/);
+  assert.deepEqual(calls,['POST','GET']);
+});
+
+test('one company retry needs a fresh review, is device bound and checks Outlook again before sending',async t=>{
+  const {delivery}=await import('../../hermes/lib/company-delivery.mjs');
+  const {store,root,api,call,act,service}=await fixture(t);
+  const tokenFile=path.join(root,'mock-token');
+  fs.writeFileSync(tokenFile,'fixture');
+  const channel='Outlook:trial@example.org';
+  await act('admin',{kind:'policy',change:{...person('anna',['accounts']),channels:[channel]}});
+  const action={kind:'email',channel,to:'client@example.org',subject:'Status',body:'Approved'};
+  const ids=[];
+  let visible=false;
+  api.send=delivery(store,[{provider:'Outlook',mailbox:'trial@example.org',tokenFile}],async(url,init)=>{
+    if(init.method==='POST') {
+      ids.push(JSON.parse(init.body).message.internetMessageHeaders[0].value);
+      throw Error('lost');
+    }
+    assert.match(url,/sentitems/);
+    return Response.json({value:visible?[{id:'sent',internetMessageHeaders:[{name:'X-Atlas-Delivery',value:ids[0]}]}]:[]});
+  });
+  const preview=()=>call('anna','preview',{action});
+  const first=await preview();
+  assert.ok(!first.duplicateRisk);
+  await assert.rejects(call('anna','confirm',{token:first.token}),/unconfirmed/);
+  const risk=await preview();
+  assert.equal(risk.duplicateRisk,true);
+  await assert.rejects(call('anna','confirm',{token:risk.token}),/duplicate/);
+  const confirmed=await preview();
+  const confirm={op:'confirm',token:confirmed.token,retry:true};
+  await assert.rejects(service.dispatch({...identity('anna'),device:'anna-phone'},confirm));
+  await assert.rejects(service.dispatch(identity('anna'),confirm),/unconfirmed/);
+  await assert.rejects(service.dispatch(identity('anna'),confirm),/expired/);
+  const again=await preview();
+  visible=true;
+  await assert.rejects(call('anna','confirm',{token:again.token,retry:true}),/Found/);
+  assert.equal(ids.length,2);
+  await assert.rejects(preview(),/accepted/);
+  await assert.rejects(call('max','preview',{action}));
+});
+
+test('two instance ports isolate conversations, tools, working files, reminders and device approvals during revocation and recovery',async t=>{
+  const seen=[];
+  let blocked,release;
+  const waiting=new Promise(resolve=>blocked=resolve);
+  const primary=await fixture(t,async (messages,tools)=>{
+    if(!tools.length)return {content:'Customer briefing'};
+    seen.push({messages,tools:tools.map(t=>t.name)});
+    if(messages.at(-1).content==='Hold this turn') {
+      blocked();
+      await new Promise(resolve=>release=resolve);
+      return {content:'Withheld after revocation'};
+    }
+    return {content:'Checked'};
+  });
+  const second=await fixture(t,undefined,undefined,'another');
+  async function endpoint({service}) {
+    // Simulate WhoIs by matching the client port of each loopback connection.
+    const clients=new Map();
+    const devices={2:identity('anna'),3:{...identity('anna'),device:'anna-phone'},4:identity('max')};
+    const server=http.createServer((req,res)=>handler(service,'http://127.0.0.1:'+server.address().port,
+      socket=>clients.get(socket.remotePort))(req,res));
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    t.after(()=>server.close());
+    const origin='http://127.0.0.1:'+server.address().port;
+    return (device,op='state',args={},expected=200)=>new Promise((resolve,reject)=>{
+      const req=http.request(origin+'/api',{method:'POST',agent:false,
+        headers:{origin,'content-type':'application/json'}},res=>{
+        let data='';
+        res.on('data',chunk=>data+=chunk);
+        res.on('end',()=>{
+          try {
+            assert.equal(res.statusCode,expected,data.slice(0,200));
+            assert.match(res.headers['cache-control'],/no-store/);
+            resolve(JSON.parse(data));
+          } catch(error){reject(error);}
+        });
+      });
+      req.on('socket',socket=>socket.once('connect',()=>clients.set(socket.localPort,devices[device])));
+      req.on('error',reject);
+      req.end(JSON.stringify({op,...args}));
+    });
+  }
+  const a=await endpoint(primary),b=await endpoint(second);
+  const laptop=2,phone=3,max=4;
+  assert.notEqual((await a(laptop)).generation,(await b(laptop)).generation);
+  await a(laptop,'preferences',{instructions:'Use my notes',background:true});
+  const {thread}=await a(laptop,'chat',{body:'Prepare customer visit'});
+  await a(phone,'brain');
+  await a(phone,'chat',{body:'Use my briefing'});
+  assert.match(JSON.stringify(seen.at(-1).messages),/Customer briefing/);
+  assert.match(JSON.stringify(seen.at(-1).messages),/Use my notes/);
+  for(const tool of ['athena_question','calendar_assignments','calendar_entries','hermes_contacts','review_work_mail'])
+    assert.ok(!seen.at(-1).tools.includes(tool));
+  const {token}=await a(laptop,'preview',{thread,action:{kind:'document',name:'Visit.md',body:'Only Anna'}});
+  await a(phone,'confirm',{token},403);
+  await b(laptop,'confirm',{token},409);
+  await a(laptop,'confirm',{token});
+  await primary.act('anna',{kind:'reminder',text:'My reminder',date:'2027-01-19'});
+  const mobile=await a(phone);
+  assert.equal(mobile.working[0].body,'Only Anna');
+  assert.equal(mobile.calendar[0].title,'My reminder');
+  assert.ok(mobile.threads.some(t=>t.id===thread));
+  const privateData=/Only Anna|My reminder|Prepare customer visit|Use my notes|Customer briefing/;
+  assert.doesNotMatch(JSON.stringify(await b(laptop)),privateData);
+  assert.doesNotMatch(JSON.stringify(await a(max)),privateData);
+  await a(max,'chat',{body:'Prepare a different visit'});
+  assert.doesNotMatch(JSON.stringify(seen.at(-1)),privateData);
+  await a(max,'chat',{thread,body:'Not my thread'},403);
+
+  const pending=a(phone,'chat',{thread,body:'Hold this turn'});
+  await waiting;
+  await primary.act('admin',{kind:'policy',change:{...person('anna',['accounts']),devices:['anna-laptop']}});
+  release();
+  await pending;
+  await a(phone,'state',{},403);
+  assert.doesNotMatch(JSON.stringify(await a(laptop)),/Withheld after revocation/);
+  const policy=path.join(primary.root,'organization.json');
+  fs.renameSync(policy,policy+'.offline');
+  await a(laptop,'state',{},503);
+  await a(max,'access',{},503);
+  assert.equal((await b(laptop)).workspace,'another');
+  fs.renameSync(policy+'.offline',policy);
+  assert.equal((await a(laptop)).working[0].body,'Only Anna');
+  await a(phone,'access',{},403);
 });

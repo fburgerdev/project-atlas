@@ -33,7 +33,7 @@ Lyra and Dio stay outside this product review. They remain in the manifest inven
 
 ## Company pilot
 
-**Pilot review, 14 December 2026.** The [pilot guide](company-pilot.md) describes the available subset and the remaining deployment work. [Company tests](../../apps/agora/test/company.test.mjs) exercise synthetic device identities, changing grants, model turns, private handoffs, workflow revisions, reminders, working files, knowledge exclusions and uncertain delivery. Set `ATLAS_TEST_BWRAP=1` on a Linux test host with bubblewrap to include the offline calculation. The scenarios below still need verification on a real deployment.
+**Pilot review, 14 December 2026.** The [pilot guide](company-pilot.md) describes the available subset and the remaining deployment work. [Company tests](../../apps/agora/test/company.test.mjs) exercise synthetic device identities, changing grants, model turns, private handoffs, workflow revisions, reminders, working files, knowledge exclusions and uncertain delivery. Set `ATLAS_TEST_BWRAP=1` on a Linux test host with bubblewrap to include the offline calculation. The [two-port test](../../apps/agora/test/company.test.mjs) uses loopback sockets and simulated WhoIs, with one employee on two devices and a second employee. It checks private files, notifications, model context, approval scope, device removal during a turn, a missing policy and recovery. Mail tests simulate loss of provider responses. The scenarios below still need verification on a real deployment.
 
 | Build step | Starting points in the repository | What to demonstrate |
 | --- | --- | --- |

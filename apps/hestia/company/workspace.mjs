@@ -8,7 +8,11 @@ import {digest} from './store.mjs';
 
 const policy='organization.json';
 const valid=t=>Number.isFinite(t) && t>0;
-const fingerprint=(org,time)=>digest([org.version,...[...org.grants,...org.exceptions].map(g=>g.until>time)]);
+// A restored policy can have the same version counter but different grants.
+// Bind in-flight work to the actual workspace, rules and current expiries too.
+const fingerprint=({workspace,version,admin,employees,roles,rules,instructions,grants,exceptions},time)=>
+  digest([workspace,version,admin,employees,roles,rules,instructions,grants,exceptions,
+    ...[...grants,...exceptions].map(g=>g.until>time)]);
 function assess(org,ctx,a,now) {
   const {id,admin}=ctx;
   let warning='';
@@ -204,6 +208,11 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     if(input.op==='preview') {
       const action=structuredClone(input.action);
       const preview=assess(org,ctx,action,clock());
+      const retry=action.kind==='email' && await api.send?.inspect?.(action,verify);
+      if(retry) {
+        preview.duplicateRisk=true;
+        preview.warning='Delivery is still unconfirmed. I recommend checking Sent first. Sending again could deliver a duplicate.';
+      }
       if(action.kind==='document') {
         preview.previous=store.working(id).find(f=>f.name===action.name) ?? null;
         preview.canRemember=!!input.thread && actor===id;
@@ -233,6 +242,7 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
         bind.thread=t.id;
         bind.snapshot=digest(t);
       }
+      if(retry) bind.retry=retry;
       if(plan) bind.plan=plan;
       if(action.kind==='file') bind.version=digest(preview.document);
       if(action.kind==='document') bind.previous=digest(preview.previous);
@@ -245,6 +255,7 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
     pending.delete(input.token);
     if(input.op==='cancel') return {};
     check(entry.expires>clock() && entry.generation===generation,'Review this change again',409);
+    if(entry.retry) check(input.retry===true,'Review duplicate delivery risk first.',409);
     const a=entry.action,request=entry.token;
     const thread=entry.thread && store.thread(id,entry.thread);
     if(thread) check(digest(thread)===entry.snapshot,'Conversation changed',409);
@@ -275,12 +286,15 @@ export function company({store,api,workspace,model,python=false,clock=Date.now})
       const file=check(store.working(id).find(f=>f.name===a.name));
       check(digest(file)===entry.version,'File changed. Preview again.',409);
       result.receipt=await api.file(a.path,file.body);
+      verify();
     } else if(a.kind==='email') {
       check(api.send,'This connection has no sending adapter.',503);
-      await api.send(a,request);
+      await api.send(a,request,{retry:entry.retry,verify});
+      verify();
     } else if(entry.plan) {
       const {description,...command}=entry.plan;
       result.receipt=await api.edit(command);
+      verify();
     } else {
       const task=await api.assign({op:a.kind,from:id,to:a.kind==='reminder'?id:a.to,date:a.date,text:a.text,id:a.id,revision:a.revision,request});
       verify();
