@@ -34,12 +34,32 @@ export function linkAddress(raw, current, files) {
 }
 
 const allowed = new Set('h1 h2 h3 h4 h5 h6 p br hr ul ol li pre code blockquote strong em del table thead tbody tr th td a'.split(' '));
-export function renderMarkdown(text, path, files) {
+export function renderMarkdown(text, path, files, wikiLinks = []) {
+  const targets = new Map((wikiLinks || []).map(link => [link.target, link.path]));
   const template = document.createElement('template');
   template.innerHTML = parser.parse(text);
   const headings = new Set();
   function clean(node) {
-    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.data);
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!targets.size || !node.data.includes('[[') || node.parentElement?.closest('pre,code,a')) {
+        return document.createTextNode(node.data);
+      }
+      const fragment = document.createDocumentFragment();
+      let end = 0;
+      for (const match of node.data.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+        const [ref, alias] = match[1].split('|');
+        const [name, section] = ref.split('#');
+        const target = targets.get(name.trim());
+        if (!target) continue;
+        const a = document.createElement('a');
+        a.href = address(target, section?.trim().toLowerCase().replace(/\s+/g, '-'));
+        a.textContent = alias || ref;
+        fragment.append(node.data.slice(end, match.index), a);
+        end = match.index + match[0].length;
+      }
+      fragment.append(node.data.slice(end));
+      return fragment;
+    }
     const tag = node.localName;
     if (!allowed.has(tag)) return document.createTextNode(node.textContent || '');
     const element = document.createElement(tag);

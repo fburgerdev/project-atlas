@@ -107,10 +107,13 @@ export function projectTree() {
   const ranks=treeRanks(nodes);
   const goals=areaRanks();
   const parents=new Map();
+  let nextRank = 0;
   for (const group of groups) {
     if (group.isArea) {
       const goal=goals.get(group.name);
-      group.rank=ranks.get(group.id) ?? (goal && goal.rank-1);
+      // The horizon summary identifies ranked areas. Athena moves their nodes
+      // in sibling order even when that summary still lists an earlier order.
+      if (ranks.has(group.id) || goal) group.rank = nextRank++;
       group.goal=goal?.goal;
       parents.set(group.id,group.name);
     }

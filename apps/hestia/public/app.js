@@ -1095,6 +1095,7 @@ function slideNodes() {
   // A click slides straight there; the slides passed on the way do not light their tab.
   let heading = null;
   const go = (i) => {
+    loadProjects();
     tree.slide = slides[i].key;
     const box = els.tree.querySelector('.slides');
     if (box) { heading = { left: i * box.clientWidth, until: Date.now() + 900 }; box.scrollTo({ left: heading.left, behavior: reducedMotion.matches ? 'auto' : 'smooth' }); }
@@ -1113,7 +1114,7 @@ function slideNodes() {
       heading = null;
     }
     const i = Math.round(box.scrollLeft / Math.max(1, box.clientWidth));
-    if (slides[i] && slides[i].key !== tree.slide) { tree.slide = slides[i].key; markSlide(); }
+    if (slides[i] && slides[i].key !== tree.slide) { tree.slide = slides[i].key; markSlide(); loadProjects(); }
   }, { passive: true });
   return [top, nav, box];
 }
@@ -1176,7 +1177,7 @@ els.lists.addEventListener('scroll', () => {
     tabSlide = null;
   }
   const tab = Math.round(els.lists.scrollLeft / Math.max(1, els.lists.clientWidth)) ? 'projects' : 'queue';
-  if (tab !== S.tab) { S.tab = tab; markTabs(); }
+  if (tab !== S.tab) { S.tab = tab; markTabs(); if (tab === 'projects') loadProjects(); }
 }, { passive: true });
 
 async function moveToProject(id, project) {
@@ -1246,6 +1247,7 @@ function numberQueue() {
 }
 
 function setRail(open) {
+  if (open && S.tab === 'projects') loadProjects();
   clearTimeout(railTimer);
   els.app.classList.toggle('rail-open', open);
   els.openInbox.classList.toggle('is-on', open || els.app.classList.contains('rail-pinned'));
@@ -1455,6 +1457,7 @@ const loadProjects = debounce(async () => {
 // Both panes are drawn already: a tab only slides the drawer to its pane.
 function setTab(tab, smooth = true) {
   S.tab = els.paneFolders.hidden ? 'queue' : tab;
+  if (S.tab === 'projects') loadProjects();
   markTabs();
   const left = S.tab === 'projects' ? els.lists.clientWidth : 0;
   tabSlide = { left, until: Date.now() + 900 };

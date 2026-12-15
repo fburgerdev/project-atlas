@@ -239,8 +239,9 @@ test('advice is bound to the displayed revision, without exporting discussion or
 test('Athena outline uses owner ranks, open waits and ideas without vault notes or generated labels',async t=>{
   const {projectTree}=await import('../server/projects.js');
   const tree={revision:12,nodes:[
-    {type:'horizon-30000',details:{order:['0. [[Sales]] — Launch']}},
+    {type:'horizon-30000',details:{order:['0. [[Operations]]','1. [[Sales]] — Launch']}},
     {id:'a',title:'Sales',type:'area'},
+    {id:'b',title:'Operations',type:'area'},
     {id:'p',title:'Pilot',parent:'a',type:'project',state:'paused',condition:'Waiting on supplier'},
     {id:'w',title:'Quote',parent:'p',type:'waiting-for',state:'waiting',details:{person:'Supplier',waitingOn:'Price',chaseBy:'2026-12-20',text:'private note'}},
     {id:'z',title:'Delivery',parent:null,type:'waiting-for',state:'waiting'},
@@ -257,6 +258,7 @@ test('Athena outline uses owner ranks, open waits and ideas without vault notes 
   const view=projectTree();
   assert.equal(view.revision,12);
   assert.equal(view.groups[0].rank,0);
+  assert.equal(view.groups[1].rank,1);
   assert.equal(view.groups[0].projects[0].paused,true);
   assert.deepEqual(view.waiting.map(w=>[w.title,w.project]),[['Quote','Pilot'],['Delivery','']]);
   assert.equal(view.waiting[0].chaseBy,'2026-12-20');

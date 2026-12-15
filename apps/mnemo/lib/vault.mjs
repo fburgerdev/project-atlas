@@ -120,6 +120,7 @@ export function createVault(dir, { now = () => Date.now(), coreOnly = false } = 
     const layer = rel.includes('/') ? rel.split('/')[0] : '';
     const note = {
       path: rel,
+      modified: st.mtimeMs,
       name,
       layer,
       title: (/^#\s+(.+)$/m.exec(text)?.[1] || name).trim(),
@@ -284,7 +285,7 @@ export function createVault(dir, { now = () => Date.now(), coreOnly = false } = 
     const pre = String(prefix || '').replace(/^\/+|\/+$/g, '');
     return [...notes.values()]
       .filter((n) => !pre || n.path === pre || n.path.startsWith(`${pre}/`))
-      .map((n) => ({ path: n.path, title: n.title, layer: n.layer }))
+      .map((n) => ({ path: n.path, title: n.title, layer: n.layer, modified: n.modified }))
       .sort((a, b) => a.path.localeCompare(b.path));
   }
 

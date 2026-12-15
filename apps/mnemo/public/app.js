@@ -1,6 +1,9 @@
 import { address, renderMarkdown } from './markdown.js';
 
 const el = id => document.getElementById(id);
+const knowledge = new URLSearchParams(location.search).get('view') === 'knowledge';
+const notes = new Map();
+el(knowledge ? 'knowledge-link' : 'echo-link').setAttribute('aria-current', 'page');
 let files = new Set(), sha = null, version = 0, updating = false;
 let treeRequest = null, pollSequence = 0;
 const links = new Map();
@@ -8,7 +11,7 @@ const links = new Map();
 async function api(route, method = 'GET', body) {
   const options = { method, cache: 'no-store' };
   if (body) { options.headers = { 'Content-Type': 'application/json' }; options.body = JSON.stringify(body); }
-  const response = await fetch('/api/echo/' + route, options);
+  const response = await fetch('/api/' + (knowledge ? '' : 'echo/') + route, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Request failed (' + response.status + ')');
   return data;
@@ -69,7 +72,7 @@ function tree() {
       const details = document.createElement('details'), label = document.createElement('summary');
       label.textContent = name;
       details.dataset.path = prefix + name;
-      details.open = expanded.has(prefix + name);
+      details.open = expanded.has(prefix + name) || (knowledge && !prefix && name === 'Core');
       details.append(label, draw(dir, prefix + name + '/'));
       fragment.append(details);
     }
@@ -91,15 +94,28 @@ async function openFile() {
   for (let folder = link?.closest('details'); folder; folder = folder.parentElement.closest('details')) folder.open = true;
   el('path').textContent = path || '';
   filterNotes();
-  if (!files.size || !link) {
+  if (knowledge && !path) {
+    const heading = document.createElement('h1');
+    heading.textContent = 'Recently changed';
+    const list = document.createElement('ul');
+    for (const note of [...notes.values()].sort((a,b) => b.modified - a.modified).slice(0,20)) {
+      const item = document.createElement('li'), a = document.createElement('a');
+      a.href = address(note.path);
+      a.textContent = note.path.replace(/^Core\//, '').replace(/\.md$/, '');
+      item.append(a); list.append(item);
+    }
+    el('note').replaceChildren(heading, list.childElementCount ? list : 'No Core notes yet.');
+    return;
+  }
+  if (!knowledge && (!files.size || !link)) {
     el('note').textContent = files.size ? 'This file is unavailable in the published Echo.' : 'The published Echo contains no Markdown files.';
     return;
   }
   el('note').textContent = 'Loading file…';
   try {
-    const data = await api('file?path=' + encodeURIComponent(path));
+    const data = await api((knowledge ? 'note' : 'file') + '?path=' + encodeURIComponent(path));
     if (ticket !== version) return;
-    el('note').replaceChildren(renderMarkdown(data.text, path, files));
+    el('note').replaceChildren(renderMarkdown(data.text, data.path || path, files, knowledge ? data.links : null));
     document.querySelector('main').scrollTop = 0;
     if (section) document.getElementById('section-' + section)?.scrollIntoView();
   } catch (error) { if (ticket === version) el('note').textContent = error.message; }
@@ -178,6 +194,21 @@ el('preferences').onsubmit = async event => {
 };
 
 window.addEventListener('hashchange', openFile);
-refresh().catch(() => {});
-poll();
-setInterval(() => { if (!document.hidden && !updating) poll(); }, 5000);
+if (knowledge) {
+  el('source').textContent = 'Knowledge';
+  document.querySelector('footer').hidden = true;
+  el('tree').setAttribute('aria-label', 'Knowledge topics');
+  el('note').textContent = 'Loading knowledge…';
+  api('list?prefix=Core').then(data => {
+    for (const note of data.notes) notes.set(note.path, note);
+    files = new Set(notes.keys());
+    tree(); openFile();
+  }).catch(error => {
+    el('tree').textContent = 'Knowledge unavailable';
+    el('note').textContent = error.message;
+  });
+} else {
+  refresh().catch(() => {});
+  poll();
+  setInterval(() => { if (!document.hidden && !updating) poll(); }, 5000);
+}
