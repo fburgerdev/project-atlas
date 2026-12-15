@@ -19,6 +19,7 @@ function incoming(from, method, route, title) {
 incoming('hestia','GET','/api/mail/contact-review','Review proposed identities');
 incoming('hestia','POST','/api/mail/contact-review','Promote or defer selected identities');
 incoming('chronos','GET','/api/hierarchy','Read contact hierarchy');
+incoming('operator','POST','/api/hierarchy/cleanup','Apply approved contact cleanup');
 incoming('atlas','GET','/api/health','Check availability');
 incoming('operator','GET','/settings/gmail','Open Atlas Gmail settings');
 for (const [path,title] of Object.entries({state:'Read inbox state','outlook/status':'Read mailbox status','code/:id':'Read a login code','text/:id':'Read original text'})) incoming('operator','GET','/api/'+path,title);
@@ -92,6 +93,13 @@ for (const op of operations) {
   else if (op.from === 'athena') op.access = 'Athena service credential, Hermes key when configured, and the applicable source grant.';
   else if (op.from === 'hestia') op.access = 'Hermes key when configured. Gmail reads require the applicable account grant.';
   else if (op.from === 'whatsapp') op.access = 'Linked WhatsApp session.';
+  else if (op.route === '/api/hierarchy/cleanup') {
+    op.access = 'Local operator JSON request over loopback with the Hermes UI header.';
+    op.inputs = 'Approved changes with source contact IDs and titles, new title or null, and optional organisation kind.';
+    op.description = 'Hermes validates the batch, preserves historical contact IDs and returns the updated directory.';
+    op.requestFields = [];
+    op.responseFields = [];
+  }
   else if (op.route.startsWith('/api/outlook/') && op.method === 'POST') op.access = 'JSON request from Outlook settings; cross-site requests rejected.';
   else op.access = op.from === 'operator' ? 'Hermes operator interface. Gmail actions require a local UI request and account grant.' : 'Service health endpoint.';
   if (op.id === 'broker') op.sequence = [['hermes','atlas','Request authorized Gmail operation'],['atlas','Gmail','Call Gmail for authorized account'],['atlas','hermes','Return broker result']];
