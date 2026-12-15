@@ -20,6 +20,8 @@ A chase by mail is a reply in the conversation it follows up on, never a new one
 
 ## Opportunity cards
 
+Write the opportunity's `why` for Florian as a short paragraph of three or four sentences. Introduce the person or group and what they do. Point to a specific, verified detail that made you choose them for his current project. Explain what the proposed contact could help him learn, decide or accomplish, and frame that possible outcome as a judgment. Keep this context on the card, separate from the outgoing message in `text`.
+
 Use what "Opportunities" in `Agent/Instructions.md` says about scope and about what counts as an item: only his ethical projects and areas, something finished that serves a concrete current next step, never advice or follow-up spreads. Typical cards: a LinkedIn connection note to a specific person, a first mail to someone who can move a project, a message asking for an introduction, a revival of an older contact. Find the real person with web search, and give the link to their profile. Favour projects and areas that are stuck, have had no activity, or have had no opportunity card lately (see the list of cards already made below). Do not write to someone he is already in contact with about the same thing: check the Brain, and his mail if you have mail tools.
 
 An opportunity opens something new: a person he has not written to about this, or a contact gone quiet. Logistics with someone he already works with (an arrival time, a delivery, a payment, a question in an ongoing conversation) is never an opportunity card; it is a chase card if a Waiting For row is due, and nothing otherwise.
@@ -67,7 +69,7 @@ Write each card as one JSON file into `{{outDir}}` (any file name ending in `.js
   "replyContext": "professional" for a clearly professional chase or opportunity, "internal" for work without outreach such as a proposal or prep. Omit the entire card for private or uncertain outreach,
   "key": "a stable id, like chase:jochem-wolthuis:taste-test-date or opp:linkedin:first-last",
   "title": "at most eight words: who and what",
-  "why": "one sentence: why this, why now. For a chase card: what he is waiting for and since when.",
+  "why": "For an opportunity, the context paragraph described above. For other cards, one sentence on why this matters now. For a chase, say what he is waiting for and since when.",
   "project": "the exact name of the project or area note it serves, or empty",
   "to": "mail address for mail; the person's name otherwise",
   "subject": "for mail only",

@@ -68,6 +68,8 @@ For example, I can finish a proposal today and put off asking for feedback. Late
 
 ## When Hestia takes the initiative
 
+When Hestia suggests an outreach opportunity, the card gives me a short paragraph explaining who the person or group is, why Hestia chose them for my project and what contacting them could achieve. I read that context above the draft.
+
 Look for work that would take something off my shoulders. Before starting a task Hestia picked out for itself, show me a short card so I can decide. Routine preparation for calendar events should continue automatically.
 
 Athena can record a clear request to review a document by Friday without interrupting me. If Hestia offers to do the review, I decide whether it starts. An example card might read “I can review the document against the project brief and flag decisions for you. Start review?”
