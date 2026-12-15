@@ -6,8 +6,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 
 ## What it does
 
-- Hermes syncs Gmail and Outlook every five minutes by default (`HERMES_EVERY_MIN`). Gmail sync reads unread inbox mail from the last 30 days and mail Florian sent since the last check.
-- Hermes checks Hestia’s Echo records for contact corrections every five minutes by default (`HERMES_INTERVAL_MINUTES`).
+- Choose **Update Hermes** in Hestia or **Sync** in Hermes to sync Gmail and Outlook and check published Echo for contact corrections. Gmail sync reads unread inbox mail from the last 30 days and mail Florian sent since the last check.
 - **Rules** (`lib/classify.mjs`) catch login codes, and give the AI a first guess. A login code never comes from a contact in the brain, a conversation he wrote in, or a mail with a meeting link.
 - **The Atlas model selection** controls mail and WhatsApp sorting in `lib/ai.mjs`. ChatGPT uses Codex and Claude uses Claude Code. Hermes checks each CLI result against the classification schema. A failed request stays pending for the selected provider. Switching providers clears the previous cooldown. With no selection, Hermes uses the legacy Anthropic key if available or sorts by rules alone. Login codes always use local rules.
 - **Classification context** includes sender notes, project goals, open Waiting For rows and recent conversation history. The inspector records which provider ran. The inbox shows the assigned project, importance, reason, summary and deadline. Only clearly professional requests qualify for reply suggestions.
@@ -19,7 +18,7 @@ Connect a primary Outlook Inbox and delegated shared mailboxes from **Outlook se
 
 - Press "Link WhatsApp" in the rail, scan the QR code on the phone (Settings, Linked devices). Hermes then listens as a linked device (`lib/whatsapp.mjs`, Baileys) and starts again by itself at every launch. It never sends, never marks chats read and never shows him online.
 - Every message is kept in full (`lib/chats.mjs`, `messages.json`), his own too, also those that arrived while the laptop slept (the last three days).
-- An item is a burst of one chat. New messages join it while it is open. Hermes checks for bursts to sort every five minutes. A chat is eligible once it has been quiet for 30 seconds, or three minutes for a group that did not mention him. The selected model sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
+- An item is a burst of one chat. The WhatsApp connection receives messages as they arrive. A manual sync checks for bursts to sort. A chat is eligible once it has been quiet for 30 seconds, or three minutes for a group that did not mention him. The selected model sorts the burst with the chat around it. A group is greyed unless it matters. When he answers on the phone, the chat's item is done.
 - Personal, uncertain and older unclassified chats stay available as context. Only an explicitly professional exchange can request a Hestia reply or create a new outgoing wait. See [reply eligibility](docs/inbox-feed.md#reply-eligibility) and the [handoff replay test](../hestia/test/whatsapp-privacy.test.mjs).
 - Acknowledging touches nothing on WhatsApp. The link is kept in `<data>/whatsapp-auth` (`whatsapp.on` is the switch; Atlas's guard keeps it out of the data repo). Unlinking is done on the phone. It is the unofficial route and against WhatsApp's terms; a ban is possible but unlikely while it only listens.
 

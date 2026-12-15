@@ -15,24 +15,18 @@ async function temp(t) {
   return dir;
 }
 
-test('restarts respect the clock and a failed run keeps the prior revision',async t => {
+test('a failed manual run keeps the prior revision for the next run after restart',async t => {
   const dir = await temp(t);
-  const intervalMs = 5 * 60_000;
-  let now = 0;
   const seen = [];
   const tick = () => consumer('athena',dir,async revision => {
     seen.push(revision);
     if (seen.length === 2) throw Error('offline');
     return 'a';
-  },() => now)();
+  })();
   await tick();
-  await tick();
-  now += intervalMs;
   await assert.rejects(tick(),/offline/);
-  now += intervalMs;
   await tick();
   assert.deepEqual(seen,[undefined,'a','a']);
-  await consumer('agora',dir,() => assert.fail())();
 });
 
 test('phone and email join across channels, scoped Gmail stays private',() => {

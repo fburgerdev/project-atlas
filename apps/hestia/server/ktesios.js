@@ -36,6 +36,18 @@ async function serviceOrigin(config) {
   return origin(app.url, true);
 }
 
+export async function scan(config) {
+  const address = await serviceOrigin(config);
+  const response = await fetch(address + '/api/scan',{
+    method:'POST', headers:{ 'Content-Type':'application/json', 'X-Atlas-Client':'hestia' },
+    body:'{}', redirect:'error', signal:AbortSignal.timeout(150000)
+  });
+  if (!response.ok) throw Error('Ktesios could not update its files (' + response.status + ').');
+  const result = await response.json();
+  if (!result.available) throw Error('Ktesios could not reach its storage folder.');
+  return result;
+}
+
 export async function saveToKtesios(config, threadId, { name, v, path: destination }) {
   if (!relativePath(name) || !Number.isSafeInteger(v) || v < 1) throw new SaveError(400, 'Choose a shown artifact version.');
   if (!relativePath(destination)) throw new SaveError(400, 'Enter a relative destination such as Manuals/Guide.pdf.');

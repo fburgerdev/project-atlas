@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,18 +21,25 @@ function fixture(t) {
 
 test('draining Hermes during a blocked Echo page exits with a receipt and keeps the previous revision', {timeout:15000}, async t => {
   const {dir,revision} = fixture(t);
-  let page;
+  let page, echoReads = 0;
   const waiting = new Promise(resolve => { page = resolve; });
   const atlas = createServer((req,res) => {
     if (req.url === '/api/gmail-access') return res.end('{"accounts":[]}');
-    if (req.url === '/api/echo/revision') return res.end('{"revision":"new"}');
+    if (req.url === '/api/echo/revision') {
+      echoReads++;
+      return res.end('{"revision":"new"}');
+    }
     if (req.url.startsWith('/api/echo/diff?')) return page();
     res.writeHead(404).end();
   });
   await new Promise(resolve => atlas.listen(0,'127.0.0.1',resolve));
+  const reservation = createServer().listen(0,'127.0.0.1');
+  await once(reservation,'listening');
+  const port = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
   const child = fork(new URL('../server.mjs',import.meta.url), [], {execArgv:[], env:{
-    ...process.env, HOST:'127.0.0.1', PORT:'0', HERMES_DATA:dir, HERMES_BRAIN:dir,
-    HERMES_OUTLOOK_CREDENTIAL_DIR:path.join(dir,'..','credentials'), HERMES_NO_SYNC:'0', HERMES_INTERVAL_MINUTES:'10',
+    ...process.env, HOST:'127.0.0.1', PORT:String(port), HERMES_DATA:dir, HERMES_BRAIN:dir,
+    HERMES_OUTLOOK_CREDENTIAL_DIR:path.join(dir,'..','credentials'), HERMES_NO_SYNC:'0',
     ATLAS_INSTANCE:'test', ATLAS_URL:'http://127.0.0.1:' + atlas.address().port,
     ATLAS_GMAIL_ACCESS_DIR:dir, ATLAS_CONNECTIONS_DIR:dir,
   }});
@@ -40,8 +48,14 @@ test('draining Hermes during a blocked Echo page exits with a receipt and keeps 
     atlas.closeAllConnections();
     atlas.close();
   });
+  await once(child,'message');
+  assert.equal(echoReads,0);
+  const updating = fetch('http://127.0.0.1:' + port + '/api/sync',{
+    method:'POST', headers:{'X-Hermes-UI':'1','Content-Type':'application/json'}, body:'{}',
+  }).catch(() => null);
   await waiting;
   await drainChild(child,5000);
+  await updating;
   assert.equal(revision(),'old');
 });
 
@@ -57,18 +71,23 @@ test('stop waits for an active Echo write without starting another or committing
   const writing = new Promise(resolve => { started = resolve; });
   const block = new Promise(resolve => { release = resolve; });
   const applied = [];
-  const stop = followEcho('hermes',dir,async record => {
+  const review = followEcho('hermes',dir,async record => {
     started();
     await block;
     applied.push(record.id);
   });
+  const run = review.run();
+  const joined = review.run();
+  assert.equal(run,joined);
+  const interrupted = assert.rejects(run,{name:'AbortError'});
   await writing;
   let done = false;
-  const drained = stop().then(() => { done = true; });
+  const drained = review.stop().then(() => { done = true; });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(done,false);
   release();
   await drained;
+  await interrupted;
   assert.deepEqual(applied,[1]);
   assert.equal(revision(),'old');
 });

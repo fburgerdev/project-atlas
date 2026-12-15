@@ -5,7 +5,6 @@ import { filterSuggestions } from './dismissals.js';
 import { listDrafts } from './drafts.js';
 import * as chronos from './chronos.js';
 import { contactReview, gmailAccount } from './hermes.js';
-import { log } from './config.js';
 
 const owners = {
   calendar: {
@@ -160,17 +159,6 @@ export function suggestionInbox(sources = owners) {
 }
 
 export const inbox = suggestionInbox();
-
-export function watchSuggestions(mayRun) {
-  for (const source of Object.keys(owners)) {
-    const poll = async () => {
-      try { await inbox.refresh(source, mayRun); }
-      catch { log('Inbox suggestions unavailable for ' + source + '. Keeping the last batch.'); }
-      setTimeout(poll, 3 * 60_000).unref();
-    };
-    setTimeout(poll, 15_000).unref();
-  }
-}
 
 export async function suggestionContext(thread) {
   if (thread.kind !== 'suggestion') return '';

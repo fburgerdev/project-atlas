@@ -98,9 +98,14 @@ export function enqueue(body) {
   fs.renameSync(tmp, file);
   return { queued: true, requestId: body.requestId, note: 'Queued in Hestia for Chronos. Google sync is unconfirmed.' };
 }
-export async function drain(onRejected) {
-  if (!fs.existsSync(queue)) return;
-  for (const name of fs.readdirSync(queue).filter(n => n.endsWith('.json')).sort((a,b) =>
+const queued = () => fs.existsSync(queue) ? fs.readdirSync(queue).filter(n => n.endsWith('.json')) : [];
+export const hasQueued = () => queued().length > 0;
+let draining;
+export function drain(onRejected) {
+  return draining ??= Promise.resolve().then(() => drainQueued(onRejected)).finally(() => { draining = undefined; });
+}
+async function drainQueued(onRejected) {
+  for (const name of queued().sort((a,b) =>
     fs.statSync(path.join(queue,a)).mtimeMs - fs.statSync(path.join(queue,b)).mtimeMs)) {
     const file = path.join(queue, name);
     const body = JSON.parse(fs.readFileSync(file, 'utf8'));

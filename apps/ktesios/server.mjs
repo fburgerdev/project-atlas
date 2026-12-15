@@ -37,10 +37,16 @@ export function createServer(store, { copies, proxies, filing, ownerLogin = proc
   function scan() {
     scanning ??= Promise.resolve().then(async () => {
       const listing = await store.scan();
+      if (!listing.available) return listing;
+      let deferred, warning;
+      try { deferred = await filing?.run(); }
+      catch (error) {
+        console.warn('Ktesios review:',error.message);
+        warning = 'Ktesios could not review Echo attachments.';
+      }
       try { await copies?.run(); }
-      finally { if (listing?.available && proxies) await proxies(); }
-      const deferred = await filing?.run();
-      return {...await store.list(), deferred: deferred || 0};
+      finally { await proxies?.(); }
+      return {...await store.catalogue(), deferred: deferred || 0, warning};
     }).finally(() => { scanning = null; });
     return scanning;
   }
@@ -55,7 +61,7 @@ export function createServer(store, { copies, proxies, filing, ownerLogin = proc
       if (req.method === 'GET') {
         if (p === '/api/destinations' && copies) return json(res,200,await copies.list());
         if (p === '/api/health') return json(res, 200, { ok: true });
-        if (p === '/api/files') return json(res, 200, await store.list());
+        if (p === '/api/files') return json(res, 200, await store.catalogue());
         const match = p.match(/^\/files\/([^/]+)(?:\/versions\/([^/]+))?$/);
         if (match) {
           const id = decodeURIComponent(match[1]);

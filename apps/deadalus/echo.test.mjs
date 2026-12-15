@@ -22,15 +22,24 @@ async function replay(t, revisions, verify) {
   t.after(async()=>{atlas.close(); await fs.rm(dir,{recursive:true,force:true});});
   const read = async file => JSON.parse(await fs.readFile(path.join(dir,file),'utf8'));
   for (revision of Object.keys(revisions)) {
+    const reservation = http.createServer().listen(0,'127.0.0.1');
+    await once(reservation,'listening');
+    const port = reservation.address().port;
+    await new Promise(resolve => reservation.close(resolve));
     const proc = spawn(process.execPath,['server.mjs'],{cwd:import.meta.dirname,env:{
-      ...process.env,PORT:'0',ATLAS_APP_DATA:dir,DAEDALUS_BRAIN:'',MNEMO_VAULT:'',
-      ATLAS_URL:'http://127.0.0.1:'+atlas.address().port, DEADALUS_INTERVAL_MINUTES:'1',
+      ...process.env,PORT:String(port),ATLAS_APP_DATA:dir,DAEDALUS_BRAIN:'',MNEMO_VAULT:'',
+      ATLAS_URL:'http://127.0.0.1:'+atlas.address().port,
     }});
     try {
+      const base = 'http://127.0.0.1:' + port;
       for (let i=0;i<100;i++) {
-        if ((await read('consumer.json').catch(()=>({}))).revision === revision) break;
+        if ((await fetch(base+'/api/health').catch(()=>null))?.ok) break;
         await sleep(50);
       }
+      assert.notEqual((await read('consumer.json').catch(()=>({}))).revision,revision);
+      const response = await fetch(base+'/api/refresh',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:'{}'});
+      assert.equal(response.status,200);
       assert.equal((await read('consumer.json')).revision,revision);
       await verify(revision,await read('threads.json'),(await read('echo-publication.json')).files);
     } finally {

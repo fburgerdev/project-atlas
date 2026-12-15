@@ -66,7 +66,7 @@ const dashboard = dashboardService({ dir, trees, readCalendar,
       try { await compactImport(trees,dir,importGraph,stop.signal); }
       catch { console.warn('Athena kept the imported context because its sources or backup could not be verified.'); }
     }
-  } }, settingsUrl: new URL('/#connections', atlasUrl).href });
+  } }, echoMinutes:0, settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer({...service,calendar}, trees, dashboard, inspector);
 let draining = false;
 async function drain() {

@@ -340,6 +340,7 @@ export async function openStore(dataDir) {
       return listing()
     }),
     list: run(listing), scan: run(listing),
+    catalogue: run(async () => ({ available: Boolean(await available()), folder: state.folder, files: state.files.map(expose) })),
     read: run(async (id, rev) => {
       if (rev === undefined) await reconcile()
       const f = file(id)

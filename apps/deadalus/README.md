@@ -8,7 +8,7 @@ The [server](server.mjs) listens on loopback at port 4750 by default. The [page]
 
 The page also reads `GET /api/decisions` for aggregate counts. An answer can arrive before Athena records the result. The next Echo updates that same example. A question with no answer contributes no approval. Examples survive source removal and do not by themselves change agent instructions. See the [collector](evidence.mjs) and [replay tests](echo.test.mjs).
 
-On first use the server seeds its local `Artifacts/` from the configured brain if available. The [Echo consumer](../echo-consumers.mjs) reads Hestia records every 15 minutes by default. `DEADALUS_INTERVAL_MINUTES` controls polling. This interval is independent of when a person should be offered an improvement round.
+On first use the server seeds its local `Artifacts/` from the configured brain if available. **Update Daedalus** in Hestia asks its [Echo consumer](../echo-consumers.mjs) to read published Hestia records. A separate approval governs an improvement round.
 
 | File under `ATLAS_APP_DATA` | Purpose |
 | --- | --- |

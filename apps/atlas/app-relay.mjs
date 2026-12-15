@@ -33,10 +33,13 @@ function serviceOperation(client, app, method, path, headers) {
     if (app === 'athena') return /^\/api\/trees(?:\/[a-z0-9-]+)?$/.test(path);
     return ['hermes','agora'].includes(app) && path === '/api/hierarchy';
   }
-  if (client !== 'hestia' || app !== 'athena') return false;
+  if (client !== 'hestia') return false;
+  const jsonPost = method === 'POST' && headers['content-type']?.split(';')[0] === 'application/json';
+  if (app === 'ktesios') return jsonPost && path === '/api/scan';
+  if (app === 'deadalus') return jsonPost && path === '/api/refresh';
+  if (app !== 'athena') return false;
   if (method === 'GET') return ['/api/trees/gtd','/api/waiting/work','/api/next-actions'].includes(path);
-  return method === 'POST' && ['/api/mail/review','/api/instructions','/api/next-actions/defer','/api/next-actions/wake'].includes(path)
-    && headers['content-type']?.split(';')[0] === 'application/json';
+  return jsonPost && ['/api/dashboard/refresh','/api/mail/review','/api/instructions','/api/next-actions/defer','/api/next-actions/wake'].includes(path);
 }
 function fail(res, status) {
   if (res.headersSent) return res.destroy();

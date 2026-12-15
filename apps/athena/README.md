@@ -60,10 +60,8 @@ with a responding Mnemo service and no legacy GTD files starts with an empty
 graph. Incomplete legacy imports require repair. Existing nodes keep their IDs. Once imported, the dashboard and
 workflow clients read the local tree even while peers are offline.
 
-The [owner](lib/gtd-owner.mjs) checks on startup, every five minutes by default and on
-dashboard refresh. Set `ATHENA_INTERVAL_MINUTES` on the owner to
-change the interval or use zero for manual checks. Dashboard Settings shows the interval,
-last check time and result. Concurrent callers share one reconciliation.
+The [owner](lib/gtd-owner.mjs) checks when requested from Hestia or from its own dashboard.
+Dashboard Settings shows the last check time and result. Concurrent callers share one reconciliation.
 Atlas supplies the current opaque revision at `GET /api/echo/revision`. Athena pins
 the target while consuming `GET /api/echo/diff?from=…&to=…` and persists the page
 continuation alongside the processed records. A restart resumes that revision pair.
@@ -73,7 +71,7 @@ provider work. Uncommitted records retry from the previous cursor.
 The [Echo client](lib/echo-client.mjs) supplies attributed conversation evidence to the
 selected [model provider](../model-provider.mjs) on the machine running Athena. A paired standby reads the active
 publisher through Atlas. It can read the local Mnemo checkout for clarification context.
-The [workspace catalog](../../docs/architecture/workspace-tools.md) supplies bounded reads for eligible Hestia user instructions. The owner validates the decision. Mail reviews from Hestia and the timer read the same Athena and tree guides. Edits apply on the next assessment.
+The [workspace catalog](../../docs/architecture/workspace-tools.md) supplies bounded reads for eligible Hestia user instructions. The owner validates the decision. Reviews from Hestia and the dashboard read the same Athena and tree guides. Edits apply on the next assessment.
 User turns marked as coding threads get a no-change receipt without a model
 call. Previous clarification requests for these turns stay in Athena's history
 and no longer appear in Hestia's waiting work.
@@ -87,7 +85,7 @@ Hestia displays the pending requests from `GET /api/waiting/work`. Athena consum
 to its questions through Echo and applies waiting changes to its own tree.
 
 Hestia's `review_work_mail` tool calls `POST /api/mail/review` with an empty JSON object.
-It joins the scheduled round. The response reports each source's check status.
+It runs or joins the active review. The response reports each source's check status.
 Hestia reads its own [digest](../hermes/docs/inbox-feed.md#professional-digest) separately.
 
 After the first baseline, [mail request review](lib/mail-request.mjs) reads a new professional

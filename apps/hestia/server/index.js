@@ -1,4 +1,5 @@
-import { inbox as suggestions, watchSuggestions } from './suggestions.js';
+import { inbox as suggestions } from './suggestions.js';
+import { appUpdates, updateOperations } from './app-updates.js';
 import { atlasControl } from './atlas-control.js';
 import * as gtd from './gtd.js';
 // The local server: serves the interface and the API it talks to.
@@ -20,12 +21,9 @@ import { registerEchoExport, observeSaves } from './echo.js';
 import * as extraction from './extract.js';
 import * as google from './google.js';
 import * as chronos from './chronos.js';
-import { consumer } from '../../echo-consumers.mjs';
-import { scheduleKnowledge } from '../../mnemo/lib/knowledge.mjs';
 import { registerAttachments, privateRoot } from './attachments.js';
 import { collectConflicts, reportRejected } from './calendarconflicts.js';
 import * as handoff from './handoff.js';
-import * as waitingFor from './waitingfor.js';
 import { isReview } from './review.js';
 import * as clarifications from './clarifications.js';
 import { dismiss } from './dismissals.js';
@@ -74,6 +72,10 @@ import { ROOT } from './util.js';
 import { MAX_OWN_PINS, isOwnPin } from './pings.js';
 
 const config = loadConfig();
+const updates = appUpdates(updateOperations(config, (...args) => store.events.emit(...args)), {
+  mayRun:link.mayRunBackground,
+  publish:states => store.events.emit('app-updates', states),
+});
 gtd.init(config);
 const wantsOpen = process.argv.includes('--open');
 const url = `http://localhost:${config.port}`;
@@ -183,7 +185,7 @@ const pruner = createPruner({
 // A merge being tested counts too: a restart in the middle would leave it half done.
 // Only this computer's own turns: the other computer's are its to wait for. (The Pi's
 // update waited an hour on 23-11-2026 for a turn the laptop ran.)
-const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && (legacyTalosEnabled() || !fenced(t))) || extraction.extractionStatus().running || cards.cardsStatus().running || pruner.status().partRunning || anyShipping();
+const isBusy = () => store.listThreads().some((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && (legacyTalosEnabled() || !fenced(t))) || extraction.extractionStatus().running || updates.running().length || cards.cardsStatus().running || pruner.status().partRunning || anyShipping();
 await link.initLink(config, { busy: () => Boolean(isBusy()) });
 if (legacyTalosEnabled()) {
   setBuildOwner(link.buildOwner);
@@ -224,7 +226,8 @@ app.get('/api/status', async (req, res) => {
   const extracting = extraction.extractionStatus().running;
   const carding = cards.cardsStatus().running;
   const [saved, unpushed] = await Promise.all([datasync.unsaved(), repos.unpushed({ busy: isShipping }).catch(() => [])]);
-  const busy = threads.length > 0 || extracting || carding;
+  const appRuns = updates.running();
+  const busy = threads.length > 0 || extracting || carding || appRuns.length > 0;
   // While getting ready: save as soon as the last turn ends, so "safe" is true when it is.
   if (l.finalizing && !busy && saved.enabled && (saved.files || saved.ahead) && !saved.error) datasync.saveNow('getting ready to suspend').catch(() => {});
   const savedAll = !saved.enabled || (saved.files === 0 && saved.ahead === 0);
@@ -243,7 +246,7 @@ app.get('/api/status', async (req, res) => {
   res.json({
     show: laptopHere,
     link: l,
-    busy: { threads, extracting, cards: carding },
+    busy: { threads, extracting, cards: carding, apps:appRuns },
     saved,
     unpushed,
     locked,
@@ -362,6 +365,7 @@ app.get('/api/state', (req, res) => {
   res.json({
     threads: store.listThreads(),
     brain: extraction.extractionStatus(),
+    appUpdates: updates.states,
     config: publicConfig(req),
     connections: connections(req),
     settings: { ...getState(), models: MODELS, efforts: EFFORTS, tierNames: TIER_NAMES },
@@ -546,6 +550,7 @@ app.get('/api/events', (req, res) => {
     cards: send('cards'),
     artifacts: send('artifacts'),
     brain: send('brain'),
+    'app-updates': send('app-updates'),
     projects: send('projects'),
     connections: send('connections'),
     update: send('update'),
@@ -877,6 +882,7 @@ app.post('/api/update/check', async (req, res) => res.json(await checkNow({ forc
 const lockWaitsFor = () => [
   ...store.listThreads().filter((t) => t.state === 'working' && !t.held).map((t) => ({ id: t.id, title: t.title })),
   ...(extraction.extractionStatus().running ? [{ title: 'the brain update' }] : []),
+  ...updates.running().map(app => ({ title: 'updating ' + app })),
   ...(cards.cardsStatus().running ? [{ title: 'the card run' }] : []),
   ...(anyShipping() ? [{ title: 'a merge into main' }] : []),
   ...(pruner.status().partRunning ? [{ title: 'the night prune' }] : []),
@@ -885,6 +891,7 @@ const lockWaitsFor = () => [
 const holdWaitsFor = (exempt) => [
   ...store.listThreads().filter((t) => t.state === 'working' && !t.held && store.mine(t) && !legacyBuilder(t) && (legacyTalosEnabled() || !fenced(t)) && !exempt(t)).map((t) => ({ id: t.id, title: t.title })),
   ...(extraction.extractionStatus().running ? [{ title: 'the brain update' }] : []),
+  ...updates.running().map(app => ({ title: 'updating ' + app })),
   ...(cards.cardsStatus().running ? [{ title: 'the card run' }] : []),
   ...(shippingIds().some((id) => !exempt(store.getThread(id) || { id })) ? [{ title: 'a merge into main' }] : []),
   ...(pruner.status().partRunning ? [{ title: 'the night prune' }] : []),
@@ -1437,6 +1444,12 @@ app.post('/api/cards/make', (req, res) => {
 });
 
 // ---------- the brain ----------
+app.post('/api/app-updates/:app', (req, res) => {
+  if (['cross-site','same-site'].includes(req.headers['sec-fetch-site'])) return res.sendStatus(403);
+  const { code, error } = updates.start(req.params.app);
+  res.status(code).json(error ? { error } : {});
+});
+
 app.post('/api/brain/extract', async (req, res) => {
   const provider = ['claude', 'codex'].includes(req.body.provider) ? req.body.provider : undefined;
   res.json(await extraction.requestExtraction({ only: req.body.only === 'mail' ? 'mail' : '', provider }));
@@ -1533,16 +1546,13 @@ if (legacyTalosEnabled()) setInterval(async () => {
   catch (err) { log('Talos: ' + err.message); }
 }, 5000).unref();
 extraction.watchHold(link.mayRunBackground);
-if (!config.fake) scheduleKnowledge({directory:DATA_DIR, extraction, enabled:link.mayRunBackground, log});
 // A message that no turn took up (sent while the work moved between the computers) is
 // answered after all.
 runner.watchLeftOver(link.mayRunBackground);
 // The last line of what Claude runs in the background, for the thread's status line.
 runner.watchBackground();
 events.initEvents({ mayRunHere: link.mayRunBackground, mailConnected: () => config.fake || google.mailConnected() });
-// Mail Hermes marked "reply needed" becomes a reply thread within minutes (handoff.js).
-if (!config.fake) handoff.start({ mayRunHere: link.mayRunBackground });
-// Refresh the Athena projection and reconcile its open questions on the active host.
+// Reload the saved Athena tree and recover earlier explicit clicks.
 if (!gtd.legacyFixture()) {
   let lastRevision;
   const refreshTree = () => gtd.refresh().then(({revision})=>{
@@ -1553,23 +1563,23 @@ if (!gtd.legacyFixture()) {
   refreshTree();
   setInterval(refreshTree, 60_000).unref();
 }
-if (!config.fake) watchSuggestions(link.mayRunBackground);
-if (!config.fake) waitingFor.start({ mayRunHere: link.mayRunBackground, config });
+// Finish previously submitted calendar changes. Full refreshes run on request.
 if (!config.fake) {
-  const refreshCalendar = consumer('chronos',path.join(DATA_DIR,'calendar-consumer'),async () => {
-    await chronos.discover(config);
-    if (!chronos.enabled() || !link.mayRunBackground()) return;
-    await chronos.drain(reportRejected);
-    let result;
-    try { result = await chronos.refresh(); } finally { await collectConflicts(); }
-    await events.syncCalendarThreads();
-    return result.refreshedAt || Date.now();
-  });
-  const poll = () => {
-    if (link.mayRunBackground()) refreshCalendar().catch(err => log('Chronos calendar poll: ' + err.message));
+  let recovering = false;
+  const retryCalendar = async () => {
+    if (recovering || !link.mayRunBackground() || !chronos.hasQueued() || updates.running().includes('chronos')) return;
+    recovering = true;
+    try {
+      await chronos.discover(config);
+      if (!chronos.enabled() || !link.mayRunBackground()) return;
+      await chronos.drain(reportRejected);
+      await collectConflicts();
+      await events.syncCalendarThreads();
+    } catch (error) { log('Chronos delivery retry: ' + error.message); }
+    finally { recovering = false; }
   };
-  setInterval(poll, 30000).unref();
-  setTimeout(poll, 5000).unref();
+  setInterval(retryCalendar, 30000).unref();
+  setTimeout(retryCalendar, 5000).unref();
 }
 // Threads from before the app named and sorted them by itself get their name, project and
 // type now, in the background.

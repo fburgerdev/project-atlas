@@ -1494,8 +1494,7 @@ function renderBrain() {
       h('button', { class: 'brain-go', type: 'button', disabled: !bits.length && !b.mail && !b.whatsapp && !clean && !b.echoEnabled, title: 'Review new threads, card decisions, mail and connected Echo changes (Alt U)', onclick: () => updateBrain() },
         svg(MARK), h('span', { class: 'brain-go-text' }, 'Update brain')),
     ));
-    // No "Update Gmail" any more (Florian, 07-12-2026): Hermes hands over mail that needs an
-    // answer within minutes (handoff.js), and "Update brain" files the rest of the mail.
+    // Hermes brings in reply threads. Update Brain files eligible evidence.
     if (b.mail) rows.push(h('p', { class: 'brain-sub is-mail' }, b.mailLevel ? `Mail is taken in up to ${stamp(b.mailLevel)}` : 'No mail taken in yet; the first time looks back one day'));
     if (b.brain.error) rows.push(h('p', { class: 'brain-sub is-error' }, b.brain.error));
   }
@@ -1551,6 +1550,33 @@ async function updateBrain(only = '') {
   } catch (err) {
     toast(err.message);
   }
+}
+
+const appUpdateNames = { hermes:'Hermes', athena:'Athena', chronos:'Chronos', ktesios:'Ktesios', deadalus:'Daedalus' };
+const appUpdateRows = new Map(Object.entries(appUpdateNames).map(([app, name]) => {
+  const result = h('span', { class:'app-update-result', role:'status' });
+  const button = h('button', { type:'button', class:'btn btn-quiet', onclick:async () => {
+    button.disabled = true;
+    try { await api('POST', '/api/app-updates/' + app, {}); }
+    catch (error) { toast(error.message); }
+    finally { button.disabled = S.appUpdates?.[app]?.status === 'running'; }
+  } }, 'Update ' + name);
+  $('app-updates').append(h('div', { class:'app-update-row' }, button, result));
+  return [app, { button, result }];
+}));
+
+function renderAppUpdates(states = {}) {
+  S.appUpdates = states;
+  for (const [app, { button, result }] of appUpdateRows) {
+    const state = states[app];
+    button.disabled = state?.status === 'running';
+    result.textContent = state?.status === 'running' ? 'Updating…' :
+      state?.status === 'failed' ? state.error :
+      state?.status === 'partial' ? state.warnings.join(' ') :
+      state?.status === 'done' ? 'Updated ' + stamp(state.at) : '';
+  }
+  const running = Object.values(states).filter(state => state.status === 'running').length;
+  $('app-updates-label').textContent = running ? `App updates · ${running} running` : 'App updates';
 }
 
 // ---------- a mail, as a card you can edit and send ----------
@@ -5509,6 +5535,7 @@ function listen(source) {
   on('live', onLive);
   on('artifacts', onArtifacts);
   on('brain', setBrain);
+  on('app-updates', renderAppUpdates);
   on('projects', () => loadProjects());
   on('state', (s) => {
     const previousProvider = S.settings.workspaceProvider;
@@ -5595,6 +5622,7 @@ async function load(signal) {
   S.queue = state.queue;
   S.cards = state.cards;
   S.brain = state.brain;
+  renderAppUpdates(state.appUpdates);
   renderSettings();
   renderFocus();
   renderRail();

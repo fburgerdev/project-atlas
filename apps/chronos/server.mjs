@@ -122,7 +122,12 @@ export function createServer(opts = {}) {
           return send(403, { error: 'Trusted service required' });
         if (req.method === 'GET' && p === '/api/conflicts')
           return send(200, { conflicts: await service.conflicts() });
-        if (req.method === 'POST' && p === '/api/refresh') return send(200, await service.refresh());
+        if (req.method === 'POST' && p === '/api/refresh') {
+          const result = await service.refresh();
+          if (!result.reviewing) return send(200, result);
+          await service.reviewed?.();
+          return send(200, { ...result, ...await service.status() });
+        }
         if (req.method === 'POST' && ['/api/mutate','/api/assign'].includes(p)) {
           const chunks = [];
           let size = 0;
@@ -216,11 +221,11 @@ export function createServer(opts = {}) {
     await service.drain?.();
     await inspector.flush();
   };
-  if (opts.scheduled) {
+  if (opts.retryDelivery) {
     let timer;
     async function tick() {
-      try { await service.refresh(); await service.reviewed?.(); }
-      catch (error) { console.error('Chronos update:',error.message); }
+      try { await service.retryPending(); }
+      catch (error) { console.error('Chronos delivery retry:',error.message); }
       if (server.listening) timer=setTimeout(tick,180000).unref();
     }
     server.once('listening',()=>{timer=setTimeout(tick,5000).unref();});
@@ -230,7 +235,7 @@ export function createServer(opts = {}) {
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await provisionKey();
-  const server = createServer({scheduled:true});
+  const server = createServer({retryDelivery:true});
   supervise(server, server.flushInspector).listen(
     Number(process.env.CHRONOS_PORT || process.env.PORT) || 4720,
     process.env.HOST || '127.0.0.1',

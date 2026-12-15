@@ -1,4 +1,4 @@
-This is the brain update of Florian's inbox app. This can be scheduled or started with "Update brain". Never ask a question during the run or wait for an answer. Today is {{today}}.
+This is the brain update of Florian's inbox app, started with "Update Brain" or resumed from a prior request. Never ask a question during the run or wait for an answer. Today is {{today}}.
 
 You are in the app's clone of his vault, already brought up to GitHub's state. Read `AGENTS.md`, `Agent/Instructions.md` and `Agent/Thinking With Me.md` before anything else, and the other `Agent/` files when the material involves what they cover (mails, documents, presentations, stories, opportunities).
 

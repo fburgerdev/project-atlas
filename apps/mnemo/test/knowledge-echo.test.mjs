@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import os from 'node:os';
 import { readKnowledgeChanges } from '../lib/knowledge-echo.mjs';
-import { scheduleKnowledge } from '../lib/knowledge.mjs';
 
 const atlas = 'http://127.0.0.1:4700';
 const from = 'a'.repeat(40);
@@ -12,30 +8,6 @@ const to = 'b'.repeat(40);
 const changed = record => ({op:'add',record});
 const answer = {id:'answer', kind:'clarification-answer', source:'hestia', author:'user',
   question:'Did it arrive?', text:'Yes', ts:44};
-
-test('scheduled review checks for Echo-only work on the active owner and respects the interval', async t => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(),'mnemo-schedule-'));
-  t.after(() => fs.rm(directory,{recursive:true,force:true}));
-  t.mock.timers.enable({apis:['setInterval']});
-  let active = false;
-  let calls = 0;
-  const stop = scheduleKnowledge({directory, enabled:()=>active, log:assert.fail, extraction:{
-    extractionStatus:()=>({waiting:0,notes:false,cards:0,mail:false}),
-    requestExtraction:async()=>{ calls++; },
-  }});
-  t.after(stop);
-  const poll = async () => {
-    t.mock.timers.tick(30_000);
-    await new Promise(resolve=>setImmediate(resolve));
-  };
-  await poll();
-  assert.equal(calls,0);
-  active = true;
-  await poll();
-  assert.equal(calls,1);
-  await poll();
-  assert.equal(calls,1);
-});
 
 test('review adopts a baseline, pins a target through interrupted pages and skips generated or duplicate inputs', async () => {
   const calls = [];

@@ -47,7 +47,7 @@ export async function impact(target='') {
       new RegExp('\\b'+a.name+'\\b').test(prose)).map(a=>a.id);
     return {title,doc:interactions+'#'+anchor,apps:related,files,tests:files.filter(f=>f.includes('/test/'))};
   });
-  const echo = Object.entries(consumers).map(([reader,{minutes,sources}])=>({reader,minutes,sources,config:'apps/echo-consumers.mjs'}));
+  const echo = Object.entries(consumers).map(([reader,{sources}])=>({reader,minutes:0,sources,config:'apps/echo-consumers.mjs'}));
   const result = {index,apps,operations,echo,journeys};
   if (!target) return result;
   const file = (path.isAbsolute(target)?path.relative(root,target):target).replaceAll('\\','/').replace(/^\.\//,'');

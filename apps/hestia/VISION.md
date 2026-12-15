@@ -6,6 +6,8 @@ On a normal day I barely open another app. I work through Hestia, where I can as
 
 In a [company workspace](../../docs/architecture/interactions.md#one-company-workspace) I sign in through my browser. A button opens a read-only overview built from the Atlas records I can access. I handle suggestions and decisions in inbox threads.
 
+In my personal workspace I choose when each app updates. Keep the controls together in Hestia’s inbox sidebar, with Update Brain for Mnemo and an individual update for each other app that has a review or sync to run.
+
 Whenever Atlas asks me to make a decision, give me a recommendation and the main reason for it. If the evidence is weak, tell me what you would check or why you would wait. Keep the [recommendation I actually saw](../../docs/architecture/workspace-contract.md#every-decision-includes-a-recommendation) alongside my choice so we can learn from the difference.
 
 ## What my interventions teach Atlas
@@ -36,7 +38,7 @@ I want to set a thread aside in one click and go straight to the next item. Hest
 
 ## Staying on top of messages
 
-Several times a day I want a short summary of all incoming professional messages, including what Athena already handled. A resolved wait can appear there without interrupting me. Keep conversations with friends and family available for context and out of the summary. I read and answer them myself.
+When I request a review, I want a short summary of all incoming professional messages, including what Athena already handled. A resolved wait can appear there without interrupting me. Keep conversations with friends and family available for context and out of the summary. I read and answer them myself.
 
 I click **Send** here for outgoing messages. [Hermes](../hermes/VISION.md) handles delivery. I also confirm calendar invitations here and [Chronos](../chronos/VISION.md) sends them. See [communication through Hestia](../../docs/architecture/interactions.md#communication-through-hestia) for the current gaps.
 

@@ -2,8 +2,8 @@
 
 The [Mnemo vision](VISION.md) describes the intended knowledge service and the purpose of Echo.
 The current query service indexes the Markdown vault and answers questions about notes, links,
-history and where a project left off. This service is read-only. Hestia still hosts the
-[scheduled knowledge update](lib/knowledge.mjs) and Atlas publishes Echo using Mnemo’s renderer.
+history and where a project left off. This service is read-only. Hestia hosts the
+[manual knowledge update](../hestia/server/extract.js) and Atlas publishes Echo using Mnemo’s renderer.
 See the [interaction map](../../docs/architecture/interactions.md#keeping-knowledge-useful-beyond-atlas)
 for the current division of work and the gaps.
 
@@ -18,9 +18,7 @@ for the current division of work and the gaps.
 
 ## Knowledge review
 
-Hestia’s **Update Brain** button and the scheduled review use the same filing process.
-The active Hestia checks hourly by default. Set `MNEMO_INTERVAL_MINUTES` to change the
-interval or use `0` for manual review only.
+Start knowledge filing with Hestia’s **Update Brain** button.
 
 The [Echo reader](lib/knowledge-echo.mjs) starts at the first published revision it sees.
 Later reviews can run solely because an Athena node, a Chronos entry or a Hestia

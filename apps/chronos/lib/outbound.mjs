@@ -270,6 +270,9 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     status:async()=>status({sync:await store.readSync()}),
     conflicts:async()=>Object.values((await store.readSync()).conflicts),
     refresh:()=>refreshing??=serial(refresh).finally(()=>{refreshing=null;}),
+    retryPending:()=>serial(async state=>{
+      if (Object.keys(state.sync.pending).some(id=>!state.sync.conflicts[id])) await publish(state);
+    }),
     reviewed:()=>reviewing,
     drain:async()=>{await chain; await reviewing; await chain;},
     mutate:req=>serial(state=>mutate(state,req)),

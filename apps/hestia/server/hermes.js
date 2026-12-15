@@ -102,6 +102,18 @@ async function request(route, { timeoutMs = 60_000, account, gmail = false, mixe
 const get = (route, timeoutMs) => request(route, { timeoutMs });
 const gmailGet = (route, account, timeoutMs) => request(route, { gmail: true, account, timeoutMs });
 
+export async function sync() {
+  const base = cfg.resumeHermesFeed && !mailViaHermes() ? await registeredHermes() : localOrigin(hermesUrl());
+  const response = await fetchFn(base + '/api/sync', {
+    method:'POST', headers:{ 'Content-Type':'application/json', 'X-Hermes-UI':'1' },
+    body:'{}', redirect:'error', signal:AbortSignal.timeout(150000),
+  });
+  if (!response.ok) throw Error('Hermes could not sync (' + response.status + ').');
+  const result = await response.json();
+  if (!result.ok) throw Error('Hermes did not confirm the sync.');
+  return result;
+}
+
 // The same shapes google.js returns from Gmail.
 export async function since(sinceMs, account) {
   const r = await gmailGet(`/api/mail/since?t=${Math.floor(sinceMs)}`, account, 30 * 60_000);

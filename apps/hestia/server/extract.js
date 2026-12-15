@@ -16,7 +16,7 @@ import {guideText} from '../../agent-guide.mjs';
 // that level. Its "Update Gmail" button was removed 07-12-2026, since Hermes hands over
 // mail that needs an answer by itself; the path stays for runs already queued.
 //
-// It runs on request or on the knowledge review schedule. It files facts into the
+// It runs on request or resumes an interrupted update. It files facts into the
 // vault, and only one can run at a time. It ends in one commit and a push. (A thread can
 // change the vault's structure and rules, through the vault's repo like any other repo;
 // the two never write at once, see runExtraction.)

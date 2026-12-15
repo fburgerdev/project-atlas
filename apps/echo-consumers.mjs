@@ -2,21 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const consumers = {
-  athena: { minutes: 5, sources: ['hestia','hermes','gmail','outlook','whatsapp'] },
-  chronos: { minutes: 5, sources: ['hestia'] },
-  hermes: { minutes: 5, sources: ['hestia'] },
-  agora: { minutes: 0, sources: [] },
-  deadalus: { minutes: 15, sources: ['hestia'] },
-  ktesios: { minutes: 10, sources: ['hestia'] },
-  mnemo: { minutes: 60, sources: ['hestia','hermes','athena','chronos','deadalus','ktesios'] }
+  athena: { sources: ['hestia','hermes','gmail','outlook','whatsapp'] },
+  chronos: { sources: ['hestia'] },
+  hermes: { sources: ['hestia'] },
+  agora: { sources: [] },
+  deadalus: { sources: ['hestia'] },
+  ktesios: { sources: ['hestia'] },
+  mnemo: { sources: ['hestia','hermes','athena','chronos','deadalus','ktesios'] }
 };
 
 // One owner process per app. Persist the attempt before starting expensive work.
 // A failed pass retains the last committed revision, including across restart.
-export function consumer(app, directory, run, now = Date.now) {
-  const { minutes, sources } = consumers[app];
-  const interval = Number(process.env[app.toUpperCase() + '_INTERVAL_MINUTES'] ?? minutes);
-  if (!Number.isFinite(interval) || interval < 0) throw Error('Invalid interval for ' + app);
+export function consumer(app, directory, run) {
+  const { sources } = consumers[app];
   const file = path.join(directory, 'consumer.json');
   function save(state) {
     fs.mkdirSync(directory, { recursive: true });
@@ -24,11 +22,10 @@ export function consumer(app, directory, run, now = Date.now) {
     fs.renameSync(file + '.tmp', file);
   }
   let pending;
-  async function tick(manual = false) {
+  async function tick() {
     if (pending) return pending;
     const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {};
-    const started = now();
-    if (!manual && (!minutes || !interval || started < state.started + interval * 60000)) return;
+    const started = Date.now();
     save({ ...state, started });
     pending = Promise.resolve().then(() => run(state.revision, sources)).then(revision => {
       save({ started, revision: revision ?? state.revision });
@@ -79,7 +76,7 @@ export function followEcho(app, directory, apply, { replay = false, finish, remo
     run() {
       stop.signal.throwIfAborted();
       if (atlas === 'off') return;
-      return running ??= tick(true).finally(() => { running = undefined; });
+      return running ??= tick().finally(() => { running = undefined; });
     },
     async stop() {
       stop.abort();

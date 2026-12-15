@@ -1454,6 +1454,11 @@ a.chip:hover { border-color: var(--muted); }
 .card-reason::placeholder { color: var(--faint); }
 .card-reason:focus { outline: none; border-color: var(--quote); }
 .brain-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.app-updates { margin-top: 8px; }
+.app-updates summary { color: var(--muted); cursor: pointer; }
+.app-updates[open] > div { max-height: 32vh; overflow-y: auto; padding: 4px; }
+.app-update-row { display: grid; justify-items: start; gap: 2px; margin-block: 4px; }
+.app-update-result { color: var(--muted); font-size: 12px; }
 
 /* ---------- when the window is too narrow for the outline: it moves into the drawer ---------- */
 

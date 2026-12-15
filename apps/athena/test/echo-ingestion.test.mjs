@@ -12,7 +12,7 @@ import { treeStore } from '../lib/tree.mjs';
 import { gtdOwner } from '../lib/gtd-owner.mjs';
 import { echoClient,withReviewTools } from '../lib/echo-client.mjs';
 
-test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in order and updates the tree once', async t => {
+test('manual Athena review reads attributed Echo pages from Hestia and Hermes in order and updates the tree once', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'athena-ingest-'));
   t.after(() => fs.rm(root,{recursive:true,force:true}));
   const cacheDir = path.join(root,'cache.git'), remote = path.join(root,'remote.git');
@@ -28,7 +28,7 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
     .map((title,index)=>({id:String(index),title,type:'task'}))});
   const options = {cacheDir,remote};
   const base = await publishEcho(dir => fs.writeFile(path.join(dir,'README.md'),'Legacy'),options);
-  let now = Date.now()+10000;
+  const now = Date.now()+10000;
   const chat = {chat:'robin',replyContext:'professional',from:'Robin',fromMe:false,date:now+2,id:'in',text:'Here is the signed offer'};
   const messages = {in:chat,old:{...chat,id:'old',date:100},otp:{...chat,id:'otp',text:'Login code 123456'},
     out:{...chat,fromMe:true,id:'out',date:now+1,text:'Please send me the signed offer'}};
@@ -60,16 +60,11 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
   const trees = treeStore(path.join(root,'trees'));
   client.assess=withReviewTools(client.assess,{context:client.context});
   const owner = gtdOwner({trees,...client,importGraph:async()=>({nodes:[]})});
-  const tick = consumer('athena',root,async()=>{await owner.round();return trees.read('gtd').echo.cursor;},()=>now);
+  const tick = consumer('athena',root,async()=>{await owner.round();return trees.read('gtd').echo.cursor;});
   await tick();
   assert.equal(trees.read('gtd').echo.cursor,base.sha);
   const updated = await publish();
-  await tick();
   assert.deepEqual(seen,[]);
-  now += 5 * 60_000 - 1;
-  await tick();
-  assert.deepEqual(seen,[]);
-  now += 1;
   await Promise.all([tick(),tick()]);
   assert.deepEqual(seen,[['hestia','user'],['whatsapp','user'],['whatsapp','contact']]);
   assert.equal(trees.read('gtd').echo.cursor,updated.sha);
@@ -78,8 +73,8 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
   await put('hermes/messages.json',{messages});
   turn.title = 'Renamed thread';
   await publish();
-  await tick(true);
-  await tick(true);
+  await tick();
+  await tick();
   assert.equal(seen.length,4);
   assert.equal(trees.read('gtd').nodes.length,2);
   assert.equal(owner.work().requests.length,1);

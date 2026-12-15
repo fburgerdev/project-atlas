@@ -18,7 +18,6 @@ import { replaceFile } from './util.js';
 import { getState, setState } from './state.js';
 import { allowsReply } from '../../hermes/lib/classify.mjs';
 
-const EVERY_MS = 3 * 60_000;
 const LOOK_BACK_MS = 24 * 3600_000;
 const AT_MOST = 8; // per round, as the brain update did
 const isOutlook = item => item.source === 'outlook' || item.provider === 'outlook';
@@ -106,7 +105,6 @@ export async function pollOnce({ now = Date.now(), list = hermes.handoff, taken 
   return opened;
 }
 
-let timer = null;
 let loggedFeedPolls = 0;
 const feedFile = path.join(DATA_DIR, 'hermes-inbox.json');
 
@@ -271,32 +269,4 @@ export async function pollManagedFeeds() {
   await poll(!gmailFirst);
   gmailFirst = !gmailFirst;
   if (failure) throw failure;
-}
-
-let busy = false;
-let saidDown = false;
-
-// A transferred non-Gmail reader can resume while Gmail stays direct.
-export function start({ mayRunHere = () => true, enabled = hermes.otherFeedsEnabled } = {}) {
-  stop();
-  const round = async () => {
-    if (busy || !enabled() || !mayRunHere()) return;
-    busy = true;
-    try {
-      await pollManagedFeeds();
-      if (saidDown) log('handoff: Hermes answers again');
-      saidDown = false;
-    } catch (err) {
-      if (!saidDown) log(`handoff: ${err.message}`);
-      saidDown = true;
-    } finally { busy = false; }
-  };
-  timer = setInterval(round, EVERY_MS);
-  timer.unref?.();
-  setTimeout(round, 30_000).unref?.();
-}
-
-export function stop() {
-  if (timer) clearInterval(timer);
-  timer = null;
 }

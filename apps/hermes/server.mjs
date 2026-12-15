@@ -97,6 +97,15 @@ async function sortWhatsApp() {
 }
 
 const echoReview = process.env.HERMES_NO_SYNC !== '1' ? followEcho('hermes',DATA,contacts.correct) : null;
+let draining = false;
+function beginDrain() {
+  draining = true;
+  void echoReview?.stop();
+}
+if (process.send) {
+  process.on('message', msg => { if (msg?.atlas === 'drain') beginDrain(); });
+  process.once('disconnect', beginDrain);
+}
 let syncing = null;
 async function sync() {
   if (syncing) return syncing;
@@ -108,6 +117,7 @@ async function sync() {
         log('Contact corrections:', error.message);
         warnings.push('Echo contact corrections could not be checked.');
       }
+      if (draining) throw Error('Hermes is draining.');
       const deps = { gmail, ...classification(), brain: loadBrain(BRAIN, await contacts()) };
       await outlook.sync({...deps,history:true});
       let r = { unread: 0, added: 0 };

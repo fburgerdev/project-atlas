@@ -31,6 +31,13 @@ export async function reviewMail() {
   return {checks,...await professionalDigest((await refresh()).nodes)};
 }
 export const questions = async () => (await request('api/waiting/work')).requests.slice(0,100);
+export async function update() {
+  const { errors } = await request('api/dashboard/refresh', {}, 150000);
+  if (!Array.isArray(errors)) throw Error('Athena did not confirm the review.');
+  if (read) await read.catch(() => {});
+  const [{ revision }] = await Promise.all([refresh(), refreshQuestions(config)]);
+  return { revision, warnings: errors };
+}
 export const nextActions = () => request('api/next-actions');
 export const act = (operation, payload) => request('api/next-actions/' + operation, payload);
 export function groups() {
