@@ -285,6 +285,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
       if (typeof f.content !== 'string') throw Error('Expected published Markdown text');
       files.set(rel, { content: f.content });
     } else put(rel, f.content);
+    if(f.ktesios && rel.startsWith("Files/"))files.get(rel).verbatim=true;
     if (rel !== f.path) originalPaths.set(rel, f.path);
   }
 
@@ -364,7 +365,7 @@ export async function renderEcho({ vaultRoot, outputDir, projection = {} }) {
     return core.length === 1 ? core[0] : options.length === 1 ? options[0] : null;
   }
   for (const [rel, entry] of files) {
-    if (entry.content === undefined || !isMarkdown(rel)) continue;
+    if (entry.verbatim || entry.content === undefined || !isMarkdown(rel)) continue;
     function rewrite(line) {
       // Preserve external URLs, but keep local file references inside the image.
       const portable = line.replace(/(!?\[[^\]\n]*\])\((?:<([^>\n]+)>|([^\s()]+))\)/g, (original, label, wrapped, bare) => {
