@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planWorkspace} from '../layout-data.mjs';
+import {migrateCauses} from '../../athena/lib/causes.mjs';
+
+test('migrated causes preserve lower horizons, exported prose and custom guides on replay', async()=>{
+  const tree={nodes:[
+    {type:'horizon-50000',id:'life',details:{ref:'50,000 ft Life',text:'My principles'}},
+    {type:'horizon-40000',id:'vision',parent:'life',details:{path:'Core/Horizons/Vision.md'}},
+    {type:'area',id:'kst',title:'KStW'}, {type:'area',id:'social',title:'Social Life'},
+    {type:'project',id:'project',parent:'kst',title:'Project'}
+  ]};
+  const lower=structuredClone(tree.nodes.slice(2));
+  assert.equal(migrateCauses(tree),true);
+  assert.equal(migrateCauses(tree),false);
+  assert.deepEqual(tree.nodes.slice(2,5),lower);
+  const files=new Map([['apps/athena/trees/gtd.json',JSON.stringify(tree)],
+    ['apps/mnemo/Core/Horizons/Vision.md','Original vision'],['apps/athena/AGENT.md','Custom instructions']]);
+  const plan=await planWorkspace({names:new Set(files.keys()),text:name=>files.get(name)});
+  const prefix='apps/athena/trees/GTD/';
+  assert.match(plan.get(prefix+'Purpose.md').content,/My principles[\s\S]*1\. Animal welfare\n2\. Climate change[\s\S]*Unranked: AI safety/);
+  assert.match(plan.get(prefix+'Vision.md').content,/Original vision[\s\S]*### Animal welfare/);
+  assert.match(plan.get('apps/athena/AGENT.md').content,/^Custom instructions/);
+});
 
 test('dated conversations keep stable message positions, separate tools, drafts and events',async()=>{
   const files=new Map([

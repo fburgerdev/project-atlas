@@ -57,7 +57,7 @@ async function fixture(t) {
     services.push(service);
     return service;
   };
-  return {dir,root,calendar,project,open,calls,provider,disconnect:b=>offline=b,lose:()=>lose=true};
+  return {dir,root,calendar,project,trees,open,calls,provider,disconnect:b=>offline=b,lose:()=>lose=true};
 }
 
 test('migration removes only imported rows locally, routes both owners and never pulls or exports chases',async t=>{
@@ -162,6 +162,17 @@ test('Berlin wall times cross the clock change, skip exceptions and invalid mont
   assert.equal(instances(event,Date.parse('2026-03-24')).future[0].start,'2026-03-29T07:00:00.000Z');
   const monthly={allDay:true,start:'2026-01-31',end:'2026-02-01',recurrence:{frequency:'monthly'}};
   assert.equal(instances(monthly,Date.parse('2026-02-04')).future[0].start,'2026-03-31');
+});
+
+test('review can attach an event directly to a cause',async t=>{
+  const {trees,dir,open,calendar}=await fixture(t);
+  const add=(type,title,parent)=>trees.apply('gtd',{op:'add',revision:trees.read('gtd').revision,type,title,parent}).id;
+  const target=add('cause','Animal welfare',add('horizon-40000','Vision',null));
+  await writeFile(path.join(dir,'calendar.json'),JSON.stringify({entries:[{...dated,id:'visit',ownership:'review'}]}));
+  const service=open();
+  const [{reviewKey}]=await service.entries();
+  await service.assign({keys:[reviewKey],target});
+  assert.equal(calendar.read().entries[0].assignments.athena,target);
 });
 
 test('independent work events stay in Chronos on a review decision and restart',async t=>{

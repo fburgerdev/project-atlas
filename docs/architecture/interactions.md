@@ -4,6 +4,10 @@ The [vision](../vision.md) describes the experience. This map follows interactio
 
 Read the [workspace contract](workspace-contract.md) for the rules shared by these journeys, including how to recover a [missed project instruction](workspace-contract.md#a-project-request-during-an-outage) and how to [inspect and reverse changes](workspace-contract.md#inspecting-and-reversing-changes).
 
+## A calendar event belongs to a cause
+
+Athena owns causes under the 40,000 ft horizon. Chronos and Hestia offer each current cause by its Athena ID alongside area and project destinations. Choosing a cause attaches the event directly to it. Athena initializes the agreed causes once on startup. Atlas exports the original horizon prose together with cause visions in Vision.md and priority order in Purpose.md at the next workspace checkpoint.
+
 ## An email changes my work
 
 **Intended experience.** A supplier delivers a document and asks for a review by Friday. Hermes supplies the evidence. Athena resolves the matching wait and creates a correctable review task due Friday. A clear request is enough to create the task even without a prior wait. When no decision is needed, the change is visible in history and in the professional digest without an interruption. A question card is appropriate when a decision is needed.

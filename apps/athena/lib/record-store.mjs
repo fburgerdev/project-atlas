@@ -9,7 +9,7 @@ import {segment} from '../../record-files.mjs';
 export const paired=dir=>path.basename(path.dirname(path.resolve(dir)))==='paired-apps';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 const key=s=>s.normalize('NFC').toLowerCase();
-const allowed=/^(?:trees\/GTD\/(?:[^/]+\/)*(?:project\.json|area\.json|[^/]+\.(?:action|wait|idea|calendar))|Calendars\/(?:Work|Personal|Review)\/(?:\d{4}\/\d\d|Undated)\/[^/]+\.calendar)$/;
+const allowed=/^(?:trees\/GTD\/(?:[^/]+\/)*(?:cause\.json|project\.json|area\.json|[^/]+\.(?:action|wait|idea|calendar))|Calendars\/(?:Work|Personal|Review)\/(?:\d{4}\/\d\d|Undated)\/[^/]+\.calendar)$/;
 
 function location(dir,relative,create=false) {
   const parts=relative.split('/');
@@ -51,13 +51,14 @@ function split(tree,calendar,app) {
   if (tree) {
     const ranks=areaRanks(tree.nodes),paths=new Map();
     const active=tree.nodes.filter(n=>!n.archived && !['done','resolved','completed','cancelled'].includes(n.state));
-    for (const type of ['area','project','waiting-for','next-action','someday']) {
+    for (const type of ['cause','area','project','waiting-for','next-action','someday']) {
       for (const row of active.filter(n=>n.type===type)) {
         let parent=parents.get(row.parent) || '';
+        if (type==='cause') parent='Causes/';
         if (type==='area') parent=ranks.has(row.id)?ranks.get(row.id)+'. ':'Unordered/';
         if (type==='waiting-for' && !parent) parent='Waiting For/';
         if (type==='someday') parent='Someday/';
-        const suffix={area:'/area.json',project:'/project.json','waiting-for':'.wait','next-action':'.action',someday:'.idea'}[type];
+        const suffix={cause:'/cause.json',area:'/area.json',project:'/project.json','waiting-for':'.wait','next-action':'.action',someday:'.idea'}[type];
         const file=save('trees/GTD/'+parent,row.title,suffix,row);
         paths.set(row.id,file);
         parents.set(row.id,suffix.startsWith('/')?file.slice('trees/GTD/'.length,-suffix.length)+'/' : parent);

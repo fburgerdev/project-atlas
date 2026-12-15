@@ -12,7 +12,7 @@ const routes = [
   ['echo-wake','atlas','POST','/api/echo/wake','Acknowledge Echo notification','Athena checks Echo on its own schedule or on dashboard refresh. This response only acknowledges the notification.'],
   ['read-work','chronos','GET','/api/calendar','Read work events','Read only productivity entries and the owner revision.'],
   ['save-work','chronos','POST','/api/calendar','Store work events','Compare the calendar revision before replacing linked entries.'],
-  ['classify','chronos','POST','/api/calendar/classify','Assess event ownership','Suggest area or project links without modifying events.'],
+  ['classify','chronos','POST','/api/calendar/classify','Assess event ownership','Suggest cause, area or project links without modifying events.'],
   ['workflows','chronos','GET','/api/trees','List workflows','Chronos enumerates workflows before reading their trees.'],
   ['tree','chronos','GET','/api/trees/:workflow','Read a workflow tree','Chronos reads ordered nodes with their definition and revision.'],
   ['command','client','POST','/api/trees/:workflow','Apply a workflow command','A local client submits a revisioned command. Athena checks transitions before saving.'],

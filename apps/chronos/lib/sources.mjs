@@ -20,7 +20,7 @@ async function athenaNodes(base, request) {
     const tree = await get(base, '/api/trees/' + workflow,'tree',request);
     return tree.nodes.map(({ id, title, type, parent, state, details, archived }) => ({
       id, parentId: parent ?? null, title, type, workflow,
-      ...(type === 'waiting-for' && {state, details, archived}),
+      ...(archived && {archived}), ...(type === 'waiting-for' && {state, details, archived}),
     }));
   }))).flat();
 }

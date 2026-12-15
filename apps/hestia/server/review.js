@@ -32,7 +32,7 @@ A first action writes a task directly, so supply only a concrete action the user
 If the question changed show the new context and ask again.`
     : thread.suggestion?.source === 'calendar'
     ? `Read calendar_assignments. Group the remaining events by proposed destination. Name each event and date,
-recommend a specific project or area, independent work or private, and say why. Explain uncertain suggestions.
+recommend a specific cause, area or project, independent work or private, and say why. Explain uncertain suggestions.
 Offer to handle the remaining events in this batch if the user delegates it. Leave declined or ambiguous events pending.
 Use assign_events only for confirmed selections or explicit delegation of this batch. Use the exact returned IDs.
 If anything changed, show the revised recommendation and wait for a fresh answer.

@@ -18,7 +18,7 @@ export function calendarPeer(atlas,request) {
 
 const key = value => String(value||'').replace(/^\[\[|\]\]$/g,'').split('|')[0].normalize('NFC').trim().toLowerCase();
 export function routeEvents(entries,nodes,choices=[]) {
-  const candidates=nodes.filter(n=>['area','project'].includes(n.type));
+  const candidates=nodes.filter(n=>!n.archived && ['cause','area','project'].includes(n.type));
   const result=[];
   for (const e of entries) {
     if (e.assignments?.athena || e.ownership) continue;

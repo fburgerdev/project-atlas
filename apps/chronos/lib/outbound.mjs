@@ -280,8 +280,8 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
       if (rows.length!==keys.length || (expectedEvents && rows.some(e=>expectedEvents[reviewKey(e)]!==reviewRevision(e)))) throw fail(409,'Events changed. Reload the calendar.');
       if (target!==null) {
         const a=(await lookups(true)).athena;
-        const node=a?.enabled && !a.error && a.nodes.find(n=>n.id===target && !n.archived && ['area','project'].includes(n.type));
-        if (!node) throw fail(409,'Choose an available area or project');
+        const node=a?.enabled && !a.error && a.nodes.find(n=>n.id===target && !n.archived && ['cause','area','project'].includes(n.type));
+        if (!node) throw fail(409,'Choose an available cause, area or project');
         if (expectedTarget && (node.title!==expectedTarget.title || node.type!==expectedTarget.type ||
           node.workflow!==expectedTarget.workflow || node.parentId!==expectedTarget.parentId))
           throw fail(409,'Destination changed. Check the current project before deciding.');

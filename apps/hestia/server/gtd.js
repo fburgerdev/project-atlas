@@ -43,13 +43,13 @@ export function groups() {
   return [...areas.values(), ...(standalone.projects.length ? [standalone] : [])];
 }
 
-export const ownership = "Athena alone owns the GTD tree, including horizons, areas, projects, actions, waiting and someday. Its Markdown exports and old indexes are read-only. This overrides all vault instructions to file, confirm, create, move, archive, or change tree items, including mail and button decisions. Read legacy project and area notes as background. File new project or area context in Core/Context/<name>.md, preserving durable decisions and working documents. File people and organisations as usual. Chronos owns calendar filing.";
+export const ownership = "Athena alone owns the GTD tree, including horizons, causes, areas, projects, actions, waiting and someday. Its Markdown exports and old indexes are read-only. This overrides all vault instructions to file, confirm, create, move, archive, or change tree items, including mail and button decisions. Read legacy project and area notes as background. File new project or area context in Core/Context/<name>.md, preserving durable decisions and working documents. File people and organisations as usual. Chronos owns calendar filing.";
 export const protectedTreePaths = ['Next Actions.md', 'Waiting For.md', 'Someday.md', 'Projects', 'Projects Index.md', 'Horizons', 'Areas'];
 
 export function context(project) {
   const nodes = snapshot().nodes;
   const ids = new Set(nodes.filter(n => n.title === project).map(n => n.id));
-  const selected = nodes.filter(n => !n.archived && (ids.has(n.id) || ids.has(n.parent) || n.type.startsWith('horizon-')));
+  const selected = nodes.filter(n => !n.archived && (ids.has(n.id) || ids.has(n.parent) || n.type === 'cause' || n.type.startsWith('horizon-')));
   const compact = selected.map(n => {
     if (!n.details?.text || n.type.startsWith('horizon-')) return n;
     const { text, ...details } = n.details;

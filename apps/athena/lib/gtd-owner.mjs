@@ -1,5 +1,6 @@
 import { conversational, failedQuestion, presentQuestion, proposal } from './questions.mjs';
 import { createHash } from 'node:crypto';
+import { migrateCauses } from './causes.mjs';
 import { CommandError, editTree } from './tree.mjs';
 import { clarificationKey, dismissalId } from '../../clarification-key.mjs';
 import { eligible } from './echo-client.mjs';
@@ -99,8 +100,10 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   async function initialize() {
     const current = read();
     if (current.echo) {
-      trees.transaction('gtd', (tree, definition) =>
-        organizeImportedWaits(tree, definition) || maintainProjects(tree, definition) ? {} : undefined);
+      trees.transaction('gtd', (tree, definition) => {
+        const migrated = migrateCauses(tree);
+        if (organizeImportedWaits(tree, definition) || maintainProjects(tree, definition) || migrated) return {};
+      });
       return;
     }
     const cursor = current.importBoundary ?? await boundary();
@@ -115,6 +118,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
     trees.transaction('gtd', (tree, definition) => {
       if (tree.echo) return;
       tree.nodes = mergeGtdImport(tree.nodes, nodes, definition);
+      migrateCauses(tree);
       tree.echo = { boundary: cursor, cursor, evidence: {}, requests: {}, actions: {} };
       organizeImportedWaits(tree, definition);
       delete tree.importBoundary;

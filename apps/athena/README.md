@@ -1,5 +1,7 @@
 # Athena
 
+At 40,000 ft, each cause holds its three-to-four-year vision. At 50,000 ft, keep life purpose, principles, ranked causes and explicitly unranked causes. Events may belong directly to a cause. Area priorities and goals remain at 30,000 ft.
+
 See the [Athena vision](VISION.md) for the intended automation rules and the [interaction map](../../docs/architecture/interactions.md#maintaining-a-workflow-through-hestia) for current coverage.
 
 Athena owns the ordered GTD and Oater workflow trees. Athena also stores productivity events. Chronos manages private events and publishes both lists.

@@ -111,7 +111,7 @@ test('calendar review names the remaining events and binds a reply to that batch
   const calls=[];
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     if(url.endsWith('/api/entries')) return Response.json({entries:rows});
-    if(url.endsWith('/api/lookups')) return Response.json({athena:{enabled:true,nodes:[project]}});
+    if(url.endsWith('/api/lookups')) return Response.json({athena:{enabled:true,nodes:[project,{id:"animal",title:"Animal welfare",type:"cause",parentId:"vision"}]}});
     assert.ok(url.endsWith('/api/assign'));
     assert.equal(init.headers.Authorization,'Bearer fixture');
     const body=JSON.parse(init.body);
@@ -122,11 +122,12 @@ test('calendar review names the remaining events and binds a reply to that batch
   await inbox.refresh('calendar');
   const thread=store.listThreads().find(t=>t.suggestion?.source==='calendar');
   assert.ok(isReview(thread));
-  assert.match(reviewContext(thread),/recommend a specific project/);
+  assert.match(reviewContext(thread),/recommend a specific cause, area or project/);
   const open=turn(thread,opening);
   const batch=await open('calendar_assignments');
   assert.equal(batch.rows.length,3);
   assert.equal(batch.targets[0].title,'Pilot');
+  assert.equal(batch.targets[1].title,'Animal welfare');
   const proposal={ids:['A'],decision:'p'};
   await assert.rejects(open('assign_events',proposal),/Wait/);
   await assert.rejects(turn(thread,'No')('assign_events',proposal),/Wait/);

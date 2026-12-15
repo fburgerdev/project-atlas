@@ -309,7 +309,7 @@ function reviewAssignments() {
   panel.querySelector('summary').textContent='Where do these events belong? · '+pending.length;
   const list=panel.querySelector('div');
   list.replaceChildren();
-  const candidates=(state.lookups.athena?.nodes || []).filter(n=>['area','project'].includes(n.type));
+  const candidates=(state.lookups.athena?.nodes || []).filter(n=>!n.archived && ['cause','area','project'].includes(n.type));
   const groups=new Map();
   for (const e of pending) {
     const key=e.suggestion || e.project || 'No project label';

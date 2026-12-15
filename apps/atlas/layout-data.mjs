@@ -64,6 +64,14 @@ export async function planWorkspace({names,text}) {
       throw Error('Repair the GTD tree before moving its records');
     const guide=gt+'AGENT.md';
     if (!names.has(guide)) put(guide,readFileSync(new URL('../athena/gtd-default.md',import.meta.url),'utf8'));
+    if (tree.causeSystemVersion) {
+      const guidance = "At 40,000 ft, each cause holds its three-to-four-year vision. At 50,000 ft, keep life purpose, principles, ranked causes and explicitly unranked causes. Events may belong directly to a cause. Area priorities and goals remain at 30,000 ft.";
+      for (const name of ['apps/athena/AGENT.md',guide]) {
+        if (!names.has(name)) continue;
+        const original = await text(name);
+        if (!original.includes(guidance)) put(name,original.trimEnd()+'\n\n'+guidance+'\n');
+      }
+    }
     const ranks=areaRanks(nodes);
     const active=nodes.filter(n=>!ended(n));
     const targets=new Set(active.filter(n=>n.type==='project').map(n=>n.id));
@@ -74,7 +82,26 @@ export async function planWorkspace({names,text}) {
     };
     for(const [kind,file] of [['horizon-50000','Purpose.md'],['horizon-40000','Vision.md']]) {
       const n=nodes.find(n=>n.type===kind);
-      if (n) put(gt+file,n.details?.text || '# '+n.title+'\n',note(n));
+      if (!n) continue;
+      if (!tree.causeSystemVersion) {
+        put(gt+file,n.details?.text || '# '+n.title+'\n',note(n));
+        continue;
+      }
+      const source = note(n);
+      const original = (source ? await text(source) : n.details?.text) ?? '# '+n.title+'\n';
+      const causes = nodes.filter(item=>item.type==='cause' && !ended(item));
+      const byId = new Map(causes.map(item=>[item.id,item.title]));
+      const ranked = (n.details?.causeOrder || []).filter(id=>byId.has(id));
+      const section = kind==='horizon-40000'
+        ? ['## Three-to-four-year visions by cause', ...causes.flatMap(c=>['### '+c.title,c.details?.vision || 'Vision still open.'])]
+        : ['## Cause order',ranked.map((id,i)=>(i+1)+'. '+byId.get(id)).join('\n'),
+          'Unranked: '+causes.filter(c=>!ranked.includes(c.id)).map(c=>c.title).join(', ')];
+      put(gt+file,original.trimEnd()+'\n\n'+section.join('\n\n')+'\n');
+    }
+    for (const n of active.filter(n=>n.type==='cause')) {
+      const dest=title(gt+'Causes/',n.title,'/cause.json',n.id);
+      owners.set(n.id,dest.slice(gt.length,-'cause.json'.length));
+      put(dest,n);
     }
     for(const type of ['area','project']) for(const n of active.filter(n=>n.type===type)) {
       let parent=owners.get(n.parent)||'';

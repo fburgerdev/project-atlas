@@ -120,6 +120,7 @@ export function workflowDirectory(dataHome, override) {
   // root or under projects. Some installs later acquired the someday type.
   // Upgrade only those exact defaults, never a customized workflow.
   const previous = structuredClone(defaults);
+  if (!active.types.cause) delete previous.types.cause;
   delete previous.types['waiting-for'].manualTransitions;
   const legacy = structuredClone(previous);
   if (!Object.hasOwn(active.types,'someday')) delete legacy.types.someday;

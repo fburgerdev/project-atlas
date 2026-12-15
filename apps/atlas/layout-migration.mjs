@@ -41,7 +41,9 @@ export async function layoutPlan(dir,tree,git) {
       }
       const current=files.get(file);
       if (current===hash) continue;
-      if ((current && current!==before.get(file)) ||
+      const guideUpdate = ['apps/athena/AGENT.md','apps/athena/trees/GTD/AGENT.md'].includes(file) &&
+        current && item.content?.startsWith((await text(file)).trimEnd()+'\n\n');
+      if ((current && current!==before.get(file) && !guideUpdate) ||
           (!current && collisions.has(file.normalize('NFC').toLowerCase())))
         throw Error('Unmanaged file conflicts with generated workspace layout');
       changes.push({file,hash,from:current,...item});

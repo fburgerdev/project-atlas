@@ -121,7 +121,7 @@ export const assignBatch=body=>call('/api/assign',{method:'POST',body,trusted:tr
 export async function assignmentReview() {
   const [rows,lookups]=await Promise.all([entries(),call('/api/lookups')]);
   const source=lookups.athena;
-  const targets=(source?.enabled && !source.error ? source.nodes : []).filter(n=>!n.archived && ['area','project'].includes(n.type))
+  const targets=(source?.enabled && !source.error ? source.nodes : []).filter(n=>!n.archived && ['cause','area','project'].includes(n.type))
     .map(({id,title,type,workflow,parentId})=>({id,title,type,workflow,parentId,parent:source.nodes.find(n=>n.id===parentId)?.title}));
   return {targets,rows:rows.filter(r=>r.reviewKey).map(({reviewKey,reviewRevision,title,start,when,suggestion,location,project})=>
     ({id:reviewKey,reviewRevision,title,start:start || when,suggestion,location,project}))};

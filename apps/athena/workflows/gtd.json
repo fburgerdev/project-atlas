@@ -20,6 +20,11 @@
         "active": []
       }
     },
+    "cause": {
+      "parents": ["horizon-40000"],
+      "initial": "active",
+      "transitions": {"active": []}
+    },
     "horizon-30000": {
       "parents": [
         null,
