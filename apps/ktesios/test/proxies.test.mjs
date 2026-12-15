@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {openStore} from '../store.mjs';
+import {reconcileProxies,saveCatalogue,catalogue,catalogueEntries,proxyRecord} from '../catalogue.mjs';
+import {assembleSnapshot} from '../../mnemo/lib/echo-layout.mjs';
+import {renderEcho} from '../../mnemo/lib/echo-render.mjs';
+
+test('Ktesios repairs proxies, refreshes summaries and publishes the same Markdown through Echo',async t=>{
+  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'proxies-'));
+  t.after(()=>fs.rm(tmp,{recursive:true,force:true}));
+  const privateDir=path.join(tmp,'private'),working=path.join(tmp,'working');
+  const app=path.join(tmp,'apps','ktesios'),vaultRoot=path.join(tmp,'apps','mnemo'),outputDir=path.join(tmp,'output');
+  for(const dir of [working,app,path.join(vaultRoot,'Core'),outputDir])await fs.mkdir(dir,{recursive:true});
+  const store=await openStore(privateDir);
+  await store.configure(working);
+  const scan=async()=>{
+    await store.scan();
+    return reconcileProxies(privateDir,'hub');
+  };
+  const entry=await store.save('A/source.py',Buffer.from('def compute():\n    return "DO NOT COPY"'));
+  const file=path.join(privateDir,'Files/A/source.py.md');
+  await store.save('key.pfx',Buffer.from('sensitive'));
+  assert.deepEqual(await scan(),{count:1,written:1,removed:0});
+  const text=await fs.readFile(file,'utf8');
+  assert.match(text,/defines compute/);
+  assert.doesNotMatch(text,/DO NOT COPY/);
+  assert.equal(proxyRecord(text).id,entry.id);
+  assert.equal((await scan()).written,0);
+  await fs.unlink(file);
+  assert.equal((await scan()).written,1);
+  await fs.writeFile(file,'broken');
+  assert.equal((await scan()).written,1);
+  await fs.writeFile(path.join(working,'A/source.py'),'def changed(): pass');
+  await scan();
+  const next=await fs.readFile(file,'utf8');
+  assert.notEqual(proxyRecord(next).revision,entry.revision);
+  assert.match(next,/defines changed/);
+  assert.doesNotMatch(next,/compute/);
+  await store.rename(entry.id,'B/source.py');
+  assert.equal((await scan()).removed,1);
+  await assert.rejects(fs.stat(file),{code:'ENOENT'});
+  const rel='Files/B/source.py.md';
+  await fs.mkdir(path.join(app,'System'));
+  await fs.writeFile(path.join(app,'System/catalogue.json'),JSON.stringify({device:'hub',files:[]}));
+  await saveCatalogue(app,await catalogue(privateDir,'hub'));
+  await assert.rejects(fs.stat(path.join(app,'System/catalogue.json')),{code:'ENOENT'});
+  const projection={files:[],ownerRecords:[]};
+  await assembleSnapshot(tmp,projection);
+  await renderEcho({vaultRoot,outputDir,projection});
+  assert.equal(await fs.readFile(path.join(outputDir,rel),'utf8'),await fs.readFile(path.join(privateDir,rel),'utf8'));
+  await store.trash(entry.id);
+  assert.equal((await scan()).removed,1);
+  await store.restore(entry.id);
+  assert.equal((await scan()).written,1);
+  await fs.stat(path.join(privateDir,'catalogue.json'));
+});
+
+test('portable file and directory names stay distinct, including case collisions',()=>{
+  const files=['A','a','A.md/file','one/name','One/NAME'].map((path,i)=>({path,id:'id'+i,revision:'v'}));
+  const names=catalogueEntries({device:'hub',folder:'/data',files}).map(x=>x.file.toLowerCase());
+  assert.equal(new Set(names).size,5);
+  for(const name of names)assert.ok(!names.some(other=>other.startsWith(name+'/')));
+});

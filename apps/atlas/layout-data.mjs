@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {defaultGuide,guidedApps} from '../agent-guide.mjs';
-import {catalogueEntries} from '../ktesios/catalogue.mjs';
+import {catalogueEntries,proxyRecord} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
 import {segment,json,digest,conversation} from '../record-files.mjs';
@@ -127,17 +127,22 @@ export async function planWorkspace({names,text}) {
   }
   if (review.length) put('apps/athena/System/Review.json',review);
   const catalogue=await read('apps/ktesios/System/catalogue.json');
-  for (const {file,record} of catalogueEntries(catalogue)) put('apps/ktesios/'+file,record);
+  const records=[];
+  for(const name of names)if(name.startsWith('apps/ktesios/Files/') && name.endsWith('.md')){
+    const record=proxyRecord(await text(name));
+    if(record)records.push(record);
+  }
+  if(!records.length && catalogue)records.push(...catalogueEntries(catalogue).map(e=>e.record));
   if (catalogue && !names.has('apps/ktesios/destinations.json'))
     put('apps/ktesios/destinations.json',{primary:{device:catalogue.device,folder:catalogue.folder},copies:[]});
-  await communications({names,read,put,title,catalogue});
+  await communications({names,read,put,title,records});
   await history({names,read,text,put,title});
   return planned;
 }
 
-async function communications({names,read,put,title,catalogue}) {
+async function communications({names,read,put,title,records}) {
   const receipts=new Map();
-  for(const {record} of catalogueEntries(catalogue)) if(record.mailKey) {
+  for(const record of records) if(record.mailKey) {
     const {mailKey,id,revision,path,device}=record;
     receipts.set(mailKey,{id,revision,path,device});
   }
