@@ -8,6 +8,8 @@ Mnemo’s code builds Echo from the workspace. Atlas publishes it. Mnemo then re
 
 [Daedalus](../deadalus/VISION.md) learns how to work with me. Mnemo keeps the facts and decisions that explain the work. For example, changing a delivery date in an email can update project knowledge without becoming a writing rule.
 
+The Knowledge tab opens the live Core notes by topic, with recently changed files first in the reader. Following a resolved note link opens its source in Mnemo. The Atlas Echo view shows the published snapshot.
+
 ## Changing my mind
 
 Exploring an alternative leaves the current decision intact. When I clearly decide to change course, even in ordinary conversation, replace the old direction in the current note. Then extract what is worth carrying forward. I call this *metabolising* the experience. The reason I changed course may be more useful to a future project than the plan I abandoned.

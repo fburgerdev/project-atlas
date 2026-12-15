@@ -1,5 +1,9 @@
 # Hestia and the GTD tree
 
+Opening the Athena drawer tab or switching outline slides fetches the current outline and next actions again, including keyboard and swipe navigation.
+
+Ranked areas follow their current sibling order in Athena. The horizon summary supplies goal descriptions and identifies which areas carry a rank.
+
 Athena owns the ordered GTD nodes. Hestia reads `GET /api/trees/gtd` for the outline and project context. It reads `GET /api/next-actions` for active actions. A wake or defer click submits the corresponding Athena action with the Hestia thread ID. A pending wake survives a lost response and retries with the same identity. Wake opens or resumes the associated thread. Defer on a linked action preserves its identity and deadline. Neither click completes the action.
 
 Ask Hestia to check work mail. The [review tool](../server/apptools.js) calls the same owner check as scheduled maintenance, then retrieves a digest under Hestia’s own access. It can show a resolved wait and the resulting action together. An instruction to correct the due date reaches Athena through Echo.

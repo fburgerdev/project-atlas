@@ -1,4 +1,5 @@
 * { box-sizing:border-box }
+footer[hidden] { display:none }
 body { margin:0; height:100dvh; background:var(--ground); color:var(--text); font:15px/1.5 var(--sans) }
 .workspace { display:grid; height:100%; grid-template-columns:clamp(256px,24vw,340px) minmax(0,1fr) }
 aside { min-height:0; display:flex; flex-direction:column; background:var(--rail); border-right:var(--hairline) }
@@ -31,6 +32,9 @@ button:disabled { opacity:.6; cursor:default }
 main { overflow:auto; min-width:0 }
 .tools { padding:16px clamp(18px,4vw,48px); border-bottom:var(--hairline); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap }
 .tools nav.utility-view-switch { margin:0 }
+.tools nav[aria-label="Mnemo notes"] { display:flex; gap:14px }
+.tools nav[aria-label="Mnemo notes"] a { color:var(--moon); text-decoration:none }
+.tools nav[aria-label="Mnemo notes"] a[aria-current] { color:var(--amber); text-decoration:underline; text-underline-offset:4px }
 #revision { font:12px var(--mono) }
 .reader { max-width:860px; padding:clamp(20px,4vw,52px); margin:auto }
 #path { margin-bottom:18px; font:12px/1.6 var(--mono) }
