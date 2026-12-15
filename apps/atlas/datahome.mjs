@@ -14,8 +14,8 @@
 // SQLite files (Lyra's music.db) are ignored by git; a consistent copy, <file>.snapshot, is made with
 // VACUUM INTO before each checkpoint and is what git keeps. A restore copies it back.
 //
-// If GitHub refuses a push (someone else wrote to the repo), the error shows in Atlas and nothing is
-// ever merged by Atlas; the push is tried again at the next tick.
+// Atlas reconciles main before checkpointing or importing vault commits. Conflicting
+// edits stay on their original sides and the affected paths are reported.
 
 import { execFile } from 'node:child_process';
 import { promises as fs, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -148,9 +148,13 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     return checked(['diff','--name-only',base,remote,'--',...ordinary]);
   }
   async function advance(remote) {
-    if (!guarded && !await isManaged(remote)) return checked(['merge','--ff-only','-q',remote]);
-    guarded = true;
     const before = await rev('HEAD');
+    guarded ||= await isManaged(remote);
+    if (!guarded) {
+      await checked(['read-tree','-m','-u',before,remote]);
+      await checked(['update-ref','HEAD',remote,before]);
+      return;
+    }
     // When only Lyra advanced, leave both the ordinary index and working
     // files alone. A running app may already have written since the last tick.
     if (await ordinaryChanges(before,remote)) {
@@ -159,6 +163,58 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     }
     await checked(['update-ref','HEAD',remote,before]);
     await checked(['reset','-q',remote,'--',...protectedPaths]);
+  }
+
+  function markMainPending() {
+    status.pending = true;
+    state.failedPushes ||= {};
+    if (state.failedPushes['refs/heads/main']) return;
+    state.failedPushes['refs/heads/main'] = {source:'HEAD',error:'Atlas data awaits publication'};
+    saveState();
+  }
+
+  async function reconcileMain({ required = false } = {}) {
+    const fetched = await g(['fetch','-q','--no-tags','origin','+refs/heads/main:refs/remotes/origin/main']);
+    if (!fetched.ok) {
+      if (required) throw Error('Could not fetch shared main: ' + fetched.err);
+      return;
+    }
+    const head = await rev('HEAD');
+    const remote = await rev('origin/main');
+    guarded ||= await isManaged(remote);
+    try {
+      if ((await g(['merge-base','--is-ancestor',remote,head])).ok) {
+        if (head !== remote) markMainPending();
+        syncError = null;
+        return;
+      }
+      if ((await g(['merge-base','--is-ancestor',head,remote])).ok) {
+        await advance(remote);
+        syncError = null;
+        return;
+      }
+      let left = head, right = remote;
+      if (guarded) {
+        // Compare ordinary data only. The published Lyra owner supplies the
+        // managed paths, regardless of which snapshots the two sides carry.
+        const base = await checked(['merge-base',head,remote]);
+        left = await commitTree(await overlay(head,base),head,'Atlas merge input');
+        right = await commitTree(await overlay(remote,base),remote,'Atlas merge input');
+      }
+      const merged = await g(['merge-tree','--write-tree','--name-only',left,right]);
+      if (!merged.ok) {
+        const details = merged.out.split('\n').slice(1).filter(Boolean).join('\n');
+        throw Error(details || merged.err || 'The histories could not be merged');
+      }
+      const tree = guarded ? await overlay(merged.out,remote) : merged.out;
+      const point = await commitTree(tree,head,'Reconcile Atlas data with shared main',remote);
+      await advance(point);
+      syncError = null;
+      markMainPending();
+    } catch (error) {
+      syncError = 'Could not reconcile GitHub data: ' + error.message;
+      throw Error(syncError);
+    }
   }
   async function init({ standby = false } = {}) {
     if (!existsSync(path.join(dir, '.git'))) {
@@ -222,22 +278,28 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   function mergeFrom(source, ref, message) {
     return serial(async () => {
       if (!status.ready) throw new Error('the data home is not ready');
-      const tree = await stage();
-      await commitMain(tree, `${dayName(now())}: before merging ${path.basename(source)}`);
+      await reconcileMain({ required:true });
       const f = await g(['fetch', '-q', '--no-tags', source, ref], { timeout: 600000 });
       if (!f.ok) throw new Error('git fetch: ' + f.err.split('\n')[0]);
-      const before = await rev('HEAD');
+      const tip = await rev('FETCH_HEAD');
+      const alreadyMerged = (await g(['merge-base','--is-ancestor',tip,'HEAD'])).ok;
+      if (alreadyMerged) {
+        if (state.failedPushes?.['refs/heads/main'] && await push(['HEAD:refs/heads/main']))
+          await push(['--force', 'HEAD:refs/heads/checkpoint']);
+        return null;
+      }
       if (guarded) {
-        const base = await checked(['merge-base','HEAD','FETCH_HEAD']);
-        if (await checked(['diff','--name-only',base,'FETCH_HEAD','--',...protectedPaths]))
+        const base = await checked(['merge-base','HEAD',tip]);
+        if (await checked(['diff','--name-only',base,tip,'--',...protectedPaths]))
           throw Error('Merge source changes managed app data');
       }
-      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, 'FETCH_HEAD'], { timeout: 600000 });
-      if (!m.ok) { await g(['merge', '--abort']); throw new Error('the merge did not go cleanly, nothing changed: ' + m.err.split('\n')[0]); }
-      const after = await rev('HEAD');
-      if (after !== before && await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
+      const tree = await stage();
+      await commitMain(tree, `${dayName(now())}: before merging ${path.basename(source)}`);
+      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, tip], { timeout: 600000 });
+      if (!m.ok) { await g(['merge', '--abort']); throw new Error('the merge did not go cleanly: ' + (m.out || m.err)); }
+      if (await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
       state.lastTree = await treeOf('HEAD'); saveState();
-      return after === before ? null : await rev('HEAD');
+      return await rev('HEAD');
     });
   }
 
@@ -407,8 +469,9 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     return appsIn(d.out ? d.out.split('\n') : []);
   }
 
-  async function commitTree(tree, parent, message) {
-    const r = await g([...ident, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
+  async function commitTree(tree, parent, message, secondParent) {
+    const r = await g([...ident, 'commit-tree', tree, ...(parent ? ['-p', parent] : []),
+      ...(secondParent ? ['-p', secondParent] : []), '-m', message]);
     if (!r.ok) throw new Error('git commit-tree: ' + r.err.split('\n')[0]);
     return r.out;
   }
@@ -437,9 +500,13 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
           if (await ordinaryChanges(base,remote))
             throw Error('Remote main has unrelated changes');
           const tree = await overlay(point,remote);
-          if (target === 'refs/heads/main' && tree === await treeOf(remote)) point = remote;
-          else if (tree !== await treeOf(point) || !(await g(['merge-base','--is-ancestor',remote,point])).ok)
+          const containsRemote = (await g(['merge-base','--is-ancestor',remote,point])).ok;
+          if (target === 'refs/heads/main') {
+            if (!containsRemote) point = await commitTree(tree,point,'Reconcile Atlas data with Lyra publication',remote);
+            else if (tree !== await treeOf(point)) point = await commitTree(tree,point,'Preserve published Lyra data');
+          } else if (tree !== await treeOf(point) || !containsRemote) {
             point = await commitTree(tree,remote,'Atlas data checkpoint');
+          }
         } else if (target === cpRef && remote && !(await g(['merge-base','--is-ancestor',remote,'HEAD'])).ok) {
           // A checkpoint lease alone cannot detect an unrelated change on main.
           throw Error('Remote main has unrelated changes');
@@ -549,6 +616,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
     return serial(async () => {
       if (!status.ready) return 'off';
       try {
+        await reconcileMain();
         const tree = await organized(await stage());
         const today = dayKey(now());
         let did = 'same';
@@ -565,8 +633,8 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
           did = 'checkpoint';
           await push(['--force', `${cp}:refs/heads/checkpoint`]);
         } else if (state.failedPushes?.['refs/heads/checkpoint'] || mainRetry && !state.failedPushes?.['refs/heads/main']) {
-          const source = state.failedPushes?.['refs/heads/checkpoint']?.source ||
-            (tree === await treeOf('HEAD') ? 'HEAD' : 'refs/atlas/today');
+          const main = await rev('HEAD');
+          const source = tree === await treeOf(main) ? main : await commitTree(tree,main,'Atlas data checkpoint');
           await push([source + ':refs/heads/checkpoint']);
         }
         if (state.day && state.day !== today) { if (await dayCommit(tree, reason)) did = 'day'; }
@@ -588,8 +656,11 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
   function save(message) {
     return serial(async () => {
       if (!status.ready) throw new Error('the data home is not ready');
+      await reconcileMain();
       const tree = await organized(await stage());
       const sha = message === 'shutdown' ? await dayCommit(tree, 'shutdown') : await commitMain(tree, clean(message) || `${dayName(now())}: saved by hand`);
+      if (!sha && state.failedPushes?.['refs/heads/main'] && await push(['HEAD:refs/heads/main']))
+        await push(['HEAD:refs/heads/checkpoint']);
       state.lastTree = tree; state.day = dayKey(now()); saveState();
       status.pending = Object.keys(state.failedPushes || {}).length > 0;
       return sha;
@@ -689,7 +760,9 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
       if (await rev('HEAD') !== remote) throw Error('Cannot apply exact director checkpoint');
     });
   }
-  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom, directorCheckpoint, targetReady, acceptCheckpoint, publication, withExclusive: serial };
+  return { status, dir, init, folderFor, tick, save, restore, history, mergeFrom,
+    syncMain: () => serial(() => reconcileMain({ required:true })),
+    directorCheckpoint, targetReady, acceptCheckpoint, publication, withExclusive: serial };
 }
 
 export function mirrorRestoreRefusal(app, from) {

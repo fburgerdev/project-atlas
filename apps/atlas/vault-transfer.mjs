@@ -115,6 +115,7 @@ export async function acceptVault(home, packet) {
   const {base,commits} = packet || {};
   if (!hash(base) || !Array.isArray(commits) || !commits.length || commits.length > 16)
     invalid('invalid update. Refresh main and retry.');
+  if (!(await git(home.dir,['merge-base','--is-ancestor',base,'HEAD'])).ok) await home.syncMain();
   await run(home.dir,['merge-base','--is-ancestor',base,'HEAD']);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(),'atlas-vault-'));
   try {
@@ -145,8 +146,7 @@ export async function acceptVault(home, packet) {
       parent = id;
     }
     await run(tmp,['update-ref','refs/heads/main',parent]);
-    // A lost response must not result in a second merge or checkpoint.
-    if ((await git(home.dir,['merge-base','--is-ancestor',parent,'HEAD'])).ok) return null;
+    // The data home also retries an earlier merge that has not reached main.
     return await home.mergeFrom(tmp,'refs/heads/main','Hestia: merge brain update');
   } finally { await fs.rm(tmp,{recursive:true,force:true}); }
 }

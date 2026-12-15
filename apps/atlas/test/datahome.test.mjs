@@ -171,8 +171,9 @@ test('SQLite files are kept as a consistent snapshot and come back on restore', 
   back.close();
 });
 
-test('a push GitHub refuses shows as an error and nothing is merged', async () => {
+test('a manual save preserves compatible changes already published to main', async t => {
   const { root, bare } = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
   const now = clock('2026-12-07T10:00:00');
   const home = createDataHome({ dir: path.join(root, 'clone'), repo: bare, stateFile: path.join(root, 'state.json'), now });
   await home.init();
@@ -184,8 +185,9 @@ test('a push GitHub refuses shows as an error and nothing is merged', async () =
   g(w, 'push', '-q', 'origin', 'HEAD:main');
   writeFileSync(path.join(home.folderFor('chronos'), 'e.json'), '1');
   await home.save('mine');
-  assert.match(home.status.error, /push refused/);
-  assert.equal(g(bare, 'log', '-1', '--format=%s', 'main'), 'by hand');
+  assert.equal(home.status.error,null);
+  assert.equal(g(bare,'show','main:hand.txt'),'by hand');
+  assert.equal(g(bare,'show','main:apps/chronos/e.json'),'1');
 });
 
 test("with a data home, Atlas's files are copied from the old clone once and written without git", async () => {
@@ -354,7 +356,51 @@ test('restart with unrelated remote edits protects the previous checkpoint and r
   assert.equal(g(bare,'rev-parse','checkpoint'),cp);
   assert.equal(g(bare,'show','main:README.md'),'remote');
   assert.equal(readFileSync(path.join(dir,'README.md'),'utf8'),'local');
-  assert.match(restarted.status.error,/push refused/);
+  assert.match(restarted.status.error,/Could not reconcile GitHub data[\s\S]*README\.md/);
+});
+
+test('vault publication reconciles unpublished Atlas data, a remote guide and a newer Lyra snapshot', async t => {
+  const {root,bare} = remote();
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,'home');
+  const home = createDataHome({dir,repo:bare,stateFile:path.join(root,'state.json')});
+  await home.init();
+  const localFile = path.join(home.folderFor('chronos'),'entries.json');
+  writeFileSync(localFile,'[1]');
+  g(dir,'remote','set-url','origin',path.join(root,'offline'));
+  await home.save('Unpublished Atlas data');
+  const local = g(dir,'rev-parse','HEAD');
+  g(dir,'remote','set-url','origin',bare);
+  const liveDatabase = path.join(home.folderFor('lyra'),'music.db');
+  writeFileSync(liveDatabase,'live bytes');
+  const other = path.join(root,'w');
+  mkdirSync(path.join(other,'apps','athena'),{recursive:true});
+  mkdirSync(path.join(other,'apps','lyra'),{recursive:true});
+  mkdirSync(path.join(other,'atlas','ownership'),{recursive:true});
+  writeFileSync(path.join(other,'apps','athena','AGENT.md'),'Updated guide');
+  writeFileSync(path.join(other,'apps','lyra','music.db'),'published bytes');
+  writeFileSync(path.join(other,'atlas','ownership','lyra.json'),'{}');
+  g(other,'add','.');
+  g(other,'-c','user.name=t','-c','user.email=t@t','commit','-qm','Guide and Lyra advance');
+  g(other,'push','-q','origin','main');
+  const vault = path.join(root,'mnemo');
+  g(root,'clone','-q',bare,vault);
+  mkdirSync(path.join(vault,'apps','mnemo'),{recursive:true});
+  writeFileSync(path.join(vault,'apps','mnemo','Note.md'),'Brain update');
+  g(vault,'add','.');
+  g(vault,'-c','user.name=t','-c','user.email=t@t','commit','-qm','Brain update');
+  const update = g(vault,'rev-parse','HEAD');
+  const published = await home.mergeFrom(vault,'main','Brain update');
+  assert.equal(published,g(bare,'rev-parse','main'));
+  for (const commit of [local,update]) g(bare,'merge-base','--is-ancestor',commit,'main');
+  assert.equal(g(bare,'show','main:apps/athena/AGENT.md'),'Updated guide');
+  assert.equal(g(bare,'show','main:apps/chronos/entries.json'),'[1]');
+  assert.equal(g(bare,'show','main:apps/lyra/music.db'),'published bytes');
+  assert.equal(g(bare,'show','main:apps/mnemo/Note.md'),'Brain update');
+  assert.equal(readFileSync(liveDatabase,'utf8'),'live bytes');
+  assert.equal(home.status.error,null);
+  assert.equal(await home.mergeFrom(vault,'main','Brain update'),null);
+  assert.equal(g(bare,'rev-parse','main'),published);
 });
 
 test('workspace migration publishes durable before/after, retains guides, handles moves and cannot clobber manual edits',async t=>{

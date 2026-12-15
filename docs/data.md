@@ -102,6 +102,7 @@ Kept, because a restore of Hestia needs it: `threads/` (848 MB on disk, 572 MB a
 - Since the switch-over on 07-12-2026 (14:05) this folder is the live brain: Hestia writes it through Atlas, and `brain` stopped at `b043c13`, the last commit synced in.
 - `node scripts/mnemo-sync.mjs` brings the mirror up to date. It rewrites a fresh clone of `brain` the same way, so the commits already imported keep their ids, and hands the result to Atlas (`POST /api/data/merge`), which merges and pushes it as the only writer. `--into <clone>` merges into a local clone instead.
 - Mnemo's history is the one place in the data repo with commit-by-commit history, since the brain's rules rely on it ("git holds every earlier version"). When Hestia moves onto it, its commits should keep coming through Atlas one per brain update rather than being folded into the day commit. That is part of that later step.
+- Before a vault merge or checkpoint, Atlas fetches shared main and combines compatible remote and unpublished local edits. It takes managed Lyra data from the published owner and retains the original vault commit in main so Hestia can verify publication after a retry. Conflicting edits stay intact and Atlas reports their paths. The [data-home tests](../apps/atlas/test/datahome.test.mjs) cover a concurrent guide edit, Lyra publication and unpublished local data.
 
 **The takeover** (Florian, 07-12-2026: every app works from `data-project-atlas/apps/mnemo`, so nobody needs `brain` any more). Prepared, and off until the switch:
 
