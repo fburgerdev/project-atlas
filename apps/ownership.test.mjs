@@ -17,6 +17,7 @@ async function temp(t) {
 
 test('restarts respect the clock and a failed run keeps the prior revision',async t => {
   const dir = await temp(t);
+  const intervalMs = 5 * 60_000;
   let now = 0;
   const seen = [];
   const tick = () => consumer('athena',dir,async revision => {
@@ -26,9 +27,9 @@ test('restarts respect the clock and a failed run keeps the prior revision',asyn
   },() => now)();
   await tick();
   await tick();
-  now += 180000;
+  now += intervalMs;
   await assert.rejects(tick(),/offline/);
-  now += 180000;
+  now += intervalMs;
   await tick();
   assert.deepEqual(seen,[undefined,'a','a']);
   await consumer('agora',dir,() => assert.fail())();
