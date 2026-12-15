@@ -38,6 +38,7 @@ const DATA = process.env.HERMES_DATA || path.join(os.homedir(), '.local', 'share
 // without Atlas, Hestia's old clone of fburgerdev/brain.
 const BRAIN = process.env.HERMES_BRAIN || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain');
 const EVERY_MIN = Number(process.env.HERMES_EVERY_MIN || 5);
+const WHATSAPP_SORT_MS = 5 * 60_000;
 const TOKENS_CACHE = path.join(DATA, 'tokens.css');
 const KEY = process.env.HERMES_KEY || '';
 
@@ -448,22 +449,25 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
-let timer, stopEcho, initialContacts, sorting;
+let mailTimer, chatTimer, stopEcho, initialContacts, sorting;
 server.once('close', () => classificationStop.abort());
 supervise(server, async () => {
-  clearInterval(timer);
+  clearInterval(mailTimer);
+  clearInterval(chatTimer);
   whatsapp.stop();
   await Promise.all([stopEcho?.(), initialContacts, syncing, sorting]);
 }).listen(PORT, HOST, () => {
-  log(`Hermes on http://${HOST}:${PORT}/, sorting every ${EVERY_MIN} min, data in ${DATA}`);
+  log(`Hermes on http://${HOST}:${PORT}/, mail sync every ${EVERY_MIN} min, data in ${DATA}`);
   if (process.env.HERMES_NO_SYNC !== '1') {
     stopEcho = followEcho('hermes',DATA,contacts.correct);
     initialContacts = contacts().catch(error => log('Contact import:',error.message));
     whatsapp.autostart();
     sync('start');
-    timer = setInterval(() => {
+    mailTimer = setInterval(() => {
       if (Date.now() >= nextSync) sync('timer');
-      if (!sortingChats) sorting = sortWhatsApp();
     }, 30_000);
+    chatTimer = setInterval(() => {
+      if (!sortingChats) sorting = sortWhatsApp();
+    }, WHATSAPP_SORT_MS);
   }
 });

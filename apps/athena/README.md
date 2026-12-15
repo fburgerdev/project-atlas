@@ -60,8 +60,8 @@ with a responding Mnemo service and no legacy GTD files starts with an empty
 graph. Incomplete legacy imports require repair. Existing nodes keep their IDs. Once imported, the dashboard and
 workflow clients read the local tree even while peers are offline.
 
-The [owner](lib/gtd-owner.mjs) checks on startup, every three minutes and on dashboard
-refresh. Set `ATHENA_INTERVAL_MINUTES` on the owner to
+The [owner](lib/gtd-owner.mjs) checks on startup, every five minutes by default and on
+dashboard refresh. Set `ATHENA_INTERVAL_MINUTES` on the owner to
 change the interval or use zero for manual checks. Dashboard Settings shows the interval,
 last check time and result. Concurrent callers share one reconciliation.
 Atlas supplies the current opaque revision at `GET /api/echo/revision`. Athena pins

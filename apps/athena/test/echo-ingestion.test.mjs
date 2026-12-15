@@ -66,7 +66,10 @@ test('scheduled Athena reads attributed Echo pages from Hestia and Hermes in ord
   const updated = await publish();
   await tick();
   assert.deepEqual(seen,[]);
-  now += consumers.athena.minutes * 60000;
+  now += 5 * 60_000 - 1;
+  await tick();
+  assert.deepEqual(seen,[]);
+  now += 1;
   await Promise.all([tick(),tick()]);
   assert.deepEqual(seen,[['hestia','user'],['whatsapp','user'],['whatsapp','contact']]);
   assert.equal(trees.read('gtd').echo.cursor,updated.sha);

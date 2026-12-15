@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const consumers = {
-  athena: { minutes: 3, sources: ['hestia','hermes','gmail','outlook','whatsapp'] },
+  athena: { minutes: 5, sources: ['hestia','hermes','gmail','outlook','whatsapp'] },
   chronos: { minutes: 5, sources: ['hestia'] },
-  hermes: { minutes: 10, sources: ['hestia'] },
+  hermes: { minutes: 5, sources: ['hestia'] },
   agora: { minutes: 0, sources: [] },
   deadalus: { minutes: 15, sources: ['hestia'] },
   ktesios: { minutes: 10, sources: ['hestia'] },
