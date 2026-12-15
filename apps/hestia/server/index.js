@@ -63,7 +63,9 @@ import * as gate from './gate.js';
 import { mailProgress } from './mail-plan.js';
 import { previewTimes, chooseTime } from './meeting.js';
 import { parseMail, closesOnSend } from './mail.js';
-import { saveToKtesios } from './ktesios.js';
+import { saveToKtesios, receiveUpload, attachmentBytes } from './ktesios.js';
+import {randomUUID} from 'node:crypto';
+import {uploadMetadata} from './attachments.js';
 import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
 import * as drafts from './drafts.js';
 import * as secrets from './secrets.js';
@@ -576,37 +578,44 @@ const cleanText = (value) => String(value ?? '').replace(/\r\n/g, '\n').trim();
 // A file is uploaded as soon as he picks it and waits in a folder of its own until the
 // message it belongs to is sent; then it moves into that thread.
 
-const PENDING = path.join(privateRoot, 'uploads-pending');
+const PENDING = path.join(privateRoot, 'pending-receipts');
 const MAX_UPLOAD = 25 * 1024 * 1024;
-fs.rmSync(PENDING, { recursive: true, force: true }); // what was never sent is not kept
+fs.mkdirSync(PENDING,{recursive:true,mode:0o700});
 
-app.post('/api/uploads', (req, res) => {
+app.post('/api/uploads', async (req, res) => {
   // Only the file's own name, whatever path came with it, and nothing a file system minds.
   const name = String(req.body.name || '').split(/[\\/]/).pop().replace(/[:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').trim().slice(0, 140) || 'file';
   let data;
   try { data = Buffer.from(String(req.body.data || ''), 'base64'); } catch { data = null; }
   if (!data?.length) return res.status(400).json({ error: 'That file is empty.' });
   if (data.length > MAX_UPLOAD) return res.status(413).json({ error: 'That file is larger than 25 MB.' });
-  const id = store.newId();
-  fs.mkdirSync(path.join(PENDING, id), { recursive: true, mode:0o700 });
-  fs.writeFileSync(path.join(PENDING, id, name), data, {mode:0o600});
-  res.json({ id, name, size: data.length });
+  const id = req.body.uploadId || randomUUID();
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return res.status(400).json({error:'Invalid upload ID.'});
+  try {
+    const location = await receiveUpload(config,id,name,data);
+    const ref = {id,location,device:location.device,...uploadMetadata(name,data)};
+    fs.writeFileSync(path.join(PENDING,id),JSON.stringify(ref),{mode:0o600});
+    res.json({id,name,size:data.length});
+  } catch (error) { res.status(error.status || 503).json({error:error.message}); }
 });
 
 // The upload ids a message names, as the folders they wait in.
 const pendingFiles = (ids) => (Array.isArray(ids) ? ids : []).slice(0, 20)
-  .filter(id => typeof id === 'string' && /^[a-z0-9]+$/.test(id))
+  .filter(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id))
   .map((id) => path.join(PENDING, id))
   .filter((dir) => fs.existsSync(dir));
 
-app.get('/api/threads/:id/upload', (req, res) => {
+app.get('/api/threads/:id/upload', async (req, res) => {
   const thread = need(req, res);
   if (!thread) return;
   const attachment = store.readMessages(thread.id).flatMap(message => message.files || []).find(file => file.name === req.query.name);
   if (attachment?.location) {
-    const {fileId,revision} = attachment.location;
-    const origin = process.env.KTESIOS_URL || 'http://127.0.0.1:4780';
-    return res.redirect(new URL('/files/' + encodeURIComponent(fileId) + '/versions/' + encodeURIComponent(revision),origin).href);
+    try {
+      const bytes = await attachmentBytes(config,attachment);
+      res.set('Cache-Control','no-store').set('X-Content-Type-Options','nosniff').set('Content-Security-Policy',"sandbox; default-src 'none'");
+      res.set('Content-Disposition',"inline; filename*=UTF-8''"+encodeURIComponent(attachment.name));
+      return res.type(attachment.type || 'application/octet-stream').send(bytes);
+    } catch (error) { return res.status(error.status || 503).send(error.message); }
   }
   if (attachment?.available === false) return res.status(503).send('Stored on ' + attachment.device);
   const file = store.uploadPath(thread.id, req.query.name);
@@ -1211,7 +1220,14 @@ async function attachedFiles(threadId, names = []) {
       else if (secrets.encryptedDocPath(name)) {
         try { doc = await secrets.decryptDocument(name); } catch (err) { throw new Error(`The attachment "${name}" could not be decrypted: ${err.message}`); }
       } else if (/\.age$/i.test(name) && fs.existsSync(full)) throw new Error(`The attachment "${name}" is encrypted, and this computer has no key for it (secretsKey in config.json).`);
-    } else file = store.artifactLivePath(threadId, name) || store.uploadPath(threadId, name);
+    } else {
+      file = store.artifactLivePath(threadId, name);
+      if (!file) {
+        const ref = store.readMessages(threadId).flatMap(m => m.files || []).find(f => f.name === name);
+        if (ref?.location) doc = {name,data:await attachmentBytes(config,ref)};
+        else file = store.uploadPath(threadId,name);
+      }
+    }
     if (!doc && (!file || !fs.statSync(file).isFile())) throw new Error(`The attachment "${name}" is not among this thread's files. Take the line out of the mail, or ask Claude to put the file there.`);
     const data = doc ? doc.data : fs.readFileSync(file);
     total += data.length;

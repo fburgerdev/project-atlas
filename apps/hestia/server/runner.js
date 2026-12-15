@@ -21,6 +21,7 @@ import * as brain from './brain.js';
 import * as store from './store.js';
 import { checkReply } from './served.js';
 import { DATA_DIR, log } from './config.js';
+import {attachmentBytes} from './ktesios.js';
 import * as google from './google.js';
 import { logRead, logToolRead } from './reads.js';
 import fs from 'node:fs';
@@ -1242,6 +1243,16 @@ async function runTurn(threadId, prompt) {
       artifactsDir,
       workDir,
       showFile,
+      readAttachment: async ({id}) => {
+        const file = store.readMessages(threadId).flatMap(m => m.files || []).find(f => f.id === id);
+        if (!file?.location) throw Error('Unknown Ktesios attachment in this thread.');
+        const bytes = await attachmentBytes(config,file);
+        const dir = path.join(decryptedDir,file.id);
+        fs.mkdirSync(dir,{recursive:true,mode:0o700});
+        const dest = path.join(dir,path.basename(file.name));
+        fs.writeFileSync(dest,bytes,{mode:0o600});
+        return dest;
+      },
       planMailDrafts: thread.outlookItem || filing ? undefined : ({ names }) => {
         abort.signal.throwIfAborted();
         const progress = planDrafts(thread, names);

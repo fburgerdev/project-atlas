@@ -330,15 +330,21 @@ export function attachFiles(id, pending) {
   const out = [];
   if (!threads.has(id)) return out;
   for (const dir of pending) {
-    let name;
-    try { name = fs.readdirSync(dir)[0]; } catch { continue; }
+    const receipt = fs.statSync(dir,{throwIfNoEntry:false})?.isFile() ? JSON.parse(fs.readFileSync(dir,'utf8')) : null;
+    let name = receipt?.name;
+    if (!name) try { name = fs.readdirSync(dir)[0]; } catch { continue; }
     if (!name) continue;
     fs.mkdirSync(uploadsDir(id), { recursive: true, mode:0o700 });
     const ext = path.extname(name);
     const stem = name.slice(0, name.length - ext.length);
     let final = name;
-    const used = new Set(readMessages(id).flatMap(m => (m.files || []).map(f => f.name)));
+    const used = new Set([...out.map(f=>f.name), ...readMessages(id).flatMap(m => (m.files || []).map(f => f.name))]);
     for (let n = 2; used.has(final) || uploadPath(id,final); n += 1) final = `${stem} (${n})${ext}`;
+    if (receipt) {
+      out.push({...receipt,name:final});
+      fs.unlinkSync(dir);
+      continue;
+    }
     fs.renameSync(path.join(dir, name), path.join(uploadsDir(id), final));
     fs.rmSync(dir, { recursive: true, force: true });
     out.push(describe(id, final, path.join(uploadsDir(id), final)));
@@ -354,7 +360,7 @@ export function uploadPath(id, name) {
 }
 
 export function attachmentLabel(id,f) {
-  if (f.location) return 'Ktesios ' + f.location.fileId + ' revision ' + f.location.revision;
+  if (f.location) return f.name + ' (ktesios://' + (f.location.device || f.device) + '/attachments/' + f.location.fileId + ', use read_attachment with id ' + f.id + ')';
   return (f.available !== false && uploadPath(id,f.name)) || 'Stored on ' + (f.device || 'original device');
 }
 
@@ -539,8 +545,8 @@ export function readMessages(id) {
       try {
         for (const f of message.files || []) {
           if (!f.id) continue;
-          f.location = threads.get(id)?.filed?.[f.id];
-          f.available = !f.location && f.device === device && fs.existsSync(path.join(uploadsDir(id),f.name));
+          f.location ||= threads.get(id)?.filed?.[f.id];
+          f.available = Boolean(f.location || (f.device === device && fs.existsSync(path.join(uploadsDir(id),f.name))));
         }
         return message;
       } catch {

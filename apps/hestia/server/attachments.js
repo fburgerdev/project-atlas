@@ -26,8 +26,7 @@ function summarize(text) {
   return result.length > 420 ? result.slice(0,419) + '…' : result;
 }
 
-export function describe(threadId,name,file) {
-  const bytes = fs.readFileSync(file);
+export function uploadMetadata(name,bytes) {
   const extension = path.extname(name).slice(1).toLowerCase();
   const type = Object.hasOwn(types,extension) ? types[extension] : 'application/octet-stream';
   let summary = null;
@@ -37,8 +36,12 @@ export function describe(threadId,name,file) {
       if (text && !text.includes('\0')) summary = summarize(text);
     } catch { /* unreadable */ }
   }
+  return { name, size:bytes.length, type, hash:digest(bytes), summary, summaryStatus:summary ? 'ready':'unavailable' };
+}
+
+export function describe(threadId,name,file) {
   const id = randomUUID();
-  const metadata = { id, name, size:bytes.length, type, hash:digest(bytes), device, summary, summaryStatus:summary ? 'ready':'unavailable' };
+  const metadata = {id,device,...uploadMetadata(name,fs.readFileSync(file))};
   fs.writeFileSync(path.join(privateRoot,id+'.json'),JSON.stringify({threadId,...metadata}),{flag:'wx',mode:0o600});
   return metadata;
 }

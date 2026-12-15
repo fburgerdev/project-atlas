@@ -1,5 +1,6 @@
 import { supervise } from '../atlas/client/supervise.mjs';
 import { startFiling } from './filing.mjs';
+import { storageDevice } from '../attachment-access.mjs';
 import { privateRequest } from '../atlas/client/private-request.mjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -57,6 +58,8 @@ export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogi
         if (match) {
           const id = decodeURIComponent(match[1]);
           const file = (await store.list()).files.find(f => f.id === id);
+          if (url.searchParams.has('device') && url.searchParams.get('device') !== storageDevice) throw fail(409, 'Different storage device.');
+          if (file?.purged) throw fail(410, 'Attachment permanently deleted.');
           if (!file || (!match[2] && file.deleted)) throw fail(404, 'File unavailable.');
           const pinned = match[2] && file.versions.find(v => String(v.revision) === decodeURIComponent(match[2]));
           if (match[2] && !pinned) throw fail(404, 'Unknown revision.');
@@ -77,6 +80,11 @@ export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogi
         if ((origin && !['http://' + req.headers.host, 'https://' + req.headers.host].includes(origin)) ||
             ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Same-origin request required.');
         const type = req.headers['content-type']?.split(';')[0];
+        if (p === '/api/uploads') {
+          if (type !== 'application/octet-stream') throw fail(415,'Raw bytes required.');
+          const file = await store.intake(url.searchParams.get('id'),url.searchParams.get('name'),await body(req,25*1024*1024));
+          return json(res,200,{fileId:file.id,revision:file.revision,device:storageDevice});
+        }
         if (p === '/api/files') {
           if (type !== 'application/octet-stream') throw fail(415, 'Raw bytes required.');
           const target = url.searchParams.get('path');

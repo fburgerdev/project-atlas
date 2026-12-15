@@ -6,6 +6,8 @@ import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { openStore } from '../store.mjs'
+import { randomUUID } from 'node:crypto'
+import { reviewUpload } from '../filing.mjs'
 
 async function setup(t) {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ktesios-'))
@@ -15,6 +17,27 @@ async function setup(t) {
   await fs.mkdir(root)
   return { temp, root, data, store: await openStore(data) }
 }
+
+test('upload identity survives review, retry, trash and final review', async t => {
+  const {root,store,data} = await setup(t)
+  await store.configure(root)
+  const id = randomUUID()
+  const b = Buffer.from('one attachment')
+  const uploaded = await store.intake(id,'note.txt',b)
+  await reviewUpload(store,uploaded,{changed:true},async()=>({action:'discard'}))
+  const [trashed] = (await store.list()).files
+  assert.equal(trashed.path,'trash/'+id+'/note.txt')
+  assert.equal((await store.intake(id,'note.txt',b)).revision,uploaded.revision)
+  assert.deepEqual(await store.read(id,uploaded.revision),b)
+  await assert.rejects(store.purgeUpload(id,trashed),/still recoverable/)
+  t.mock.timers.enable({apis:['Date'],now:trashed.trashedAt+31*86400000})
+  const kept = await store.save('kept.txt',b)
+  await reviewUpload(store,trashed,null,async()=>({action:'discard'}))
+  const reopened = await openStore(data)
+  assert.equal((await reopened.list()).files.find(f=>f.id===id).purged,true)
+  await assert.rejects(reopened.read(id,uploaded.revision))
+  assert.deepEqual(await reopened.read(kept.id),b)
+})
 
 test('imports, saves, renames, trashes and restores a pinned original', async t => {
   const { root, data, store } = await setup(t)

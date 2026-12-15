@@ -105,7 +105,7 @@ function render() {
   }
   for (const f of visible.filter(f => term || !f.path.slice(dir.length).includes('/')).sort((a,b) => a.path.localeCompare(b.path))) rows.append(row(f, false));
   if (!visible.length && available) rows.append(node('p', term ? 'No matching files in this folder.' : 'This folder is empty.'));
-  const deleted = files.filter(f => f.deleted);
+  const deleted = files.filter(f => f.deleted && !f.purged);
   el('deleted').replaceChildren(...deleted.map(f => row(f, true)));
   el('bin-count').textContent = deleted.length.toLocaleString();
   el('bin').hidden = !deleted.length;

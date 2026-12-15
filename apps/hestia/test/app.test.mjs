@@ -84,6 +84,15 @@ git(seed, 'commit', '-m', 'seed');
 git(seed, 'push', 'origin', 'main');
 fs.mkdirSync(data, { recursive: true });
 fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ port, brainRepo: remote, dataRepo: dataRemote, cards: { auto: false }, settleMs: 40, queue: { learnEvery: 4 }, google: { clientId: 'fixture', clientSecret: 'never-commit-me' } }));
+const {openStore} = await import('../../ktesios/store.mjs');
+const {createServer} = await import('../../ktesios/server.mjs');
+const fileStore = await openStore(path.join(dir,'ktesios-data'));
+const primary = path.join(dir,'primary');
+fs.mkdirSync(primary);
+await fileStore.configure(primary);
+const ktesios = createServer(fileStore);
+await new Promise(resolve=>ktesios.listen(0,'127.0.0.1',resolve));
+test.after(()=>new Promise(resolve=>ktesios.close(resolve)));
 const gmailFixture = `
   import { setHttp } from '${pathToFileURL(path.join(root, 'server', 'google.js'))}';
   setHttp(async url => {
@@ -94,7 +103,7 @@ const gmailFixture = `
   });
 `;
 const server = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(gmailFixture), path.join(root, 'server', 'index.js')], {
-  env: { ...process.env, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data },
+  env: { ...process.env, KTESIOS_URL:'http://127.0.0.1:'+ktesios.address().port, APP_AI_FAKE: '1', APP_AI_FAKE_SPEED: '0.05', APP_AI_DATA: data },
   stdio: 'ignore',
 });
 test.after(() => cleanup(dir, [server]));
@@ -575,6 +584,10 @@ test('send and done keeps the message and closes the thread without an answer; f
   assert.equal(upload.summary, 'The board meets on the 14th.');
   assert.ok(!fs.existsSync(path.join(data, 'threads', made.id, 'uploads', upload.name)));
   assert.ok(!fs.existsSync(path.join(data, 'uploads-pending', up.data.id)), 'the upload moved into the thread');
+  assert.equal(upload.location.fileId,upload.id);
+  const stored = (await fileStore.list()).files.find(f=>f.id===upload.id);
+  assert.equal(stored.path,'inbox/'+upload.id+'/'+upload.name);
+  await fileStore.rename(upload.id,'Records/meeting.txt');
   const got = await fetch(`${base}/api/threads/${made.id}/upload?name=${encodeURIComponent('notes on the meeting.txt')}`);
   assert.equal(await got.text(), 'The board meets on the 14th.');
   assert.equal((await fetch(`${base}/api/threads/${made.id}/upload?name=..%2Fthread.json`)).status, 404);

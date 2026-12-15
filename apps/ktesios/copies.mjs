@@ -98,7 +98,7 @@ export function replication(dir,store) {
           await verify(copy);
           if(copy.mode==='mirror') {
             for(const f of source.files) {
-              if(f.deleted || copy.prefix && !f.path.startsWith(copy.prefix+'/')) continue;
+              if(f.deleted || (f.upload && /^(inbox|trash)\//.test(f.path)) || copy.prefix && !f.path.startsWith(copy.prefix+'/')) continue;
               await saveCopy(store,copy,f,f.path,cache);
             }
           }

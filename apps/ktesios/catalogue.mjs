@@ -21,7 +21,7 @@ export async function catalogue(directory,device,{generate=false}={}) {
   }
   const files=[];
   for (const f of state.files) {
-    if (f.deleted || !eligible(f) || inspectText(f.path)) continue;
+    if (f.deleted || (f.upload && /^(inbox|trash)\//.test(f.path)) || !eligible(f) || inspectText(f.path)) continue;
     const job=receipts.get(f.id);
     const latest=f.versions.find(v=>v.revision===f.revision);
     const summary=job?.receipt.revision===f.revision ? job.file?.summary : undefined;

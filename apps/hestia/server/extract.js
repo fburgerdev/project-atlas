@@ -42,6 +42,7 @@ import * as repos from './repos.js';
 import * as runner from './runner.js';
 import * as store from './store.js';
 import { EXTRACTIONS_DIR, log } from './config.js';
+import {attachmentBytes} from './ktesios.js';
 import { logToolRead } from './reads.js';
 import { readCardLog } from './cards.js';
 import { appendOutcomes, opportunityLog } from './opportunitylog.js';
@@ -219,6 +220,28 @@ export async function mailFileLines(thread, filesDir) {
       lines.push(`${said}: \`${dest}\``);
     } catch (err) {
       lines.push(`${said}: could not be fetched (${err.message})`);
+    }
+  }
+  return lines;
+}
+
+// Rebuild the private working copies on each attempt, including saved batches.
+export async function collectUploadPaths(config,dir,changed) {
+  const lines = [];
+  for (const [i,{thread,count}] of changed.entries()) {
+    const files = store.readMessages(thread.id).slice(0,count).flatMap(m => m.files || []);
+    for (const [j,f] of files.entries()) {
+      const label = 'Thread '+String(i+1).padStart(2,'0')+', '+f.name+(f.location ? ' (ktesios://'+(f.location.device || f.device)+'/attachments/'+f.location.fileId+')' : '');
+      try {
+        const original = !f.location && f.available !== false && store.uploadPath(thread.id,f.name);
+        if (!f.location && !original) throw Error('Original unavailable on this device');
+        const bytes = original ? fs.readFileSync(original) : await attachmentBytes(config,f);
+        const folder = path.join(dir,'working-uploads',String(i),String(j));
+        fs.mkdirSync(folder,{recursive:true,mode:0o700});
+        const dest = path.join(folder,safeFileName(path.basename(f.name),140));
+        fs.writeFileSync(dest,bytes,{mode:0o600});
+        lines.push(label+' — '+dest);
+      } catch (error) { lines.push(label+' — '+error.message+'; skip this attachment and continue filing.'); }
     }
   }
   return lines;
@@ -598,7 +621,8 @@ async function runExtraction(id, changed, pressedAt, mailOnly, background, batch
   try {
     return await writeBrain(id, changed, pressedAt, mailOnly, dir, state, background, batch);
   } finally {
-    if (vault) repos.release(vault, job);
+    try { fs.rmSync(path.join(dir,'working-uploads'),{recursive:true,force:true}); }
+    finally { if (vault) repos.release(vault, job); }
   }
 }
 
@@ -789,7 +813,8 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
         else if (ev.type === 'text-start') setStep('Writing the report');
       },
     });
-    const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: material.join('\n') }) + (calendar ? '\n\n' + chronos.filingPrompt : ''));
+    const uploads = await collectUploadPaths(config,dir,batch.changed);
+    const result = await ask(readPrompt('extract.md', { today: todayLine(), transcriptsDir: dir, material: [...material,...uploads].join('\n') }) + (calendar ? '\n\n' + chronos.filingPrompt : ''));
     if (result.limit) throw Object.assign(new Error(result.error), { limit: result.limit, provider: result.provider });
     if (result.error) throw new Error(result.error);
 

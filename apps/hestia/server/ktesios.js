@@ -36,6 +36,30 @@ async function serviceOrigin(config) {
   return origin(app.url, true);
 }
 
+export async function receiveUpload(config,id,name,bytes) {
+  const base = await serviceOrigin(config);
+  const query = new URLSearchParams({id,name});
+  const response = await fetch(base+'/api/uploads?'+query,{method:'POST',
+    headers:{'Content-Type':'application/octet-stream'},body:bytes,redirect:'error',signal:AbortSignal.timeout(60000)});
+  if (!response.ok) throw new SaveError(response.status,'Ktesios could not store the upload. Check its storage folder.');
+  const ref = await response.json();
+  if (ref.fileId !== id || !/^[a-f0-9-]{36}$/.test(ref.revision) || !/^[a-zA-Z0-9_-]+$/.test(ref.device))
+    throw new SaveError(502,'Invalid Ktesios upload receipt.');
+  return ref;
+}
+
+export async function attachmentBytes(config,file) {
+  const ref = file.location;
+  const origins = JSON.parse(process.env.KTESIOS_STORAGE_DEVICES || '{}');
+  const base = ref.device && Object.hasOwn(origins,ref.device) ? origin(origins[ref.device]) : await serviceOrigin(config);
+  const endpoint = base+'/files/'+encodeURIComponent(ref.fileId)+'/versions/'+encodeURIComponent(ref.revision);
+  const response = await fetch(endpoint+(ref.device?'?'+new URLSearchParams({device:ref.device}):''),{redirect:'error',signal:AbortSignal.timeout(60000)});
+  if (!response.ok) throw new SaveError(response.status,response.status === 410 ? 'Attachment permanently deleted.' : 'Attachment unavailable on '+(ref.device || 'Ktesios')+'.');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (createHash('sha256').update(bytes).digest('hex') !== file.hash) throw new SaveError(409,'Attachment hash mismatch.');
+  return bytes;
+}
+
 export async function saveToKtesios(config, threadId, { name, v, path: destination }) {
   if (!relativePath(name) || !Number.isSafeInteger(v) || v < 1) throw new SaveError(400, 'Choose a shown artifact version.');
   if (!relativePath(destination)) throw new SaveError(400, 'Enter a relative destination such as Manuals/Guide.pdf.');

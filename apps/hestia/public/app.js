@@ -2470,7 +2470,7 @@ function addFiles(files) {
     S.attach.set(key, [...(S.attach.get(key) || []), entry]);
     if (file.size > 25 * 1024 * 1024) { entry.error = 'Larger than 25 MB'; continue; }
     asBase64(file)
-      .then((data) => api('POST', '/api/uploads', { name: entry.name, data }))
+      .then((data) => api('POST', '/api/uploads', { uploadId:globalThis.crypto?.randomUUID?.(), name: entry.name, data }))
       .then((out) => { entry.id = out.id; entry.name = out.name; entry.size = out.size; })
       .catch((err) => { entry.error = err.message; toast(`${entry.name}: ${err.message}`); })
       .finally(() => { if (attachKey() === key) renderAttached(); });

@@ -185,8 +185,8 @@ export function connect({ command, args, env, cwd, onNotification, onRequest, on
 // effort already mapped (codex.js), `codexNote` what the app tells ChatGPT on top.
 export async function runThread(params, { bin, slug, reasoning, friendlyError, limitFromError, unavailable, codexNote }) {
   let { prompt, resume } = params;
-  const { cwd, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything } = params;
-  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ signal, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
+  const { cwd, systemAppend, mode, artifactsDir, workDir, readDirs, protectedPaths, shell, artifactsShell, repoDir, reposDir, repoRoots, repoShared, secretsKey, vaultWrite, signal, onEvent, steer, mcpServers: given, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, readAttachment, continueLater, markPressing, rerunBrain, holdEverything } = params;
+  const servers = { ...(given || {}), ...(spinOff ? { app: await buildAppServer({ signal, spinOff, stackTools, repoTools, planMailDrafts, showFile, piShell, moveEvent, useDocument, readAttachment, continueLater, markPressing, rerunBrain, holdEverything }) } : {}) };
   if (mode === 'thread' && secretsKey && workDir && artifactsShell && servers.app) {
     servers.app = { ...servers.app, tools: [...servers.app.tools, workbenchTool({ workDir, repoDir, signal })] };
   }

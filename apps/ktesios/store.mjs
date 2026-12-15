@@ -81,6 +81,7 @@ async function atomic(p, bytes) {
 
 function expose(f) {
   return { id: f.id, path: f.path, revision: f.revision, deleted: f.deleted,
+    ...(f.upload && {upload:true, trashedAt:f.trashedAt, purged:f.purged}),
     versions: f.versions.map(({ revision, at, size }) => ({ revision, at, size })) }
 }
 
@@ -274,6 +275,15 @@ export async function openStore(dataDir) {
         if (s?.isFile() && identity(s) === op.key) await fs.unlink(staged)
       }
     }
+    if (op.purge) {
+      // Replay is safe after either an unlink or a catalogue write.
+      for (const {hash} of f.versions) {
+        if (!state.files.some(other => other.id !== f.id && other.versions.some(v => v.hash === hash)))
+          await fs.rm(path.join(blobs,hash), {force:true})
+      }
+      f.versions = []
+      f.purged = true
+    }
     const idx = state.files.findIndex(item => item.id === f.id)
     if (idx < 0) state.files.push(f)
     else state.files[idx] = f
@@ -352,11 +362,38 @@ export async function openStore(dataDir) {
       const f = state.files.find(f => !f.deleted && f.path === rel)
       return write(f ? structuredClone(f) : makeFile(rel), b, Boolean(f))
     }),
-    rename: edit(async (id, name) => {
+    intake: edit(async (id, name, data) => {
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) || /[/\\\\]/.test(name)) throw Error('Invalid upload')
+      const rel = clean('inbox/' + id + '/' + name)
+      const existing = state.files.find(f => f.id === id)
+      if (existing) {
+        if (!existing.upload || existing.versions[0]?.hash !== digest(data)) throw Error('Upload ID conflict')
+        return {...expose(existing), revision:existing.versions[0].revision}
+      }
+      return write({...makeFile(rel), id, upload:true}, data, false)
+    }),
+    purgeUpload: edit(async (id, expected) => {
+      const f = structuredClone(file(id))
+      if (f.purged) return expose(f)
+      if (!f.upload || f.deleted || !f.path.startsWith('trash/') || !f.trashedAt ||
+          Date.now() - f.trashedAt <= 30 * 86400000 || expected.revision !== f.revision ||
+          expected.path !== f.path || expected.trashedAt !== f.trashedAt) throw Error('Upload changed or still recoverable')
+      await parentReady(f.path)
+      const src = await snapshot(f.path)
+      if (!src || digest(src.b) !== version(f).hash) throw Error('Source changed')
+      f.deleted = true
+      return publish(f, {key:src.key, purge:true})
+    }),
+    rename: edit(async (id, name, expected) => {
       const f = structuredClone(file(id))
       if (f.deleted) throw Error('File is in trash')
       const rel = clean(name)
+      if (expected && (expected.path !== f.path || expected.revision !== f.revision || expected.trashedAt !== f.trashedAt)) throw Error('Upload changed during review')
       if (rel === f.path) return expose(f)
+      if (f.upload) {
+        if (rel.startsWith('trash/')) f.trashedAt ||= Date.now()
+        else delete f.trashedAt
+      }
       await parentReady(rel, true)
       if (await stat(disk(rel))) throw Error('Destination exists')
       const from = f.path
