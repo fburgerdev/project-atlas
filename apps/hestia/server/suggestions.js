@@ -11,8 +11,9 @@ const owners = {
   calendar: {
     title: 'Where do these events belong?',
     read: chronos.assignmentReview,
-    apply: (ids, decision) => chronos.assignBatch({
-      keys: ids, target: ['private', ':work'].includes(decision) ? null : decision,
+    apply: (ids, decision, {targets,rows}) => chronos.assignBatch({
+      expectedEvents:Object.fromEntries(rows.filter(r=>ids.includes(r.id)).map(r=>[r.id,r.reviewRevision])),
+      keys: ids, expectedTarget: targets.find(t=>t.id===decision), target: ['private', ':work'].includes(decision) ? null : decision,
       calendar: decision === ':work' ? 'work' : undefined,
     }),
   },
@@ -121,30 +122,41 @@ export function suggestionInbox(sources = owners) {
     return { thread, data, rows: data.rows.filter(row => keys.has(row.id)) };
   }
 
+  const revision = (rows,targets=[]) => chronos.digest(JSON.stringify([rows,targets]));
   async function view(id) {
     const source = store.getThread(id)?.suggestion?.source;
     const { rows, data } = await current(id, source);
-    return { rows, targets: data.targets || [] };
+    return { rows, targets: data.targets || [], ...(source==='calendar' && {revision:revision(rows,data.targets)}) };
   }
 
-  function answer(id, { ids, decision } = {}) {
+  function apply(id, { ids, decision, revision:shown } = {}, review) {
     const source = store.getThread(id)?.suggestion?.source;
     return serial(source, async () => {
       if (!Array.isArray(ids) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length ||
           typeof decision !== 'string' || !decision) throw changed();
       const { thread, data, rows } = await current(id, source);
-      if (thread.state !== 'ready' || !ids.every(key => rows.some(r => r.id === key))) throw changed();
+      review?.signal?.throwIfAborted();
+      if (review && source!=='calendar') throw changed();
+      const expected=review?.revision ?? shown;
+      if (source==='calendar' && !expected) throw changed();
+      if (expected && expected!==revision(rows,data.targets)) throw changed();
+      if (thread.state !== (review ? 'working' : 'ready') || !ids.every(key => rows.some(r => r.id === key))) throw changed();
       const choices = source === 'contacts' ? ['work','personal','later'] :
         ['private',':work',...(data.targets || []).map(t => t.id)];
       if (!choices.includes(decision)) throw changed();
       await owner(source).apply(ids, decision, data);
       if (store.getThread(id) !== thread) throw changed();
-      return update(thread, thread.suggestion.ids.filter(key => !ids.includes(key)),
+      const result=update(thread, thread.suggestion.ids.filter(key => !ids.includes(key)),
         { ids, decision, label: data.targets?.find(t => t.id === decision)?.title, at: Date.now() });
+      if (!review) return result;
+      const next=revision(rows.filter(r=>!ids.includes(r.id)),data.targets);
+      store.updateThread(id,{calendarReview:next},{quiet:true});
+      return next;
     });
   }
 
-  return { refresh, view, answer };
+  return { refresh, view, answer:(id,input)=>apply(id,input),
+    decideCalendar:(id,input,revision,signal)=>apply(id,input,{revision,signal}) };
 }
 
 export const inbox = suggestionInbox();

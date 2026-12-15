@@ -38,7 +38,7 @@ export function suggestionPanel(h, thread, api, applied, report) {
       busy = true;
       changed();
       try {
-        const response = await api('POST', url, { ids:[...selected], decision:pick.value });
+        const response = await api('POST', url, { ids:[...selected], decision:pick.value, ...(result.revision && {revision:result.revision}) });
         applied(response.thread);
       } catch (error) { report(error.message); await load(); }
     } }, 'Apply');

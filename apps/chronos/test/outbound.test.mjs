@@ -83,7 +83,10 @@ test('migration removes only imported rows locally, routes both owners and never
   assert.ok(calls.every(c=>c[3] && !c[4].guests));
   const keys=rows.filter(e=>e.reviewKey).map(e=>e.reviewKey);
   assert.equal(keys.length,2);
-  assert.deepEqual(await service.assign({keys,target:project}),{assigned:2});
+  const expectedEvents=Object.fromEntries(rows.filter(r=>r.reviewKey).map(r=>[r.reviewKey,r.reviewRevision]));
+  await assert.rejects(service.assign({keys,target:project,expectedEvents:{...expectedEvents,[keys[0]]:'stale'}}),/changed/);
+  await assert.rejects(service.assign({keys,target:project,expectedEvents,expectedTarget:{title:'Different'}}),/Destination changed/);
+  assert.deepEqual(await service.assign({keys,target:project,expectedEvents}),{assigned:2});
   await assert.rejects(service.assign({keys,target:null}),/changed/);
   const restarted=open();
   await restarted.refresh();

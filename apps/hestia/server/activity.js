@@ -70,6 +70,8 @@ export function describeTool(name, input = {}, cwd = '') {
     case 'mcp__google__calendar_entries': return 'Checked the calendar in Chronos';
     case 'mcp__review__athena_question': return 'Checked the open question in Athena';
     case 'mcp__review__answer_athena': return 'Submitting an answer to Athena';
+    case 'mcp__review__calendar_assignments': return 'Checked the remaining events with Chronos';
+    case 'mcp__review__assign_events': return 'Submitting event assignments to Chronos';
     case 'mcp__review__hermes_contacts': return 'Checked the senders in Hermes';
     case 'mcp__review__decide_contacts': return 'Reviewed contact decisions with Hermes';
     case 'mcp__app__list_repos': return 'Listed the repos';

@@ -120,8 +120,9 @@ export const filingPrompt = 'Calendar.md is managed by Chronos. For confirmed ca
 export const assignBatch=body=>call('/api/assign',{method:'POST',body,trusted:true});
 export async function assignmentReview() {
   const [rows,lookups]=await Promise.all([entries(),call('/api/lookups')]);
-  const targets=(lookups.athena?.nodes || []).filter(n=>!n.archived && ['area','project'].includes(n.type))
-    .map(({id,title})=>({id,title}));
-  return {targets,rows:rows.filter(r=>r.reviewKey).map(({reviewKey,title,start,when,suggestion})=>
-    ({id:reviewKey,title,start:start || when,suggestion}))};
+  const source=lookups.athena;
+  const targets=(source?.enabled && !source.error ? source.nodes : []).filter(n=>!n.archived && ['area','project'].includes(n.type))
+    .map(({id,title,type,workflow,parentId})=>({id,title,type,workflow,parentId,parent:source.nodes.find(n=>n.id===parentId)?.title}));
+  return {targets,rows:rows.filter(r=>r.reviewKey).map(({reviewKey,reviewRevision,title,start,when,suggestion,location,project})=>
+    ({id:reviewKey,reviewRevision,title,start:start || when,suggestion,location,project}))};
 }

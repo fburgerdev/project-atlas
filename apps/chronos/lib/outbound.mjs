@@ -11,6 +11,8 @@ const permitted=e=>!!e?.start && !!e.end && !e.readOnly && !e.id.startsWith('cha
   ['landscape','commitment','task'].includes(e.kind) && !['waiting-for','chase'].includes(e.type);
 const upcoming=(e,now)=>e.recurrence ? instances(e,now).future.length>0 : e.allDay ? e.start>=day.format(now) : Date.parse(e.start)>=now.getTime();
 const reviewKey=e=>version([e.id,e.title,e.project,e.when,e.start,e.notes,e.suggestion]);
+// Keep old inbox and dismissal keys stable. Bind approvals to all event details.
+const reviewRevision=e=>version([reviewKey(e),e.end,e.kind,e.location,e.recurrence,e.guests,e.relation,e.allDay]);
 const requestHash=req=>hash(JSON.stringify(req,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
 const valid=id=>typeof id==='string' && /^[-\w]{1,120}$/.test(id) && !Object.hasOwn(Object.prototype,id);
@@ -26,7 +28,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
   async function entries(state,chase,filters) {
     const sources=await lookups();
     const rows=state.entries.map(e=>({...e,...(e.recurrence && !e.closedSeries && instances(e,now()).future[0]),owner:e.assignments?.athena?'athena':'chronos',
-      ...(e.ownership==='review' && {reviewKey:reviewKey(e)})}));
+      ...(e.ownership==='review' && {reviewKey:reviewKey(e),reviewRevision:reviewRevision(e)})}));
     if (chase) for (const n of sources.athena?.nodes || []) {
       const when=n.details?.chaseBy;
       if (n.type!=='waiting-for' || n.archived || n.state!=='waiting' || !when) continue;
@@ -257,13 +259,19 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     reviewed:()=>reviewing,
     drain:async()=>{await chain; await reviewing; await chain;},
     mutate:req=>serial(state=>mutate(state,req)),
-    assign:({keys,target,calendar})=>serial(async state=>{
+    assign:({keys,target,calendar,expectedTarget,expectedEvents})=>serial(async state=>{
       if ((calendar!==undefined && (calendar!=='work' || target!==null)) || !Array.isArray(keys) || !keys.length || keys.length>500 || target!==null && typeof target!=='string')
         throw fail(400,'Choose events and a destination');
       const rows=state.entries.filter(e=>e.ownership==='review' && keys.includes(reviewKey(e)));
-      if (rows.length!==keys.length) throw fail(409,'Events changed. Reload the calendar.');
-      if (target!==null && !(await lookups()).athena?.nodes.some(n=>n.id===target && !n.archived && ['area','project'].includes(n.type)))
-        throw fail(409,'Choose an available area or project');
+      if (rows.length!==keys.length || (expectedEvents && rows.some(e=>expectedEvents[reviewKey(e)]!==reviewRevision(e)))) throw fail(409,'Events changed. Reload the calendar.');
+      if (target!==null) {
+        const a=(await lookups(true)).athena;
+        const node=a?.enabled && !a.error && a.nodes.find(n=>n.id===target && !n.archived && ['area','project'].includes(n.type));
+        if (!node) throw fail(409,'Choose an available area or project');
+        if (expectedTarget && (node.title!==expectedTarget.title || node.type!==expectedTarget.type ||
+          node.workflow!==expectedTarget.workflow || node.parentId!==expectedTarget.parentId))
+          throw fail(409,'Destination changed. Check the current project before deciding.');
+      }
       for (const e of rows) {
         e.ownership=target?'manual':calendar || 'private';
         delete e.suggestion;

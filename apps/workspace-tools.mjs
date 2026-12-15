@@ -11,6 +11,7 @@ function operation(owner, name, description, strings = {}) {
 operation('athena','list_work','Find visible work by title, ID, parent ID, state or type. Empty query lists up to 100 items.',{query:200});
 operation('athena','athena_question','Read this thread’s current Athena question, evidence and saved answer.');
 operation('hermes','hermes_contacts','Read pending and previously decided senders in this batch under the current grant.');
+operation('chronos','calendar_assignments','Read events still awaiting placement in this inbox conversation, available destinations and earlier decisions.');
 operation('chronos','calendar_entries','Read canonical calendar rows, including tasks and flexible dates. Use their Chronos id to update or delete.');
 operation('athena','work_questions','List pending decisions about your work. Read the question before recommending a choice.');
 operation('athena','review_work_mail','Run or join the scheduled Athena review of authorized Hermes messages. Report source availability and any linked work. Never send a reply.');

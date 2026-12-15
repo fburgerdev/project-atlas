@@ -6,10 +6,10 @@ import { refreshQuestions } from './athena.js';
 import { answer } from './clarifications.js';
 import { setFirstAction } from './gtd.js';
 import { ensureExportRedaction, redact } from './secrets.js';
-import { reviewContacts } from './suggestions.js';
+import { inbox, reviewContacts } from './suggestions.js';
 
 export const isReview = t => t.kind === 'clarification' ||
-  (t.kind === 'suggestion' && t.suggestion?.source === 'contacts');
+  (t.kind === 'suggestion' && ['contacts','calendar'].includes(t.suggestion?.source));
 
 export const opening = 'Prepare the opening recommendation for this inbox conversation. No user has answered yet. Read only.';
 
@@ -30,6 +30,13 @@ Use text for a user-supplied answer or accepted proposal, keep for an explicit p
 For questions assessed through Echo, preserve the user's own instructions, including any discretion they grant Athena.
 A first action writes a task directly, so supply only a concrete action the user chose.
 If the question changed show the new context and ask again.`
+    : thread.suggestion?.source === 'calendar'
+    ? `Read calendar_assignments. Group the remaining events by proposed destination. Name each event and date,
+recommend a specific project or area, independent work or private, and say why. Explain uncertain suggestions.
+Offer to handle the remaining events in this batch if the user delegates it. Leave declined or ambiguous events pending.
+Use assign_events only for confirmed selections or explicit delegation of this batch. Use the exact returned IDs.
+If anything changed, show the revised recommendation and wait for a fresh answer.
+This only places events. Never create, reschedule, invite guests or send messages here.`
     : `Read hermes_contacts. Recommend work, personal or later (ask again in 30 days) based on available evidence.
 Explain uncertain calls. Before the confirm list, offer a one-time choice in the normal reply format:
 > [!move]
@@ -46,6 +53,7 @@ export function reviewServer(thread, config, prompt, signal) {
   const last = store.readMessages(id).findLast(m => m.role === 'user' && !m.event && !m.auto);
   const declined = !last?.typed?.trim() && last?.answers?.length &&
     last.answers.every(a => a.answer === 'no' || a.answer === "I'll review");
+  const refused=/^(?:no|nope|nein|stop|cancel|i['’]ll review)[.!]?$/i.test((last?.typed || last?.text || '').trim());
   const tools = [];
   function verify() {
     signal?.throwIfAborted();
@@ -59,7 +67,7 @@ export function reviewServer(thread, config, prompt, signal) {
     tools.push(defineTool(name,description,shape,async args=>{
       try {
         verify();
-        if (prompt.includes(opening) || !last || declined) throw Error('Wait for a user decision.');
+        if (prompt.includes(opening) || !last || declined || refused) throw Error('Wait for a user decision.');
         return ok(JSON.stringify(await handler(schema.parse(args))));
       } catch (error) { return fail(error); }
     }));
@@ -90,6 +98,24 @@ export function reviewServer(thread, config, prompt, signal) {
         await ensureExportRedaction();
         return { saved:true, project:await setFirstAction(thread, redact(thread.card.answer.text || input.choice)) };
       } catch { return { saved:true, status:'Athena has not confirmed. Check the project before retrying.' }; }
+    });
+  } else if (thread.suggestion?.source==='calendar') {
+    // Capture what was visible before this turn. Reading a changed batch now
+    // cannot make the user's earlier approval apply to the replacement.
+    let reviewed=thread.calendarReview;
+    lookup('calendar_assignments',async()=>{
+      const {rows,targets,revision}=await inbox.view(id);
+      verify();
+      store.updateThread(id,{calendarReview:revision},{quiet:true});
+      const applied=thread.suggestion.history.map(r=>({count:r.ids.length,destination:r.label || r.decision}));
+      return {rows,targets,applied};
+    });
+    decision('assign_events','Place selected reviewed events in private, :work (independent work), or an Athena target ID.',{
+      ids:z.array(z.string().min(1)).min(1).max(50),decision:z.string().min(1),
+    },async input=>{
+      if (!reviewed) throw Error('Read the events and wait for a user decision.');
+      reviewed=await inbox.decideCalendar(id,input,reviewed,signal);
+      return {applied:input.ids,decision:input.decision};
     });
   } else {
     lookup('hermes_contacts',()=>reviewContacts(id));

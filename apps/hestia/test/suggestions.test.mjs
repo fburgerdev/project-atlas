@@ -38,13 +38,13 @@ test('a batch survives restart and partial answers, never absorbs a new request 
   await service.refresh('calendar');
   calendar.rows.push({id:'new'});
   await assert.rejects(service.answer(thread.id,{ids:['new'],decision:'private'}),/changed/);
-  const input = { ids:['item-0'], decision:'pilot' };
+  const input = { ids:['item-0'], decision:'pilot', revision:(await service.view(thread.id)).revision };
   const duplicate = await Promise.allSettled([service.answer(thread.id,input),service.answer(thread.id,input)]);
   assert.deepEqual(duplicate.map(r=>r.status),['fulfilled','rejected']);
-  assert.deepEqual(calendar.calls,[input]);
+  assert.deepEqual(calendar.calls,[{ids:input.ids,decision:input.decision}]);
   assert.equal(store.getThread(thread.id).suggestion.history[0].label,'Pilot');
   assert.deepEqual((await service.view(thread.id)).rows.map(r=>r.id),['item-1']);
-  await service.answer(thread.id,{ids:['item-1'],decision:':work'});
+  await service.answer(thread.id,{ids:['item-1'],decision:':work',revision:(await service.view(thread.id)).revision});
   assert.equal(store.getThread(thread.id).state,'done');
   await service.refresh('calendar');
   assert.deepEqual(store.listThreads().filter(x=>x.state==='ready').map(x=>x.suggestion.ids),[['new']]);
@@ -62,7 +62,7 @@ test('owner outages preserve work, withdrawal and lost replies never falsely con
   calendar.read = read;
   const apply = calendar.apply;
   calendar.apply = async (...args) => { await apply.call(calendar,...args); throw Error('lost'); };
-  const input = {ids:['item-0'],decision:'private'};
+  const input = {ids:['item-0'],decision:'private',revision:(await service.view(thread.id)).revision};
   await assert.rejects(service.answer(thread.id,input),/lost/);
   await assert.rejects(service.answer(thread.id,input),/changed/);
   assert.equal(calendar.calls.length,1);
@@ -83,7 +83,7 @@ test('drafts stay open and manually closed batches do not immediately return',as
   const [,second]=store.listThreads();
   assert.deepEqual(second.suggestion.ids,['item-50']);
   putDraft(second.id,'I am still typing');
-  await service.answer(second.id,{ids:['item-50'],decision:'private'});
+  await service.answer(second.id,{ids:['item-50'],decision:'private',revision:(await service.view(second.id)).revision});
   await service.refresh('calendar');
   assert.equal(second.state,'ready');
   assert.equal(store.listThreads().length,2);

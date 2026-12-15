@@ -525,7 +525,7 @@ function stackActivity(lead, tasks = stackTasks(lead)) {
 function canClose(t) {
   if (!t || t.state === 'done') return false;
   if (t.kind === 'card') return t.card?.type === 'clarification' && t.state === 'ready';
-  return t.state === 'ready' || t.kind === 'clarification' || t.suggestion?.source === 'contacts';
+  return t.state === 'ready' || t.kind === 'clarification' || ['calendar','contacts'].includes(t.suggestion?.source);
 }
 function stackDoneReason(lead) {
   if (!lead?.stack) return '';
@@ -2705,7 +2705,7 @@ async function openThread(id, { keepPanel = false, byQueue = false } = {}) {
   S.live = data.thread.state === 'working' ? (data.live || []) : null;
   els.messages.replaceChildren(...data.messages.map((m) => messageEl(id, m)));
   showSuggestions(data.thread);
-  if ((data.thread.kind === 'clarification' || data.thread.suggestion?.source === 'contacts') &&
+  if ((data.thread.kind === 'clarification' || ['calendar','contacts'].includes(data.thread.suggestion?.source)) &&
       data.thread.state === 'ready' && !data.messages.length) {
     api('POST', '/api/threads/' + id + '/review', {}).catch(err => toast(err.message));
   }

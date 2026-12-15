@@ -1280,6 +1280,7 @@ async function runTurn(threadId, prompt) {
       mcpServers: !config.fake && (google.calendarConnected() || (!thread.outlookItem && google.mailConnected())) ? { google: await google.buildGoogleServer({
         calendarOnly: Boolean(thread.outlookItem) || !google.mailConnected(),
         calendarEnabled: google.calendarConnected(),
+        calendarReadOnly: thread.suggestion?.source==='calendar',
         calendarContext,
         mailAccount: google.gmailJob({
           account: thread.gmailAccount ?? (google.mailViaHermes() && (thread.mailThreadId || thread.event?.mailThreads?.length || thread.mailFiles?.length) ? null : undefined),
