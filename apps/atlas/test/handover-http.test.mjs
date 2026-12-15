@@ -504,7 +504,7 @@ for (const paired of [false, true]) test(paired
       email:'example@example.test',access_token:'never-transfer',unrelated:'leave-here'}));
     await fs.writeFile(path.join(profile,'scratchpad.md'),'fixture conversation');
     const launch = () => fork(path.join(rootDir,'apps/hestia/server/index.js'),[],{silent:true,env:{
-      ...process.env,HOME:path.dirname(profile),APP_AI_FAKE:'1',APP_AI_BRAIN_REPO:path.join(root,'empty.git'),
+      PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,HOME:path.dirname(profile),APP_AI_FAKE:'1',APP_AI_BRAIN_REPO:path.join(root,'empty.git'),
       APP_AI_DATA:profile,APP_AI_PORT:String(inbox.a),APP_AI_DATA_REPO:''}});
     const desktop = launch();
     children.push(desktop);
@@ -561,7 +561,15 @@ for (const paired of [false, true]) test(paired
       const challenge = await ready(await post(route,'api/providers/codex/login',{},
         {Origin:new URL(route).origin,'sec-fetch-site':'same-origin'}));
       assert.deepEqual(challenge,{code:'WXYZ-9876'});
-      assert.equal((await ready(await fetch(route+'api/providers?fresh=1'))).codex.signedIn,true);
+      // The code is issued before the CLI finishes signing in on the Hub.
+      const status = async () => (await ready(await fetch(route+'api/providers?fresh=1'))).codex;
+      let login = await status();
+      const deadline = Date.now()+10000;
+      while (!login.signedIn && Date.now()<deadline) {
+        await delay(50);
+        login = await status();
+      }
+      assert.equal(login.signedIn,true,login.how);
       await fs.stat(path.join(root,'b','fixture-signed-in'));
       await assert.rejects(fs.stat(path.join(root,'a','fixture-signed-in')),{code:'ENOENT'});
     }
