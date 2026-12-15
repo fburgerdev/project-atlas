@@ -1,3 +1,4 @@
+import { retryInputs } from './retry-inputs.js';
 import {guideText} from '../../agent-guide.mjs';
 // The brain update: files what happened in the app into the brain vault.
 //
@@ -709,7 +710,10 @@ async function fileAll(id, changed, pressedAt, mailOnly, dir, state, background,
       batch = recovered;
       changed = recovered.changed;
       pressedAt = recovered.pressedAt;
-    } else if (!batch) {
+    } else if (batch) {
+      ({batch,dir} = await retryInputs(batch, dir, path.join(EXTRACTIONS_DIR,id), store.isSampleUpload));
+      changed = batch.changed;
+    } else {
       if (mailOnly && !google.mailConnected()) throw Error('Gmail is not connected on this device. The mail update is still pending.');
       batch = await collectBatch(id, changed, pressedAt, mailOnly, dir, state);
       if (rebuilt) batch.sourceBatch = owner.brainSourceBatch || owner.brainBatch;
