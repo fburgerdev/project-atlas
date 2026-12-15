@@ -1562,7 +1562,7 @@ const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mai
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
-function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
+function mailCard(threadId, name, text, info, { onDecided, reason, registerSave } = {}) {
   const mail = parseMail(text);
   const sent = info?.mail?.sentAt;
   let pending = Boolean(info?.mail?.pendingDelivery);
@@ -1604,6 +1604,10 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     return saving;
   };
   const saveSoon = debounce(save, 700);
+  registerSave?.(async () => {
+    await save();
+    if (dirty) throw new Error('Save the draft before starting the thread.');
+  });
   function changed() { if (scheduling) drawActions(); dirty = true; status.textContent = ''; saveSoon(); }
 
   // One click, one request: until Gmail has answered, the buttons are off, so a second
@@ -2668,7 +2672,7 @@ async function renderCard(t) {
   let flush = async () => {};
   let bodyEl;
   if (parseMail(raw)) {
-    bodyEl = mailCard(t.id, 'Message.md', raw, info, { onDecided: () => advance(t.id), reason: () => reason.value });
+    bodyEl = mailCard(t.id, 'Message.md', raw, info, { onDecided: () => advance(t.id), reason: () => reason.value, registerSave: save => { flush = save; } });
   } else {
     area = h('textarea', { class: `card-text${work ? ' is-brief' : ''}`, spellcheck: 'true', disabled: decided, 'aria-label': work ? 'The brief. Edit it here.' : 'The message. Edit it here.' });
     area.value = raw.trim();
@@ -2680,7 +2684,7 @@ async function renderCard(t) {
       if (!dirty) return;
       dirty = false;
       inflight = api('POST', `/api/threads/${t.id}/artifact/save`, { name: 'Message.md', content: `${area.value.trim()}\n` });
-      await inflight;
+      try { await inflight; } catch (err) { dirty = true; throw err; }
     };
     const soon = debounce(() => flush().catch((e) => toast(e.message)), 700);
     area.addEventListener('input', () => { dirty = true; grow(area); soon(); });
@@ -2709,7 +2713,31 @@ async function renderCard(t) {
     );
   S.cardDecide = decided ? null : decide;
   S.cardIsMail = Boolean(parseMail(raw));
-  els.messages.replaceChildren(h('div', { class: 'card' }, ...[head, bodyEl, decided ? null : reason, buttons].filter(Boolean)));
+  let discussion;
+  if (card.type === 'opportunity') {
+    if (S.threads.has(card.discussionId)) {
+      discussion = h('button', { type: 'button', class: 'btn', onclick: () => openThread(card.discussionId) }, 'Open thread');
+    } else if (!decided) {
+      const input = h('textarea', { class: 'card-reason', rows: '2', placeholder: 'Message about this opportunity', 'aria-label': 'Message about this opportunity' });
+      const start = h('button', { type: 'button', class: 'btn', disabled: true }, 'Continue in thread');
+      input.oninput = () => { start.disabled = !input.value.trim(); grow(input); };
+      input.onkeydown = e => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); start.click(); }
+      };
+      start.onclick = async () => {
+        start.disabled = input.disabled = true;
+        try {
+          await flush();
+          const out = await api('POST', `/api/threads/${t.id}/card/discussion`, { text: input.value });
+          S.threads.set(out.from.id, out.from);
+          S.threads.set(out.thread.id, out.thread);
+          if (S.current === t.id) await openThread(out.thread.id);
+        } catch (err) { start.disabled = input.disabled = false; toast(err.message); }
+      };
+      discussion = h('div', {}, input, start);
+    }
+  }
+  els.messages.replaceChildren(h('div', { class: 'card' }, head, bodyEl, decided ? null : reason, buttons, discussion));
   enter(els.messages);
 }
 

@@ -438,10 +438,27 @@ test('cards: made in the background, edited in place, accepted or declined, neve
   const text = await artifactText(opp.id, 'Message.md');
   const cut = text.replace('Dieser zweite Absatz ist vielleicht zu viel.\n\n', '');
   await call('POST', `/api/threads/${opp.id}/artifact/save`, { name: 'Message.md', content: cut });
+  const discuss = (id, text) => call('POST', `/api/threads/${id}/card/discussion`, { text });
+  assert.equal((await discuss(chase.id, 'Discuss')).status, 409);
+  assert.equal((await discuss(opp.id, '  ')).status, 400);
+  const question = 'Could we shorten the opening?';
+  const attempts = await Promise.all([discuss(opp.id, question), discuss(opp.id, question)]);
+  assert.deepEqual(attempts.map(r => r.status), [200, 200]);
+  const discussionId = attempts[0].data.thread.id;
+  assert.equal(attempts[1].data.thread.id, discussionId);
+  const discussion = await ready(discussionId);
+  assert.equal(discussion.thread.project, opp.project);
+  assert.equal(discussion.messages[0].auto, true);
+  assert.ok(discussion.messages[0].text.includes(opp.card.why));
+  assert.deepEqual(discussion.messages.filter(m => m.role === 'user' && !m.auto).map(m => m.text), [question]);
+  assert.equal(await artifactText(discussionId, 'Message.md'), cut);
+  assert.equal((await thread(opp.id)).thread.state, 'ready');
   const accepted = (await call('POST', `/api/threads/${opp.id}/card`, { outcome: 'accepted', reason: '  we already met at the summit,\n so I shortened it ' })).data.thread;
   assert.equal(accepted.card.reason, 'we already met at the summit, so I shortened it');
   assert.equal(accepted.state, 'done');
   assert.equal(accepted.card.outcome, 'accepted');
+  assert.equal(accepted.card.discussionId, discussionId);
+  await call('DELETE', `/api/threads/${discussionId}`);
   assert.equal((await call('POST', `/api/threads/${opp.id}/card`, { outcome: 'declined' })).status, 409);
 
   // The chase card is a mail: sending it accepts it.

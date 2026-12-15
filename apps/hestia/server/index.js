@@ -1398,6 +1398,25 @@ app.post('/api/threads/:id/clarification', async (req, res) => {
       : 'Answer saved. Athena hasn’t confirmed the change. It can pick up the answer through Echo.' });
   }
 });
+app.post('/api/threads/:id/card/discussion', (req, res) => {
+  const source = need(req, res);
+  if (!source) return;
+  if (source.kind !== 'card' || source.card?.type !== 'opportunity') return res.status(409).json({ error: 'Choose an opportunity card.' });
+  const existing = source.card.discussionId && store.getThread(source.card.discussionId);
+  if (existing) return res.json({ thread: existing, from: source });
+  const text = cleanText(req.body.text);
+  if (!text) return res.status(400).json({ error: 'Write a message first.' });
+  if (source.state !== 'ready') return res.status(409).json({ error: 'This card has already been decided.' });
+  const copy = store.copyThread(source.id, { title: source.title });
+  const card = source.card;
+  const context = [`Opportunity: ${source.title}`, card.why, [card.channel, card.to].filter(Boolean).join(' · '), card.link,
+    'Current draft (Message.md):', store.readArtifactText(copy.id, 'Message.md')].filter(Boolean).join('\n\n');
+  store.appendMessage(copy.id, { role: 'user', auto: true, text: context });
+  runner.sendMessage(copy.id, text);
+  const from = store.updateThread(source.id, { card: { ...card, discussionId: copy.id } });
+  res.json({ thread: store.getThread(copy.id), from });
+});
+
 app.post('/api/threads/:id/card', (req, res) => {
   const thread = need(req, res);
   if (!thread) return;

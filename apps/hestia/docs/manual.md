@@ -147,6 +147,7 @@ In the inbox a thread carries a bar in its own colour: **green** waiting for you
 A card is one finished message: a LinkedIn note, a first mail, a follow-up on something you are waiting for. It appears in the queue between your threads.
 
 - Click into the text and change it right there. No editor opens.
+- To discuss an opportunity, type your message and choose **Continue in thread**. The thread opens with the card context and a copy of the current draft. The card stays available for your decision and **Open thread** takes you back to the conversation.
 - **Y** accepts: the text is copied and the person's page opens, if there is one. **N** declines. Either way the card is done and the next thing comes up.
 - A mail card has **Put in Gmail** and **Send** instead; using either accepts the card.
 - **A line for your reason**, under the text, for either verdict: why not, or what the card got wrong ("this is outdated, we already met"). It is optional. It is kept with the decision, the queue and the next card run read it, and the next brain update files it: a reason as a rule about that kind of card, a correction as a fact in the note it concerns.
