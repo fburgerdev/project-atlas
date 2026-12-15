@@ -64,7 +64,7 @@ A thread's session belongs to the provider that made it. A thread whose session 
 
 - **Sign in** once per computer: `npm run login -- codex` prints a link and a code to enter in the browser (works on the Pi). `npm run login -- codex status` says whether it is signed in.
 - **AI for new chats and automatic tasks** in Settings → General selects the provider for new conversations, card runs, repair chats and small jobs. Follow chat uses the last chat Florian messaged, or the open chat for a brain update.
-- **Models**: `haiku` → `gpt-6-luna`, `sonnet` → `gpt-6.2-sol`, `opus` and `fable` → `gpt-6.2-astra` (fable at `xhigh` effort). From `codex debug models`, 30-11-2026.
+- **Models** map by workload. `haiku` → `gpt-6-luna`, `sonnet` → `gpt-6.1-terra`, `opus` → `gpt-6.2-sol`, and `fable` → `gpt-6.3-astra`. The built-in ChatGPT Extra tier uses `xhigh` effort.
 - **How it runs**: read-only sandbox, no approvals, an empty working folder of its own (`codex-plain/` in the data folder), no AGENTS.md, web search only in `lookup`. The app's instructions go in as `developer_instructions`, or into the input when longer than 6,000 characters (the Windows command line is short). The session file of a job is removed afterwards. Usage lines carry `provider: "codex"` and cost 0 (subscription).
 - **Text** arrives a reply at a time, not word by word.
 

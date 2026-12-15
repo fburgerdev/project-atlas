@@ -26,10 +26,8 @@ export const label = 'ChatGPT';
 export const MODES = ['plain', 'lookup', 'extract', 'thread']; // what the background setting may send here
 const INLINE_MAX = 6000;
 
-// The app's model names (Claude's families, state.js) onto Codex's catalog as of
-// 30-11-2026 (`codex debug models`): Luna is the fast and cheap one, Sol the everyday one,
-// Astra the most capable. Fable, the hardest, is Astra at a higher effort.
-export const models = { haiku: 'gpt-6-luna', sonnet: 'gpt-6.2-sol', opus: 'gpt-6.2-astra', fable: 'gpt-6.2-astra' };
+// Match Hestia's shared model tiers to their roles in Codex.
+export const models = { haiku: 'gpt-6-luna', sonnet: 'gpt-6.1-terra', opus: 'gpt-6.2-sol', fable: 'gpt-6.3-astra' };
 export const modelFor = (name) => (name ? models[name] || name : models.sonnet);
 const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export function effortFor(model, effort) {

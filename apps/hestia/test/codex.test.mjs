@@ -68,6 +68,7 @@ test('a lookup may search the web, and long instructions go into the input', { s
   const long = 'x'.repeat(7000);
   await codex.run({ mode: 'lookup', model: 'sonnet', systemAppend: long, prompt: 'Who runs the Mensa?', onEvent: (e) => events.push(e) });
   const { args, input } = JSON.parse(fs.readFileSync(seen, 'utf8'));
+  assert.equal(args[args.indexOf('--model') + 1], 'gpt-6.1-terra');
   assert.match(args.join(' '), /web_search="live"/);
   assert.doesNotMatch(args.join(' '), /developer_instructions/);
   assert.ok(input.startsWith('<instructions>\nxxx') && input.endsWith('Who runs the Mensa?'));
@@ -101,7 +102,9 @@ test('the automatic provider routes brain updates and small jobs', async () => {
   assert.equal(tierForProvider('codex-cheap', 'claude'), 'cheap');
   assert.equal(tierForProvider('my-work', 'codex', [{ id: 'my-work' }]), 'codex-my-work');
   assert.equal(codex.effortFor('fable', 'high'), 'xhigh');
-  assert.equal(codex.modelFor('opus'), 'gpt-6.2-astra');
+  assert.deepEqual(['haiku', 'sonnet', 'opus', 'fable'].map(codex.modelFor), [
+    'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.3-astra',
+  ]);
 });
 
 test('workspace selection keeps filing restrictions and never resumes another provider’s session', async t => {
