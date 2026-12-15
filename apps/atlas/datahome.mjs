@@ -224,15 +224,33 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
       if (!status.ready) throw new Error('the data home is not ready');
       const tree = await stage();
       await commitMain(tree, `${dayName(now())}: before merging ${path.basename(source)}`);
+      const before = await rev('HEAD');
       const f = await g(['fetch', '-q', '--no-tags', source, ref], { timeout: 600000 });
       if (!f.ok) throw new Error('git fetch: ' + f.err.split('\n')[0]);
-      const before = await rev('HEAD');
+      const incoming = await rev('FETCH_HEAD');
       if (guarded) {
-        const base = await checked(['merge-base','HEAD','FETCH_HEAD']);
-        if (await checked(['diff','--name-only',base,'FETCH_HEAD','--',...protectedPaths]))
-          throw Error('Merge source changes managed app data');
+        const base = await checked(['merge-base','HEAD',incoming]);
+        if (await checked(['diff','--name-only',base,incoming,'--',...protectedPaths])) {
+          // A vault clone can already include an owner's publication that
+          // the director has yet to see. Trust only history shared with origin.
+          await checked(['fetch','-q','--no-tags','origin','refs/heads/main']);
+          const published = await checked(['merge-base','FETCH_HEAD',incoming]);
+          if (!(await g(['merge-base','--is-ancestor',base,published])).ok ||
+              await checked(['diff','--name-only',published,incoming,'--',...protectedPaths]))
+            throw Error('Merge source changes managed app data');
+          if ((await g(['merge-base','--is-ancestor',before,published])).ok) {
+            await advance(published);
+          } else {
+            // A saved director checkpoint may have diverged from shared main.
+            // Merge in Git's object store so a live Lyra file is never checked out.
+            const mergedTree = await checked(['merge-tree','--write-tree',before,published]);
+            const merged = await checked([...ident,'commit-tree',mergedTree,'-p',before,'-p',published,
+              '-m','Merge published app data before the vault update']);
+            await advance(merged);
+          }
+        }
       }
-      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, 'FETCH_HEAD'], { timeout: 600000 });
+      const m = await g([...ident, 'merge', '--no-edit', '-q', '-m', clean(message) || `merge ${ref}`, incoming], { timeout: 600000 });
       if (!m.ok) { await g(['merge', '--abort']); throw new Error('the merge did not go cleanly, nothing changed: ' + m.err.split('\n')[0]); }
       const after = await rev('HEAD');
       if (after !== before && await push(['HEAD:refs/heads/main'])) await push(['--force', 'HEAD:refs/heads/checkpoint']);
