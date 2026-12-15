@@ -1,10 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as store from '../server/store.js';
-import { reconcile, answer, answers } from '../server/clarifications.js';
-import { clarificationCard } from '../public/clarification.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { clarificationCard, isSampleClarification } from '../public/clarification.js';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hestia-clarifications-'));
+process.env.APP_AI_DATA = root;
+process.env.HESTIA_PRIVATE_UPLOADS = path.join(root, 'private');
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const store = await import('../server/store.js');
+const { reconcile, answer, answers } = await import('../server/clarifications.js');
 
 const request = { id: 'one', question: 'Did the document arrive?', person: 'Sam', waitingOn: 'Document', reason: 'Sam offered to send it' };
+test('only legacy sample questions disappear from the inbox', () => {
+  const sample = { ...request, type: 'clarification', source: 'beta', reason: 'Different evidence' };
+  assert.ok(isSampleClarification(sample));
+  assert.equal(isSampleClarification({ ...sample, source: 'athena' }), false);
+  assert.equal(isSampleClarification({ ...sample, id: 'unrelated' }), false);
+});
 test('one question per source and ID, immutable answers after reload, stale cards withdrawn', () => {
   reconcile('alpha', [request, request]);
   reconcile('beta', [request]);

@@ -4,7 +4,7 @@
 import { renderMarkdown, highlightPlain } from '/markdown.js';
 import { renderDiff } from '/diff.js';
 import { suggestionPanel } from '/suggestions.js';
-import { clarificationCard } from '/clarification.js';
+import { clarificationCard, isSampleClarification } from '/clarification.js';
 import { sleepEndsRound } from '/pomodoro-sleep.js';
 import { createPomodoroChime } from '/pomodoro-chime.js';
 import { parseMail, serializeMail } from '/mail.js';
@@ -428,7 +428,7 @@ const typing = () => {
 // ---------- which thread comes next ----------
 
 // Event threads waiting to open are not shown anywhere but in Events' "Coming".
-const all = () => [...S.threads.values()].filter((t) => !t.hidden);
+const all = () => [...S.threads.values()].filter((t) => !t.hidden && !isSampleClarification(t.card));
 // What is waiting, in the queue's order; anything the queue has not placed yet follows, oldest first.
 // Pinned threads sit on top of the inbox and are not part of the queue. An event is
 // pinned unless he unpinned it; any other thread once he pinned it. (The same rule as

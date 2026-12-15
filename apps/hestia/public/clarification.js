@@ -1,3 +1,12 @@
+// Older test runs could inherit the running inbox's data directory.
+export function isSampleClarification(card) {
+  if (card?.type !== 'clarification' || card.person !== 'Sam' || card.waitingOn !== 'Document') return false;
+  return (card.id === 'one' && ['alpha', 'beta'].includes(card.source))
+    || (card.id === 'dismiss-test' && ['other', 'athena'].includes(card.source))
+    || (card.source === 'athena' && ((card.id === 'action' && card.firstActionFor === 'project')
+      || (card.id === 'recent' && card.firstActionFor === 'new')));
+}
+
 export function clarificationCard(h, card, submit, report) {
   const project = Boolean(card.firstActionFor);
   const keep = project ? 'Leave paused' : 'Keep waiting';
