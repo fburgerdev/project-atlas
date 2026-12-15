@@ -1,5 +1,6 @@
 import {guidedReview} from '../../agent-guide.mjs';
 import {historyStart} from './correspondence.mjs';
+import {applyCleanup, cleanupKey, validateCleanup} from './contact-cleanup.mjs';
 import { parseFrom } from './classify.mjs';
 import { reviewJSON } from '../../model-provider.mjs';
 import fs from 'node:fs/promises';
@@ -159,8 +160,13 @@ export async function collectGmailHistory(store, gmail, account, now = Date.now(
 
 export function directory(dir, brain, store, chats) {
   const file = path.join(dir,'contacts.json');
+  const ledger = path.join(dir,'contact-cleanups.json');
+  async function batches() {
+    try { return JSON.parse(await fs.readFile(ledger,'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  }
   let pending;
-  async function refresh() {
+  async function refresh(account) {
     let imported;
     const changes = path.join(dir,'contact-corrections.json');
     try { imported = JSON.parse(await fs.readFile(file,'utf8')).imported; }
@@ -189,7 +195,14 @@ export function directory(dir, brain, store, chats) {
     }
     const messages = Object.values(store.data.outlookHistory || {}).flatMap(({participants,...message}) =>
       participants.map(p => ({...message,...(message.fromMe ? {toName:p.name,toEmail:p.email} : {fromName:p.name,fromEmail:p.email})})));
-    const nodes = reconcileContacts(imported, [...Object.values(store.data.items),...messages], chats.data);
+    const scoped = account ? Object.entries(store.data.gmailHistory?.[account]?.messages || {}).flatMap(([id,message]) =>
+      message.participants.map(person => ({
+        id,provider:'gmail',account,date:message.date,fromMe:message.sent,
+        ...(message.sent ? {toEmail:person.email,toName:person.name} : {fromEmail:person.email,fromName:person.name})
+      }))) : [];
+    let nodes = reconcileContacts(imported, [...Object.values(store.data.items),...messages,...scoped], chats.data, account);
+    for (const {plan} of await batches()) nodes = applyCleanup(nodes,plan);
+    if (account) return nodes;
     const content = JSON.stringify({imported,nodes});
     if (await fs.readFile(file,'utf8').catch(() => null) === content) return nodes;
     const temp = file + '.' + randomUUID();
@@ -200,13 +213,23 @@ export function directory(dir, brain, store, chats) {
   }
   const lookup = () => pending ??= refresh().finally(() => { pending = undefined; });
   // Scoped provider identities exist only for the lifetime of an authorized call.
-  lookup.forAccount = async account => {
-    const rows = Object.entries(store.data.gmailHistory?.[account]?.messages || {}).flatMap(([id,message]) =>
-      message.participants.map(person => ({
-        id,provider:'gmail',account,date:message.date,fromMe:message.sent,
-        ...(message.sent ? {toEmail:person.email,toName:person.name} : {fromEmail:person.email,fromName:person.name})
-      })));
-    return reconcileContacts(await lookup(), [...Object.values(store.data.items),...rows], chats.data, account);
+  lookup.forAccount = account => refresh(account);
+  let writing = Promise.resolve();
+  lookup.cleanup = plan => {
+    const run = writing.then(async () => {
+      const history = await batches();
+      const key = cleanupKey(plan);
+      if (!history.some(b => b.key === key)) {
+        validateCleanup(await lookup(),plan);
+        const temp = ledger + '.' + randomUUID();
+        await fs.writeFile(temp, JSON.stringify([...history,{key,plan}]), {mode:0o600});
+        await fs.rename(temp,ledger);
+      }
+      if (pending) await pending;
+      return lookup();
+    });
+    writing = run.catch(() => {});
+    return run;
   };
   lookup.correct = async record => {
     if (record.author !== 'user' || !/\b(contact|kontakt|alias|phone|telefon|nummer|address|adresse|e-?mail|whatsapp)\b/i.test(record.text)) return;

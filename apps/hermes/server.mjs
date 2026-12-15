@@ -185,11 +185,17 @@ export const server = http.createServer(async (req, res) => {
       (!req.headers.origin || new URL(req.headers.origin).host === req.headers.host);
     if (serviceRequest && !p.startsWith('/api/mail/') && !decodeURIComponent(p).startsWith('/api/text/wa:')) throw denied();
     if (await inspector.handle(req,res)) return;
-    if (p === '/api/hierarchy' && req.method === 'GET') {
+    if ((p === '/api/hierarchy' && req.method === 'GET') ||
+        (p === '/api/hierarchy/cleanup' && req.method === 'POST')) {
       const port = req.socket.localPort;
       if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
           !['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port].includes(req.headers.host) ||
           req.headers.origin || req.headers.forwarded || req.headers['x-forwarded-for']) return send(res,403,{error:'Local clients only'});
+      if (req.method === 'POST') {
+        if (!localUI || req.headers['content-type'] !== 'application/json') throw denied();
+        try { return send(res,200,{nodes:await contacts.cleanup(await readJson(req))}); }
+        catch (error) { return send(res,409,{error:error.message}); }
+      }
       return send(res,200,{ nodes:await contacts() });
     }
     if (p === '/api/health') return send(res, 200, { ok: true });
