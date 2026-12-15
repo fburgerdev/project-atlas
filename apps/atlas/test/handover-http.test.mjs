@@ -114,6 +114,9 @@ for (const paired of [false, true]) test(paired
   for (const id of ['a','b']) {
     const peer = id === 'a' ? 'b' : 'a', dir = path.join(root, id);
     const repo = path.join(dir, 'code');
+    await fs.mkdir(path.join(repo,'apps'),{recursive:true});
+    for (const rel of ['apps/codex-device-login.mjs','apps/codex-profile.mjs'])
+      await fs.copyFile(path.join(rootDir,rel),path.join(repo,rel));
     for (const rel of ['apps/athena', 'apps/record-files.mjs', 'apps/clarification-key.mjs', 'apps/retirement.mjs', 'apps/atlas/guard.mjs', 'apps/atlas/mirror.mjs', 'apps/atlas/transfer-contracts.mjs', 'apps/hermes/lib/correspondence.mjs', 'apps/odysseus/src/main/privacy.js', 'apps/mnemo/lib', 'apps/atlas/client', 'apps/chronos', 'apps/echo-consumers.mjs', 'apps/model-provider.mjs', 'apps/workspace-tools.mjs', 'apps/agent-guide.mjs', 'apps/hermes/lib/classify.mjs', 'apps/hermes/lib/feed.mjs', 'apps/hermes/lib/chats.mjs', 'packages/lib-ui'])
       await fs.cp(path.join(rootDir, rel), path.join(repo, rel), { recursive: true });
     if (!paired) {
@@ -254,6 +257,18 @@ for (const paired of [false, true]) test(paired
   for (let i = 0; i < 200 && !(await state('a')).eligible.includes('athena'); i++) await delay(50);
   assert.ok((await state('a')).eligible.includes('athena'));
   assert.ok(!JSON.stringify(await state('a')).includes(trust));
+  const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
+  if (paired) {
+    const changeChatgpt = body => post(urls.b,'/api/chatgpt',body,{Origin:urls.b});
+    const {accounts:[account]} = await ready(await changeChatgpt({
+      action:'add',name:'Fixture',email:'fixture@example.com',
+    }));
+    await ready(await changeChatgpt({action:'assign',id:account.id}));
+    assert.equal((await ready(await fetch(urls.a+'/api/chatgpt'))).assignment,account.id);
+    assert.equal((await fetch(urls.b+'/api/chatgpt/assignment')).status,409);
+    await ready(await changeChatgpt({action:'remove',id:account.id}));
+    assert.deepEqual(await ready(await fetch(urls.a+'/api/chatgpt/assignment')),{id:'none'});
+  }
   const move = body => post(urls.a, '/api/handovers/move', body, { Origin: urls.a });
   const body = { app: 'athena', target: 'b' };
   const spoof = await post(urls.b, '/api/handovers/peer/prepare', {}, { 'X-Atlas-Device': 'a' });
@@ -295,7 +310,6 @@ for (const paired of [false, true]) test(paired
     serve.Web['b.test.ts.net:14443'] = {Handlers:{'/athena/':{Proxy:'http://127.0.0.1:'+services.b}}};
     await fs.writeFile(serveFile,JSON.stringify(serve));
   }
-  const ready = async response => { assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
   async function checkRoutes() {
     for (const id of ['a','b']) {
       assert.equal((await ready(await fetch(urls[id] + '/api/discovery/athena'))).url, 'http://127.0.0.1:'+services[id]+'/');

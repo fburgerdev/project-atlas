@@ -60,6 +60,8 @@ A thread's session belongs to the provider that made it. A thread whose session 
 
 ## ChatGPT: the Codex adapter
 
+When Hestia runs under Atlas, [Connections](../../atlas/docs/chatgpt-connections.md) can assign a ChatGPT account to every Codex run. Each assigned account has a separate local profile. Settings directs you to Atlas for managed accounts.
+
 `server/providers/codex.js` runs a turn through `@openai/codex-sdk`, which starts the Codex CLI that ships with it (`@openai/codex`), signed in with the ChatGPT subscription.
 
 - **Sign in** once per computer: `npm run login -- codex` prints a link and a code to enter in the browser. `npm run login -- codex status` checks the sign-in, `npm run login -- codex logout` signs out, and `npm run login -- codex relogin` signs out and starts device sign-in for another account. Run these as the same user and with the same `CODEX_HOME` as Hestia; other Codex processes sharing that profile use the same sign-in.

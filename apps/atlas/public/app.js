@@ -4,6 +4,7 @@ import { reposView, loadLeases, loadLocations, leaseTable } from './repos-view.j
 import { gmailRoute, gmailSettings } from './gmail-settings.js';
 import { backupStatus } from './backup-status.js';
 import { launcherAction, liveInstall, runningSlide, runningStep } from './model.js';
+import { chatgptSettings } from './chatgpt-settings.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,8 +37,11 @@ let dataError = '';
 let stateError = '';
 let hist = null;  // { app, rows } once asked for
 const gmail = gmailSettings(() => { if (gmailRoute(location.hash)) render(); });
+const inConnections = () => ['#connections','#connections/apps'].includes(location.hash);
+const chatgpt = chatgptSettings(() => { if (inConnections()) render(); },toast);
 let focusGmailGrant = true;
 let lastGmailHtml = '';
+let lastConnectionsHtml = '';
 
 async function loadData() {
   try {
@@ -376,6 +380,15 @@ const views = {
   },
 
   connections() {
+    const byApp = location.hash === '#connections/apps';
+    const navigation = `<header class="view">
+        <div><h1>Connections</h1></div>
+        <nav class="row" aria-label="Connection views">
+          <a href="#connections" ${byApp ? '' : 'aria-current="page"'}>By connection</a>
+          <a href="#connections/apps" ${byApp ? 'aria-current="page"' : ''}>By app</a>
+        </nav>
+      </header>`;
+    if (byApp) return navigation + chatgpt.view(true);
     const rows = reg.connections.map((c) => {
       const up = connectionUp(c, checks());
       const checked = !!c.check && c.check in checks();
@@ -396,9 +409,9 @@ const views = {
           </div></td>
         </tr>`;
     }).join('');
-    return `
+    return navigation + chatgpt.view(false) + `
       <header class="view">
-        <div><h1>Connections</h1><p class="sub">Accounts and services. Each provides one capability; apps take whichever provider works. Credentials are stored encrypted in data-atlas and handed to the devices that need them.</p>${live.secrets && !live.secrets.available ? `<p class="sub danger-text">Credentials are off: ${esc(live.secrets.reason)}</p>` : ''}</div>
+        <div><h2>Other connections</h2><p class="sub">Credentials are stored encrypted and handed to the devices that need them.</p>${live.secrets && !live.secrets.available ? `<p class="sub danger-text">Credentials are off: ${esc(live.secrets.reason)}</p>` : ''}</div>
         <div class="row"><a href="#connections/gmail">Personal Gmail</a><button class="ui-primary" data-add-conn>Add connection</button></div>
       </header>
       <table>
@@ -503,6 +516,7 @@ tar -xf ${esc(hist.app)}-restore.tar --strip-components=2 -C "${esc(mirror.from)
 /* ---------- Render ---------- */
 
 function currentView() {
+  if (inConnections()) return 'connections';
   if (location.hash.startsWith('#app/')) return 'app';
   const name = location.hash.slice(1);
   return Object.hasOwn(views, name) ? name : 'apps';
@@ -575,6 +589,8 @@ function render() {
     : route ? gmail.view(route, reg, live) : views[view]();
   if (route && lastGmailHtml === html) return;
   lastGmailHtml = route ? html : '';
+  if (inConnections() && lastConnectionsHtml === html) return;
+  lastConnectionsHtml = inConnections() ? html : '';
   showRunning(view === 'apps' && !route && !pending);
   viewBody.innerHTML = html;
   $('#view').scrollTop = scroll;
@@ -597,8 +613,10 @@ window.addEventListener('hashchange', () => {
   $('#view').scrollTop = 0;
   focusGmailGrant = true;
   if (gmailRoute(location.hash)) gmail.refresh();
+  if (inConnections()) chatgpt.refresh();
   render();
 });
+if (inConnections()) chatgpt.refresh();
 window.addEventListener('pageshow', event => {
   if (event.persisted && gmailRoute(location.hash)) gmail.refresh();
 });
