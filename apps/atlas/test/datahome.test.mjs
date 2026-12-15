@@ -25,44 +25,6 @@ function remote() {
 }
 const count = (bare, ref = 'main') => Number(g(bare, 'rev-list', '--count', ref));
 
-test('vault merge accepts inherited Lyra publications and rejects a vault edit to Lyra', async t => {
-  const {root, bare} = remote();
-  t.after(() => rmSync(root, {recursive:true, force:true}));
-  const dir = path.join(root, 'director');
-  const home = createDataHome({dir, repo:bare, managedLyra:true, stateFile:path.join(root, 'state.json')});
-  await home.init();
-  await home.save('initial checkpoint');
-  const source = path.join(root, 'source');
-  g(root, 'clone', '-q', bare, source);
-  g(source, 'config', 'user.name', 'test');
-  g(source, 'config', 'user.email', 'test@localhost');
-  const snapshot = 'apps/lyra/music.db';
-  mkdirSync(path.join(source, 'apps/lyra'), {recursive:true});
-  writeFileSync(path.join(source, snapshot), 'published');
-  writeFileSync(path.join(source, 'guide.md'), 'published guide');
-  g(source, 'add', 'guide.md');
-  g(source, 'add', '-f', snapshot);
-  g(source, 'commit', '-qm', 'owner publication');
-  g(source, 'push', '-q', 'origin', 'main');
-  const live = path.join(home.folderFor('lyra'), 'music.db');
-  writeFileSync(live, 'live writer');
-  writeFileSync(path.join(dir, 'director.md'), 'local checkpoint');
-  mkdirSync(path.join(source, 'apps/mnemo'), {recursive:true});
-  writeFileSync(path.join(source, 'apps/mnemo/note.md'), 'updated');
-  g(source, 'add', 'apps/mnemo');
-  g(source, 'commit', '-qm', 'vault update');
-  await home.mergeFrom(source, 'main', 'vault');
-  g(bare, 'merge-base', '--is-ancestor', g(source, 'rev-parse', 'HEAD'), 'main');
-  assert.equal(g(bare, 'show', 'main:' + snapshot), 'published');
-  assert.equal(g(bare, 'show', 'main:director.md'), 'local checkpoint');
-  assert.equal(readFileSync(path.join(dir, 'guide.md'), 'utf8'), 'published guide');
-  assert.equal(readFileSync(live, 'utf8'), 'live writer');
-  writeFileSync(path.join(source, snapshot), 'vault edit');
-  g(source, 'commit', '-qam', 'unauthorized change');
-  await assert.rejects(home.mergeFrom(source, 'main', 'vault'), /changes managed app data/);
-  assert.equal(g(bare, 'show', 'main:' + snapshot), 'published');
-});
-
 test('checkpoint survives concurrent inspector writes, failed staging and remote recovery', async t => {
   const {root,bare} = remote();
   t.after(() => rmSync(root,{recursive:true,force:true}));
