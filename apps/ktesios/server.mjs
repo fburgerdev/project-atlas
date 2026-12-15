@@ -32,10 +32,13 @@ async function body(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-export function createServer(store, { copies, scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
+export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
   let scanning;
   function scan() {
-    scanning ??= Promise.resolve().then(() => store.scan()).then(()=>copies?.run()).finally(() => { scanning = null; });
+    scanning ??= Promise.resolve().then(() => store.scan()).then(async listing=>{
+      try { await copies?.run(); }
+      finally { if(listing?.available && proxies)await proxies(); }
+    }).finally(() => { scanning = null; });
     return scanning;
   }
   const server = http.createServer(async (req, res) => {
@@ -113,6 +116,7 @@ export function createServer(store, { copies, scanMs = 30000, ownerLogin = proce
   });
   const timer = setInterval(() => scan().catch(e => console.warn('Ktesios scan:', e.message)), scanMs);
   timer.unref();
+  if(proxies)scan().catch(e=>console.warn("Ktesios initial scan:",e.message));
   server.finishScan = () => scanning;
   server.once('close', () => clearInterval(timer));
   return server;
@@ -124,6 +128,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stopFiling = startFiling(data,store);
   const {replication}=await import('./copies.mjs');
   const copies=replication(data,store);
-  const server = createServer(store,{copies});
+  const {reconcileProxies}=await import('./catalogue.mjs');
+  const device=process.env.ATLAS_DEVICE_ID || os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
+  const server = createServer(store,{copies,proxies:()=>reconcileProxies(data,device)});
   supervise(server, async () => { await stopFiling(); await server.finishScan(); await copies.drain(); }).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
 }

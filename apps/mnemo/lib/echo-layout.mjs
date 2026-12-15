@@ -24,10 +24,9 @@ export function upcoming(row,now) {
 
 export async function assembleSnapshot(dataRoot,projection,now=Date.now()) {
   const io=reader(dataRoot);
-  const catalog=await io.json('apps/ktesios/System/catalogue.json');
-  if (catalog) {
-    const {catalogueEntries}=await import('../../ktesios/catalogue.mjs');
-    for (const {markdown} of catalogueEntries(catalog)) projection.files.push(markdown);
+  const {proxyTree,proxyRecord}=await import('../../ktesios/catalogue.mjs');
+  for await(const file of proxyTree(io,'apps/ktesios/Files')){
+    if(proxyRecord(file.content))projection.files.push({path:file.path.slice('apps/ktesios/'.length),content:file.content,ktesios:true});
   }
   const guides={};
   for (const app of ['atlas','athena','chronos','mnemo','hermes','hestia','ktesios','deadalus','odysseus','agora']) {

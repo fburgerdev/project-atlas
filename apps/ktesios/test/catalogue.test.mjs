@@ -18,7 +18,7 @@ test('current catalogue and Echo use references and summaries without reading fi
   await saveCatalogue(root,snapshot);
   const entries=catalogueEntries(snapshot);
   assert.equal(entries.length,1);
-  assert.equal(entries[0].file,'Catalogue/Projects/proposal.docx.json');
+  assert.equal(entries[0].file,'Files/Projects/proposal.docx.md');
   assert.match(entries[0].markdown.content,/A useful summary[\s\S]*Threads\/source/);
   assert.doesNotMatch(JSON.stringify(entries),/OMIT|credentials/);
 });

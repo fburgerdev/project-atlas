@@ -56,4 +56,10 @@ test('the Hermes contact index links only a filed part of the corresponding mess
   assert.equal(attachments.length,1);
   assert.equal(attachments[0].part,'4');
   assert.equal(attachments[0].ktesios.id,'one');
+  const {catalogueEntries}=await import('../../ktesios/catalogue.mjs');
+  const [entry]=catalogueEntries(JSON.parse(files.get('apps/ktesios/System/catalogue.json')));
+  files.delete('apps/ktesios/System/catalogue.json');
+  files.set('apps/ktesios/'+entry.file,entry.markdown.content);
+  const updated=await planWorkspace({names:new Set(files.keys()),text:name=>files.get(name)});
+  assert.deepEqual(JSON.parse(updated.get(contact).content).messages[0].attachments,attachments);
 });
