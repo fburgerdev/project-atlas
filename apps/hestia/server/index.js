@@ -61,6 +61,7 @@ import { planNow } from './plan.js';
 import { startSelfUpdate, updateStatus, checkNow, lockForUpdate, unlockUpdate, noteMerged, fakeAvailable } from './selfupdate.js';
 import * as gate from './gate.js';
 import { mailProgress } from './mail-plan.js';
+import { previewTimes, chooseTime } from './meeting.js';
 import { parseMail, closesOnSend } from './mail.js';
 import { saveToKtesios } from './ktesios.js';
 import { getState, setState, reloadState, readPad, writePad, MODELS, EFFORTS, TIER_NAMES, isTier } from './state.js';
@@ -1170,7 +1171,7 @@ app.post('/api/threads/:id/artifact/save', (req, res) => {
   const name = String(req.body.name || '');
   const info = store.listArtifacts(thread.id).find((a) => a.name === name);
   if (!info) return res.status(404).json({ error: 'No such file' });
-  if (mailBusy.has(thread.id+'\n'+name) || info.mail?.pendingDelivery)
+  if (mailBusy.has(thread.id+'\n'+name) || info.mail?.pendingDelivery || info.mail?.booking)
     return res.status(409).json({error:'Check the pending Gmail send before editing this draft.'});
   if (info.mail?.sentAt) return res.status(409).json({ error: 'This mail has been sent and can no longer be changed.' });
   res.json({ artifact: store.saveArtifact(thread.id, name, String(req.body.content ?? '')) });
@@ -1234,6 +1235,10 @@ async function mailFor(req, res) {
   const shown = info ? parseMail(raw) : null;
   if (!shown) { res.status(404).json({ error: 'That file is not a mail.' }); return null; }
   if (info.mail?.sentAt) { res.status(409).json({ error: 'This mail has already been sent.' }); return null; }
+  if ((shown.slots || shown.body.includes('{{slot}}') || info.mail?.booking) &&
+      (req.path.endsWith('/draft') || req.body.version==null)) {
+    res.status(409).json({error:'Review the current scheduling reply and choose a time first.'}); return null;
+  }
   if ((req.body.version!=null && req.body.version!==info.versions.at(-1).v) ||
       ((req.body.checkPending || req.body.retryToken) && !info.mail?.pendingDelivery) ||
       (info.mail?.pendingDelivery && req.path.endsWith('/draft'))) {
@@ -1252,6 +1257,16 @@ async function mailFor(req, res) {
   } catch (err) { release(); res.status(400).json({ error: err.message }); return null; }
   return { thread, name, info, shown, mail: { ...mail, attachments }, version: info.versions.at(-1).v, release };
 }
+
+app.post('/api/threads/:id/mail/options', async (req,res)=>{
+  const m=await mailFor(req,res);
+  if(!m)return;
+  try {
+    if(m.info.mail?.booking)throw Error('A time is already selected. Reload the thread.');
+    res.json({options:await previewTimes(m,google.googleStatus().email)});
+  } catch(error){res.status(409).json({error:error.message});}
+  finally {m.release();}
+});
 
 app.post('/api/threads/:id/mail/draft', async (req, res) => {
   const m = await mailFor(req, res);
@@ -1273,7 +1288,14 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
   const m = await mailFor(req, res);
   if (!m) return;
   if (!m.mail.to.trim()) { m.release(); return res.status(400).json({ error: 'The mail has no recipient.' }); }
+  let booking;
   try {
+    booking=await chooseTime(m,req.body.slot,google.googleStatus().email,{
+      checkOnly:!!m.info.mail?.pendingDelivery && !req.body.retryToken,
+    });
+    if (booking && (google.googleStatus().email!==booking.account ||
+        store.listArtifacts(m.thread.id).find(a=>a.name===m.name)?.versions.at(-1)?.v!==m.version))
+      throw Error('The reply or account changed. No message sent.');
     if (config.fake) await fakeGmail();
     const out = config.fake ? { messageId: 'stand-in-message' } : await google.gmailSend({ draftId: m.info.mail?.draftId, ...m.mail },{
       version:m.version,previous:m.info.mail?.pendingDelivery,retry:req.body.retryToken,
@@ -1290,7 +1312,7 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
       store.appendMessage(m.thread.id, {
         role: 'user',
         event: true,
-        text: `[Florian sent the mail "${m.name}" (version ${m.version}) from the app on ${dateTimeDMY(sentAt)}. To: ${m.shown.to}. Subject: ${m.shown.subject}.${m.mail.attachments.length ? ` Attached: ${m.mail.attachments.map((f) => f.name).join(', ')}.` : ''}]`,
+        text: (booking ? '[Booked in Chronos · '+booking.label+'] ' : '') + `[Florian sent the mail "${m.name}" (version ${m.version}) from the app on ${dateTimeDMY(sentAt)}. To: ${m.shown.to}. Subject: ${m.shown.subject}.${m.mail.attachments.length ? ` Attached: ${m.mail.attachments.map((f) => f.name).join(', ')}.` : ''}]`,
       });
     }
     // Count confirmed sends from the current index, including any sibling
@@ -1318,10 +1340,11 @@ app.post('/api/threads/:id/mail/send', async (req, res) => {
         log(`mail: sent, but the conversation was not archived in Gmail: ${err.message}`);
       }
     } else if (m.mail.replyToThreadId) archived = true;
-    res.json({ ok: true, closed: Boolean(closed), mailProgress: progress, archived, archiveError, thread: store.getThread(m.thread.id) });
+    res.json({ ok: true, booking, closed: Boolean(closed), mailProgress: progress, archived, archiveError, thread: store.getThread(m.thread.id) });
   } catch (err) {
-    if (err.retryToken) return res.status(409).json({error:err.message,retryToken:err.retryToken});
-    res.status(502).json({ error: err.message });
+    const error=(booking?'Booked in Chronos for '+booking.label+'. ':'')+err.message;
+    if (err.retryToken) return res.status(409).json({error,retryToken:err.retryToken});
+    res.status(502).json({ error });
   } finally {
     m.release();
   }

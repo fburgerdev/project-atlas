@@ -22,11 +22,12 @@ export function parseMail(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(String(text || ''));
   if (!m) return null;
   const head = {};
-  const attach = [];
+  const attach = [], slots = [];
   for (const line of m[1].split(/\r?\n/)) {
     const kv = /^([A-Za-z-]+):\s*(.*)$/.exec(line);
     if (!kv) continue;
     const value = kv[2].trim().replace(/^"(.*)"$/, '$1');
+    if (kv[1].toLowerCase() === 'slot') { slots.push(value); continue; }
     if (kv[1].toLowerCase() === 'attach') { if (value && !attach.includes(value)) attach.push(value); } else head[kv[1].toLowerCase()] = value;
   }
   if (head.type !== 'mail') return null;
@@ -38,6 +39,7 @@ export function parseMail(text) {
     from: head.from || '',
     replyToThreadId: head['reply-to-thread'] || '',
     attach,
+    ...(slots.length && {slots}),
     body: m[2].replace(/^\s*\n/, '').replace(/\s+$/, ''),
   };
 }
@@ -57,6 +59,7 @@ export function serializeMail(mail) {
     const value = String(head[key] || '').replace(/[\r\n]+/g, ' ').trim();
     if (value || key === 'to' || key === 'subject') lines.push(`${key}: ${value}`);
   }
+  for (const slot of mail.slots || []) lines.push('slot: '+slot.replace(/[\r\n]+/g,' '));
   for (const name of mail.attach || []) {
     const value = String(name || '').replace(/[\r\n]+/g, ' ').trim();
     if (value) lines.push(`attach: ${value}`);

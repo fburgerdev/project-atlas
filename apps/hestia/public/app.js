@@ -1555,7 +1555,7 @@ async function updateBrain(only = '') {
 const googleOn = () => S.config.fake || S.connections?.google?.connected;
 
 // A sibling's send or autosave should leave this draft and its controls alone.
-const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mail?.sentAt, info?.mail?.draftAt, Boolean(info?.mail?.pendingDelivery), googleOn()]);
+const mailRevision = info => JSON.stringify([info?.versions.at(-1)?.v, info?.mail?.sentAt, info?.mail?.draftAt, Boolean(info?.mail?.pendingDelivery), info?.mail?.booking, googleOn()]);
 
 // `onDecided` is set for opportunity and chase cards, where putting the mail in Gmail or
 // sending it is the same as accepting the card.
@@ -1563,14 +1563,17 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
   const mail = parseMail(text);
   const sent = info?.mail?.sentAt;
   let pending = Boolean(info?.mail?.pendingDelivery);
+  const booking=info?.mail?.booking;
+  const scheduling=Boolean(mail.slots || mail.body.includes('{{slot}}') || booking);
+  const locked=Boolean(sent || pending || booking);
   let latest = info?.versions.at(-1)?.v || 1;
   const field = (label, key, placeholder = '') => h('label', { class: 'mail-field' }, h('span', {}, label),
-    h('input', { type: 'text', value: mail[key], placeholder, disabled: Boolean(sent || pending), spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
+    h('input', { type: 'text', value: mail[key], placeholder, disabled: locked, spellcheck: 'false', oninput: (e) => { mail[key] = e.target.value; changed(); } }));
   // Without a `from:` line Gmail sends from the connected account, so that is what the card shows.
   const account = S.connections?.google?.email || '';
   const sender = () => mail.from.trim() || account || 'your Gmail account';
-  const body = h('textarea', { class: 'mail-body', rows: '4', disabled: Boolean(sent || pending), spellcheck: 'true', oninput: (e) => { mail.body = e.target.value; grow(e.target); changed(); } });
-  body.value = mail.body;
+  const body = h('textarea', { class: 'mail-body', rows: '4', disabled: locked, spellcheck: 'true', oninput: (e) => { mail.body = e.target.value; grow(e.target); changed(); } });
+  body.value = booking ? mail.body.replaceAll('{{slot}}',booking.label) : mail.body;
   keepGrown(body);
   const status = h('span', { class: 'mail-status' });
   const actions = h('div', { class: 'mail-actions' });
@@ -1581,7 +1584,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     attached.hidden = !mail.attach.length;
     attached.replaceChildren(h('span', {}, 'Attached'), ...mail.attach.map((file) => h('span', { class: 'mail-file', title: file },
       file.split('/').pop(),
-      sent || pending ? null : h('button', { type: 'button', class: 'mail-file-off', title: 'Do not attach this file', 'aria-label': `Do not attach ${file}`, onclick: () => { mail.attach = mail.attach.filter((f) => f !== file); drawAttached(); changed(); } }, '×'))));
+      locked ? null : h('button', { type: 'button', class: 'mail-file-off', title: 'Do not attach this file', 'aria-label': `Do not attach ${file}`, onclick: () => { mail.attach = mail.attach.filter((f) => f !== file); drawAttached(); changed(); } }, '×'))));
   };
   drawAttached();
   let dirty = false;
@@ -1598,12 +1601,12 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     return saving;
   };
   const saveSoon = debounce(save, 700);
-  function changed() { dirty = true; status.textContent = ''; saveSoon(); }
+  function changed() { if (scheduling) drawActions(); dirty = true; status.textContent = ''; saveSoon(); }
 
   // One click, one request: until Gmail has answered, the buttons are off, so a second
   // click or Enter on the focused button cannot send the mail again.
   let acting = false;
-  const act = async (path, okText) => {
+  const act = async (path, okText, slot=booking?.key) => {
     if (acting) return;
     acting = true;
     for (const b of el.querySelectorAll('button, input, textarea')) b.disabled = true;
@@ -1614,7 +1617,7 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
       await save();
       await saving;
       if (dirty) throw Error('Save your latest edit before continuing.');
-      const submit = retryToken=>api('POST', `/api/threads/${threadId}/mail/${path}`, { name, version:latest, checkPending:pending, retryToken, reason:reason ? reason() : '' });
+      const submit = retryToken=>api('POST', `/api/threads/${threadId}/mail/${path}`, { name, version:latest, slot, checkPending:pending, retryToken, reason:reason ? reason() : '' });
       let out;
       try { out=await submit(); }
       catch (err) {
@@ -1625,7 +1628,8 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
       }
       ok = true;
       toast([
-        okText,
+        out.booking ? 'Booked in Chronos · '+out.booking.label+'. Reply sent.' : okText,
+        out.booking?.queued ? 'Google Calendar publication queued.' : '',
         out.mailProgress?.total > 1 ? mailSummary(out.mailProgress) : '',
         out.closed ? 'The thread is done.' : '',
         out.archived ? 'Archived in Gmail.' : '',
@@ -1642,22 +1646,69 @@ function mailCard(threadId, name, text, info, { onDecided, reason } = {}) {
     } catch (err) { toast(err.message); } finally {
       acting = false;
       // After a failure the card is as it was, so he can try again.
+      if (!ok && scheduling && el.isConnected) {
+        if (S.view?.thread?.kind==='card' && S.current===threadId) await refreshThread();
+        else await onArtifacts({threadId});
+      }
       if (!ok && el.isConnected) {
-        for (const field of el.querySelectorAll('input, textarea, .mail-file-off')) field.disabled=pending;
+        for (const field of el.querySelectorAll('input, textarea, .mail-file-off')) field.disabled=locked || pending;
         status.textContent = '';
         drawActions();
       }
     }
   };
 
+  async function reviewTimes() {
+    if (acting) return;
+    acting=true;
+    const fields=el.querySelectorAll('input, textarea, .mail-file-off');
+    for (const field of fields) field.disabled=true;
+    actions.replaceChildren(h('span',{class:'mail-confirm'},'Checking Chronos…'));
+    try {
+      await save();
+      if (dirty) throw Error('Save your latest edit before continuing.');
+      const {options}=await api('POST',`/api/threads/${threadId}/mail/options`,{name,version:latest});
+      body.hidden=true;
+      const others=[mail.cc && 'Cc '+mail.cc,mail.bcc && 'Bcc '+mail.bcc,...mail.attach].filter(Boolean);
+      actions.replaceChildren(
+        h('span',{class:'mail-confirm'},'Book one time in Chronos and send the reply below from '+sender()+
+          ' to '+mail.to+'. No guest invitation.'),
+        others.length ? h('span',{class:'mail-confirm'},others.join(' · ')) : document.createTextNode(''),
+        ...options.map(o=>h('section',{class:'mail-option'},
+          h('strong',{},o.label),
+          ...o.warnings.map(w=>h('div',{class:'mail-confirm'},w)),
+          h('pre',{class:'mail-plain'},o.body),
+          h('button',{class:'btn btn-send',type:'button',disabled:o.past,
+            onclick:()=>act('send','Sent.',o.key)},o.past?'Time has passed':'Choose & Send'))),
+        h('button',{class:'btn btn-quiet',type:'button',onclick:()=>drawActions()},'Cancel'));
+    } catch (error) {
+      drawActions();
+      toast(error.message);
+    } finally {
+      acting=false;
+      for(const field of fields)field.disabled=locked;
+    }
+  }
+
   function drawActions(confirming = false) {
+    body.hidden=false;
     if (sent) {
-      actions.replaceChildren(h('span', { class: 'mail-sent' }, `Sent ${stamp(sent)}`));
+      actions.replaceChildren(h('span', { class: 'mail-sent' }, (booking ? "Booked · "+booking.label+" · " : "")+`Sent ${stamp(sent)}`));
       return;
     }
     if (pending) {
-      actions.replaceChildren(h('span', { class:'mail-status' }, 'Delivery unconfirmed. Check Gmail before retrying.'),
+      actions.replaceChildren(h('span', { class:'mail-status' }, (booking?.id?'Booked · '+booking.label+'. ':'')+'Delivery unconfirmed. Check Gmail before retrying.'),
         h('button', {class:'btn', type:'button', disabled:!googleOn(), onclick:()=>act('send','Send confirmed.')}, 'Check Sent'));
+      return;
+    }
+    if (scheduling) {
+      actions.replaceChildren(
+        h('span',{class:'mail-confirm'},booking
+          ? (booking.id?'Booked in Chronos · ':'Booking unconfirmed · ')+booking.label+'. Reply not confirmed.'
+          : 'Select a time to book and send this reply.'),
+        h('button',{type:'button',class:'btn btn-send',disabled:!googleOn(),
+          onclick:booking ? ()=>act('send','Sent.') : reviewTimes},
+          booking ? (booking.id?'Send reply':'Retry chosen time & send') : 'Review times'),status);
       return;
     }
     if (confirming) {

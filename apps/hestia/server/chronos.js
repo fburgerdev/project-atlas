@@ -71,8 +71,8 @@ async function call(route, { method = 'GET', body, trusted = false } = {}) {
   if (!res.ok && !(res.status === 409 && data.conflict?.id)) throw failure(res.status, data.error || ('Chronos returned ' + res.status));
   return data;
 }
-export async function events({ from, to, query, max }) {
-  return (await call('/api/events?' + new URLSearchParams({ from, to, ...(query && { query }), ...(max && { max }) }))).events;
+export async function events({ from, to, query, max, availability }) {
+  return (await call('/api/events?' + new URLSearchParams({ from, to, ...(availability && {availability:'1'}), ...(query && { query }), ...(max && { max }) }))).events;
 }
 export const entries = async () => (await call('/api/entries')).entries;
 export const conflicts = async () => (await call('/api/conflicts', { trusted: true })).conflicts;

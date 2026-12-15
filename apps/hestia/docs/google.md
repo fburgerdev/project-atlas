@@ -6,6 +6,12 @@ Chronos combines Athena’s work events with its own calendar. It publishes upco
 
 The app signs in to Google as you, through a Google Cloud project that belongs to you. Nobody else is involved, and it costs nothing. Setting it up takes about ten minutes, once. Google renames its console pages now and then, so a label below may read slightly differently.
 
+## Answering a choice of meeting times
+
+In a personal Gmail thread with Chronos connected, ask Hestia to prepare a scheduling reply for the proposed times. **Review times** shows the reply for each option in Berlin time. Check the recipients, attachments and any overlaps. Tentative events leave a time available.
+
+**Choose & Send** saves one appointment with the mail subject as its title and sends the selected reply. It sends no guest invitations. Chronos can still be waiting to publish the booking to Google. If booking is unconfirmed, retry that same choice. If the appointment is saved and delivery is uncertain, use **Check Sent**. Hestia asks before taking a duplicate risk. If the appointment has since moved or disappeared, check the calendar and prepare a fresh reply.
+
 ## What threads can do afterwards
 
 - Threads can download a mail's attachments onto their own workbench, to read them, fill them in or show them to you. One goes into the vault's `Files/` only when you ask for it in the thread; the brain update files it. Reading mail already covers attachments, so there is nothing to connect again.

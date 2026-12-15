@@ -37,6 +37,19 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
     }
     return assignEntries(rows,sources,filters);
   }
+  // The next occurrence today can be different from the one occupying a
+  // proposed slot. For a conflict warning one overlap per series is enough.
+  function overlaps(state,from,to) {
+    const first=day.format(from),last=day.format(to-1);
+    return state.entries.flatMap(row=>{
+      if(!row.start || !row.end || row.kind==='task' || row.closedSeries) return [];
+      const slot=row.recurrence?instances(row,from).future[0]:row;
+      if(!slot) return [];
+      const matches=row.allDay ? slot.start<=last && slot.end>first :
+        Date.parse(slot.start)<to && Date.parse(slot.end)>from;
+      return matches?[{...row,...slot}]:[];
+    });
+  }
   function queue(s,e,request={}) {
     if (!permitted(e) || !(upcoming(e,now()) || e.closedSeries && s.bases[e.id]) || s.conflicts[e.id]) return;
     const prev=s.bases[e.id],value={...projection(e),tentative:e.kind==='landscape'};
@@ -251,6 +264,7 @@ export function outbound({dir,core,provider,lookups,atlas,peer,now=()=>new Date(
   }
 
   return {
+    overlaps:(from,to)=>serial(state=>overlaps(state,from,to)),
     entries:(chase=false,filters={})=>serial(state=>entries(state,chase,filters)),lookups,
     // Source diagnostics must work even when a remote calendar cannot load.
     status:async()=>status({sync:await store.readSync()}),

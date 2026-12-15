@@ -1102,6 +1102,10 @@ a.wikilink-path code { color: var(--work); text-decoration: underline dashed rgb
 }
 .mail-body:focus, .card-text:focus { background: rgba(255, 255, 255, 0.025); }
 .mail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.mail-body[hidden] { display: none; }
+.mail-option { width: 100%; padding: 12px 0; border-top: 1px solid var(--line); }
+.mail-option .mail-plain { margin: 8px 0 12px; }
+.mail-option .mail-confirm { margin-top: 5px; }
 .mail-status { margin-left: auto; color: var(--faint); font-size: 12.5px; }
 .mail-confirm { color: var(--you); margin-right: 6px; }
 .mail-sent { color: var(--done); padding: 4px 2px; }

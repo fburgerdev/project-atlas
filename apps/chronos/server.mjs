@@ -167,7 +167,10 @@ export function createServer(opts = {}) {
         )
           throw fail(400, 'Expected event time window');
         const query = (url.searchParams.get('query') || '').toLowerCase();
-        const events = inRange(await service.entries(), from, to)
+        const rows=url.searchParams.get('availability')==='1'
+          ? await service.overlaps(Date.parse(from),Date.parse(to))
+          : inRange(await service.entries(),from,to);
+        const events = rows
           .filter((e) => e.kind !== 'task' && (e.title + ' ' + (e.notes || '')).toLowerCase().includes(query))
           .slice(0, Math.max(1, Math.min(250, Number(url.searchParams.get('max')) || 100)))
           .map((e) => ({
