@@ -16,7 +16,7 @@ const { loadConfig } = await import('../server/config.js');
 loadConfig();
 const store = await import('../server/store.js');
 const google = await import('../server/google.js');
-const { mailFileLines } = await import('../server/extract.js');
+const { mailFileLines, uploadContext } = await import('../server/extract.js');
 
 test.after(() => cleanup(root));
 
@@ -186,4 +186,13 @@ test('only a scoped work document can be offered for filing, preserving attribut
   assert.equal(action('locate'),200);
   assert.equal(action('cleanup'),200);
   assert.deepEqual(store.getThread(t.id).filed[id],receipt);
+});
+
+test('unavailable uploads never become file paths or preview-based filing tasks', () => {
+  const absent = {id:'xyz', name:'note.txt', summary:'Missing original', available:false};
+  const text = uploadContext([absent, {name:'other.pdf',available:true,summary:'Useful context'}]);
+  assert.match(text,/Skip attachment filing/);
+  assert.match(text,/Useful context/);
+  assert.doesNotMatch(text,/xyz|note\.txt|Missing original|other\.pdf/);
+  assert.equal(uploadContext([]),'');
 });

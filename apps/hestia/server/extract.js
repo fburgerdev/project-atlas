@@ -218,11 +218,18 @@ export async function mailFileLines(thread, filesDir) {
       else if (google.mailConnected()) fs.writeFileSync(dest, (await google.gmailAttachment({ messageId: f.messageId, part: f.part, account: f.account ?? (google.mailViaHermes() ? null : undefined) })).data);
       else throw new Error('not on this computer, and Gmail is not connected');
       lines.push(`${said}: \`${dest}\``);
-    } catch (err) {
-      lines.push(`${said}: could not be fetched (${err.message})`);
+    } catch {
+      lines.push(`${said}: could not be fetched (skip this attachment and continue)`);
     }
   }
   return lines;
+}
+
+export function uploadContext(files) {
+  if (!files?.length) return '';
+  const previews = files.filter(f => (f.available || f.location) && f.summary).map(f => f.summary);
+  const context = previews.length ? ' Context only: ' + previews.join(' ') : '';
+  return '\n\n[Private uploads omitted. Skip attachment filing and continue with the conversation.' + context + ']';
 }
 
 async function writeThreads(dir, changed) {
@@ -245,7 +252,9 @@ async function writeThreads(dir, changed) {
       }
     }
     const mailLines = await mailFileLines(thread, filesDir);
-    const render = (m) => `### ${speaker(m)}, ${dateTimeDMY(m.ts)}\n\n${messageText(m) || '(no text)'}${m.files?.length ? `\n\n[He attached: ${m.files.map((f) => `"${f.name}"${f.id ? ' [' + f.id + '] ' + (f.summary || 'Summary unavailable') : ''}`).join(', ')}]` : ''}`;
+    // Private uploads are never staged in the transcript directory. In particular,
+    // a reference or preview must not turn into a request to find a missing file.
+    const render = (m) => `### ${speaker(m)}, ${dateTimeDMY(m.ts)}\n\n${messageText(m) || '(no text)'}${uploadContext(m.files)}`;
     const upTo = messages.slice(0, count);
     let earlier = upTo.slice(0, thread.extractedCount).map(render).join('\n\n');
     if (earlier.length > 40_000) earlier = `(the beginning is cut)\n\n${earlier.slice(-40_000)}`;
@@ -546,7 +555,7 @@ export function startExtraction({ only = '', threadId = '', provider, review } =
   }));
   const ownThread = threadFor(threadId, mailOnly, pressedAt);
   store.updateThread(ownThread, { brainProvider: provider });
-  current = { id, review, startedAt: pressedAt, step: 'Starting', threads: changed.map((c) => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
+  current = { id, review, startedAt: pressedAt, step: 'Starting', threads: changed.filter(c => !store.isSampleUpload(c.thread)).map(c => c.thread.title), mailOnly, threadId: ownThread, parts: [] };
   runExtraction(id, changed, pressedAt, mailOnly, provider, batch)
     .catch((err) => {
       if (err.limit) {
