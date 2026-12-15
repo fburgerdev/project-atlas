@@ -23,7 +23,7 @@ operation('hermes','mail_read','Read an assigned message.',{key:1024});
 operation('hestia','working_file','Read a personal working file.',{name:512});
 operation('hestia','propose','Prepare one action for approval. Pass JSON in action.',{action:14000});
 operation('hestia','calculate','Run an offline Python calculation with working files in /work.',{script:8000});
-operation('atlas','read_app_guide','Read the workspace AGENT.md for athena, chronos, deadalus, hermes, hestia, ktesios, mnemo or atlas.',{app:32});
+operation('atlas','read_app_guide','Read the workspace Agent/AGENT.md for athena, chronos, deadalus, hermes, hestia, ktesios, mnemo or atlas.',{app:32});
 
 export class InvalidToolRequest extends Error {}
 

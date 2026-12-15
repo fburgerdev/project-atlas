@@ -69,7 +69,7 @@ async function snapshot(app, dir, pendingFiles = {}) {
       const file = rel ? rel + '/' + e.name : e.name;
       // Traffic history belongs to this device. A live preflight can also
       // observe the inspector's temporary file during an atomic replacement.
-      if (e.isFile() && file==='AGENT.md') continue;
+      if (file==='AGENT.md' || file==='Agent') continue;
       if (e.isDirectory() && checkpointFolder(app,file)) continue;
       if (e.isDirectory() && (file === contract.localDirectory || contract.localDirectories?.test(file))) continue;
       if (e.isFile() && contract.localFiles?.test(file)) continue;

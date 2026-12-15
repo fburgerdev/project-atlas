@@ -65,16 +65,19 @@ test('guides seed once, reload edits and stay scoped to the current data checkou
   const plan=()=>planWorkspace({names,text:async()=>null});
   const first=await plan();
   for (const app of guidedApps) {
-    const rel='apps/'+app+'/AGENT.md';
+    const rel='apps/'+app+'/Agent/AGENT.md';
     assert.equal(first.get(rel).content.trim(),defaultGuide(app));
     names.add(rel);
   }
-  assert.equal((await plan()).has('apps/hestia/AGENT.md'),false);
+  assert.equal((await plan()).has('apps/hestia/Agent/AGENT.md'),false);
   const app=path.join(root,'apps','hestia');
-  fs.mkdirSync(app,{recursive:true});
-  const file=path.join(app,'AGENT.md');
+  const folder=path.join(app,'Agent');
+  fs.mkdirSync(folder,{recursive:true});
+  const file=path.join(folder,'AGENT.md');
   const read=()=>readGuide('hestia',null,path.join(root,'apps'));
   assert.equal(read().source,'default');
+  fs.writeFileSync(path.join(app,'AGENT.md'),'Legacy guide');
+  assert.equal(read().text,'Legacy guide');
   fs.writeFileSync(file,'First guide');
   const firstEdit=read();
   assert.equal(firstEdit.source,'workspace');
@@ -95,6 +98,9 @@ test('guides seed once, reload edits and stay scoped to the current data checkou
   if(process.platform!=='win32') {
     fs.unlinkSync(file);
     fs.symlinkSync(outside,file);
+    assert.throws(read,/AGENT.md/);
+    fs.renameSync(folder,folder+'-old');
+    fs.symlinkSync(folder+'-old',folder,'dir');
     assert.throws(read,/AGENT.md/);
   }
 });

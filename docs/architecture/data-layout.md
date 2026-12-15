@@ -1,12 +1,12 @@
 # Workspace data and Echo
 
-Product decisions through 14 December 2026. This is the target for migration. The [interaction map](interactions.md) and [data service notes](../data.md) describe existing behavior. Check the owning app before relying on any target path. Names in the examples illustrate the layout.
+Product decisions through 15 December 2026. This is the target for migration. The [interaction map](interactions.md) and [data service notes](../data.md) describe existing behavior. Check the owning app before relying on any target path. Names in the examples illustrate the layout.
 
 ## Where to make a change
 
 Each instance has its own data and private Echo repositories. Instances can share the application checkout. Use the owning app to change its data. The [Managing Director](director.md) coordinates shared writes. A generated Echo is read-only and can be rebuilt. Keep architecture and developer guidance in the application repo.
 
-Each app has an `AGENT.md` explaining how to work with its data. Keep durable processing state separate from user content under `System/` where needed. Keep temporary files, logs, local installation paths, ports, private keys and machine-bound sessions on the appropriate device, isolated by instance. Preserve stable identities across renames and moves. A readable filename can change without creating a second task or losing a link.
+Each app has an `Agent/AGENT.md` entry point explaining how to work with its data, with optional supporting Markdown in the same folder and its subfolders. Keep durable processing state separate from user content under `System/` where needed. Keep temporary files, logs, local installation paths, ports, private keys and machine-bound sessions on the appropriate device, isolated by instance. Preserve stable identities across renames and moves. A readable filename can change without creating a second task or losing a link.
 
 ## Productivity and knowledge
 
@@ -86,7 +86,7 @@ Proposed physical paths for administrative and device records. The device direct
 
 ```text
 apps/atlas/
-  AGENT.md
+  Agent/AGENT.md
   Workspace.json
   Devices/*.device
   Apps/*.app
@@ -111,14 +111,14 @@ See the [current pilot storage map](company-pilot.md#storage-and-recovery) for t
 ```text
 apps/
   agora/
-    AGENT.md
+    Agent/AGENT.md
     Roles/Company/role.json
     Roles/Company/Engineering/role.json
     Roles/Company/Engineering/Software/role.json
     Employees/<employee>/
     Permissions/
   hestia/
-    AGENT.md
+    Agent/AGENT.md
     Employees/<employee>/
       AGENT.md
       Threads/YYYY/MM/DD Title/
@@ -157,6 +157,7 @@ Threads/
 Artifacts/
 Browsing/
 Files/
+Agent/            Hestia/AGENT.md, Hestia/Creating Artifacts/, other app guides
 Workspace/
 System/           Sources, Records, Manifest.json
 ```

@@ -579,9 +579,9 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
       if (plan.initial && status.guard.blocked.length)
         log('data layout: only records present in the guarded snapshot will migrate');
       status.layout={count:plan.count};
-      if (plan.initial && !running) {
+      if ((plan.initial || plan.guideMoves) && !running) {
         if (syncError || Object.keys(state.failedPushes || {}).length) throw Error('Waiting for data backup to recover');
-        await commitMain(tree,'Before workspace layout v1');
+        await commitMain(tree,'Before workspace layout migration');
         const before=await rev('HEAD');
         const remote=await checked(['ls-remote','--refs','origin','refs/heads/main']);
         if (!before || remote.split(/\s/)[0]!==before || state.failedPushes?.['refs/heads/main'])
@@ -594,7 +594,7 @@ export function createDataHome({ dir, repo, stateFile, device, managedLyra = fal
         tree=await checked(['write-tree']);
       }
       if (state.layoutPending) {
-        await commitMain(tree,'After workspace layout v1');
+        await commitMain(tree,'After workspace layout migration');
         if (state.failedPushes?.['refs/heads/main']) throw Error('Waiting to publish the migrated layout');
         state.layoutBefore=state.layoutPending;
         state.layoutAfter=await rev('HEAD');

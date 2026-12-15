@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {defaultGuide,guidedApps} from '../agent-guide.mjs';
+import {defaultGuide,guideEntry,guidedApps} from '../agent-guide.mjs';
 import {catalogueEntries,proxyRecord} from '../ktesios/catalogue.mjs';
 import privacy from '../odysseus/src/main/privacy.js';
 import path from 'node:path';
@@ -10,6 +10,8 @@ import {publishedChats} from '../mnemo/lib/echo-sources/hermes.mjs';
 const otherGuides={
   odysseus:'Keep sessions per device and credentials per profile. Never record private or sensitive visits. Respect pins and manual placement.'
 };
+const workspaceGuideApps=[...guidedApps,'agora','dio','lyra','odysseus','talos'];
+const causeGuidance="At 40,000 ft, each cause holds its three-to-four-year vision. At 50,000 ft, keep life purpose, principles, ranked causes and explicitly unranked causes. Events may belong directly to a cause. Area priorities and goals remain at 30,000 ft.";
 const berlin=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=value=>Number.isFinite(+new Date(value)) ? berlin.format(new Date(value)) : 'Undated';
 const fileDay=value=>day(value).replaceAll('-','/');
@@ -33,10 +35,21 @@ export async function planWorkspace({names,text}) {
   if (installed.size) installed.add('atlas');
   if (installed.has('athena')) installed.add('mnemo');
   if ([...names].some(n=>/^devices\/[^/]+\/odysseus\//.test(n))) installed.add('odysseus');
-  for (const app of [...guidedApps,...Object.keys(otherGuides)]) {
-    const file='apps/'+app+'/AGENT.md';
-    if (installed.has(app) && !names.has(file))
-      put(file,(otherGuides[app] ? '# '+app+'\n\n'+otherGuides[app] : defaultGuide(app))+'\n');
+  const tree=await read('apps/athena/trees/gtd.json');
+  for (const app of workspaceGuideApps) {
+    if (!installed.has(app)) continue;
+    const file='apps/'+app+'/'+guideEntry;
+    const legacy='apps/'+app+'/AGENT.md';
+    const current=names.has(file) ? file : names.has(legacy) ? legacy : null;
+    const addGuidance=app==='athena' && tree?.causeSystemVersion;
+    if (current===file && !addGuidance) continue;
+    const original=current ? await text(current) : guidedApps.includes(app) ? defaultGuide(app)+'\n' :
+      '# '+app+'\n'+(otherGuides[app] ? '\n'+otherGuides[app]+'\n' : '');
+    const updated=addGuidance && !original.includes(causeGuidance);
+    if (current===file && !updated) continue;
+    put(file,updated ? original.trimEnd()+'\n\n'+causeGuidance+'\n' : original,
+      current===legacy && !updated ? legacy : null);
+    if (current===legacy) planned.get(file).moveFrom=legacy;
   }
   const registry=await read('apps/atlas/registry.json');
   if (registry) {
@@ -55,7 +68,6 @@ export async function planWorkspace({names,text}) {
 
   // Keep the existing root spelling on case-insensitive hosts.
   const gt='apps/athena/trees/GTD/', brain='apps/mnemo/Trees/GTD/';
-  const tree=await read('apps/athena/trees/gtd.json');
   const owners=new Map(),review=[];
   if (tree) {
     const {nodes}=tree;
@@ -64,13 +76,9 @@ export async function planWorkspace({names,text}) {
       throw Error('Repair the GTD tree before moving its records');
     const guide=gt+'AGENT.md';
     if (!names.has(guide)) put(guide,readFileSync(new URL('../athena/gtd-default.md',import.meta.url),'utf8'));
-    if (tree.causeSystemVersion) {
-      const guidance = "At 40,000 ft, each cause holds its three-to-four-year vision. At 50,000 ft, keep life purpose, principles, ranked causes and explicitly unranked causes. Events may belong directly to a cause. Area priorities and goals remain at 30,000 ft.";
-      for (const name of ['apps/athena/AGENT.md',guide]) {
-        if (!names.has(name)) continue;
-        const original = await text(name);
-        if (!original.includes(guidance)) put(name,original.trimEnd()+'\n\n'+guidance+'\n');
-      }
+    else if (tree.causeSystemVersion) {
+      const original=await text(guide);
+      if (!original.includes(causeGuidance)) put(guide,original.trimEnd()+'\n\n'+causeGuidance+'\n');
     }
     const ranks=areaRanks(nodes);
     const active=nodes.filter(n=>!ended(n));

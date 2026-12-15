@@ -10,6 +10,38 @@ import { createEchoJob, renderDataHomeEcho } from '../lib/echo-run.mjs';
 import { echoDiff } from '../../atlas/echo-diff.mjs';
 import { createServer } from '../server.mjs';
 
+test('Echo publishes app guides and their relative links under Agent',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'echo-guides-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const stage=path.join(dir,'stage');
+  await fs.mkdir(stage);
+  async function put(rel,content) {
+    const file=path.join(dir,'apps',rel);
+    await fs.mkdir(path.dirname(file),{recursive:true});
+    await fs.writeFile(file,content);
+  }
+  await put('hestia/AGENT.md','older workspace guide');
+  await put('hestia/Agent/AGENT.md','[Artifacts](<Creating Artifacts/Writing.md>)');
+  await put('hestia/Agent/Creating Artifacts/Writing.md','[Guide](../AGENT.md)');
+  await put('hestia/Agent/Creating Artifacts/example.json','{}');
+  await put('athena/trees/GTD/AGENT.md','Tree instructions');
+  await put('lyra/AGENT.md','Legacy Lyra guide');
+  await put('mnemo/Agent/AGENT.md','[Topic](../Core/Topic.md) and [Rules](Rules.md)');
+  await put('mnemo/Agent/Rules.md','Mnemo rules');
+  await put('mnemo/Core/Topic.md','[Rules](../Agent/Rules.md)');
+  await renderDataHomeEcho(dir,stage);
+  const read=rel=>fs.readFile(path.join(stage,rel),'utf8');
+  assert.equal(await read('Agent/Hestia/AGENT.md'),'[Artifacts](Creating%20Artifacts/Writing.md)');
+  assert.equal(await read('Agent/Hestia/Creating Artifacts/Writing.md'),'[Guide](../AGENT.md)');
+  assert.equal(await read('Agent/Athena/Trees/GTD/AGENT.md'),'Tree instructions');
+  assert.equal(await read('Agent/Lyra/AGENT.md'),'Legacy Lyra guide');
+  assert.equal(await read('Agent/Mnemo/AGENT.md'),'[Topic](../../Knowledge/Topic.md) and [Rules](Rules.md)');
+  assert.equal(await read('Knowledge/Topic.md'),'[Rules](../Agent/Mnemo/Rules.md)');
+  assert.match(await read('README.md'),/\[Agent\]\(Agent\/\)/);
+  for (const rel of ['Workspace/Guides','Workspace/AGENT.md','Agent/Hestia/Creating Artifacts/example.json'])
+    await assert.rejects(read(rel),{code:'ENOENT'});
+});
+
 test('Atlas publishes a complete tree, retains history and skips identical trees', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'echo-test-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

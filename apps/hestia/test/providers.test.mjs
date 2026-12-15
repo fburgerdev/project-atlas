@@ -44,14 +44,14 @@ test('Codex sees the active guide through the catalog and loses access on cancel
     rmSync(dir,{recursive:true,force:true});
   });
   process.env.ATLAS_GUIDE_ROOT=dir;
-  mkdirSync(join(dir,'athena'));
+  mkdirSync(join(dir,'athena','Agent'),{recursive:true});
   const stop=new AbortController();
   const app=await buildAppServer({signal:stop.signal});
   const {handlers,specs}=toDynamicTools({app});
   assert.deepEqual(specs[0].tools.map(t=>t.name),app.tools.map(t=>t.name));
   const read=handlers.get('app/read_app_guide');
   for(const guide of ['Ask about priorities','Keep existing ranks']) {
-    writeFileSync(join(dir,'athena','AGENT.md'),guide);
+    writeFileSync(join(dir,'athena','Agent','AGENT.md'),guide);
     const result=await read({app:'athena'});
     assert.equal(JSON.parse(result.content[0].text).text,guide);
   }

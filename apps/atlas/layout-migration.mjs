@@ -24,11 +24,12 @@ export async function layoutPlan(dir,tree,git) {
     if (previous && previous.version!==1) throw Error('Unsupported workspace layout version');
     // An empty install or standalone media library has no workspace data
     // to migrate. Do not write main during initial peer adoption.
-    if (!previous && ![...files.keys()].some(file=>/^apps\/(?:athena\/trees\/|chronos\/calendar\.json|mnemo\/Core\/|hermes\/items\.json|hestia\/threads\/|deadalus\/Artifacts\/|ktesios\/System\/catalogue\.json)/.test(file)))
+    if (!previous && ![...files.keys()].some(file=>/^apps\/(?:[a-z][a-z0-9-]*\/(?:Agent\/)?AGENT\.md$|athena\/trees\/|chronos\/calendar\.json|mnemo\/Core\/|hermes\/items\.json|hestia\/threads\/|deadalus\/Artifacts\/|ktesios\/System\/catalogue\.json)/.test(file)))
       return {changes:[],initial:true,count:0};
     const before=new Map(Object.entries(previous?.generated||{}));
     const planned=await planWorkspace({names:new Set(files.keys()),text});
     const desired=new Map(),changes=[];
+    let guideMoves=0;
     const collisions=new Set([...files.keys()].map(k=>k.normalize('NFC').toLowerCase()));
     for (const [file,item] of planned) {
       if (item.source && !files.has(item.source)) throw Error('Missing layout source');
@@ -41,12 +42,16 @@ export async function layoutPlan(dir,tree,git) {
       }
       const current=files.get(file);
       if (current===hash) continue;
-      const guideUpdate = ['apps/athena/AGENT.md','apps/athena/trees/GTD/AGENT.md'].includes(file) &&
+      const guideUpdate = ['apps/athena/Agent/AGENT.md','apps/athena/trees/GTD/AGENT.md'].includes(file) &&
         current && item.content?.startsWith((await text(file)).trimEnd()+'\n\n');
       if ((current && current!==before.get(file) && !guideUpdate) ||
           (!current && collisions.has(file.normalize('NFC').toLowerCase())))
         throw Error('Unmanaged file conflicts with generated workspace layout');
       changes.push({file,hash,from:current,...item});
+      if (item.moveFrom) {
+        changes.push({file:item.moveFrom,from:files.get(item.moveFrom)});
+        guideMoves++;
+      }
     }
     for (const [file,hash] of before) {
       if (!managed.test(file) || !/^[a-f0-9]{40}$/.test(hash)) throw Error('Unexpected generated path');
@@ -56,7 +61,7 @@ export async function layoutPlan(dir,tree,git) {
     }
     const content=json({version:1,generated:Object.fromEntries([...desired].sort(([a],[b])=>a<b?-1:a>b?1:0))});
     if (files.get(marker)!==blob(content)) changes.push({file:marker,content,hash:blob(content),from:files.get(marker)});
-    return {changes,initial:!previous,count:planned.size};
+    return {changes,initial:!previous,count:planned.size,guideMoves};
   } finally {await blobs.close();}
 }
 

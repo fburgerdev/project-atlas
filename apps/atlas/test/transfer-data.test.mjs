@@ -34,6 +34,9 @@ test('exact encrypted snapshot, unchanged head, reverse handover including delet
   await fs.writeFile(path.join(a.dir, 'waiting.json'), '{"updated":true}\n');
   await fs.writeFile(path.join(a.dir, 'gtd-before-area-parents.json'), '{}');
   await fs.writeFile(path.join(a.dir, 'gtd-before-wait-correction.json'), '{}');
+  await fs.mkdir(path.join(a.dir, 'Agent','Review'),{recursive:true});
+  await fs.writeFile(path.join(a.dir, 'Agent','AGENT.md'),'Shared Athena guide');
+  await fs.writeFile(path.join(a.dir, 'Agent','Review','Rules.md'),'Supporting instructions');
   await fs.mkdir(path.join(a.dir, 'workflows'));
   await fs.writeFile(path.join(a.dir, 'workflows', 'weekly.json'), '{"nodes":[]}\n');
   const first = await a.publish('athena', base);
@@ -44,6 +47,7 @@ test('exact encrypted snapshot, unchanged head, reverse handover including delet
   await b.receive('athena', first.revision);
   await assert.rejects(fs.stat(path.join(b.dir, 'gtd-before-area-parents.json')), {code:'ENOENT'});
   await assert.rejects(fs.stat(path.join(b.dir, 'gtd-before-wait-correction.json')), {code:'ENOENT'});
+  await assert.rejects(fs.stat(path.join(b.dir,'Agent')), {code:'ENOENT'});
   assert.equal(await fs.readFile(path.join(b.dir, 'waiting.json'), 'utf8'), '{"updated":true}\n');
   await fs.unlink(path.join(b.dir, 'waiting.json'));
   const next = await b.publish('athena', first.revision);

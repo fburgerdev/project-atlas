@@ -20,6 +20,6 @@ On first use the server seeds its local `Artifacts/` from the configured brain i
 | `Artifacts/Hestia/Pool.md` | Generated list of reusable observations from closed threads |
 | `echo-publication.json` | Markdown for [Mnemo’s Echo renderer](../mnemo/lib/echo-sources.mjs) |
 
-The server reads the current workspace `apps/deadalus/AGENT.md` for each extraction. See the [starting instructions](agent-default.md) and [guide lookup](../../docs/architecture/workspace-tools.md). Generated pages and the pool can be replaced during processing. They are unsuitable as durable, manually maintained instructions.
+The server reads the current workspace `apps/deadalus/Agent/AGENT.md` for each extraction. See the [starting instructions](agent-default.md) and [guide lookup](../../docs/architecture/workspace-tools.md). Generated pages and the pool can be replaced during processing. They are unsuitable as durable, manually maintained instructions.
 
 Run `npm test` in this directory for the page and [replay tests](echo.test.mjs). Run `npm start` to start the service.

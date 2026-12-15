@@ -5,6 +5,7 @@ import path from 'node:path';
 // Never resolve a model-supplied path. The runner points to this instance's
 // data checkout even when the process lives in a separate private profile.
 export const guidedApps=Object.freeze(['atlas','athena','chronos','deadalus','hermes','hestia','ktesios','mnemo']);
+export const guideEntry='Agent/AGENT.md';
 function validate(app) {
   if (!guidedApps.includes(app)) throw Error('Unknown workspace guide');
 }
@@ -32,8 +33,13 @@ export function readGuide(app,localDir,root=process.env.ATLAS_GUIDE_ROOT) {
       }
       const folder=lstatSync(dir,{throwIfNoEntry:false});
       if (folder && !folder.isDirectory()) throw Error();
-      const file=path.join(dir,'AGENT.md');
-      if (folder && lstatSync(file,{throwIfNoEntry:false})) text=contents(file,app);
+      if (folder) {
+        const guides=lstatSync(path.join(dir,'Agent'),{throwIfNoEntry:false});
+        if (guides && !guides.isDirectory()) throw Error();
+        const entry=path.join(dir,guideEntry);
+        const file=guides && lstatSync(entry,{throwIfNoEntry:false}) ? entry : path.join(dir,'AGENT.md');
+        if (lstatSync(file,{throwIfNoEntry:false})) text=contents(file,app);
+      }
     } catch { throw Error('Cannot read '+app+' AGENT.md. Check the workspace guide.'); }
   }
   const source=text?'workspace':'default';

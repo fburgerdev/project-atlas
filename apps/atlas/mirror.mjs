@@ -1,4 +1,6 @@
 import {checkpointFolder} from './transfer-contracts.mjs';
+import {guideEntry} from '../agent-guide.mjs';
+import {safeFile} from '../record-files.mjs';
 // A mirror: an app that keeps its data in a folder of its own (Hestia in %LOCALAPPDATA%\app-ai,
 // which also holds machine-local clones, worktrees and secrets) has that folder copied into
 // apps/<app>/ of the data home before each stage. Atlas then commits it like any other app's folder.
@@ -101,7 +103,8 @@ async function pool(items, n, fn) {
 
 export function createMirror({ app, from, to, exclude, portable, enabled, maxBytes = MAX_BYTES, log = () => {} }) {
   from = path.resolve(String(from || ''));
-  const guide=rel=>/^AGENT\.md$/i.test(rel) || (app==='athena' && /^trees\/[^/]+\/AGENT\.md$/i.test(rel));
+  const legacyGuide=rel=>/^AGENT\.md$/i.test(rel);
+  const guide=rel=>legacyGuide(rel) || /^Agent\//i.test(rel) || (app==='athena' && /^trees\/[^/]+\/AGENT\.md$/i.test(rel));
   const excluded = excludeMatcher(exclude ?? DEFAULT_EXCLUDES[app] ?? []);
   const status = { app, from, lastPass: null, files: 0, bytes: 0, copied: 0, deleted: 0, skipped: [], error: null };
 
@@ -117,13 +120,15 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
       const blocked = portable ? excludeMatcher(DEFAULT_EXCLUDES[app] || []) : () => false;
       const listed = await listSource(from,portable);
       if (!listed.length) throw new Error(`${from} lists no files; nothing copied or deleted`);
+      const candidates=listed.filter(rel=>!excluded(rel) && !blocked(rel));
+      const hasGuideEntry=candidates.includes(guideEntry);
 
       const want = new Set();
       const skipped = [];
       let copied = 0, bytes = 0;
       // The data checkout owns the workspace guide. A stale local profile
       // must never replace it during a mirror pass.
-      await pool(listed.filter((rel) => !excluded(rel) && !blocked(rel)), 16, async (rel) => {
+      await pool(candidates, 16, async (rel) => {
         const src = path.join(from, ...rel.split('/'));
         let s;
         try { s = await fs.stat(src); } catch { return; } // gone since the listing (or a deleted tracked file)
@@ -138,10 +143,12 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
           if (path.relative(await fs.realpath(parent),parent)) throw new Error('Linked checkpoint directory');
         }
         if (guide(rel)) {
+          if (legacyGuide(rel) && (hasGuideEntry || existsSync(path.join(to,guideEntry)))) return;
           // Seed missing guides only. A concurrent edit must win even if it
           // appeared after listing this profile.
-          await fs.mkdir(path.dirname(dst),{recursive:true});
-          try { await fs.copyFile(src,dst,fs.constants.COPYFILE_EXCL); copied++; }
+          await fs.mkdir(to,{recursive:true});
+          const target=await safeFile(to,rel,true);
+          try { await fs.copyFile(src,target,fs.constants.COPYFILE_EXCL); copied++; }
           catch (err) { if (err.code!=='EEXIST') throw err; }
           return;
         }
@@ -171,7 +178,7 @@ export function createMirror({ app, from, to, exclude, portable, enabled, maxByt
         for (const e of entries) {
           const r = rel ? `${rel}/${e.name}` : e.name;
           const p = path.join(d, e.name);
-          if (guide(r) || checkpointFolder(app,r)) continue;
+          if (guide(r) || (e.isDirectory() && /^Agent$/i.test(r)) || checkpointFolder(app,r)) continue;
           if (e.isDirectory()) {
             if (portable && !portable.directories?.test(r)) continue;
             await sweep(p, r);

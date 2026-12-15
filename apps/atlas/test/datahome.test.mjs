@@ -425,12 +425,22 @@ test('workspace migration publishes durable before/after, retains guides, handle
   assert.equal(JSON.parse(g(bare,'show','main:'+old)).parent,'p');
   assert.equal(g(bare,'show','main^:apps/athena/trees/gtd.json'),readFileSync(tree,'utf8'));
   assert.equal(g(bare,'ls-tree','main^','--',old),'');
-  assert.equal(g(bare,'show','main:apps/athena/AGENT.md'),'custom guide');
+  const canonical='apps/athena/Agent/AGENT.md';
+  assert.equal(g(bare,'show','main:'+canonical),'custom guide');
+  assert.equal(g(bare,'ls-tree','main','--','apps/athena/AGENT.md'),'');
   assert.equal(await home.tick(),'same');
+  // An existing layout must run the same migration for an app added later.
+  const hestia=home.folderFor('hestia');
+  writeFileSync(path.join(hestia,'AGENT.md'),'custom Hestia instructions');
+  await home.tick();
+  assert.equal(g(bare,'show','main^:apps/hestia/AGENT.md'),'custom Hestia instructions');
+  assert.equal(g(bare,'show','main:apps/hestia/Agent/AGENT.md'),'custom Hestia instructions');
+  writeFileSync(path.join(dir,canonical),'updated guide');
   project.title='Second';
   wait.parent='p';
   save();
   await home.save('rename project');
+  assert.equal(g(bare,'show','main:'+canonical),'updated guide');
   assert.equal(g(bare,'ls-tree','main','--',old),'');
   const moved=old.replace('Pilot','Second');
   assert.equal(JSON.parse(g(bare,'show','main:'+moved)).id,'w');

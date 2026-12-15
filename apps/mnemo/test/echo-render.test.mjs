@@ -108,7 +108,7 @@ test('thematic projection links exact GTD notes both ways and preserves links fr
   await f.write('Core/Source.md','[Pilot](Work/Pilot.md)');
   const nodes=[{id:'gtd:a',title:'Office',terminal:false,knowledge:{note:'Core/Area.md',kind:'area',rank:0}},
     {id:'gtd:p',title:'Trial',parentId:'gtd:a',terminal:false,content:'# Trial',knowledge:{note:'Core/Work/Pilot.md',kind:'project'}}];
-  await f.render({nodes,thematic:true,guides:{}});
+  await f.render({nodes,thematic:true});
   const project=await f.read('Knowledge/Trees/GTD/0. Office/Trial.md');
   assert.match(project,/\.\.\/\.\.\/\.\.\/Source.md/);
   assert.match(project,/Productivity\/Office\/Trial\/Overview.md/);

@@ -20,7 +20,7 @@ test('migrated causes preserve lower horizons, exported prose and custom guides 
   const prefix='apps/athena/trees/GTD/';
   assert.match(plan.get(prefix+'Purpose.md').content,/My principles[\s\S]*1\. Animal welfare\n2\. Climate change[\s\S]*Unranked: AI safety/);
   assert.match(plan.get(prefix+'Vision.md').content,/Original vision[\s\S]*### Animal welfare/);
-  assert.match(plan.get('apps/athena/AGENT.md').content,/^Custom instructions/);
+  assert.match(plan.get('apps/athena/Agent/AGENT.md').content,/^Custom instructions/);
 });
 
 test('dated conversations keep stable message positions, separate tools, drafts and events',async()=>{

@@ -16,6 +16,7 @@ async function fixture(t,{wait=false}={}) {
   const dir=mkdtempSync(path.join(tmpdir(),'atlas-incoming-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   mkdirSync(path.join(dir,'GTD'));
+  mkdirSync(path.join(dir,'Agent'));
   const guide=text=>writeFileSync(path.join(dir,'GTD','AGENT.md'),text);
   guide('Check for a signature');
   const trees=treeStore(dir), read=()=>trees.read('gtd');
@@ -57,7 +58,7 @@ test('manual and scheduled checks share one task, one current digest and one del
   const {state,read,owner,item,trees,guide,digest,dir}=await fixture(t,{wait:true});
   guide('Review every contract');
   const service=owner();
-  writeFileSync(path.join(dir,'AGENT.md'),'Current app rules');
+  writeFileSync(path.join(dir,'Agent','AGENT.md'),'Current app rules');
   await Promise.all([service.reviewMail(),service.round()]);
   assert.equal(state.calls.length,2);
   assert.ok(state.calls.every(prompt=>prompt.includes('Review every contract') && prompt.includes('Current app rules')));
@@ -160,7 +161,7 @@ test('an inbox answer corrects a proposed deadline and replay cannot add another
 
 test('changing the workspace guide mid-review rejects the stale answer',async t=>{
   const {dir}=await fixture(t);
-  const file=path.join(dir,'AGENT.md');
+  const file=path.join(dir,'Agent','AGENT.md');
   writeFileSync(file,'Propose changes');
   const review=guidedReview('athena',dir,async prompt=>{
     writeFileSync(file,'Wait for confirmation');

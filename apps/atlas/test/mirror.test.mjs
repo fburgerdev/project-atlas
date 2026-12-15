@@ -171,8 +171,14 @@ test('a stale private app profile never overwrites the editable workspace guide'
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const from=path.join(root,'profile'),to=path.join(root,'workspace');
   put(from,'AGENT.md','outdated profile copy');
+  put(from,'Agent/AGENT.md','outdated entry');
+  put(from,'Agent/Topic/Details.md','outdated details');
+  put(from,'Agent/New.md','seed');
   put(from,'state.json','{}');
   put(to,'AGENT.md','latest workspace instructions');
+  put(to,'Agent/AGENT.md','current entry');
+  put(to,'Agent/Topic/Details.md','current details');
+  put(to,'Agent/Local.md','workspace only');
   put(from,'trees/GTD/AGENT.md','old');
   put(to,'trees/GTD/AGENT.md','new');
   put(from,'trees/Board/AGENT.md','seed');
@@ -182,5 +188,9 @@ test('a stale private app profile never overwrites the editable workspace guide'
   assert.equal(readFileSync(path.join(to,'trees/Board/AGENT.md'),'utf8'),'seed');
   assert.equal(readFileSync(path.join(to,'trees/Other/AGENT.md'),'utf8'),'local');
   assert.equal(readFileSync(path.join(to,'AGENT.md'),'utf8'),'latest workspace instructions');
+  assert.equal(readFileSync(path.join(to,'Agent/AGENT.md'),'utf8'),'current entry');
+  assert.equal(readFileSync(path.join(to,'Agent/Topic/Details.md'),'utf8'),'current details');
+  assert.equal(readFileSync(path.join(to,'Agent/Local.md'),'utf8'),'workspace only');
+  assert.equal(readFileSync(path.join(to,'Agent/New.md'),'utf8'),'seed');
   assert.equal(readFileSync(path.join(to,'state.json'),'utf8'),'{}');
 });
