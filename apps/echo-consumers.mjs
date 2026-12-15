@@ -75,13 +75,15 @@ export function followEcho(app, directory, apply, { replay = false, finish, remo
     return revision;
   });
   let running;
-  const poll = () => running = tick().catch(error => {
-    if (error !== stop.signal.reason) console.warn(app + ' consumer:',error.message);
-  });
-  if (atlas !== 'off') {
-    poll();
-    const timer = setInterval(poll,30000).unref();
-    return () => { clearInterval(timer); stop.abort(); return running; };
-  }
-  return () => {};
+  return {
+    run() {
+      stop.signal.throwIfAborted();
+      if (atlas === 'off') return;
+      return running ??= tick(true).finally(() => { running = undefined; });
+    },
+    async stop() {
+      stop.abort();
+      await running?.catch(() => {});
+    },
+  };
 }

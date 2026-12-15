@@ -5,7 +5,7 @@ import { replaceSnapshot } from './replace.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-// Manual and scheduled callers join the same run, including its answer pass.
+// Concurrent refreshes share the same review, including its answer pass.
 function shared(task) {
   let running;
   return () => running ??= Promise.resolve().then(task).finally(() => { running = undefined; });

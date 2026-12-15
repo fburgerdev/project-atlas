@@ -434,7 +434,7 @@ export function gtdOwner({ trees, boundary, importGraph, changes, assess, contex
   }
   async function reviewMail() {
     await ready();
-    // Join the scheduled reader. Echo can fail independently of Hermes.
+    // Join any active review. Echo can fail independently of Hermes.
     const checks=await round().catch(error=>{
       if (!error.checks) throw error;
       return error.checks;

@@ -32,12 +32,15 @@ async function body(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
+export function createServer(store, { copies, proxies, filing, ownerLogin = process.env.KTESIOS_OWNER_LOGIN } = {}) {
   let scanning;
   function scan() {
-    scanning ??= Promise.resolve().then(() => store.scan()).then(async listing=>{
+    scanning ??= Promise.resolve().then(async () => {
+      const listing = await store.scan();
       try { await copies?.run(); }
-      finally { if(listing?.available && proxies)await proxies(); }
+      finally { if (listing?.available && proxies) await proxies(); }
+      const deferred = await filing?.run();
+      return {...await store.list(), deferred: deferred || 0};
     }).finally(() => { scanning = null; });
     return scanning;
   }
@@ -95,7 +98,7 @@ export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogi
           if (typeof data.folder !== 'string' || !path.isAbsolute(data.folder)) throw fail(400, 'Enter an absolute server folder.');
           if(copies) await copies.primary(data.folder);
           else await store.configure(data.folder);
-        } else if (p === '/api/scan') await scan();
+        } else if (p === '/api/scan') return json(res, 200, await scan());
         else {
           const match = p.match(/^\/api\/files\/([^/]+)\/(rename|trash|restore)$/);
           if (!match) throw fail(404, 'Unknown action.');
@@ -114,22 +117,18 @@ export function createServer(store, { copies, proxies, scanMs = 30000, ownerLogi
       json(res, Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : error.code === 'ENOENT' ? 404 : 400, { error: error.message });
     }
   });
-  const timer = setInterval(() => scan().catch(e => console.warn('Ktesios scan:', e.message)), scanMs);
-  timer.unref();
-  if(proxies)scan().catch(e=>console.warn("Ktesios initial scan:",e.message));
   server.finishScan = () => scanning;
-  server.once('close', () => clearInterval(timer));
   return server;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { openStore } = await import('./store.mjs');
   const data = process.env.KTESIOS_DATA || path.join(os.homedir(), '.local', 'share', 'ktesios');
   const store = await openStore(data);
-  const stopFiling = startFiling(data,store);
+  const filing = startFiling(data,store);
   const {replication}=await import('./copies.mjs');
   const copies=replication(data,store);
   const {reconcileProxies}=await import('./catalogue.mjs');
   const device=process.env.ATLAS_DEVICE_ID || os.hostname().toLowerCase().replace(/[^a-z0-9-]/g,'-');
-  const server = createServer(store,{copies,proxies:()=>reconcileProxies(data,device)});
-  supervise(server, async () => { await stopFiling(); await server.finishScan(); await copies.drain(); }).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
+  const server = createServer(store,{copies,filing,proxies:()=>reconcileProxies(data,device)});
+  supervise(server, async () => { await filing.stop(); await server.finishScan(); await copies.drain(); }).listen(Number(process.env.KTESIOS_PORT || process.env.PORT || 4780), '127.0.0.1');
 }

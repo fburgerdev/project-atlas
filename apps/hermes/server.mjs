@@ -37,8 +37,6 @@ const DATA = process.env.HERMES_DATA || path.join(os.homedir(), '.local', 'share
 // The brain from Atlas ({brain}: apps/mnemo in the data home once Atlas has brain: "mnemo"); run
 // without Atlas, Hestia's old clone of fburgerdev/brain.
 const BRAIN = process.env.HERMES_BRAIN || path.join(os.homedir(), '.local', 'share', 'app-ai', 'brain');
-const EVERY_MIN = Number(process.env.HERMES_EVERY_MIN || 5);
-const WHATSAPP_SORT_MS = 5 * 60_000;
 const TOKENS_CACHE = path.join(DATA, 'tokens.css');
 const KEY = process.env.HERMES_KEY || '';
 
@@ -93,36 +91,42 @@ const whatsapp = createWhatsApp({
   },
 });
 
-let sortingChats = false;
 async function sortWhatsApp() {
-  if (sortingChats) return;
-  sortingChats = true;
-  try {
-    if (!aiAvailable() || !classifier.ready()) return;
-    await sortChats(store, chats, { ...classifier, brain: loadBrain(BRAIN, await contacts()) }, log);
-  } catch (e) { log('whatsapp sorting failed:', e.message); }
-  finally { sortingChats = false; }
+  if (!aiAvailable() || !classifier.ready()) return;
+  await sortChats(store, chats, { ...classifier, brain: loadBrain(BRAIN, await contacts()) }, log);
 }
 
+const echoReview = process.env.HERMES_NO_SYNC !== '1' ? followEcho('hermes',DATA,contacts.correct) : null;
 let syncing = null;
-let nextSync = 0;
-async function sync(reason) {
+async function sync() {
   if (syncing) return syncing;
   syncing = (async () => {
     try {
+      const warnings = [];
+      try { await echoReview?.run(); }
+      catch (error) {
+        log('Contact corrections:', error.message);
+        warnings.push('Echo contact corrections could not be checked.');
+      }
       const deps = { gmail, ...classification(), brain: loadBrain(BRAIN, await contacts()) };
       await outlook.sync({...deps,history:true});
       let r = { unread: 0, added: 0 };
       const account = await currentAccount();
       if (account) r = await withGmail(syncScope(account), async () => {
         try { await collectGmailHistory(store,gmail,account); }
-        catch { log('Gmail correspondence page deferred'); }
+        catch {
+          log('Gmail correspondence page deferred');
+          warnings.push('Gmail correspondence history was deferred.');
+        }
         const scoped = await contacts.forAccount(account);
         const result=await syncOnce(store, { ...deps, account, brain:loadBrain(BRAIN,scoped) }, log);
         try {
           await importPage({root:DATA,provider:'Gmail',account,read:gmail.getMessage,
             records:store.data.gmailHistory?.[account]?.messages || {},verify:verifyActive,save:()=>store.save()});
-        } catch { log('Gmail body import deferred. Will retry on next sync.'); }
+        } catch {
+          log('Gmail body import deferred. Will retry on next sync.');
+          warnings.push('Gmail message body import was deferred.');
+        }
         return result;
       });
       else {
@@ -130,20 +134,23 @@ async function sync(reason) {
         store.data.lastError = '';
         store.save();
       }
+      await sortWhatsApp();
       await contacts();
+      if (outlook.status().mailboxes.some(box => box.error)) warnings.push('An Outlook mailbox reported a sync error.');
       if(process.env.ATLAS_RETIREMENT_HOME) {
         const {expireMail}=await import('./lib/retention.mjs');
         await expireMail(DATA,store,process.env.ATLAS_RETIREMENT_HOME)
           .catch(()=>log('Mail retention deferred until backup verification.'));
       }
-      log(`sync (${reason}): ${r.unread} unread, ${r.added} new`);
+      log(`manual sync: ${r.unread} unread, ${r.added} new`);
+      return { ok: true, warnings };
     } catch (e) {
       store.data.lastError = e.message;
       store.save();
       log('sync failed:', e.message);
+      throw Object.assign(Error('Hermes sync failed. Check its inbox status.'), {status:503});
     } finally {
       syncing = null;
-      nextSync = Date.now() + EVERY_MIN * 60_000;
     }
   })();
   return syncing;
@@ -219,7 +226,7 @@ export const server = http.createServer(async (req, res) => {
         ...view(store, item => visibleTo(item, allowed && account)),
         ...(localUI && {history:progress([...Object.values(store.data.outlookHistory || {}),
           ...Object.values(allowed && store.data.gmailHistory?.[account]?.messages || {})])}),
-        spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, nextSync, syncing: Boolean(syncing), everyMin: EVERY_MIN, categories: CATEGORIES,
+        spam: allowed && store.data.spamAccount === account ? store.data.spam : 0, syncing: Boolean(syncing), categories: CATEGORIES,
         whatsapp: whatsapp.state(),
         classification: classifier.status(),
         classificationProvider: classificationProvider(),
@@ -228,8 +235,8 @@ export const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/whatsapp/link' && req.method === 'POST') { whatsapp.link(); return send(res, 200, { ok: true }); }
     if (p === '/api/sync' && req.method === 'POST') {
-      if (!localUI) throw denied();
-      await sync('by hand'); return send(res, 200, { ok: true });
+      if (!localUI || req.headers['content-type']?.split(';')[0] !== 'application/json') throw denied();
+      return send(res, 200, await sync());
     }
     if (p === '/api/ack' && req.method === 'POST') {
       let ids; try { ids = (await readJson(req)).ids; } catch { return send(res, 400, { error: 'not JSON' }); }
@@ -449,25 +456,11 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
-let mailTimer, chatTimer, stopEcho, initialContacts, sorting;
 server.once('close', () => classificationStop.abort());
 supervise(server, async () => {
-  clearInterval(mailTimer);
-  clearInterval(chatTimer);
   whatsapp.stop();
-  await Promise.all([stopEcho?.(), initialContacts, syncing, sorting]);
+  await echoReview?.stop();
 }).listen(PORT, HOST, () => {
-  log(`Hermes on http://${HOST}:${PORT}/, mail sync every ${EVERY_MIN} min, data in ${DATA}`);
-  if (process.env.HERMES_NO_SYNC !== '1') {
-    stopEcho = followEcho('hermes',DATA,contacts.correct);
-    initialContacts = contacts().catch(error => log('Contact import:',error.message));
-    whatsapp.autostart();
-    sync('start');
-    mailTimer = setInterval(() => {
-      if (Date.now() >= nextSync) sync('timer');
-    }, 30_000);
-    chatTimer = setInterval(() => {
-      if (!sortingChats) sorting = sortWhatsApp();
-    }, WHATSAPP_SORT_MS);
-  }
+  log(`Hermes on http://${HOST}:${PORT}/, manual sync, data in ${DATA}`);
+  if (process.env.HERMES_NO_SYNC !== '1') whatsapp.autostart();
 });

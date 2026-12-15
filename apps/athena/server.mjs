@@ -1,6 +1,5 @@
-import {workspaceTools} from '../workspace-tools.mjs';
 import {guidedReview} from '../agent-guide.mjs';
-import { consumer, consumers } from '../echo-consumers.mjs';
+import { consumers } from '../echo-consumers.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { waitingServer } from './lib/http.mjs';
@@ -60,32 +59,24 @@ echo.assess=withReviewTools(echo.assess,{
 },deadline.signal);
 const service = gtdOwner({ trees, ...echo, pollHermes, importGraph, stop:stop.signal });
 const readCalendar=calendar.read;
-const dashboard = dashboardService({ dir, trees, service, readCalendar,
-  echoMinutes:Number(env.ATHENA_INTERVAL_MINUTES ?? consumers.athena.minutes), settingsUrl: new URL('/#connections', atlasUrl).href });
+const dashboard = dashboardService({ dir, trees, readCalendar,
+  service: { ...service, async round() {
+    try { return await service.round(); }
+    finally {
+      try { await compactImport(trees,dir,importGraph,stop.signal); }
+      catch { console.warn('Athena kept the imported context because its sources or backup could not be verified.'); }
+    }
+  } }, settingsUrl: new URL('/#connections', atlasUrl).href });
 const server = waitingServer({...service,calendar}, trees, dashboard, inspector);
-const scheduled=workspaceTools({review_work_mail:dashboard.round},()=>deadline.signal.throwIfAborted());
-const automatic = consumer('athena', dir, async () => {
-  const checks = await scheduled.call('review_work_mail');
-  try { await compactImport(trees,dir,importGraph,stop.signal); }
-  catch { console.warn('Athena kept the imported context because its sources or backup could not be verified.'); }
-  if (checks.some(check => check.name === 'Echo' && check.status === 'Check failed')) throw Error('Echo check failed');
-  return trees.read('gtd').echo?.cursor;
-});
-let draining = false, timer, activeRound;
-async function round() {
-  activeRound = automatic().catch(error => console.error('Athena schedule:', error.message));
-  await activeRound;
-  if (!draining) timer = setTimeout(round, 15_000).unref();
-}
+let draining = false;
 async function drain() {
   if (draining) return;
   draining = true;
-  clearTimeout(timer);
   // Finish one record per source, not an entire backlog. Bound a stalled
   // provider separately, leaving any uncommitted record for the next owner.
   stop.abort(Error('Athena draining'));
   const grace = setTimeout(()=>deadline.abort(),30_000).unref();
-  try { await Promise.all([server.drain(), activeRound]); }
+  try { await server.drain(); }
   finally { clearTimeout(grace); }
   if (process.connected) process.send({ atlas: 'drained' }, () => process.disconnect?.());
 }
@@ -96,6 +87,5 @@ if (process.send) {
 server.listen(Number(env.PORT || 4760), '127.0.0.1', () => {
   if (draining) return;
   if (process.connected) process.send({ atlas: 'ready' });
-  void round();
 });
 

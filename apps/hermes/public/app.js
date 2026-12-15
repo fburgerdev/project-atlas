@@ -139,7 +139,7 @@ function render() {
     $('#title').textContent = 'Inbox';
     $('#sub').textContent = state.open.length
       ? [main.length && plural(main.length, 'for you', 'for you'), wants && plural(wants, 'needs a reply', 'need a reply'), grey.length && `${grey.length} greyed`].filter(Boolean).join(' · ')
-      : `Nothing unread. Hermes looks again every ${state.everyMin} minutes.`;
+      : 'Nothing unread. Sync to check for new messages.';
   }
 
   const shown = [...document.querySelectorAll('.code')].map((e) => e.dataset.id).join();

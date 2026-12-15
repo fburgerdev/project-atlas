@@ -72,27 +72,40 @@ export function startFiling(dir,store) {
       await save({threadId:record.threadId,file,fingerprint,evidence:record.id,reason:decision.reason,done:!decision.file});
     }
   }
-  const stopEcho = followEcho('ktesios',dir,collect,{replay:true});
-  async function retry() {
+  const echo = followEcho('ktesios',dir,collect,{replay:true});
+  async function retryJobs() {
+    let deferred = 0;
     await fs.mkdir(queue,{recursive:true});
     for (const name of await fs.readdir(queue)) {
       if (!name.endsWith('.json')) continue;
       try {
         const job = JSON.parse(await fs.readFile(path.join(queue,name),'utf8'));
         if (!job.done) await transfer(job,store,save);
-      } catch (error) { console.warn('Ktesios deferred',name,error.message); }
+      } catch (error) {
+        deferred++;
+        console.warn('Ktesios deferred',name,error.message);
+      }
     }
+    return deferred;
   }
   let stopped = false, running, timer;
+  const retry = () => running ??= retryJobs().finally(() => { running = undefined; });
   function poll() {
-    running = retry().catch(error => console.warn(error.message)).finally(() => {
+    retry().catch(error => console.warn(error.message)).finally(() => {
       if (!stopped) timer = setTimeout(poll,30000).unref();
     });
   }
   poll();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-    return Promise.all([stopEcho(), running]);
+  return {
+    async run() {
+      await echo.run();
+      await running;
+      return retry();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      return Promise.all([echo.stop(), running]);
+    },
   };
 }

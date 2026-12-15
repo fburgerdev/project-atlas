@@ -122,7 +122,7 @@ async function update(record, removed = false) {
   if (record.kind === 'artifact') thread.artifacts[record.id] = record;
   else thread.feedback[record.id] = {ts:record.ts,text:record.text};
 }
-const stopEcho = followEcho('deadalus',dir,update,{replay:true,finish,remove:record=>update(record,true)});
+const echoReview = followEcho('deadalus',dir,update,{replay:true,finish,remove:record=>update(record,true)});
 
 const assets = new Map();
 for (const [file,type] of Object.entries({
@@ -130,8 +130,22 @@ for (const [file,type] of Object.entries({
   'icon-192.png':'image/png','icon-512.png':'image/png'
 })) assets.set(file === 'index.html' ? '/' : '/' + file,[type,await fs.readFile(new URL('./public/' + file,import.meta.url))]);
 assets.set('/packages/lib-ui/tokens.css',['text/css',await fs.readFile(new URL('../../packages/lib-ui/tokens.css',import.meta.url))]);
-supervise(http.createServer((req,res) => {
+supervise(http.createServer(async (req,res) => {
   if (!privateRequest(req, process.env.DAEDALUS_OWNER_LOGIN)) return res.writeHead(403).end();
+  if (req.url === '/api/refresh' && req.method === 'POST') {
+    if (['cross-site','same-site'].includes(req.headers['sec-fetch-site']) ||
+        (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host))
+      return res.writeHead(403).end();
+    if (req.headers['content-type']?.split(';')[0] !== 'application/json') return res.writeHead(415).end();
+    try {
+      const revision = await echoReview.run();
+      if (!revision) throw Error('Echo is disabled');
+      return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({ok:true}));
+    } catch (error) {
+      console.warn('Daedalus review:',error.message);
+      return res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({error:'Daedalus could not review Echo.'}));
+    }
+  }
   if (req.url === '/api/health') return res.end('{"ok":true}');
   const asset = assets.get(req.url.split('?')[0]);
   if (asset) return res.writeHead(200,{'Content-Type':asset[0]}).end(asset[1]);
@@ -148,4 +162,4 @@ supervise(http.createServer((req,res) => {
     name:a.name, title:a.title, version:a.version, working:new URL(a.working,origin).href
   }));
   res.end(JSON.stringify(artifacts));
-}), stopEcho).listen(Number(process.env.PORT || 4750),'127.0.0.1');
+}), echoReview.stop).listen(Number(process.env.PORT || 4750),'127.0.0.1');
