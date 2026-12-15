@@ -3647,6 +3647,7 @@ async function fillConnections(body, token) {
       try {
         const result = await api('POST','/api/providers/codex/login',{});
         if (!current()) return;
+        if (result.managed) return managed();
         if (result.signedIn) return connected();
         chat.replaceChildren(block('ChatGPT',{text:'waiting for approval'},
           note('Open ChatGPT and enter this one-time code. Only approve a sign-in you started.'),
@@ -3664,8 +3665,11 @@ async function fillConnections(body, token) {
         setTimeout(check,4000);
       } catch (error) { offer(error.message); }
     }},'Sign in with ChatGPT')));
+  const managed = (codex = {}) => chat.replaceChildren(block('ChatGPT',{
+    on:!!codex.signedIn,text:codex.signedIn ? 'connected through Atlas' : 'managed in Atlas'},
+    note(codex.how || 'Manage this sign-in in Atlas → Connections.')));
   api('GET','/api/providers?fresh=1').then(({codex}) => {
-    if (current()) codex.signedIn ? connected() : offer();
+    if (current()) codex.managed ? managed(codex) : codex.signedIn ? connected() : offer();
   }).catch(() => offer('Could not check the active device.'));
   if (c.gmailAccessUrl) body.append(block('Gmail reads through Hermes', { text: 'Atlas grants' },
     h('a', { class: 'btn', href: c.gmailAccessUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Manage access in Atlas')));

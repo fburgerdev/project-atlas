@@ -22,7 +22,7 @@ const contracts = new Map([
     privateProfile:true, browserSocket:'/walk/ws', maxBytes:128 << 20,
     files:/^((?:state|hermes-inbox(?:-other|-gmail-[a-f0-9]+)?|repairs|someday-labels)\.json|(?:plan|usage)\.jsonl|(?:scratchpad|notes-for-claude)\.md|athena-waiting-active|chronos-origin|threads\/[^/]+\/(?:(?:thread|artifacts)\.json|messages\.jsonl|(?:artifacts|versions)\/[^/]+\.(?:md|html|svg|txt|rtf|json))|(?:cards|drafts|reports|queue|talos|codekit-data)\/[^/]+\.(?:jsonl?|md)|(?:extractions|project-files)\/[^/]+\/[^/]+\.(?:json|md|html|svg|txt))$/,
     directories:/^(threads(?:\/[^/]+(?:\/(artifacts|versions))?)?|cards|drafts|reports|queue|talos|codekit-data|(?:extractions|project-files)(?:\/[^/]+)?)$/,
-    note:'Move idle conversations and text artifacts. Same-account pairs can fill in a missing Google connection. ChatGPT sign-in, uploads and working copies stay local.' }],
+    note:'Move idle conversations and text artifacts. The assigned ChatGPT account follows Hestia and must be signed in on the destination. Same-account peers can fill in a missing Google connection. Uploads and working copies stay local.' }],
   ['hermes', { dataEnv:'HERMES_DATA', compressed:true, maxBytes:128 << 20,
     files:/^(?:(consumer|items|messages|contacts|contact-corrections|inbox-feed\/\d+)\.json|(?:Conversations\/(?:Gmail|Outlook)\/[^/]+\/\d{4}|Junk\/\d{4}-\d{2})\/[^/]+\.mail)$/,
     directories:/^(?:inbox-feed|Conversations(?:\/(?:Gmail|Outlook)(?:\/[^/]+(?:\/\d{4})?)?)?|Junk(?:\/\d{4}-\d{2})?)$/, localFiles:/^(tokens\.css|whatsapp\.on)$/, localDirectory:'whatsapp-auth',

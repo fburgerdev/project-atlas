@@ -23,7 +23,9 @@ if (process.argv[2] === 'login') {
 }
 let input = '';
 process.stdin.on('data', (d) => { input += d; }).on('end', () => {
-  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), input }));
+  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+    args: process.argv.slice(2), input, profile:process.env.CODEX_HOME, apiKey:!!process.env.OPENAI_API_KEY,
+  }));
   const out = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
   if (process.env.FAKE_CODEX === 'signedout') { process.stderr.write('Error: Not logged in. Run codex login.'); process.exit(1); }
   out({ type: 'thread.started', thread_id: 'th-1' });
@@ -73,6 +75,37 @@ test('a lookup may search the web, and long instructions go into the input', { s
   assert.doesNotMatch(args.join(' '), /developer_instructions/);
   assert.ok(input.startsWith('<instructions>\nxxx') && input.endsWith('Who runs the Mensa?'));
   assert.ok(events.some((e) => e.type === 'tool' && e.name === 'WebSearch'));
+});
+
+test('Atlas assignment selects the Codex profile and denial prevents a background run', { skip }, async t => {
+  const {mock} = t;
+  const assignment = '46b94915-3579-491b-879e-a1fd27a628a5';
+  const profiles = path.join(dir,'profiles');
+  const url = 'http://127.0.0.1:4700/api/chatgpt/assignment';
+  let id = assignment;
+  const fake = mock.method(globalThis,'fetch',async target => {
+    assert.equal(String(target),url);
+    return Response.json({id});
+  });
+  const old = {};
+  for (const [key,value] of Object.entries({
+    ATLAS_CHATGPT_PROFILES:profiles, ATLAS_CHATGPT_URL:url, OPENAI_API_KEY:'unused-fixture-key', FAKE_CODEX:'',
+  })) { old[key] = process.env[key]; process.env[key] = value; }
+  t.after(() => {
+    for (const [key,value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    codex.forgetLoginStatus();
+  });
+  assert.equal((await codex.run({mode:'plain',prompt:'managed'})).error,'');
+  const managed = JSON.parse(fs.readFileSync(seen,'utf8'));
+  assert.equal(managed.profile,path.join(profiles,assignment));
+  assert.equal(managed.apiKey,false);
+  id = 'none';
+  assert.equal((await codex.run({mode:'plain',prompt:'denied'})).unavailable,true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(seen,'utf8')),managed);
+  assert.equal(fake.mock.callCount(),2);
 });
 
 test('a limit and a missing sign-in are said plainly and mark Codex unavailable', { skip }, async () => {

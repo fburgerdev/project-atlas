@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { DATA_DIR, log } from '../config.js';
 import { limitOf } from '../limits.js';
 import { describeTool } from '../activity.js';
+import { codexProfileEnv } from '../../../codex-profile.mjs';
 
 export const name = 'codex';
 export const label = 'ChatGPT';
@@ -69,7 +70,22 @@ export function codexBin() {
 let status = null;
 let asking = null;
 export const forgetLoginStatus = () => { status = null; };
-export function loginStatus({ maxAgeMs = 5 * 60_000 } = {}) {
+export async function assignedProfile() {
+  const root = process.env.ATLAS_CHATGPT_PROFILES;
+  if (!root) return { managed:false };
+  const response = await fetch(new URL('/api/chatgpt/assignment',process.env.ATLAS_CHATGPT_URL),
+    {redirect:'error',signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw Error('Check the assigned ChatGPT account in Atlas Connections.');
+  const {id} = await response.json();
+  if (id === 'existing') return { managed:false };
+  if (id === 'none') return { managed:true };
+  return { managed:true, env:codexProfileEnv(root,id) };
+}
+export async function loginStatus({ maxAgeMs = 5 * 60_000, profile } = {}) {
+  try { profile ??= await assignedProfile(); }
+  catch { return { signedIn:false, managed:true, how:'Check ChatGPT in Atlas Connections.', at:Date.now() }; }
+  if (profile.managed) return { signedIn:!!profile.env, managed:true,
+    how:profile.env ? 'Connected through Atlas' : 'ChatGPT access is off in Atlas.', at:Date.now() };
   if (status && Date.now() - status.at < maxAgeMs) return Promise.resolve(status);
   if (asking) return asking;
   asking = askLogin().finally(() => { asking = null; });
@@ -96,9 +112,9 @@ function askLogin() {
 
 // A plain job's session is of no use afterwards: its file is removed, so the hundreds of
 // small jobs a day do not pile up in ~/.codex/sessions.
-function forgetSession(id) {
+function forgetSession(id, env = process.env) {
   if (!id) return;
-  const root = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+  const root = path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
   for (const back of [0, 1]) {
     const d = new Date(Date.now() - back * 86400_000);
     const dir = path.join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
@@ -119,9 +135,11 @@ export async function run(params) {
   if (!MODES.includes(mode)) throw new Error(`ChatGPT does not run "${mode}" turns.`);
   const slug = modelFor(model);
   // Report sign-in failures before starting the turn.
-  const login = await loginStatus();
+  const profile = await assignedProfile().catch(() => ({managed:true}));
+  const login = await loginStatus({profile});
   if (!login.signedIn) {
-    const error = friendlyError(`Not logged in: ${login.how}`);
+    const error = profile.managed ? 'ChatGPT is unavailable. Check the Hestia assignment in Atlas → Connections.' :
+      friendlyError(`Not logged in: ${login.how}`);
     return { sessionId: null, text: '', finalText: '', error, aborted: false, usage: null, cost: 0, limit: null, context: 0, model: slug, unavailable: true };
   }
   if (mode === 'extract' || mode === 'thread') {
@@ -133,13 +151,14 @@ export async function run(params) {
       'For each file, repeat with nextOffset as offset until nextOffset is null. If a required read fails, report STATUS: blocked and give the logical path and actual error under ## Failure.',
       'Use apply_patch for vault edits. The app handles commits and pushes.',
     ].join('\n') : THREAD_NOTE;
-    return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote });
+    return runThread(params, { bin: codexBin(), slug, reasoning: effort, friendlyError, limitFromError, unavailable, codexNote, env:profile.env });
   }
   const { Codex } = await import('@openai/codex-sdk');
   const instructions = String(systemAppend || '');
   const inline = instructions.length <= INLINE_MAX;
   const input = inline || !instructions ? String(prompt || '') : `<instructions>\n${instructions}\n</instructions>\n\n${prompt || ''}`;
   const codex = new Codex({
+    ...(profile.env && {env:profile.env}),
     ...(process.env.APP_AI_CODEX_BIN ? { codexPathOverride: process.env.APP_AI_CODEX_BIN } : {}),
     // The app's instructions for the job; no AGENTS.md from anywhere, no command history.
     // They go on the command line, which Windows keeps short: long ones go into the input.
@@ -225,7 +244,7 @@ export async function run(params) {
     if (signal?.aborted) return { sessionId, text, finalText: lastText, error: '', aborted: true, usage, cost: 0, limit: null, context, model: slug };
     error = err.message || String(err);
   } finally {
-    forgetSession(sessionId);
+    forgetSession(sessionId,profile.env);
   }
   if (error) log(`codex error: ${error.slice(0, 400)}`);
   return {

@@ -10,6 +10,7 @@
 import http from 'node:http';
 import { repositoryLocations } from './repo-locations.mjs';
 import { workspaceModel } from './workspace-model.mjs';
+import { chatgptConnections, assignedChatGPT } from './chatgpt-connections.mjs';
 import { Readable } from 'node:stream';
 import { createDirector } from './director.mjs';
 import { inactiveDirector, hestiaMovedToTarget, verifyDirectorService, verifyLyraService } from './director-readiness.mjs';
@@ -346,6 +347,35 @@ async function prepareAccess(name, peer) {
 const model = workspaceModel({ data:DATA, director, owner:currentDirector,
   authority:path.join(homeReady ? home.folderFor('atlas') : DATA, 'workspace-model.json'),
   request:(...args) => directorTransport.request(...args) });
+const codexProfiles = path.join(DATA,'chatgpt-profiles');
+const codexPolicyEnabled = () => active() || directorPeers.length || CONFIG.bootstrapStandby ||
+  (!director.status().paired && !CONFIG.director);
+const chatgpt = chatgptConnections({
+  file:path.join(homeReady ? home.folderFor('atlas') : DATA,'chatgpt-connections.json'),
+  profiles:codexProfiles,
+  hestiaDir:PROJECT_REPO && path.join(PROJECT_REPO,'apps','hestia'),
+  installCodex:() => runner?.installDependencies('hestia'),
+  director,
+  localOnly:!home && !director.status().paired && !CONFIG.director && !CONFIG.bootstrapStandby,
+  owner:async () => CONFIG.bootstrapStandby && !directorPeers.length ? CONFIG.bootstrapStandby : await currentDirector(),
+  request:(peer,change) => {
+    if (!peer || peer === directorDevice) throw Error('ChatGPT assignments need the workspace Director.');
+    return directorPeers.length ? directorTransport.request(peer,'chatgpt-policy',change)
+      : requestTransfer(peer,'chatgpt-policy',change);
+  },
+});
+const chatgptPeers = () => peerIds().filter(id => directorPeers.includes(id) || autoPaired(id));
+async function localChatgpt(action, id) {
+  const state = await chatgpt.policy();
+  if (action === 'ready') return {id:await chatgpt.requireReady(state,await localDevice())};
+  return chatgpt.operate(state,action,id);
+}
+async function chatgptDevice(device, action, id) {
+  if (!device || device === await localDevice())
+    return localChatgpt(action,id);
+  if (!chatgptPeers().includes(device)) throw Error('Choose a paired Atlas device.');
+  return requestTransfer(device,'chatgpt-device',{action,id});
+}
 
 const runner = PROJECT_REPO ? createRunner({
   checkPort: checkWorkerPort,
@@ -378,6 +408,8 @@ const runner = PROJECT_REPO ? createRunner({
   dataFor: name => name === 'lyra' && lyraManaged ? lyraRuntime : runnerDataDir(name),
   runtimeEnv: name => name === 'lyra' && lyraManaged ? { ...lyra.runtimeEnv(), ATLAS_MODEL_FILE:model.file } : {
     ATLAS_MODEL_FILE:model.file,
+    ...(name === 'hestia' && codexPolicyEnabled() && { ATLAS_CHATGPT_PROFILES:codexProfiles,
+      ATLAS_CHATGPT_URL:'http://127.0.0.1:' + server.address().port }),
     ATLAS_GUIDE_ROOT:homeReady ? path.join(HOME_DIR,'apps') : '',
     ...(name==='hermes' && instance && homeReady && !CONFIG.bootstrapStandby && !previouslyPaired &&
       !CONFIG.director && !directorPeers.length && existsSync(path.join(DATA,'company.local.json')) && {HERMES_COMPANY:'1'}),
@@ -1006,7 +1038,6 @@ async function checkTransfer(name, role, peer, legacy) {
   if (role === 'target' && ['mnemo','agora'].includes(name) && (!BRAIN || !existsSync(BRAIN)))
     throw new Error('Configure the destination brain before moving ' + name);
   if (name === 'hestia') {
-    // Hestia uses the local model CLIs, independently of the connection broker.
     const dir = runnerDataDir(name);
     const relative = path.relative(HOME_DIR,dir);
     if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative))
@@ -1027,8 +1058,15 @@ async function checkTransfer(name, role, peer, legacy) {
       await runner.transfer.prepare(name);
     }
   }
+  // Both ends must agree on the effective account before the source drains.
+  let connection = 'existing';
+  if (name === 'hestia' && codexPolicyEnabled()) {
+    const policy = await chatgpt.policy();
+    connection = role === 'target' ? await chatgpt.requireReady(policy,await localDevice()) : assignedChatGPT(policy);
+  }
   const remote = String(CONFIG.handoverRepo || HOME_REPO).replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '');
-  return createHash('sha256').update(JSON.stringify([name, remote, transferSecrets.state.recipient])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([name, remote, transferSecrets.state.recipient,
+    ...(connection === 'existing' ? [] : [connection])])).digest('hex');
 }
 async function requestTransfer(id, op, record) {
   if (!peerIds().includes(id)) throw new Error('Unconfigured device');
@@ -1230,6 +1268,17 @@ async function syncHestiaGoogle() {
   return googleDelivery;
 }
 async function moveApp(...args) {
+  const [name,target,retry] = args;
+  const previous = transfers.records()[name];
+  if (name === 'hestia' && codexPolicyEnabled() && (!retry || previous?.phase === 'checking')) {
+    const expected = assignedChatGPT(await chatgpt.policy());
+    if (!['existing','none'].includes(expected)) {
+      // Check before journalling a new move. A sign-in prompt should not
+      // leave a pending handover if Florian decides to stay on the source.
+      const {id} = await chatgptDevice(target,'ready');
+      if (id !== expected) throw Error('Devices disagree about the Hestia ChatGPT assignment.');
+    }
+  }
   const result = await transfers.move(...args);
   await refreshProxies();
   if (result.app === 'hestia') await syncHestiaGoogle();
@@ -2154,6 +2203,32 @@ async function control(req,res) {
         return send(res,400,{error:'Unknown workspace AI'});
       return send(res,200,await model.sync(msg));
     }
+    if (p === '/api/chatgpt/assignment') {
+      if (req.method !== 'GET' || !privateRequest(req) ||
+          ['origin','referer','sec-fetch-site','cookie'].some(key => req.headers[key] !== undefined))
+        return send(res,403,{error:'Private Hestia client required.'});
+      return send(res,200,{id:await chatgpt.requireReady(await chatgpt.policy())});
+    }
+    if (p === '/api/chatgpt') {
+      const origin = 'http://' + req.headers.host;
+      if (!privateRequest(req) || req.headers['sec-fetch-site'] === 'cross-site' ||
+          (req.headers.origin && req.headers.origin !== origin))
+        return send(res,403,{error:'Use the local Atlas dashboard.'});
+      if (req.method === 'GET') return send(res,200,{
+        ...await chatgpt.policy(), device:await localDevice(), peers:chatgptPeers(),
+      });
+      if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
+        return send(res,403,{error:'Use the local Atlas dashboard.'});
+      const change = JSON.parse(await readBody(req,2048));
+      if (['login','logout','status'].includes(change.action))
+        return send(res,200,await chatgptDevice(change.device,change.action,change.id));
+      if (change.action === 'remove') {
+        // A registered peer must confirm logout before removal. On failure
+        // keep the assignment visible so the user can repair and retry.
+        await Promise.all([await localDevice(),...chatgptPeers()].map(id => chatgptDevice(id,'logout',change.id)));
+      }
+      return send(res,200,await chatgpt.policy(change));
+    }
     if (p === '/api/director' && req.method === 'GET') {
       const state = director.status();
       if (state.phase === 'stable' && !state.active && directorPeers.length > 1) state.owner = await currentDirector();
@@ -2226,6 +2301,7 @@ async function control(req,res) {
         const msg = JSON.parse(await readBody(req, op === 'shared' ? 23 << 20 : 2 << 20));
         if (op === 'repo-locations') return send(res,200,await repoReport());
         if (op === 'workspace-model') return send(res,200,await model.receive(msg));
+        if (op === 'chatgpt-policy') return send(res,200,await chatgpt.receive(msg));
         if (appIntegration?.operations.includes(op)) return send(res,200,await appIntegration.receive(id,op,msg));
         if (op === 'record-installs') {
           await director.run(async () => {
@@ -2393,7 +2469,7 @@ async function handle(req, res) {
         loadPair(id);
         return send(res,200,{device:local.device,url:local.services.atlas,contribution});
       }
-      const peerRoute = /^\/api\/handovers\/peer\/(vault-merge|hestia-google|echo-source|echo-context|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
+      const peerRoute = /^\/api\/handovers\/peer\/(chatgpt-policy|chatgpt-device|vault-merge|hestia-google|echo-source|echo-context|echo-read|echo-dirty|enroll-lyra|relay|routes|prepare|activate|return|status|idle|instances|stage-install|lyra-health|prepare-lyra|request-lyra|request-app|inspect-lyra|adopt-lyra|reconcile-lyra|finish-lyra)$/.exec(p);
       if (peerRoute) {
         const id = req.headers['x-atlas-device'];
         if (req.headers.origin || !peerIds().includes(id)) return send(res, 403, { error: 'Trusted peer required' });
@@ -2429,6 +2505,11 @@ async function handle(req, res) {
           }));
         }
         const message = JSON.parse(await readBody(req));
+        if (peerRoute[1].startsWith('chatgpt-')) {
+          if (!chatgptPeers().includes(id)) return send(res,403,{error:'Paired workspace device required.'});
+          if (peerRoute[1] === 'chatgpt-policy') return send(res,200,await chatgpt.receive(message));
+          return send(res,200,await localChatgpt(message.action,message.id));
+        }
         if (peerRoute[1] === 'hestia-google') {
           const record = transfers.records().hestia;
           if (instance || sshLocal || !autoPaired(id) || record?.phase !== 'here' ||
@@ -2598,7 +2679,11 @@ async function handle(req, res) {
       const { app, target, retry, bringBack, acquire } = JSON.parse(await readBody(req));
       if (app === 'hestia') {
         const controller = await hestiaController();
-        if (controller) return send(res, 200, await controller.move({target, acquire}));
+        if (controller) {
+          if (codexPolicyEnabled() && assignedChatGPT(await chatgpt.policy()) !== 'existing')
+            throw Error('Use an Atlas-managed Hestia installation to hand over a ChatGPT assignment.');
+          return send(res, 200, await controller.move({target, acquire}));
+        }
       }
       if (acquire) {
         const owner = app === 'lyra' ? await requireLyra().owner()
