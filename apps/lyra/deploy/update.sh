@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keeps app-music-ai on the Pi up to date with GitHub (run every 5 minutes by
+# Keeps app-music-ai on the Pi up to date with GitHub (run every 10 minutes by
 # app-music-ai-update.timer). Pulls, installs dependencies if they changed, restarts,
 # checks the app came back, and goes back to the old version if it did not.
 set -u

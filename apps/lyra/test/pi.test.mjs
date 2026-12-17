@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playbackHost, prepareOutput } from '../server/pi.js';
+import { checkWiredOutput } from '../server/wired-output.js';
 import { preferredOutput, resolveHost, switchOutput } from '../public/output.js';
 
 test('legacy preference follows the server on the next play, leaving playback alone during handover', async () => {
@@ -50,7 +51,16 @@ test('wired and explicitly paired outputs are checked before transfer', async ()
   });
   assert.deepEqual(calls, ['info', 'connect', 'info']);
   await assert.rejects(prepareOutput(env, async () => ({ stdout: 'Connected: no' })), /paired speaker/);
-  const card = { MUSIC_ALSA_CARD: 'USB' };
-  await prepareOutput(card, async () => ({ stdout: 'card 1: USB [USB Audio]' }));
-  await assert.rejects(prepareOutput(card, async () => ({ stdout: '' })), /Reconnect/);
+});
+
+test('wired playback requires a playback PCM on the selected card', async () => {
+  const card = { MUSIC_ALSA_CARD: 'PCH' };
+  const list = async path => {
+    assert.equal(path, '/proc/asound/PCH');
+    return ['pcm0c', 'pcm0p', 'pcm3p'];
+  };
+  await checkWiredOutput(card, list);
+  await checkWiredOutput({ ...card, MUSIC_ALSA_DEVICE: '0' }, list);
+  await assert.rejects(checkWiredOutput({ ...card, MUSIC_ALSA_DEVICE: '1' }, list), /Reconnect/);
+  await assert.rejects(checkWiredOutput(card, async () => ['pcm0c']), /Reconnect/);
 });

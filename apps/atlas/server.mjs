@@ -3049,7 +3049,7 @@ async function startRunner() {
   // Each deploy check is followed by the desktop apps' (Odysseus): rebuilt when their folder changed.
   const deployAll = () => runner.deploy().catch((e) => log('deploy:', e.message))
     .then(() => updateDesktopApps()).catch((e) => log('desktop:', e.message));
-  setInterval(deployAll, 5 * 60_000).unref();
+  setInterval(deployAll, 10 * 60_000).unref();
   setTimeout(deployAll, 60_000).unref();
 }
 

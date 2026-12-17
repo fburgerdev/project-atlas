@@ -97,7 +97,7 @@ Description=Check GitHub for a new version of app-music-ai
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=5min
+OnUnitActiveSec=10min
 
 [Install]
 WantedBy=timers.target
